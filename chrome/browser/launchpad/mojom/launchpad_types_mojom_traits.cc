@@ -206,7 +206,8 @@ bool StructTraits<launchpad::mojom::LaunchpadTaskDataView,
       !data.ReadDescription(&out->description) ||
       !data.ReadStatus(&out->status) ||
       !data.ReadSourceReferences(&out->source_references) ||
-      !data.ReadActions(&out->actions)) {
+      !data.ReadActions(&out->actions) ||
+      !data.ReadDeadlineLabel(&out->deadline_label)) {
     return false;
   }
   const float score = data.score();
@@ -226,8 +227,7 @@ bool StructTraits<launchpad::mojom::TasksGenerationMetadataDataView,
     return false;
   }
   if (out->last_generation_time.has_value() &&
-      (*out->last_generation_time <= base::Time() ||
-       out->last_generation_time->is_max())) {
+      !launchpad::IsValidTimestamp(*out->last_generation_time)) {
     return false;
   }
   out->is_generating = data.is_generating();

@@ -7,6 +7,7 @@
 #include <string>
 #include <utility>
 
+#include "base/feature_list.h"
 #include "base/rand_util.h"
 #include "chrome/browser/bad_message.h"
 #include "chrome/browser/image_fetcher/image_decoder_impl.h"
@@ -53,7 +54,7 @@
 #include "base/functional/bind.h"
 #include "chrome/browser/ui/tabs/organizer/organizer_panel_utils.h"
 #include "chrome/browser/ui/views/side_panel/customize_chrome/customize_chrome_utils.h"
-#include "chrome/browser/ui/webui/side_panel/customize_chrome/customize_toolbar/customize_toolbar_handler.h"
+#include "chrome/browser/ui/webui/customize_toolbar/customize_toolbar_handler.h"
 #include "chrome/browser/ui/webui/side_panel/customize_chrome/wallpaper_search/wallpaper_search_handler.h"
 #include "chrome/browser/ui/webui/side_panel/customize_chrome/wallpaper_search/wallpaper_search_string_map.h"
 #include "chrome/browser/ui/webui/theme_handler.h"
@@ -169,9 +170,11 @@ CustomizeChromeUI::CustomizeChromeUI(content::WebUI* web_ui)
        IDS_NTP_CUSTOMIZE_SHOW_PERSONAL_SHORTCUTS_DESC},
       // Card strings.
       {"showCardsToggleTitle", IDS_NTP_CUSTOMIZE_SHOW_CARDS_LABEL},
+      {"showCardsToggleDescription", IDS_NTP_CUSTOMIZE_SHOW_CARDS_DESC},
       // Footer strings.
       {"showFooterToggleTitle", IDS_NTP_CUSTOMIZE_SHOW_FOOTER_LABEL},
-      // Required by <managed-dialog>.
+      // Required by <managed-dialog>. "close" is also the label of the close
+      // button in the side panel header.
       {"controlledSettingPolicy", IDS_CONTROLLED_SETTING_POLICY},
       {"close", IDS_NTP_CLOSE},
       {"ok", IDS_OK},
@@ -283,6 +286,8 @@ CustomizeChromeUI::CustomizeChromeUI(content::WebUI* web_ui)
       "modulesEnabled",
       ntp::HasModulesEnabled(module_id_details_,
                              IdentityManagerFactory::GetForProfile(profile_)));
+  source->AddBoolean("widgetPlatformEnabled",
+                     ntp::IsWidgetPlatformEnabled(profile_->GetPrefs()));
 
 #if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_WIN)
   bool show_device_theme_toggle = true;
@@ -310,6 +315,7 @@ CustomizeChromeUI::CustomizeChromeUI(content::WebUI* web_ui)
 
   source->AddBoolean("wallpaperSearchEnabled", wallpaper_search_enabled);
   source->AddBoolean("toolbarCustomizationEnabled", !BUILDFLAG(IS_ANDROID));
+  source->AddBoolean("sidePanelHeaderEnabled", IsSidePanelHeaderEnabled());
   // Chrome Web Store themes are extension themes, which aren't supported on
   // Android.
   source->AddBoolean("chromeWebStoreThemesEnabled", !BUILDFLAG(IS_ANDROID));
@@ -356,6 +362,15 @@ CustomizeChromeUI::CustomizeChromeUI(content::WebUI* web_ui)
 }
 
 CustomizeChromeUI::~CustomizeChromeUI() = default;
+
+// static
+bool CustomizeChromeUI::IsSidePanelHeaderEnabled() {
+#if BUILDFLAG(IS_ANDROID)
+  return base::FeatureList::IsEnabled(ntp_features::kCustomizeChromeRefresh);
+#else
+  return false;
+#endif
+}
 
 void CustomizeChromeUI::ScrollToSection(CustomizeChromeSection section) {
   if (customize_chrome_page_handler_) {

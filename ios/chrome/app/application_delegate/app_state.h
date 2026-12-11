@@ -57,9 +57,6 @@ enum class PostCrashAction {
 // Container for startup information.
 @property(nonatomic, weak) id<StartupInformation> startupInformation;
 
-// YES if the fullscreen sign-in promo has been presented to the user, once.
-@property(nonatomic) BOOL fullscreenSigninPromoPresentedOnce;
-
 // Indicates what action, if any, is taken after a crash (stash tabs, show NTP,
 // show safe mode).
 @property(nonatomic, assign) PostCrashAction postCrashAction;
@@ -73,6 +70,9 @@ enum class PostCrashAction {
 // YES if the views being presented should only support the portrait
 // orientation.
 @property(nonatomic, readonly) BOOL portraitOnly;
+
+// YES if a scene switched from one profile to another during this Chrome run.
+@property(nonatomic, readonly) BOOL hasSwitchedProfile;
 
 // All agents that have been attached. Use -addAgent: and -removeAgent: to
 // add and remove agents.
@@ -115,6 +115,10 @@ enum class PostCrashAction {
 // Informs the AppState of the creation/destruction of a ProfileState.
 - (void)profileStateCreated:(ProfileState*)profileState;
 - (void)profileStateDestroyed:(ProfileState*)profileState;
+
+// Records that a scene switched profiles during this Chrome run and notifies
+// observers.
+- (void)recordProfileSwitch;
 
 // Adds a new agent. Agents are owned by the app state.
 // This automatically sets the app state on the `agent`.

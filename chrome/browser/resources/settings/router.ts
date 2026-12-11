@@ -17,6 +17,7 @@ export interface SettingsRoutes {
   ADDRESSES: Route;
   ADVANCED: Route;
   AI: Route;
+  AI_AGENTS: Route;
   AI_MODE_SEARCH: Route;
   AI_SUGGESTIONS: Route;
   APPEARANCE: Route;
@@ -310,7 +311,9 @@ export class Router {
   }
 
   getRoute(routeName: string): Route {
-    return this.routeDictionary_()[routeName];
+    const route = this.routeDictionary_()[routeName];
+    assert(route);
+    return route;
   }
 
   getRoutes(): SettingsRoutes {
@@ -383,12 +386,9 @@ export class Router {
     // Allow trailing slash in paths.
     const canonicalPath = path.replace(CANONICAL_PATH_REGEX, '$1$2');
 
-    // TODO(tommycli): Use Object.values once Closure compilation supports it.
-    const matchingKey =
-        Object.keys(this.routes_)
-            .find((key) => this.routeDictionary_()[key].path === canonicalPath);
-
-    return matchingKey ? this.routeDictionary_()[matchingKey] : null;
+    return Object.values(this.routeDictionary_())
+               .find(route => route.path === canonicalPath) ||
+        null;
   }
 
   /**

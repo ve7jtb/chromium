@@ -28,13 +28,14 @@ export type GoogCommand =
   | GoogCdp.GetSession
   | GoogCdp.ResolveRealm
   | GoogCdp.SendCommand
-  | GoogSession.SetAcl;
+  | GoogSession.RequestAccess
+  | GoogSession.RevokeAccess;
 export type GoogResult =
   | GoogBrowsingContext.GetAccessibilityTreeResult
   | GoogCdp.GetSessionResult
   | GoogCdp.ResolveRealmResult
   | GoogCdp.SendCommandResult
-  | GoogSession.SetAclResult;
+  | GoogSession.RequestAccessResult;
 export type GoogEvent = GoogCdp.Event | GoogSession.Changed;
 export namespace GoogBrowsingContext {
   export type AccessibilityNode = {
@@ -134,38 +135,63 @@ export namespace GoogCdp {
   };
 }
 export namespace GoogSession {
-  export type AclEntry = {
-    commands?: [...string[]];
-    events?: [...string[]];
+  export type GrantId = string;
+}
+export namespace GoogSession {
+  export const GrantSource = {
+    Agent: 'agent',
+    User: 'user',
+    UserAgent: 'userAgent',
+  } as const;
+  export type GrantSource = (typeof GrantSource)[keyof typeof GrantSource];
+}
+export namespace GoogSession {
+  export type AccessGrant = {
+    grant: GoogSession.GrantId;
+    source: GoogSession.GrantSource;
+    reason: string | null;
+    commands: [...string[]];
+    events: [...string[]];
+    context: BrowsingContext.BrowsingContext | null;
+    active: boolean;
   };
 }
 export namespace GoogSession {
-  export type Acl = {
-    default?: GoogSession.AclEntry;
-    perNavigable?: {
-      [key: BrowsingContext.BrowsingContext]: GoogSession.AclEntry;
-    };
+  export type AccessGrantRequest = {
+    commands: [...string[]];
+    events: [...string[]];
+    context?: BrowsingContext.BrowsingContext | null;
   };
 }
 export namespace GoogSession {
-  export type SetAcl = {
-    method: 'goog:session.setAcl';
-    params: GoogSession.SetAclParameters;
+  export type RequestAccess = {
+    method: 'goog:session.requestAccess';
+    params: GoogSession.RequestAccessParameters;
   };
 }
 export namespace GoogSession {
-  export type SetAclParameters = {
-    acl: GoogSession.Acl;
+  export type RequestAccessParameters = {
+    grants: [
+      GoogSession.AccessGrantRequest,
+      ...GoogSession.AccessGrantRequest[],
+    ];
     reason?: string;
   };
 }
 export namespace GoogSession {
-  export type SetAclResult = {
-    acl: GoogSession.Acl;
-    denied?: {
-      acl: GoogSession.Acl;
-      reason?: string;
-    };
+  export type RequestAccessResult = {
+    grants: [GoogSession.AccessGrant, ...GoogSession.AccessGrant[]];
+  };
+}
+export namespace GoogSession {
+  export type RevokeAccess = {
+    method: 'goog:session.revokeAccess';
+    params: GoogSession.RevokeAccessParameters;
+  };
+}
+export namespace GoogSession {
+  export type RevokeAccessParameters = {
+    grants: [GoogSession.GrantId, ...GoogSession.GrantId[]];
   };
 }
 export namespace GoogSession {
@@ -176,7 +202,7 @@ export namespace GoogSession {
 }
 export namespace GoogSession {
   export type ChangedParameters = {
-    acl: GoogSession.Acl;
+    grants: [...GoogSession.AccessGrant[]];
     reason?: string;
   };
 }

@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_GLIC_SERVICE_GLIC_INSTANCE_IMPL_H_
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "base/callback_list.h"
@@ -22,6 +23,7 @@
 #include "chrome/browser/glic/actor/glic_actor_task_manager.h"
 #include "chrome/browser/glic/common/observable_value.h"
 #include "chrome/browser/glic/glic_enums.h"
+#include "chrome/browser/glic/host/client_load_error.h"
 #include "chrome/browser/glic/host/context/glic_delegating_sharing_manager.h"
 #include "chrome/browser/glic/host/context/glic_focused_browser_manager.h"
 #include "chrome/browser/glic/host/context/glic_pinned_tab_manager.h"
@@ -74,6 +76,7 @@ class GlicZeroStateSuggestionsManager;
 
 BASE_DECLARE_FEATURE(kGlicRemoveDaisyChainingWhenFreShowing);
 BASE_DECLARE_FEATURE(kGlicRemoveBlankInstancesOnClose);
+BASE_DECLARE_FEATURE(kGlicPreventHibernationBeforeConversationId);
 
 struct TabGroupBinding {
   tab_groups::TabGroupId id;
@@ -363,7 +366,8 @@ class GlicInstanceImpl : public GlicInstance,
       glic::mojom::ConversationInfoPtr info,
       mojom::WebClientHandler::RegisterConversationCallback callback) override;
   void OnConversationStatusChanged(
-      mojom::ConversationStatusPtr status) override;
+      mojom::ConversationStatusPtr status,
+      Host::InstanceDelegate::ConversationStatusSource source) override;
 
   void OnWebClientCleared() override;
   void PrepareForOpen() override;
@@ -411,8 +415,9 @@ class GlicInstanceImpl : public GlicInstance,
   // Host::Observer
   void ClientReadyToShow(const mojom::OpenPanelInfo& open_info) override;
   void ContentsCreated() override;
+  void WebClientDisconnected() override;
   void WebUiStateChanged(mojom::WebUiState state) override;
-  void ClientLoadErrorOccurred(ClientLoadErrorReason reason) override;
+  void ClientLoadErrorOccurred(const ClientLoadError& error) override;
   void ContextAccessIndicatorChanged(bool enabled) override;
   void PanelUserInteraction() override;
 
@@ -458,8 +463,10 @@ class GlicInstanceImpl : public GlicInstance,
     raw_ptr<tabs::TabInterface> tab;
     base::CallbackListSubscription destruction_subscription;
     base::CallbackListSubscription tab_activation_subscription;
+    base::CallbackListSubscription tab_deactivation_subscription;
     base::CallbackListSubscription tab_detach_subscription;
     base::Time last_active_time;
+    bool had_focus_on_tab_deactivation = false;
   };
 
   void NotifyVisibilityChange();
@@ -496,7 +503,11 @@ class GlicInstanceImpl : public GlicInstance,
       mojom::FreOverride fre_override = mojom::FreOverride::kUnspecified);
   void OnBoundTabDestroyed(tabs::TabInterface* tab);
   void OnBoundTabActivated(tabs::TabInterface* tab);
+  void OnBoundTabWillDeactivate(tabs::TabInterface* tab);
   void OnBoundTabActivatedAsync(base::WeakPtr<tabs::TabInterface> tab);
+  void ReshowSidePanelForActivatedTab(tabs::TabInterface& tab,
+                                      bool prefer_peek,
+                                      bool focus_on_show);
   bool ShouldDoAutomaticActivation() const;
   void OnZeroStateSuggestionsFetched(
       mojom::ZeroStateSuggestionsPtr suggestions,
@@ -547,8 +558,11 @@ class GlicInstanceImpl : public GlicInstance,
   mojom::PanelState ComputePanelState();
 
   void OnActuatingChanged(bool actuating);
+  void SetAwaitingResponse(bool awaiting_response);
+  void UpdateAwaitingResponseTimeoutTimer();
   void OnExperimentalTriggeringSessionChanged(bool active);
   // GlicOffscreenRenderingController::Delegate:
+  bool IsAwaitingResponse() const override;
   content::WebContents* GetOffscreenRenderingContents() const override;
   content::Visibility GetExpectedVisibility() const override;
 
@@ -627,9 +641,15 @@ class GlicInstanceImpl : public GlicInstance,
   base::TimeTicks last_deactivation_timestamp_;
   ObservableValue<mojom::PanelState> panel_state_;
   base::TimeTicks last_prompt_submission_time_;
+  // True if user input has been submitted in the current web client. Reset when
+  // the web client disconnects/reloads, the instance hibernates or shuts down,
+  // or an in-place conversation switch resets to a blank conversation, so a
+  // blank client is not stuck ineligible for hibernation.
+  bool has_input_submitted_in_current_web_client_ = false;
 
   base::OneShotTimer remove_blank_instance_timer_;
   base::OneShotTimer maybe_activate_foreground_embedder_timer_;
+  bool awaiting_response_ = false;
 
   // True during the synchronous execution of `CreateTab()`, which is called
   // when the user clicks a link inside the Glic panel.
@@ -652,6 +672,8 @@ class GlicInstanceImpl : public GlicInstance,
   base::flat_map<WebHostId, WebTabEntry> web_tabs_;
 
   GlicOffscreenRenderingController offscreen_rendering_controller_{*this};
+
+  base::OneShotTimer awaiting_response_timeout_timer_;
 
   base::WeakPtrFactory<GlicInstanceImpl> weak_ptr_factory_{this};
 };

@@ -6,8 +6,8 @@
 
 #include <stdint.h>
 
-#include <limits>
 #include <memory>
+#include <optional>
 
 #include "base/containers/span.h"
 #include "base/memory/ref_counted.h"
@@ -115,7 +115,7 @@ TEST_F(ChunkedDataPipeUploadDataStreamTest, ReadBeforeDataReady) {
           io_buffer.get(), io_buffer->size(), callback.callback());
       EXPECT_EQ(net::ERR_IO_PENDING, result);
 
-      std::move(get_size_callback_).Run(net::OK, num_writes * kData.size());
+      std::move(get_size_callback_).Run(num_writes * kData.size());
       EXPECT_EQ(net::OK, callback.GetResult(result));
       EXPECT_TRUE(chunked_upload_stream_->IsEOF());
     }
@@ -150,7 +150,7 @@ TEST_F(ChunkedDataPipeUploadDataStreamTest, ReadAfterDataReady) {
         EXPECT_EQ(read_data, kData);
       }
 
-      std::move(get_size_callback_).Run(net::OK, num_writes * kData.size());
+      std::move(get_size_callback_).Run(num_writes * kData.size());
       base::RunLoop().RunUntilIdle();
 
       net::TestCompletionCallback callback;
@@ -172,7 +172,7 @@ TEST_F(ChunkedDataPipeUploadDataStreamTest, MultipleReadThrough) {
   // Send size up front - cases where the size isn't initially known are checked
   // elsewhere, and have to have size before the first read through can complete
   // successfully.
-  std::move(get_size_callback_).Run(net::OK, kData.size());
+  std::move(get_size_callback_).Run(kData.size());
   base::RunLoop().RunUntilIdle();
 
   // 3 is an arbitrary number greater than 1.
@@ -225,7 +225,7 @@ TEST_F(ChunkedDataPipeUploadDataStreamTest,
        MultiplePartialReadThroughWithKnownSize) {
   const std::string kData = "1234567890";
 
-  std::move(get_size_callback_).Run(net::OK, kData.size());
+  std::move(get_size_callback_).Run(kData.size());
   // Wait for the stream to learn the size, to avoid any races.
   base::RunLoop().RunUntilIdle();
 
@@ -317,7 +317,7 @@ TEST_F(ChunkedDataPipeUploadDataStreamTest,
       chunked_upload_stream_->Reset();
   }
 
-  std::move(get_size_callback_).Run(net::OK, kData.size());
+  std::move(get_size_callback_).Run(kData.size());
   base::RunLoop().RunUntilIdle();
 
   net::TestCompletionCallback callback;
@@ -337,7 +337,7 @@ TEST_F(ChunkedDataPipeUploadDataStreamTest, GetSizeSucceedsBeforeInit) {
       base::MakeRefCounted<network::ResourceRequestBody>(),
       chunked_data_pipe_getter_->GetDataPipeGetterRemote());
   get_size_callback_ = chunked_data_pipe_getter_->WaitForGetSize();
-  std::move(get_size_callback_).Run(net::OK, kData.size());
+  std::move(get_size_callback_).Run(kData.size());
   // Wait for the ChunkedUploadStream to receive the size.
   base::RunLoop().RunUntilIdle();
 
@@ -389,7 +389,7 @@ TEST_F(ChunkedDataPipeUploadDataStreamTest, GetSizeSucceedsAfterReset) {
   // Reset, get the size, and read through the body again.
   chunked_upload_stream_->Reset();
 
-  std::move(get_size_callback_).Run(net::OK, kData.size());
+  std::move(get_size_callback_).Run(kData.size());
   // Wait for the ChunkedUploadStream to receive the size.
   base::RunLoop().RunUntilIdle();
 
@@ -422,14 +422,13 @@ TEST_F(ChunkedDataPipeUploadDataStreamTest, GetSizeFailsBeforeInit) {
       base::MakeRefCounted<network::ResourceRequestBody>(),
       chunked_data_pipe_getter_->GetDataPipeGetterRemote());
   get_size_callback_ = chunked_data_pipe_getter_->WaitForGetSize();
-  std::move(get_size_callback_).Run(net::ERR_ACCESS_DENIED, 0);
+  std::move(get_size_callback_).Run(std::nullopt);
   // Wait for the ChunkedUploadStream to receive the size.
   base::RunLoop().RunUntilIdle();
 
   net::TestCompletionCallback callback;
-  EXPECT_EQ(net::ERR_ACCESS_DENIED,
-            chunked_upload_stream_->Init(callback.callback(),
-                                         net::NetLogWithSource()));
+  EXPECT_EQ(net::ERR_FAILED, chunked_upload_stream_->Init(
+                                 callback.callback(), net::NetLogWithSource()));
 }
 
 // Test where GetSize() is only invoked with an error after the upload is reset.
@@ -455,37 +454,50 @@ TEST_F(ChunkedDataPipeUploadDataStreamTest, GetSizeFailsAfterReset) {
   // Reset, get the size, and read through the body again.
   chunked_upload_stream_->Reset();
 
-  std::move(get_size_callback_).Run(net::ERR_ACCESS_DENIED, kData.size());
+  std::move(get_size_callback_).Run(std::nullopt);
   // Wait for the ChunkedUploadStream to receive the size.
   base::RunLoop().RunUntilIdle();
 
   net::TestCompletionCallback callback;
-  ASSERT_EQ(net::ERR_ACCESS_DENIED,
-            chunked_upload_stream_->Init(callback.callback(),
-                                         net::NetLogWithSource()));
+  ASSERT_EQ(net::ERR_FAILED, chunked_upload_stream_->Init(
+                                 callback.callback(), net::NetLogWithSource()));
 }
 
-// Test the case where GetSize() is passed an invalid error code. Tests both the
-// case of a positive value, and ERR_IO_PENDING.
-TEST_F(ChunkedDataPipeUploadDataStreamTest, GetSizePassedInvalidErrorCode) {
-  const int kTestCases[] = {net::ERR_IO_PENDING, 1};
+// Test where GetSize() is invoked with an error after data has been read and
+// while a read is pending. Re-initializing the stream after a reset should also
+// fail.
+TEST_F(ChunkedDataPipeUploadDataStreamTest, GetSizeFailsDuringRead) {
+  const std::string kData = "1234567890";
 
-  for (int test_case : kTestCases) {
-    SCOPED_TRACE(test_case);
-
-    // Initialization succeeds.
-    CreateAndInitChunkedUploadStream();
-
-    // Pass in bad data.
-    std::move(get_size_callback_).Run(test_case, 0);
-
-    net::TestCompletionCallback read_callback;
-    auto io_buffer = base::MakeRefCounted<net::IOBufferWithSize>(1);
-    // Reading fails.
-    EXPECT_THAT(read_callback.GetResult(chunked_upload_stream_->Read(
-                    io_buffer.get(), 1, read_callback.callback())),
-                net::test::IsError(net::ERR_INVALID_ARGUMENT));
+  // Read all the data, so the error is received mid-upload.
+  mojo::BlockingCopyFromString(kData, write_pipe_);
+  std::string read_data;
+  while (read_data.size() < kData.size()) {
+    net::TestCompletionCallback callback;
+    int read_size = kData.size() - read_data.size();
+    auto io_buffer = base::MakeRefCounted<net::IOBufferWithSize>(read_size);
+    int result = callback.GetResult(chunked_upload_stream_->Read(
+        io_buffer.get(), io_buffer->size(), callback.callback()));
+    ASSERT_LT(0, result);
+    read_data.append(std::string(io_buffer->data(), result));
   }
+  EXPECT_EQ(read_data, kData);
+
+  // Start a read that waits on the size, then fail it.
+  net::TestCompletionCallback read_callback;
+  auto io_buffer = base::MakeRefCounted<net::IOBufferWithSize>(1);
+  int result = chunked_upload_stream_->Read(io_buffer.get(), 1,
+                                            read_callback.callback());
+  ASSERT_EQ(net::ERR_IO_PENDING, result);
+  std::move(get_size_callback_).Run(std::nullopt);
+  EXPECT_THAT(read_callback.GetResult(result),
+              net::test::IsError(net::ERR_FAILED));
+
+  chunked_upload_stream_->Reset();
+  net::TestCompletionCallback init_callback;
+  EXPECT_THAT(chunked_upload_stream_->Init(init_callback.callback(),
+                                           net::NetLogWithSource()),
+              net::test::IsError(net::ERR_FAILED));
 }
 
 // Three variations on when the stream can be closed before a request succeeds.
@@ -504,7 +516,7 @@ TEST_F(ChunkedDataPipeUploadDataStreamTest, CloseBodyPipeBeforeSuccess1) {
   EXPECT_EQ(result, net::ERR_IO_PENDING);
   EXPECT_FALSE(chunked_upload_stream_->IsEOF());
 
-  std::move(get_size_callback_).Run(net::OK, 0);
+  std::move(get_size_callback_).Run(0u);
   EXPECT_EQ(net::OK, callback.GetResult(result));
   EXPECT_TRUE(chunked_upload_stream_->IsEOF());
 }
@@ -524,7 +536,7 @@ TEST_F(ChunkedDataPipeUploadDataStreamTest, CloseBodyPipeBeforeSuccess2) {
   EXPECT_FALSE(callback.have_result());
   EXPECT_FALSE(chunked_upload_stream_->IsEOF());
 
-  std::move(get_size_callback_).Run(net::OK, 0);
+  std::move(get_size_callback_).Run(0u);
   EXPECT_EQ(net::OK, callback.GetResult(result));
   EXPECT_TRUE(chunked_upload_stream_->IsEOF());
 }
@@ -536,7 +548,7 @@ TEST_F(ChunkedDataPipeUploadDataStreamTest, CloseBodyPipeBeforeSuccess3) {
   write_pipe_.reset();
   base::RunLoop().RunUntilIdle();
 
-  std::move(get_size_callback_).Run(net::OK, 0);
+  std::move(get_size_callback_).Run(0u);
   base::RunLoop().RunUntilIdle();
   EXPECT_FALSE(chunked_upload_stream_->IsEOF());
 
@@ -561,7 +573,7 @@ TEST_F(ChunkedDataPipeUploadDataStreamTest, CloseBodyPipeBeforeTruncation1) {
       chunked_upload_stream_->Read(io_buffer.get(), 1, callback.callback());
   EXPECT_EQ(result, net::ERR_IO_PENDING);
 
-  std::move(get_size_callback_).Run(net::OK, 1);
+  std::move(get_size_callback_).Run(1u);
   EXPECT_EQ(net::ERR_FAILED, callback.GetResult(result));
 }
 
@@ -576,7 +588,7 @@ TEST_F(ChunkedDataPipeUploadDataStreamTest, CloseBodyPipeBeforeTruncation2) {
   base::RunLoop().RunUntilIdle();
   EXPECT_FALSE(callback.have_result());
 
-  std::move(get_size_callback_).Run(net::OK, 1);
+  std::move(get_size_callback_).Run(1u);
   EXPECT_EQ(net::ERR_FAILED, callback.GetResult(result));
 }
 
@@ -584,7 +596,7 @@ TEST_F(ChunkedDataPipeUploadDataStreamTest, CloseBodyPipeBeforeTruncation3) {
   write_pipe_.reset();
   base::RunLoop().RunUntilIdle();
 
-  std::move(get_size_callback_).Run(net::OK, 1);
+  std::move(get_size_callback_).Run(1u);
 
   net::TestCompletionCallback callback;
   auto io_buffer = base::MakeRefCounted<net::IOBufferWithSize>(1);
@@ -605,8 +617,8 @@ TEST_F(ChunkedDataPipeUploadDataStreamTest, CloseBodyPipeBeforeFailure1) {
       chunked_upload_stream_->Read(io_buffer.get(), 1, callback.callback());
   EXPECT_EQ(result, net::ERR_IO_PENDING);
 
-  std::move(get_size_callback_).Run(net::ERR_ACCESS_DENIED, 0);
-  EXPECT_EQ(net::ERR_ACCESS_DENIED, callback.GetResult(result));
+  std::move(get_size_callback_).Run(std::nullopt);
+  EXPECT_EQ(net::ERR_FAILED, callback.GetResult(result));
 }
 
 TEST_F(ChunkedDataPipeUploadDataStreamTest, CloseBodyPipeBeforeFailure2) {
@@ -620,21 +632,21 @@ TEST_F(ChunkedDataPipeUploadDataStreamTest, CloseBodyPipeBeforeFailure2) {
   base::RunLoop().RunUntilIdle();
   EXPECT_FALSE(callback.have_result());
 
-  std::move(get_size_callback_).Run(net::ERR_ACCESS_DENIED, 0);
-  EXPECT_EQ(net::ERR_ACCESS_DENIED, callback.GetResult(result));
+  std::move(get_size_callback_).Run(std::nullopt);
+  EXPECT_EQ(net::ERR_FAILED, callback.GetResult(result));
 }
 
 TEST_F(ChunkedDataPipeUploadDataStreamTest, CloseBodyPipeBeforeFailure3) {
   write_pipe_.reset();
   base::RunLoop().RunUntilIdle();
 
-  std::move(get_size_callback_).Run(net::ERR_ACCESS_DENIED, 0);
+  std::move(get_size_callback_).Run(std::nullopt);
 
   net::TestCompletionCallback callback;
   auto io_buffer = base::MakeRefCounted<net::IOBufferWithSize>(1);
   int result =
       chunked_upload_stream_->Read(io_buffer.get(), 1, callback.callback());
-  EXPECT_EQ(net::ERR_ACCESS_DENIED, callback.GetResult(result));
+  EXPECT_EQ(net::ERR_FAILED, callback.GetResult(result));
 }
 
 // Same cases as above, but ChunkedBodyGetter pipe is destroyed without invoking
@@ -707,7 +719,7 @@ TEST_F(ChunkedDataPipeUploadDataStreamTest, ExtraBytes1) {
       chunked_upload_stream_->Read(io_buffer.get(), 1, callback.callback());
   EXPECT_EQ(result, net::ERR_IO_PENDING);
 
-  std::move(get_size_callback_).Run(net::OK, kData.size() - 1);
+  std::move(get_size_callback_).Run(kData.size() - 1);
   EXPECT_EQ(net::ERR_FAILED, callback.GetResult(result));
 }
 
@@ -733,7 +745,7 @@ TEST_F(ChunkedDataPipeUploadDataStreamTest, ExtraBytes2) {
 
   // Learn the size was only one byte. Read should complete, indicating the end
   // of the stream was reached.
-  std::move(get_size_callback_).Run(net::OK, 1);
+  std::move(get_size_callback_).Run(1u);
   EXPECT_EQ(net::OK, callback2.WaitForResult());
   EXPECT_TRUE(chunked_upload_stream_->IsEOF());
 
@@ -794,7 +806,7 @@ TEST_F(ChunkedDataPipeUploadDataStreamTest,
   const int kDataLen = strlen(kData);
   net::TestCompletionCallback callback;
   auto io_buffer = base::MakeRefCounted<net::IOBufferWithSize>(kDataLen);
-  std::move(get_size_callback_).Run(net::OK, kDataLen);
+  std::move(get_size_callback_).Run(kDataLen);
   // Destroy the DataPipeGetter pipe, which is the pipe used for
   // GetSizeCallback.
   chunked_data_pipe_getter_->ClosePipe();
@@ -838,7 +850,7 @@ TEST_F(ChunkedDataPipeUploadDataStreamTest,
     int read_result = chunked_upload_stream->Read(                            \
         one_byte_io_buffer.get(), 1u, test_callback.callback());              \
     EXPECT_EQ(net::ERR_IO_PENDING, read_result);                              \
-    std::move(get_size_callback_).Run(net::OK, size);                         \
+    std::move(get_size_callback_).Run(size);                                  \
     EXPECT_EQ(net::OK, test_callback.GetResult(read_result));                 \
     EXPECT_TRUE(chunked_upload_stream->IsEOF());                              \
   }
@@ -1111,7 +1123,7 @@ TEST_F(ChunkedDataPipeUploadDataStreamTest, ErrorAndDetach) {
       base::MakeRefCounted<network::ResourceRequestBody>(),
       chunked_data_pipe_getter_->GetDataPipeGetterRemote());
   get_size_callback_ = chunked_data_pipe_getter_->WaitForGetSize();
-  std::move(get_size_callback_).Run(net::ERR_FAILED, 0);
+  std::move(get_size_callback_).Run(std::nullopt);
 
   base::RunLoop().RunUntilIdle();
   chunked_data_pipe_getter_->ClosePipe();

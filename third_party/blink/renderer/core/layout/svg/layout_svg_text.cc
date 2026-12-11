@@ -56,12 +56,12 @@ void LayoutSVGText::StyleDidChange(
   NOT_DESTROYED();
   LayoutSVGBlock::StyleDidChange(diff, old_style, new_style,
                                  style_change_context);
-  SVGResources::UpdatePaints(*this, old_style, new_style);
+  svg_resources::UpdatePaints(*this, old_style, new_style);
 
   if (old_style) {
     if (transform_uses_reference_box_ && !needs_transform_update_) {
-      if (TransformHelper::CheckReferenceBoxDependencies(*old_style,
-                                                         new_style)) {
+      if (transform_helper::CheckReferenceBoxDependencies(*old_style,
+                                                          new_style)) {
         SetNeedsTransformUpdate();
         SetNeedsPaintPropertyUpdate();
       }
@@ -71,7 +71,7 @@ void LayoutSVGText::StyleDidChange(
 
 void LayoutSVGText::WillBeDestroyed(const ComputedStyle* style) {
   NOT_DESTROYED();
-  SVGResources::ClearPaints(*this, style);
+  svg_resources::ClearPaints(*this, style);
   LayoutSVGBlock::WillBeDestroyed(style);
 }
 
@@ -95,7 +95,7 @@ bool LayoutSVGText::IsChildAllowed(LayoutObject* child,
                                    const ComputedStyle&) const {
   NOT_DESTROYED();
   return child->IsSVGInline() ||
-         (child->IsText() && SVGLayoutSupport::IsLayoutableTextNode(child));
+         (child->IsText() && svg_layout_support::IsLayoutableTextNode(*child));
 }
 
 void LayoutSVGText::AddChild(LayoutObject* child, LayoutObject* before_child) {
@@ -221,8 +221,7 @@ SVGLayoutResult LayoutSVGText::UpdateSVGLayout(
   needs_update_bounding_box_ = true;
   InvalidateDescendantObjectBoundingBoxes();
 
-  const gfx::RectF boundaries = ObjectBoundingBox();
-  bool bounds_changed = old_boundaries != boundaries;
+  bool bounds_changed = UpdateCachedBounds(old_boundaries);
   if (UpdateAfterSVGLayout(layout_info, bounds_changed)) {
     bounds_changed = true;
   }
@@ -231,6 +230,25 @@ SVGLayoutResult LayoutSVGText::UpdateSVGLayout(
   // dependence. On any viewport size change, we have to relayout the text
   // subtree, as the effective 'on-screen' font size may change.
   return SVGLayoutResult(bounds_changed, /*has_viewport_dependence=*/true);
+}
+
+bool LayoutSVGText::UpdateCachedBounds(const gfx::RectF& old_object_bounds) {
+  const gfx::RectF object_bounds = ObjectBoundingBox();
+  gfx::RectF decorated_bounds;
+  gfx::RectF visual_bounds;
+  if (!object_bounds.IsEmpty()) {
+    decorated_bounds =
+        svg_layout_support::ExtendTextBBoxWithStroke(*this, object_bounds);
+    visual_bounds =
+        svg_layout_support::ComputeVisualRectForText(*this, object_bounds);
+  }
+  bool changed = false;
+  changed |= decorated_bounds_ != decorated_bounds;
+  decorated_bounds_ = decorated_bounds;
+  changed |= visual_bounds_ != visual_bounds;
+  visual_bounds_ = visual_bounds;
+  changed |= object_bounds != old_object_bounds;
+  return changed;
 }
 
 bool LayoutSVGText::UpdateAfterSVGLayout(const SVGLayoutInfo& layout_info,
@@ -296,11 +314,7 @@ gfx::RectF LayoutSVGText::ObjectBoundingBox() const {
 
 gfx::RectF LayoutSVGText::StrokeBoundingBox() const {
   NOT_DESTROYED();
-  gfx::RectF box = ObjectBoundingBox();
-  if (box.IsEmpty()) {
-    return gfx::RectF();
-  }
-  return SVGLayoutSupport::ExtendTextBBoxWithStroke(*this, box);
+  return decorated_bounds_;
 }
 
 gfx::RectF LayoutSVGText::DecoratedBoundingBox() const {
@@ -310,12 +324,7 @@ gfx::RectF LayoutSVGText::DecoratedBoundingBox() const {
 
 gfx::RectF LayoutSVGText::VisualRectInLocalSVGCoordinates() const {
   NOT_DESTROYED();
-  // TODO(crbug.com/1179585): Just use ink overflow?
-  gfx::RectF box = ObjectBoundingBox();
-  if (box.IsEmpty()) {
-    return gfx::RectF();
-  }
-  return SVGLayoutSupport::ComputeVisualRectForText(*this, box);
+  return visual_bounds_;
 }
 
 void LayoutSVGText::QuadsInAncestorInternal(

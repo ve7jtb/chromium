@@ -31,6 +31,7 @@
 <translation id="1278833599417554002">Chạy lại để cập nhật &amp;Chrome</translation>
 <translation id="1289911795790071537">Mở tính năng tìm kiếm bằng Chrome</translation>
 <translation id="1290883685122687410">Lỗi thiết lập: <ph name="METAINSTALLER_EXIT_CODE" />. <ph name="WINDOWS_ERROR" /></translation>
+<translation id="1294709357058979305">Để sử dụng hồ sơ này cho tính năng Tìm kiếm bằng Chrome, hãy mở Chrome rồi đăng nhập</translation>
 <translation id="1330562121671411446">Phát hiện ngôn ngữ</translation>
 <translation id="1333654552732143316">Khởi động Chrome</translation>
 <translation id="1341711321000856656">Bạn có thể chuyển để xem mật khẩu trong một hồ sơ Chrome khác</translation>
@@ -227,6 +228,7 @@ Nếu trang này không hoạt động như mong đợi, hãy thử cho phép t�
 <translation id="3100998948628680988">Đặt tên cho hồ sơ của bạn trên Chrome</translation>
 <translation id="310459126943037700">Chưa thể kết thúc nhiệm vụ.</translation>
 <translation id="3112458742631356345">Chrome đã chặn tệp tải xuống này vì tệp này ít được tải xuống và có thể nguy hiểm</translation>
+<translation id="3119234755690025886">Hiện lối tắt đến các trang web trên Chrome</translation>
 <translation id="3119573284443908657">Chrome đã chặn tệp tải xuống này vì tệp lưu trữ gồm các tệp khác có thể ẩn chứa phần mềm độc hại</translation>
 <translation id="3124332159330678621">Tuỳ chỉnh Chrome để mang lại giao diện mới cho trình duyệt</translation>
 <translation id="3125851611828811913">Tìm kiếm và đặt câu hỏi ở bất cứ đâu, ngay cả khi Chrome đang ở trạng thái thu nhỏ. Cho phép Chrome chạy ở chế độ nền.</translation>
@@ -643,7 +645,6 @@ Một số tính năng có thể không khả dụng. Vui lòng chỉ định th
 <translation id="7288567540154601580">Thẻ và tiện ích</translation>
 <translation id="7290997427370476749">Từ nút "Bảng điều khiển Google Tìm kiếm" trên thanh công cụ, bạn có thể mở lại bảng điều khiển Google Tìm kiếm để đặt câu hỏi trong khi duyệt web</translation>
 <translation id="7299899569525778554">Tìm kiếm từ máy tính</translation>
-<translation id="7302361266603927550">Một số dữ liệu Chrome của bạn chưa được lưu vào Tài khoản Google. Hãy đợi một vài phút trước khi đăng xuất. Nếu bạn đăng xuất ngay, dữ liệu này sẽ bị xoá.</translation>
 <translation id="7306401458628386911">Bắt đầu duyệt web ngay lập tức: Chrome hiện có thể khởi chạy khi Windows khởi động.</translation>
 <translation id="7352651011704765696">Đã xảy ra lỗi</translation>
 <translation id="7371412052245999753">Bảo vệ bộ nhớ của Chrome khỏi các ứng dụng khác trên máy tính của bạn.</translation>

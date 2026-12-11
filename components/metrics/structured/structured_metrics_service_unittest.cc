@@ -5,11 +5,14 @@
 #include "components/metrics/structured/structured_metrics_service.h"
 
 #include <memory>
+#include <string_view>
 #include <utility>
 
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/functional/callback.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_simple_task_runner.h"
 #include "build/build_config.h"
@@ -20,6 +23,7 @@
 #include "components/metrics/structured/reporting/structured_metrics_reporting_service.h"
 #include "components/metrics/structured/structured_events.h"
 #include "components/metrics/structured/structured_metrics_client.h"
+#include "components/metrics/structured/structured_metrics_features.h"
 #include "components/metrics/structured/structured_metrics_prefs.h"
 #include "components/metrics/structured/structured_metrics_recorder.h"
 #include "components/metrics/structured/test/test_event_storage.h"
@@ -30,6 +34,7 @@
 #include "components/prefs/testing_pref_service.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "url/gurl.h"
 
 namespace metrics::structured {
 namespace {
@@ -390,6 +395,48 @@ TEST_F(StructuredMetricsServiceTest, FlushWithNoEvents) {
   EXPECT_THAT(GetPersistedLogCount(), 0);
 }
 
+// Verifies that `Flush()` exits before delegating to `ProvideEventMetrics()`
+// when the `kStructuredMetrics` feature is disabled.
+TEST_F(StructuredMetricsServiceTest, FlushWhenStructuredMetricsDisabledIsNoOp) {
+  class DisallowedFlushRecorder : public StructuredMetricsRecorder {
+   public:
+    using StructuredMetricsRecorder::StructuredMetricsRecorder;
+
+    // StructuredMetricsRecorder:
+    void ProvideEventMetrics(
+        base::OnceCallback<void(StructuredDataProto)> consumer) override {
+      ADD_FAILURE() << "ProvideEventMetrics() must not run when disabled.";
+    }
+  };
+
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(
+      metrics::features::kStructuredMetrics);
+  Init();
+  service_->SetRecorderForTest(std::make_unique<DisallowedFlushRecorder>(
+      std::make_unique<TestKeyDataProvider>(DeviceKeyFilePath()),
+      std::make_unique<TestEventStorage>()));
+
+  StructuredEventProto event;
+  event.set_project_name_hash(kProjectOneHash);
+  event.set_event_name_hash(12345);
+  service_->recorder()->event_storage()->AddEvent(std::move(event));
+
+  service_->Flush(metrics::MetricsLogsEventManager::CreateReason::kFlush);
+  Wait();
+  EXPECT_TRUE(service_->recorder()->event_storage()->HasEvents());
+  EXPECT_EQ(GetPersistedLogCount(), 0);
+}
+
+// Verifies that `IsDebugDataAllowed()` forwards the client's policy check.
+TEST_F(StructuredMetricsServiceTest, IsDebugDataAllowedDelegatesToClient) {
+  Init();
+  client_.set_metrics_debug_data_allowed(true);
+  EXPECT_TRUE(service_->IsDebugDataAllowed());
+  client_.set_metrics_debug_data_allowed(false);
+  EXPECT_FALSE(service_->IsDebugDataAllowed());
+}
+
 TEST_F(StructuredMetricsServiceTest, TimerRestartsAfterEmptyRotation) {
   Init();
   EnableRecording();
@@ -454,6 +501,68 @@ TEST_F(StructuredMetricsServiceTest, RotateLogsWithUnsentLogsExtractsEvents) {
   // though the store already had a log.
   service_->reporting_service_->log_store()->TrimAndPersistUnsentLogs(true);
   EXPECT_EQ(GetPersistedLogCount(), 2);
+}
+
+TEST_F(StructuredMetricsServiceTest, ReportingServiceDisablesHttpFallback) {
+  class CapturingMetricsServiceClient
+      : public metrics::TestMetricsServiceClient {
+   public:
+    GURL GetMetricsServerUrl() override {
+      return GURL("https://example.test/uma");
+    }
+
+    GURL GetInsecureMetricsServerUrl() override {
+      return GURL("http://example.test/uma");
+    }
+
+    std::unique_ptr<metrics::MetricsLogUploader> CreateUploader(
+        const GURL& server_url,
+        const GURL& insecure_server_url,
+        std::string_view mime_type,
+        metrics::MetricsLogUploader::MetricServiceType service_type,
+        const metrics::MetricsLogUploader::UploadCallback& on_upload_complete)
+        override {
+      captured_server_url_ = server_url;
+      captured_insecure_server_url_ = insecure_server_url;
+      return metrics::TestMetricsServiceClient::CreateUploader(
+          server_url, insecure_server_url, mime_type, service_type,
+          on_upload_complete);
+    }
+
+    const GURL& captured_server_url() const { return captured_server_url_; }
+    const GURL& captured_insecure_server_url() const {
+      return captured_insecure_server_url_;
+    }
+
+   private:
+    GURL captured_server_url_;
+    GURL captured_insecure_server_url_;
+  };
+
+  TestingPrefServiceSimple local_prefs;
+  reporting::StructuredMetricsReportingService::RegisterPrefs(
+      local_prefs.registry());
+
+  CapturingMetricsServiceClient capturing_client;
+  reporting::StructuredMetricsReportingService reporting_service(
+      &capturing_client, &local_prefs,
+      metrics::UnsentLogStore::UnsentLogStoreLimits{
+          .min_log_count = 3,
+      });
+  reporting_service.Initialize();
+  reporting_service.EnableReporting();
+  reporting_service.StoreLog(
+      "serialized_log",
+      metrics::MetricsLogsEventManager::CreateReason::kUnknown);
+
+  task_environment_.FastForwardBy(base::Minutes(2));
+  Wait();
+
+  ASSERT_TRUE(capturing_client.uploader());
+  EXPECT_TRUE(capturing_client.uploader()->is_uploading());
+  EXPECT_EQ(capturing_client.captured_server_url(),
+            GURL("https://example.test/uma"));
+  EXPECT_TRUE(capturing_client.captured_insecure_server_url().is_empty());
 }
 
 #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)

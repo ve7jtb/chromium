@@ -5,6 +5,7 @@
 #include "third_party/blink/renderer/core/paint/paint_property_tree_builder.h"
 
 #include <memory>
+#include <optional>
 
 #include "base/check_op.h"
 #include "base/feature_list.h"
@@ -235,7 +236,7 @@ void PaintPropertyTreeBuilder::SetupContextForFrame(
   if (frame_view.GetFrame().IsCrossOriginToParentOrOuterDocument() &&
       !(context.is_in_drawable_canvas_subtree &&
         CanPaintSubframeForReadBack(frame_view.GetFrame()))) {
-    const blink::EffectPaintPropertyNode* candidate_effect =
+    const blink::EffectPaintPropertyNodeOrAlias* candidate_effect =
         GetFirstParentEffectWithoutReferenceFilter(context.current_effect);
     if (candidate_effect) {
       context.current_effect = candidate_effect;
@@ -1334,7 +1335,7 @@ static bool NeedsTransformForSVGChild(
   }
   // A purely-3D transform (e.g. translateZ()) has an identity
   // LocalToSVGParentTransform().
-  if (TransformHelper::HasCss3DTransform(object)) {
+  if (transform_helper::HasCss3DTransform(object)) {
     return true;
   }
   return !object.LocalToSVGParentTransform().IsIdentity();
@@ -1345,31 +1346,31 @@ FragmentPaintPropertyTreeBuilder::TransformAndOriginForSVGChild() const {
   if (full_context_.direct_compositing_reasons.Has(
           CompositingReason::kActiveTransformAnimation)) {
     const gfx::RectF reference_box =
-        TransformHelper::ComputeReferenceBox(object_);
+        transform_helper::ComputeReferenceBox(object_);
     // Composited transform animation works only if
     // LocalToSVGParentTransform() reflects the CSS transform properties.
     // If this fails, we need to exclude the case in
     // CompositorAnimations::CanStartTransformAnimationOnCompositorForSVG().
-    DCHECK_EQ(TransformHelper::ComputeTransform(
+    DCHECK_EQ(transform_helper::ComputeTransform(
                   object_.GetDocument(), object_.Style(), reference_box,
                   ComputedStyle::kIncludeTransformOrigin),
               object_.LocalToSVGParentTransform());
     // For composited transform animation to work, we need to store transform
     // origin separately. It's baked in object_.LocalToSVGParentTransform().
     gfx::Transform matrix =
-        TransformHelper::HasCss3DTransform(object_)
-            ? TransformHelper::ComputeTransform3D(
+        transform_helper::HasCss3DTransform(object_)
+            ? transform_helper::ComputeTransform3D(
                   object_.GetDocument(), object_.Style(), reference_box,
                   ComputedStyle::kExcludeTransformOrigin)
-            : TransformHelper::ComputeTransform(
+            : transform_helper::ComputeTransform(
                   object_.GetDocument(), object_.Style(), reference_box,
                   ComputedStyle::kExcludeTransformOrigin)
                   .ToTransform();
-    return {matrix, gfx::Point3F(TransformHelper::ComputeTransformOrigin(
+    return {matrix, gfx::Point3F(transform_helper::ComputeTransformOrigin(
                         object_.Style(), reference_box))};
   }
-  if (TransformHelper::HasCss3DTransform(object_)) {
-    return {TransformHelper::LocalToSVGParentTransform3D(object_)};
+  if (transform_helper::HasCss3DTransform(object_)) {
+    return {transform_helper::LocalToSVGParentTransform3D(object_)};
   }
   return {object_.LocalToSVGParentTransform().ToTransform()};
 }
@@ -1811,8 +1812,11 @@ void FragmentPaintPropertyTreeBuilder::UpdateTransform() {
       &ObjectPaintProperties::ClearTransform);
 
   // Since we're doing a full update, clear list of objects waiting for a
-  // deferred update
-  object_.GetFrameView()->RemovePendingTransformUpdate(object_);
+  // deferred update.
+  if (NeedsPaintPropertyUpdate() &&
+      !PrePaintDisableSideEffectsScope::IsDisabled()) {
+    object_.GetFrameView()->RemovePendingTransformUpdate(object_);
+  }
 
   // properties_->Transform() is present if a CSS transform is present,
   // and is also present if transform-style: preserve-3d is set.
@@ -1961,8 +1965,9 @@ static bool NeedsEffectIgnoringClipPathAnd2DScale(
   if (!is_css_isolated_group && !object.IsSVG())
     return false;
 
-  if (object.IsSVG() && SVGLayoutSupport::IsIsolationRequired(&object))
+  if (object.IsSVG() && svg_layout_support::IsIsolationRequired(object)) {
     return true;
+  }
 
   if (is_css_isolated_group) {
     const auto* layer = To<LayoutBoxModelObject>(object).Layer();
@@ -2263,14 +2268,16 @@ void FragmentPaintPropertyTreeBuilder::UpdateUnboundedWrapperNodes(
 
 void FragmentPaintPropertyTreeBuilder::UpdateEffect() {
   DCHECK(properties_);
-  // Since we're doing a full update, clear list of objects waiting for a
-  // deferred update
-  object_.GetFrameView()->RemovePendingOpacityUpdate(object_);
   const ComputedStyle& style = object_.Style();
   const bool was_canvas_drawable =
       properties_->Effect() && properties_->Effect()->HasCanvasDrawableState();
 
   if (NeedsPaintPropertyUpdate()) {
+    // Since we're doing a full update, clear list of objects waiting for a
+    // deferred update.
+    if (!PrePaintDisableSideEffectsScope::IsDisabled()) {
+      object_.GetFrameView()->RemovePendingOpacityUpdate(object_);
+    }
     if (NeedsEffect()) {
       std::optional<gfx::RectF> mask_clip = CSSMaskPainter::MaskBoundingBox(
           object_, context_.current.paint_offset);
@@ -2654,22 +2661,21 @@ void FragmentPaintPropertyTreeBuilder::UpdateViewTransitionEffect() {
 }
 
 void FragmentPaintPropertyTreeBuilder::UpdateViewTransitionClip() {
-  if (NeedsPaintPropertyUpdate()) {
-    if (full_context_.direct_compositing_reasons.Has(
-            CompositingReason::kViewTransitionElement)) {
-      auto* transition =
-          ViewTransitionUtils::TransitionForParticipantOrScope(object_);
-      DCHECK(transition);
-
-      if (!transition->NeedsViewTransitionClipNode(object_)) {
-        return;
-      }
-
-      OnUpdateClip(transition->UpdateCaptureClip(object_, context_.current.clip,
-                                                 context_.current.transform));
-      context_.current.clip = transition->GetCaptureClip(object_);
-    }
+  if (!full_context_.direct_compositing_reasons.Has(
+          CompositingReason::kViewTransitionElement)) {
+    return;
   }
+  auto* transition =
+      ViewTransitionUtils::TransitionForParticipantOrScope(object_);
+  CHECK(transition);
+  if (!transition->NeedsViewTransitionClipNode(object_)) {
+    return;
+  }
+  if (NeedsPaintPropertyUpdate()) {
+    OnUpdateClip(transition->UpdateCaptureClip(object_, context_.current.clip,
+                                               context_.current.transform));
+  }
+  context_.current.clip = transition->GetCaptureClip(object_);
 }
 
 static bool IsLinkHighlighted(const LayoutObject& object) {
@@ -2708,7 +2714,7 @@ static bool NeedsFilter(const LayoutObject& object,
       return true;
     }
   } else if (object.IsSVGChild() && !object.IsText() &&
-             SVGResources::GetClient(object)) {
+             SVGElementResourceClient::From(object)) {
     if (object.Style().HasFilter()) {
       // Filters don't apply to elements that are descendants of a <clipPath>.
       if (!full_context.has_svg_hidden_container_ancestor ||
@@ -2743,7 +2749,7 @@ static void UpdateFilterEffect(
     return;
   }
   if (object.IsSVGChild() && !object.IsText()) {
-    SVGElementResourceClient* client = SVGResources::GetClient(object);
+    auto* client = SVGElementResourceClient::From(object);
     if (!client)
       return;
     if (!object.Style().HasFilter()) {
@@ -3043,8 +3049,9 @@ static bool NeedsOverflowClip(const LayoutObject& object) {
   }
 
   if (object.IsSVGViewportContainer() &&
-      SVGLayoutSupport::IsOverflowHidden(object))
+      svg_layout_support::IsOverflowHidden(object)) {
     return true;
+  }
 
   if (!object.IsBox())
     return false;
@@ -4391,44 +4398,6 @@ static bool IsLayoutShiftRoot(const LayoutObject& object,
   return false;
 }
 
-namespace {
-
-// Bits identifying which effect nodes in ObjectPaintProperties have a
-// reference filter.
-enum ReferenceFilterNode : unsigned {
-  kReferenceFilterNone = 0,
-  kReferenceFilterOnFilter = 1 << 0,
-  kReferenceFilterOnEffect = 1 << 1,
-  kReferenceFilterOnViewTransitionEffect = 1 << 2,
-  kReferenceFilterOnViewTransitionScopeRootEffect = 1 << 3,
-};
-using ReferenceFilterNodes = unsigned;
-
-}  // namespace
-
-static ReferenceFilterNodes GetReferenceFilterNodes(
-    const ObjectPaintProperties* properties) {
-  if (!properties) {
-    return kReferenceFilterNone;
-  }
-  ReferenceFilterNodes nodes = kReferenceFilterNone;
-  if (properties->Filter() && properties->Filter()->HasReferenceFilter()) {
-    nodes |= kReferenceFilterOnFilter;
-  }
-  if (properties->Effect() && properties->Effect()->HasReferenceFilter()) {
-    nodes |= kReferenceFilterOnEffect;
-  }
-  if (properties->ViewTransitionEffect() &&
-      properties->ViewTransitionEffect()->HasReferenceFilter()) {
-    nodes |= kReferenceFilterOnViewTransitionEffect;
-  }
-  if (properties->ViewTransitionScopeRootEffect() &&
-      properties->ViewTransitionScopeRootEffect()->HasReferenceFilter()) {
-    nodes |= kReferenceFilterOnViewTransitionScopeRootEffect;
-  }
-  return nodes;
-}
-
 void FragmentPaintPropertyTreeBuilder::UpdateForSelf() {
 #if DCHECK_IS_ON()
   bool should_check_paint_under_invalidation =
@@ -4471,6 +4440,24 @@ void FragmentPaintPropertyTreeBuilder::UpdateForSelf() {
   if (&fragment_data_ == &object_.FirstFragment())
     SetNeedsPaintPropertyUpdateIfNeeded();
 
+  const bool check_reference_filter_change =
+      NeedsPaintPropertyUpdate() &&
+      (properties_ || fragment_data_.HasLocalBorderBoxProperties());
+  const EffectPaintPropertyNodeOrAlias* old_effect = nullptr;
+  std::optional<const EffectPaintPropertyNodeOrAlias*> old_unfiltered_ancestor;
+  if (check_reference_filter_change) {
+    old_effect = fragment_data_.HasLocalBorderBoxProperties()
+                     ? &fragment_data_.LocalBorderBoxProperties().Effect()
+                     : context_.current_effect;
+    // Snapshot before UpdateForSelf() can mutate this object's effect nodes in
+    // place; otherwise defer until we see whether the effect pointer changed.
+    if (properties_ && properties_->HasNode<EffectPaintPropertyNode>()) {
+      old_unfiltered_ancestor =
+          PaintPropertyTreeBuilder::GetFirstParentEffectWithoutReferenceFilter(
+              old_effect);
+    }
+  }
+
   if (properties_) {
     // Update of PaintOffsetTranslation is checked by
     // FindPaintOffsetNeedingUpdateScope.
@@ -4488,8 +4475,6 @@ void FragmentPaintPropertyTreeBuilder::UpdateForSelf() {
 #endif
 
   if (properties_) {
-    const ReferenceFilterNodes old_reference_filter_nodes =
-        GetReferenceFilterNodes(properties_);
     if (full_context_.direct_compositing_reasons.Has(
             CompositingReason::kCanvasDrawableElement)) {
       context_.is_in_drawable_canvas_subtree = true;
@@ -4521,8 +4506,24 @@ void FragmentPaintPropertyTreeBuilder::UpdateForSelf() {
     UpdateLineClampFloatClip();
     UpdateOverflowControlEffects();
     UpdateBackgroundClip();
+  } else if (!object_.IsAnonymous()) {
+    // 3D rendering contexts follow the DOM ancestor chain, so
+    // flattening should apply regardless of presence of transform.
+    context_.rendering_context_id = 0;
+    context_.should_flatten_inherited_transform = true;
+  }
 
-    if (old_reference_filter_nodes != GetReferenceFilterNodes(properties_)) {
+  if (check_reference_filter_change &&
+      (old_unfiltered_ancestor.has_value() ||
+       old_effect != context_.current_effect)) {
+    const EffectPaintPropertyNodeOrAlias* old_unfiltered =
+        old_unfiltered_ancestor.has_value()
+            ? *old_unfiltered_ancestor
+            : PaintPropertyTreeBuilder::
+                  GetFirstParentEffectWithoutReferenceFilter(old_effect);
+    if (old_unfiltered !=
+        PaintPropertyTreeBuilder::GetFirstParentEffectWithoutReferenceFilter(
+            context_.current_effect)) {
       // Cross-origin frames, plugins, and view-transition content layers strip
       // ancestor SVG reference filters in PrePaint (`SetupContextForFrame`) or
       // when recording foreign layers in Paint (`EmbeddedContentPainter`).
@@ -4535,11 +4536,6 @@ void FragmentPaintPropertyTreeBuilder::UpdateForSelf() {
             .SetSubtreeShouldDoFullPaintInvalidation();
       }
     }
-  } else if (!object_.IsAnonymous()) {
-    // 3D rendering contexts follow the DOM ancestor chain, so
-    // flattening should apply regardless of presence of transform.
-    context_.rendering_context_id = 0;
-    context_.should_flatten_inherited_transform = true;
   }
   UpdateLocalBorderBoxContext();
   UpdateLayoutShiftRootChanged(IsLayoutShiftRoot(object_, fragment_data_));
@@ -4772,20 +4768,16 @@ void PaintPropertyTreeBuilder::InitPaintProperties() {
                            PaintPropertyChangeType::kNodeAddedOrRemoved);
     }
     if (properties->HasNode<EffectPaintPropertyNodeOrAlias>()) {
-      const ReferenceFilterNodes reference_filter_nodes =
-          GetReferenceFilterNodes(properties);
       if ((properties->Effect() &&
            properties->Effect()->HasCanvasDrawableState()) ||
           (properties->Filter() && properties->Filter()->Filter() &&
            properties->Filter()->Filter()->OriginTainted()) ||
-          reference_filter_nodes != kReferenceFilterNone) {
+          (properties->ViewTransitionEffect() &&
+           properties->ViewTransitionEffect()
+               ->SelfOrAncestorParticipatesInViewTransition()) ||
+          properties->ViewTransitionScopeRootEffect()) {
         context_.force_subtree_update_reasons |=
             PaintPropertyTreeBuilderContext::kSubtreeUpdateIsolationPiercing;
-      }
-      if (reference_filter_nodes != kReferenceFilterNone &&
-          !PrePaintDisableSideEffectsScope::IsDisabled()) {
-        object_.GetMutableForPainting()
-            .SetSubtreeShouldDoFullPaintInvalidation();
       }
       UpdatePropertyChange(properties_changed_.effect_changed,
                            PaintPropertyChangeType::kNodeAddedOrRemoved);
@@ -5137,19 +5129,16 @@ bool PaintPropertyTreeBuilder::ScheduleDeferredOpacityNodeUpdate(
 }
 
 // static
-const blink::EffectPaintPropertyNode*
+const blink::EffectPaintPropertyNodeOrAlias*
 PaintPropertyTreeBuilder::GetFirstParentEffectWithoutReferenceFilter(
     const blink::EffectPaintPropertyNodeOrAlias* node_or_alias) {
-  if (!node_or_alias) {
-    return nullptr;
-  }
-  const blink::EffectPaintPropertyNode* current_effect =
-      &node_or_alias->Unalias();
-  const blink::EffectPaintPropertyNode* candidate_effect = nullptr;
+  const blink::EffectPaintPropertyNodeOrAlias* current_effect = node_or_alias;
+  const blink::EffectPaintPropertyNodeOrAlias* candidate_effect = nullptr;
   while (current_effect) {
-    const blink::EffectPaintPropertyNode* next_effect =
-        current_effect->UnaliasedParent();
-    if (current_effect->HasReferenceFilter()) {
+    const blink::EffectPaintPropertyNodeOrAlias* next_effect =
+        current_effect->Parent();
+    if (!current_effect->IsParentAlias() &&
+        current_effect->Unalias().HasReferenceFilter()) {
       candidate_effect = next_effect;
     }
     current_effect = next_effect;

@@ -5,7 +5,6 @@
 #ifndef CHROME_BROWSER_GLIC_SUGGESTIONS_GLIC_CUE_TARGET_H_
 #define CHROME_BROWSER_GLIC_SUGGESTIONS_GLIC_CUE_TARGET_H_
 
-#include <optional>
 #include <vector>
 
 #include "base/memory/raw_ptr.h"
@@ -27,6 +26,10 @@ class GlicKeyedService;
 class GlicCueTarget : public contextual_cueing::CueTarget {
  public:
   static void Register(tabs::TabInterface& tab);
+
+  // Returns whether at least one Glic contextual cue vertical (Shopping, Edu,
+  // or Travel) is enabled.
+  static bool IsAnyVerticalEnabled();
 
   explicit GlicCueTarget(
       GlicKeyedService& glic_keyed_service,
@@ -52,7 +55,10 @@ class GlicCueTarget : public contextual_cueing::CueTarget {
   optimization_guide::proto::ContextualCueingSurface GetSurface()
       const override;
 
-  bool IsPageEligible(
+  // Returns all eligible Glic vertical UCB target keys matched by `result`,
+  // ordered by descending classifier score (preserving vertical precedence on
+  // ties). Returns an empty vector if the page is ineligible.
+  std::vector<contextual_cueing::UcbTargetKey> GetMatchedUcbTargetKeys(
       const page_content_annotations::PageContentAnnotationsResult& result,
       content::WebContents* active_web_contents) const;
 

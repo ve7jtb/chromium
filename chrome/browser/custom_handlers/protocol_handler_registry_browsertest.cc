@@ -240,6 +240,51 @@ IN_PROC_BROWSER_TEST_F(ChromeRegisterProtocolHandlerBrowserTest,
   ASSERT_FALSE(menu->IsItemPresent(IDC_CONTENT_CONTEXT_OPENLINKWITH));
 }
 
+// A site whose handler the user refused can't take the refusal back by
+// unregistering the handler: it would then be allowed to ask again.
+IN_PROC_BROWSER_TEST_F(ChromeRegisterProtocolHandlerBrowserTest,
+                       UnregisterRequestDoesNotLiftBlock) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("/title1.html")));
+  WebContents* web_contents =
+      browser()->tab_strip_model()->GetActiveWebContents();
+  permissions::PermissionRequestManager::FromWebContents(web_contents)
+      ->set_auto_response_for_test(
+          permissions::PermissionRequestManager::DENY_ALL);
+  ProtocolHandlerRegistry* registry = GetRegistry();
+  ProtocolHandler handler = ProtocolHandler::CreateProtocolHandler(
+      "web+search", embedded_test_server()->GetURL("/test.html?%s"));
+
+  // The user refuses the site's request.
+  {
+    ProtocolHandlerChangeWaiter waiter(registry);
+    ASSERT_TRUE(content::ExecJs(
+        web_contents,
+        "navigator.registerProtocolHandler('web+search', 'test.html?%s');"));
+    waiter.Wait();
+  }
+  ASSERT_TRUE(registry->IsIgnored(handler));
+
+  // The site asks to unregister the handler, and to register a second one
+  // that the user refuses too. That refusal must be the first registry change;
+  // see the comment in ExtensionCannotUnregisterWebHandler.
+  {
+    ProtocolHandlerChangeWaiter waiter(registry);
+    ASSERT_TRUE(content::ExecJs(
+        web_contents,
+        "navigator.unregisterProtocolHandler('web+search', 'test.html?%s');",
+        content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+    ASSERT_TRUE(content::ExecJs(
+        web_contents,
+        "navigator.registerProtocolHandler('web+barrier', 'test.html?%s');"));
+    waiter.Wait();
+  }
+
+  EXPECT_TRUE(registry->IsIgnored(handler));
+  EXPECT_TRUE(registry->IsNoOpRegisterHandlerRequest(handler));
+}
+
 IN_PROC_BROWSER_TEST_F(ChromeRegisterProtocolHandlerBrowserTest,
                        CustomHandler) {
   ASSERT_TRUE(embedded_test_server()->Start());
@@ -1002,6 +1047,73 @@ IN_PROC_BROWSER_TEST_F(RegisterProtocolHandlerExtensionBrowserTest,
   const ProtocolHandler& new_default = registry->GetHandlerFor("geo");
   ASSERT_TRUE(new_default.extension_id().has_value());
   EXPECT_EQ(extension->id(), *new_default.extension_id());
+}
+
+// An extension page may pass any HTTPS URL to
+// navigator.unregisterProtocolHandler(), but that must not remove a handler
+// the extension doesn't own: the extension's own handler, accepted earlier,
+// would silently become the default again.
+IN_PROC_BROWSER_TEST_F(RegisterProtocolHandlerExtensionBrowserTest,
+                       ExtensionCannotUnregisterWebHandler) {
+#if BUILDFLAG(IS_MAC)
+  ASSERT_TRUE(test::RegisterAppWithLaunchServices());
+#endif
+  content::WebContents* web_contents =
+      browser()->tab_strip_model()->GetActiveWebContents();
+  permissions::PermissionRequestManager::FromWebContents(web_contents)
+      ->set_auto_response_for_test(
+          permissions::PermissionRequestManager::ACCEPT_ALL);
+
+  ProtocolHandlerRegistry* registry =
+      ProtocolHandlerRegistryFactory::GetForBrowserContext(
+          browser()->GetProfile());
+
+  const extensions::Extension* extension =
+      LoadExtension(test_data_dir_.AppendASCII("protocol_handler"));
+  ASSERT_NE(nullptr, extension);
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), GURL("chrome-extension://" + extension->id() + "/test.html")));
+
+  // The extension registers a 'geo' handler, and a second handler that is only
+  // used below to know when the browser has processed its requests. Each
+  // waiter must only cover one registration; see the comment in
+  // JsHandlerDoesNotOverrideNonExtensionDefault.
+  for (const char* scheme : {"geo", "web+barrier"}) {
+    ProtocolHandlerChangeWaiter waiter(registry);
+    ASSERT_TRUE(content::ExecJs(
+        web_contents,
+        content::JsReplace(
+            "navigator.registerProtocolHandler($1, 'test.html?%s', 'test');",
+            scheme)));
+    waiter.Wait();
+  }
+  ASSERT_TRUE(registry->GetHandlerFor("geo").IsExtensionHandler());
+  ASSERT_TRUE(registry->IsHandledProtocol("web+barrier"));
+
+  // The user then makes a handler registered by a web page the default.
+  ProtocolHandler web_handler = ProtocolHandler::CreateProtocolHandler(
+      "geo", GURL("https://non-extension.example/%s"));
+  registry->OnAcceptRegisterProtocolHandler(web_handler);
+  ASSERT_TRUE(registry->IsDefault(web_handler));
+
+  // The extension asks to unregister the web page's handler. A request that is
+  // ignored doesn't notify anyone, so the extension also unregisters its own
+  // second handler: the browser receives both requests in order, and the first
+  // registry change must be the removal of that second handler.
+  {
+    ProtocolHandlerChangeWaiter waiter(registry);
+    ASSERT_TRUE(content::ExecJs(
+        web_contents,
+        "navigator.unregisterProtocolHandler("
+        "    'geo', 'https://non-extension.example/%s');"
+        "navigator.unregisterProtocolHandler('web+barrier', 'test.html?%s');"));
+    waiter.Wait();
+  }
+
+  EXPECT_FALSE(registry->IsHandledProtocol("web+barrier"));
+  EXPECT_TRUE(registry->IsDefault(web_handler));
+  EXPECT_FALSE(registry->GetHandlerFor("geo").IsExtensionHandler());
+  EXPECT_EQ(2u, registry->GetHandlersFor("geo").size());
 }
 
 class ChromeRegisterProtocolHandlerAndServiceWorkerInterceptor

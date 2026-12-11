@@ -4,6 +4,8 @@
 
 package org.chromium.chrome.browser.educational_tip.cards;
 
+import static org.chromium.build.NullUtil.assumeNonNull;
+
 import androidx.annotation.DrawableRes;
 
 import org.chromium.base.CallbackController;
@@ -67,8 +69,9 @@ public class NtpThemePromoCoordinator implements EducationalTipCardProvider {
 
     @Override
     public void onCardClicked() {
-        NtpCustomizationPromoManager.maybeUpdateShowThemeTipSnackbarState(
-                SnackBarState.PROMO_OPEN, /* taskId= */ 0);
+        NtpCustomizationPromoManager.getForProfile(
+                        assumeNonNull(mActionDelegate.getProfileSupplier().get()))
+                .maybeUpdateShowThemeTipSnackbarState(SnackBarState.PROMO_OPEN, /* taskId= */ 0);
         mOnClickedRunnable.run();
     }
 

@@ -40,6 +40,7 @@
 #include "components/search_engines/choice_made_location.h"
 #include "components/search_engines/default_search_manager.h"
 #include "components/search_engines/search_engine_choice/buildflags.h"
+#include "components/search_engines/search_engine_choice/choice_completion_metadata_store.h"
 #include "components/search_engines/search_engine_choice/search_engine_choice_metrics_service_accessor.h"
 #include "components/search_engines/search_engine_choice/search_engine_choice_service_test_base.h"
 #include "components/search_engines/search_engine_choice/search_engine_choice_utils.h"
@@ -178,7 +179,6 @@ TEST_F(SearchEngineChoiceServiceTest, PreserveImportedChoice) {
 
   InitServiceArgs args = {
       .force_reset = true,
-      .restore_detected_in_current_session = true,
       .choice_predates_restore = true,
   };
 
@@ -215,24 +215,20 @@ TEST_F(SearchEngineChoiceServiceTest, PreserveImportedChoice) {
   // 4. Set pre-existing choice metadata (predates restore)
   // We overwrite the metadata set by SetUserSelectedDefaultSearchProvider in
   // step 1.
-  SetChoiceCompletionMetadata(
-      *pref_service(),
-      {base::Time::Now() - base::Days(1), base::Version("1.0.0.0"),
-       regional_capabilities::SerializeProgram(
-           regional_capabilities::Program::kWaffle)});
+  ChoiceCompletionMetadataStore(*pref_service())
+      .SetMetadata({base::Time::Now() - base::Days(1), base::Version("1.0.0.0"),
+                    regional_capabilities::SerializeProgram(
+                        regional_capabilities::Program::kWaffle)});
 
-  // 5. Initialize choice service (runs Init())
-  // This will now see:
-  // - DSE pref present
-  // - Custom settings (preserve = true)
-  // - Metadata predating restore
+  // 5. Initialize choice service (runs Init()).
   search_engine_choice_service();
 
-  // 6. Verify that the choice is NOT invalidated (timestamp pref not set)
-  EXPECT_FALSE(pref_service()->HasPrefPath(
-      prefs::kDefaultSearchProviderChoiceInvalidationTimestamp));
-
-  // 7. Verify conditions
+  // 6. Verify that the pre-restore choice is preserved as imported under the
+  // custom settings.
+  EXPECT_EQ(
+      search_engine_choice_service().EvaluateSearchProviderChoiceForTesting(
+          template_url_service()),
+      SearchEngineChoiceService::ChoiceStatus::kValidAndImported);
   SearchEngineChoiceScreenConditions expected_condition =
 #if !BUILDFLAG(CHOICE_SCREEN_IN_CHROME)
       SearchEngineChoiceScreenConditions::kUnsupportedBrowserType;
@@ -513,7 +509,8 @@ TEST_F(SearchEngineChoiceServiceTest, RecordChoiceMade_ByLocation_Waffle) {
 
   auto locations = {ChoiceMadeLocation::kChoiceScreen,
                     ChoiceMadeLocation::kSearchSettings,
-                    ChoiceMadeLocation::kSearchEngineSettings};
+                    ChoiceMadeLocation::kSearchEngineSettings,
+                    ChoiceMadeLocation::kSearchSettingsMoreEngines};
   int expected_v1_records = 0;
   int expected_v2_records = 0;
   for (const ChoiceMadeLocation& choice_location : locations) {
@@ -528,6 +525,7 @@ TEST_F(SearchEngineChoiceServiceTest, RecordChoiceMade_ByLocation_Waffle) {
 
       case ChoiceMadeLocation::kSearchSettings:
       case ChoiceMadeLocation::kSearchEngineSettings:
+      case ChoiceMadeLocation::kSearchSettingsMoreEngines:
         // For other locations, the choice should be recorded only in the legacy
         // histogram.
         expected_v1_records += 1;
@@ -538,6 +536,13 @@ TEST_F(SearchEngineChoiceServiceTest, RecordChoiceMade_ByLocation_Waffle) {
 
     search_engine_choice_service().RecordChoiceMade(choice_location,
                                                     &template_url_service());
+    histogram_tester_.ExpectBucketCount(
+        search_engines::kSearchEngineChoiceMadeLocationHistogram,
+        choice_location, 1);
+    histogram_tester_.ExpectBucketCount(
+        base::StrCat({search_engines::kSearchEngineChoiceMadeLocationHistogram,
+                      ".Profile1"}),
+        choice_location, 1);
     ExpectHistogramsSampleCount(
         histogram_tester_,
         search_engines::
@@ -551,6 +556,13 @@ TEST_F(SearchEngineChoiceServiceTest, RecordChoiceMade_ByLocation_Waffle) {
     WipeSearchEngineChoicePrefs(*pref_service(),
                                 SearchEngineChoiceWipeReason::kCommandLineFlag);
   }
+  histogram_tester_.ExpectTotalCount(
+      search_engines::kSearchEngineChoiceMadeLocationHistogram,
+      locations.size());
+  histogram_tester_.ExpectTotalCount(
+      base::StrCat({search_engines::kSearchEngineChoiceMadeLocationHistogram,
+                    ".Profile1"}),
+      locations.size());
 }
 
 #if BUILDFLAG(IS_IOS) || BUILDFLAG(IS_ANDROID)
@@ -569,7 +581,8 @@ TEST_F(SearchEngineChoiceServiceTest, RecordChoiceMade_ByLocation_Taiyaki) {
 
   auto locations = {ChoiceMadeLocation::kChoiceScreen,
                     ChoiceMadeLocation::kSearchSettings,
-                    ChoiceMadeLocation::kSearchEngineSettings};
+                    ChoiceMadeLocation::kSearchEngineSettings,
+                    ChoiceMadeLocation::kSearchSettingsMoreEngines};
   for (const ChoiceMadeLocation& choice_location : locations) {
     base::HistogramTester scoped_histogram_tester;
     int expected_v1_records = 0;
@@ -587,6 +600,7 @@ TEST_F(SearchEngineChoiceServiceTest, RecordChoiceMade_ByLocation_Taiyaki) {
 
       case ChoiceMadeLocation::kSearchSettings:
       case ChoiceMadeLocation::kSearchEngineSettings:
+      case ChoiceMadeLocation::kSearchSettingsMoreEngines:
         // For other locations, the choice should not be recorded.
         break;
       case ChoiceMadeLocation::kOther:
@@ -595,6 +609,9 @@ TEST_F(SearchEngineChoiceServiceTest, RecordChoiceMade_ByLocation_Taiyaki) {
 
     search_engine_choice_service().RecordChoiceMade(choice_location,
                                                     &template_url_service());
+    scoped_histogram_tester.ExpectUniqueSample(
+        search_engines::kSearchEngineChoiceMadeLocationHistogram,
+        choice_location, 1);
     scoped_histogram_tester.ExpectBucketCount(
         search_engines::
             kSearchEngineChoiceScreenDefaultSearchEngineTypeHistogram,
@@ -1733,14 +1750,12 @@ TEST_F(SearchEngineChoiceServiceTest, WipeOnMissingDSE) {
       SearchEngineChoiceWipeReason::kMissingDefaultSearchEngine, 1);
 }
 
-#if !BUILDFLAG(IS_IOS)
 struct DeviceRestoreTestParam {
   std::string test_suffix;
   bool restore_detected_in_current_session;
   bool choice_predates_restore;
-  bool is_feature_enabled;
-  bool is_invalidation_retroactive;
-  bool expect_invalidation_timestamp;
+  bool is_feature_enabled = true;
+  bool expect_choice_invalidated;
 };
 
 class SearchEngineChoiceServiceDeviceRestoreTest
@@ -1748,15 +1763,15 @@ class SearchEngineChoiceServiceDeviceRestoreTest
       public testing::WithParamInterface<DeviceRestoreTestParam> {
  public:
   SearchEngineChoiceServiceDeviceRestoreTest() {
+#if !BUILDFLAG(IS_IOS)
     if (GetParam().is_feature_enabled) {
-      scoped_feature_list_.InitAndEnableFeatureWithParameters(
-          switches::kInvalidateSearchEngineChoiceOnDeviceRestoreDetection,
-          {{switches::kInvalidateChoiceOnRestoreIsRetroactive.name,
-            GetParam().is_invalidation_retroactive ? "true" : "false"}});
+      scoped_feature_list_.InitAndEnableFeature(
+          switches::kInvalidateSearchEngineChoiceOnDeviceRestoreDetection);
     } else {
       scoped_feature_list_.InitAndDisableFeature(
           switches::kInvalidateSearchEngineChoiceOnDeviceRestoreDetection);
     }
+#endif  // !BUILDFLAG(IS_IOS)
   }
 
   static std::string GetTestSuffix(
@@ -1765,43 +1780,37 @@ class SearchEngineChoiceServiceDeviceRestoreTest
   }
 
  private:
+#if !BUILDFLAG(IS_IOS)
   base::test::ScopedFeatureList scoped_feature_list_;
+#endif  // !BUILDFLAG(IS_IOS)
 };
 
 INSTANTIATE_TEST_SUITE_P(
     ,
     SearchEngineChoiceServiceDeviceRestoreTest,
     ::testing::ValuesIn({
-        DeviceRestoreTestParam{.test_suffix = "WipeForPreexistingChoice",
+        DeviceRestoreTestParam{.test_suffix = "RestoreInCurrentSession",
                                .restore_detected_in_current_session = true,
                                .choice_predates_restore = true,
                                .is_feature_enabled = true,
-                               .is_invalidation_retroactive = false,
-                               .expect_invalidation_timestamp = true},
-        DeviceRestoreTestParam{.test_suffix = "WipeForRetroactiveDetection",
+                               .expect_choice_invalidated = true},
+        DeviceRestoreTestParam{.test_suffix = "RestoreInPreviousSession",
                                .restore_detected_in_current_session = false,
                                .choice_predates_restore = true,
                                .is_feature_enabled = true,
-                               .is_invalidation_retroactive = true,
-                               .expect_invalidation_timestamp = true},
-        DeviceRestoreTestParam{.test_suffix = "NoWipeForLateDetection",
-                               .restore_detected_in_current_session = false,
-                               .choice_predates_restore = true,
-                               .is_feature_enabled = true,
-                               .is_invalidation_retroactive = false,
-                               .expect_invalidation_timestamp = false},
-        DeviceRestoreTestParam{.test_suffix = "NoWipeForNewChoice",
+                               .expect_choice_invalidated = true},
+        DeviceRestoreTestParam{.test_suffix = "ChoicePostdatesRestore",
                                .restore_detected_in_current_session = true,
                                .choice_predates_restore = false,
                                .is_feature_enabled = true,
-                               .is_invalidation_retroactive = false,
-                               .expect_invalidation_timestamp = false},
-        DeviceRestoreTestParam{.test_suffix = "NoWipeForFeatureDisabled",
+                               .expect_choice_invalidated = false},
+#if !BUILDFLAG(IS_IOS)
+        DeviceRestoreTestParam{.test_suffix = "FeatureDisabled",
                                .restore_detected_in_current_session = true,
                                .choice_predates_restore = true,
                                .is_feature_enabled = false,
-                               .is_invalidation_retroactive = false,
-                               .expect_invalidation_timestamp = false},
+                               .expect_choice_invalidated = false},
+#endif  // !BUILDFLAG(IS_IOS)
     }),
     &SearchEngineChoiceServiceDeviceRestoreTest::GetTestSuffix);
 
@@ -1809,10 +1818,10 @@ TEST_P(SearchEngineChoiceServiceDeviceRestoreTest, RepromptOnRestoreDetection) {
   ASSERT_EQ(switches::kSearchEngineChoiceNoRepromptString,
             switches::kSearchEngineChoiceTriggerRepromptParams.Get());
 
-  SetChoiceCompletionMetadata(*pref_service(),
-                              {base::Time::Now(), base::Version("1.0.0.0"),
-                               regional_capabilities::SerializeProgram(
-                                   regional_capabilities::Program::kWaffle)});
+  ChoiceCompletionMetadataStore(*pref_service())
+      .SetMetadata({base::Time::Now(), base::Version("1.0.0.0"),
+                    regional_capabilities::SerializeProgram(
+                        regional_capabilities::Program::kWaffle)});
   ASSERT_TRUE(pref_service()->HasPrefPath(
       prefs::kDefaultSearchProviderChoiceScreenCompletionTimestamp));
 
@@ -1845,15 +1854,19 @@ TEST_P(SearchEngineChoiceServiceDeviceRestoreTest, RepromptOnRestoreDetection) {
       RepromptResult::kNoReprompt, 1);
   histogram_tester_.ExpectTotalCount(
       search_engines::kSearchEngineChoiceWipeReasonHistogram, 0);
-  EXPECT_EQ(pref_service()->HasPrefPath(
-                prefs::kDefaultSearchProviderChoiceInvalidationTimestamp),
-            GetParam().expect_invalidation_timestamp);
+
+  EXPECT_EQ(
+      search_engine_choice_service().EvaluateSearchProviderChoiceForTesting(
+          template_url_service()),
+      GetParam().expect_choice_invalidated
+          ? SearchEngineChoiceService::ChoiceStatus::kFromRestoredDevice
+          : SearchEngineChoiceService::ChoiceStatus::kValid);
 
   SearchEngineChoiceScreenConditions expected_eligibility_condition =
 #if !BUILDFLAG(CHOICE_SCREEN_IN_CHROME)
       SearchEngineChoiceScreenConditions::kUnsupportedBrowserType;
 #else
-      GetParam().expect_invalidation_timestamp
+      GetParam().expect_choice_invalidated
           ? SearchEngineChoiceScreenConditions::kEligibleForRestore
           : SearchEngineChoiceScreenConditions::kAlreadyCompleted;
 #endif
@@ -1905,7 +1918,6 @@ TEST_P(SearchEngineChoiceServiceDeviceRestoreTest, RepromptOnRestoreDetection) {
       search_engines::kSearchEngineChoiceRepromptHistogram,
       RepromptResult::kInvalidDictionary, 0);
 }
-#endif  // !BUILDFLAG(IS_IOS)
 
 struct RepromptTestParam {
   // Whether the user should be reprompted or not.

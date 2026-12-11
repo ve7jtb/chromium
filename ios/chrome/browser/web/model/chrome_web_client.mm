@@ -283,10 +283,7 @@ NSString* GetSupervisedUserErrorPageHTML(web::WebState* web_state,
   std::string error_page_content =
       supervised_user::SupervisedUserInterstitial::GetHTMLContentsWithApprovals(
           supervised_user::SupervisedUserServiceFactory::GetForProfile(profile),
-          std::string(GetApplicationContext()
-                          ->GetApplicationLocaleStorage()
-                          ->GetTag()
-                          .tag_string()),
+          GetApplicationContext()->GetApplicationLocaleStorage()->GetTag(),
           {.reason = error_info->filtering_result().reason,
            .already_sent_remote_request =
                container->IsRemoteApprovalPendingForUrl(url),
@@ -684,12 +681,14 @@ bool ChromeWebClient::CanRunOpenPanel(web::WebState* source) const
 void ChromeWebClient::RunOpenPanel(
     web::WebState* source,
     WKOpenPanelParameters* parameters,
-    WKFrameInfo* frame,
+    const url::Origin& frame_origin,
+    bool is_main_frame,
     base::OnceCallback<void(NSArray<NSURL*>*)> completion) const
     API_AVAILABLE(ios(18.4)) {
   ChooseFileTabHelper* tab_helper = ChooseFileTabHelper::FromWebState(source);
   CHECK(tab_helper);
-  tab_helper->RunOpenPanel(parameters, frame, std::move(completion));
+  tab_helper->RunOpenPanel(parameters, frame_origin, is_main_frame,
+                           std::move(completion));
 }
 
 web::JSErrorReportLoggingLevel ChromeWebClient::GetJSErrorReportLoggingLevel(

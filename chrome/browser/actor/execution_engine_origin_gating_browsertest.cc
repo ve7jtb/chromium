@@ -8,6 +8,7 @@
 #include <string_view>
 #include <utility>
 
+#include "base/auto_reset.h"
 #include "base/strings/strcat.h"
 #include "base/task/current_thread.h"
 #include "base/test/bind.h"
@@ -726,15 +727,17 @@ IN_PROC_BROWSER_TEST_F(ExecutionEngineOriginGatingBrowserTest,
                       /*stop_task_on_detach=*/false,
                       add_tab_future.GetCallback());
   ExpectOkResult(add_tab_future);
-  EXPECT_TRUE(actor_task().HasTab(active_tab()->GetHandle()));
+  EXPECT_TRUE(actor_task().HasActorSurface(
+      ActorSurfaceHandle::From(active_tab()->GetHandle())));
   EXPECT_NE(subframe_nav_manager.GetNavigationHandle(), nullptr);
 
   ASSERT_TRUE(subframe_nav_manager.WaitForNavigationFinished());
   EXPECT_TRUE(subframe_nav_manager.was_committed());
 
   base::test::TestFuture<ActorKeyedService::TabObservationResult> obs_future;
-  actor_keyed_service().RequestTabObservation(
-      *active_tab(), actor_task().id(), std::nullopt, obs_future.GetCallback());
+  actor_keyed_service().RequestActorSurfaceObservation(
+      ActorSurfaceHandle::From(active_tab()->GetHandle()), actor_task().id(),
+      std::nullopt, obs_future.GetCallback());
   ASSERT_TRUE(obs_future.Get().has_value());
   ClickTarget("#decoy", mojom::ActionResultCode::kOk);
 }
@@ -900,13 +903,16 @@ IN_PROC_BROWSER_TEST_F(
   CreateTaskForActiveTab();
   actor_task().AddTab(active_tab()->GetHandle(), /*stop_task_on_detach=*/true,
                       base::DoNothing());
-  ASSERT_TRUE(actor_task().HasTab(active_tab()->GetHandle()));
+  ASSERT_TRUE(actor_task().HasActorSurface(
+      ActorSurfaceHandle::From(active_tab()->GetHandle())));
 
   // Pause the task so that it is under user control.
   actor_task().Pause(/*from_actor=*/true);
   ASSERT_TRUE(actor_task().IsUnderUserControl());
-  ASSERT_FALSE(actor_task().IsActingOnTab(active_tab()->GetHandle()));
-  ASSERT_TRUE(actor_task().HasTab(active_tab()->GetHandle()));
+  ASSERT_FALSE(actor_task().IsActingOnActorSurface(
+      ActorSurfaceHandle::From(active_tab()->GetHandle())));
+  ASSERT_TRUE(actor_task().HasActorSurface(
+      ActorSurfaceHandle::From(active_tab()->GetHandle())));
 
   ASSERT_TRUE(rfh);
   ASSERT_EQ(rfh->GetLifecycleState(),
@@ -950,13 +956,16 @@ IN_PROC_BROWSER_TEST_F(
   CreateTaskForActiveTab();
   actor_task().AddTab(active_tab()->GetHandle(), /*stop_task_on_detach=*/true,
                       base::DoNothing());
-  ASSERT_TRUE(actor_task().HasTab(active_tab()->GetHandle()));
+  ASSERT_TRUE(actor_task().HasActorSurface(
+      ActorSurfaceHandle::From(active_tab()->GetHandle())));
 
   // Pause the task so that it is under user control.
   actor_task().Pause(/*from_actor=*/true);
   ASSERT_TRUE(actor_task().IsUnderUserControl());
-  ASSERT_FALSE(actor_task().IsActingOnTab(active_tab()->GetHandle()));
-  ASSERT_TRUE(actor_task().HasTab(active_tab()->GetHandle()));
+  ASSERT_FALSE(actor_task().IsActingOnActorSurface(
+      ActorSurfaceHandle::From(active_tab()->GetHandle())));
+  ASSERT_TRUE(actor_task().HasActorSurface(
+      ActorSurfaceHandle::From(active_tab()->GetHandle())));
 
   ASSERT_TRUE(rfh);
   ASSERT_EQ(rfh->GetLifecycleState(),
@@ -2989,7 +2998,8 @@ IN_PROC_BROWSER_TEST_P(OutOfTurnNavigationBrowserTest,
   OpenGlicAndCreateTask();
   actor_task().AddTab(active_tab()->GetHandle(), /*stop_task_on_detach=*/true,
                       base::DoNothing());
-  CHECK(actor_task().HasTab(active_tab()->GetHandle()));
+  CHECK(actor_task().HasActorSurface(
+      ActorSurfaceHandle::From(active_tab()->GetHandle())));
 
   SetUpUiPrompt(param.ui_prompt_type);
 
@@ -3026,13 +3036,16 @@ IN_PROC_BROWSER_TEST_P(OutOfTurnNavigationBrowserTest,
   OpenGlicAndCreateTask();
   actor_task().AddTab(active_tab()->GetHandle(), /*stop_task_on_detach=*/true,
                       base::DoNothing());
-  CHECK(actor_task().HasTab(active_tab()->GetHandle()));
+  CHECK(actor_task().HasActorSurface(
+      ActorSurfaceHandle::From(active_tab()->GetHandle())));
 
   // Pause the task so that it is in user control / paused state.
   actor_task().Pause(/*from_actor=*/true);
   ASSERT_TRUE(actor_task().IsUnderUserControl());
-  ASSERT_FALSE(actor_task().IsActingOnTab(active_tab()->GetHandle()));
-  ASSERT_TRUE(actor_task().HasTab(active_tab()->GetHandle()));
+  ASSERT_FALSE(actor_task().IsActingOnActorSurface(
+      ActorSurfaceHandle::From(active_tab()->GetHandle())));
+  ASSERT_TRUE(actor_task().HasActorSurface(
+      ActorSurfaceHandle::From(active_tab()->GetHandle())));
 
   SetUpUiPrompt(param.ui_prompt_type);
 
@@ -3069,7 +3082,8 @@ IN_PROC_BROWSER_TEST_P(OutOfTurnNavigationBrowserTest,
   OpenGlicAndCreateTask();
   actor_task().AddTab(active_tab()->GetHandle(), /*stop_task_on_detach=*/true,
                       base::DoNothing());
-  CHECK(actor_task().HasTab(active_tab()->GetHandle()));
+  CHECK(actor_task().HasActorSurface(
+      ActorSurfaceHandle::From(active_tab()->GetHandle())));
 
   SetUpUiPrompt(param.ui_prompt_type);
 
@@ -3191,7 +3205,8 @@ IN_PROC_BROWSER_TEST_P(OutOfTurnTaskStoppedBrowserTest,
   OpenGlicAndCreateTask();
   actor_task().AddTab(active_tab()->GetHandle(), /*stop_task_on_detach=*/true,
                       base::DoNothing());
-  CHECK(actor_task().HasTab(active_tab()->GetHandle()));
+  CHECK(actor_task().HasActorSurface(
+      ActorSurfaceHandle::From(active_tab()->GetHandle())));
 
   SetUpUiPrompt(param.ui_prompt_type);
 
@@ -3260,7 +3275,7 @@ IN_PROC_BROWSER_TEST_P(ExecutionEngineLocalhostUrlGatingBrowserTest,
   RunTestSequence(CreateMockWebClientRequest(
       content::JsReplace(kHandleUserConfirmationDialogTempl, true)));
 
-  WaitTool::SetNoDelayForTesting();
+  base::AutoReset<bool> no_delay = WaitTool::SetNoDelayForTesting();
   std::unique_ptr<ToolRequest> tool_request = MakeWaitRequest(active_tab());
   ASSERT_TRUE(tool_request->RequiresUrlCheckInCurrentTab());
 
@@ -3291,7 +3306,7 @@ IN_PROC_BROWSER_TEST_P(ExecutionEngineLocalhostUrlGatingBrowserTest,
   RunTestSequence(CreateMockWebClientRequest(
       content::JsReplace(kHandleUserConfirmationDialogTempl, false)));
 
-  WaitTool::SetNoDelayForTesting();
+  base::AutoReset<bool> no_delay = WaitTool::SetNoDelayForTesting();
   std::unique_ptr<ToolRequest> tool_request = MakeWaitRequest(active_tab());
   ASSERT_TRUE(tool_request->RequiresUrlCheckInCurrentTab());
 
@@ -3385,7 +3400,7 @@ IN_PROC_BROWSER_TEST_F(ExecutionEngineHardcodedSensitiveSiteBrowserTest,
   RunTestSequence(CreateMockWebClientRequest(
       content::JsReplace(kHandleUserConfirmationDialogTempl, true)));
 
-  WaitTool::SetNoDelayForTesting();
+  base::AutoReset<bool> no_delay = WaitTool::SetNoDelayForTesting();
   std::unique_ptr<ToolRequest> tool_request = MakeWaitRequest(active_tab());
   ASSERT_TRUE(tool_request->RequiresUrlCheckInCurrentTab());
 
@@ -3457,7 +3472,8 @@ IN_PROC_BROWSER_TEST_F(ExecutionEngineOriginGatingBrowserTest,
   OpenGlicAndCreateTask();
   actor_task().AddTab(active_tab()->GetHandle(), /*stop_task_on_detach=*/true,
                       base::DoNothing());
-  ASSERT_TRUE(actor_task().HasTab(active_tab()->GetHandle()));
+  ASSERT_TRUE(actor_task().HasActorSurface(
+      ActorSurfaceHandle::From(active_tab()->GetHandle())));
 
   // Deny any navigation confirmation requests.
   RunTestSequence(CreateMockWebClientRequest(
@@ -3525,7 +3541,7 @@ IN_PROC_BROWSER_TEST_F(ExecutionEngineHardcodedSensitiveSiteBrowserTest,
   RunTestSequence(CreateMockWebClientRequest(
       content::JsReplace(kHandleUserConfirmationDialogTempl, false)));
 
-  WaitTool::SetNoDelayForTesting();
+  base::AutoReset<bool> no_delay = WaitTool::SetNoDelayForTesting();
   std::unique_ptr<ToolRequest> tool_request = MakeWaitRequest(active_tab());
   ASSERT_TRUE(tool_request->RequiresUrlCheckInCurrentTab());
 

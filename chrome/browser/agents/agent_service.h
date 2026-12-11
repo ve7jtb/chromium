@@ -5,11 +5,20 @@
 #ifndef CHROME_BROWSER_AGENTS_AGENT_SERVICE_H_
 #define CHROME_BROWSER_AGENTS_AGENT_SERVICE_H_
 
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
+#include "base/containers/flat_map.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/scoped_refptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
 #include "base/observer_list_types.h"
 #include "base/scoped_observation.h"
+#include "base/time/time.h"
 #include "chrome/browser/agents/agent.h"
 #include "components/keyed_service/core/keyed_service.h"
 #include "extensions/browser/extension_registry.h"
@@ -20,19 +29,67 @@ namespace content {
 class BrowserContext;
 }  // namespace content
 
+namespace gfx {
+class Image;
+}  // namespace gfx
+
 namespace agents {
+
+class AgentPermissionsManager;
 
 // Profile-scoped service that tracks enabled extensions declaring the `agent`
 // manifest key, exposing one `Agent` per extension and notifying observers when
-// agents are added or removed. Disabled, blocked, and uninstalled extensions
-// are omitted.
+// agents are added, removed, or updated. Disabled, blocked, and uninstalled
+// extensions are omitted.
 class AgentService : public KeyedService,
                      public extensions::ExtensionRegistryObserver {
  public:
+  // Partial update to an existing conversation. Omitted fields are left
+  // unchanged.
+  struct ConversationUpdate {
+    ConversationUpdate();
+    ConversationUpdate(const ConversationUpdate&);
+    ConversationUpdate& operator=(const ConversationUpdate&);
+    ConversationUpdate(ConversationUpdate&&);
+    ConversationUpdate& operator=(ConversationUpdate&&);
+    ~ConversationUpdate();
+
+    std::optional<std::u16string> title;
+    std::optional<std::u16string> subtitle;
+    std::optional<Agent::Conversation::Status> status;
+    std::optional<base::Time> last_activity_time;
+  };
+
+  // An action the user took in an agent's flyout.
+  struct FlyoutAction {
+    enum class Type {
+      kNewConversation,
+      kChatAboutTab,
+      kOpenConversation,
+      kOpenShortcut,
+    };
+
+    Type type = Type::kNewConversation;
+    // The agent-provided ID of the conversation or shortcut, for
+    // kOpenConversation and kOpenShortcut. Must be empty for other types.
+    std::string id;
+    // The extension API ID of the tab to chat about, for kChatAboutTab. Unset
+    // if there is no such tab. Must be unset for other types.
+    std::optional<int> tab_id;
+  };
+
   class Observer : public base::CheckedObserver {
    public:
-    // Called when an agent is added or removed.
+    // Called when an agent is added, removed, or updated.
     virtual void OnAgentsChanged() = 0;
+
+    // Called when the user takes `action` in the flyout of the agent backed by
+    // `extension_id`.
+    virtual void OnFlyoutAction(const extensions::ExtensionId& extension_id,
+                                const FlyoutAction& action) {}
+
+    // Called when the profile-wide auto-approve permissions setting changes.
+    virtual void OnAutoApprovePermissionsChanged(bool auto_approve);
   };
 
   explicit AgentService(content::BrowserContext* context);
@@ -44,8 +101,84 @@ class AgentService : public KeyedService,
   const std::vector<Agent>& agents() const { return agents_; }
 
   // Returns the agent backed by `extension_id`, or nullptr if there is none.
-  // The returned pointer is invalidated when an agent is added or removed.
+  // The returned pointer is invalidated when an agent is added or removed, or
+  // on `Shutdown()`.
   const Agent* GetAgent(const extensions::ExtensionId& extension_id) const;
+
+  // Returns the permissions manager of the agent backed by `extension_id`, or
+  // nullptr if there is none. The returned pointer is invalidated when the
+  // agent is removed or on `Shutdown()`.
+  AgentPermissionsManager* GetPermissionsManager(
+      const extensions::ExtensionId& extension_id);
+
+  // Replaces the conversations for the agent backed by `extension_id`, and
+  // notifies observers if they changed. For each incoming conversation that
+  // leaves `active_task` unset, preserves any existing `active_task` from the
+  // previously stored conversation with the same ID. Completed (`kFinished`)
+  // conversations are marked unseen unless an existing conversation with the
+  // same ID and `last_activity_time` was already completed and seen. Returns
+  // false if there is no such agent.
+  bool SetConversations(const extensions::ExtensionId& extension_id,
+                        std::vector<Agent::Conversation> conversations);
+
+  // Updates fields present in `update` on the conversation identified by
+  // `conversation_id` for the agent backed by `extension_id`, and notifies
+  // observers if at least one field changed. Completed (`kFinished`)
+  // conversations become unseen when transitioning to `kFinished` or changing
+  // `last_activity_time`. Returns false if there is no such agent or
+  // conversation.
+  bool UpdateConversation(const extensions::ExtensionId& extension_id,
+                          std::string_view conversation_id,
+                          ConversationUpdate update);
+
+  // Marks all unseen completed conversations for the agent backed by
+  // `extension_id` as seen, and notifies observers if any changed. Returns
+  // false if there is no such agent.
+  bool MarkConversationsSeen(const extensions::ExtensionId& extension_id);
+
+  // Sets the active task on the conversation identified by `conversation_id`
+  // for the agent backed by `extension_id`, and notifies observers. Returns
+  // false without changing state if there is no such agent or conversation, or
+  // if the conversation already has an active task.
+  bool StartTask(const extensions::ExtensionId& extension_id,
+                 std::string_view conversation_id,
+                 Agent::Conversation::Task task);
+
+  // Replaces the permissions of the active task on the conversation identified
+  // by `conversation_id` for the agent backed by `extension_id`, and notifies
+  // observers if the permissions changed. The task's title and description stay
+  // unchanged. Returns false if there is no such agent or conversation, or if
+  // the conversation has no active task.
+  bool UpdateTaskPermissions(const extensions::ExtensionId& extension_id,
+                             std::string_view conversation_id,
+                             Agent::Conversation::Permissions permissions);
+
+  // Clears the active task and its permissions on the conversation identified
+  // by `conversation_id` for the agent backed by `extension_id`, and notifies
+  // observers. Returns false if there is no such agent or conversation, or if
+  // the conversation has no active task.
+  bool StopTask(const extensions::ExtensionId& extension_id,
+                std::string_view conversation_id);
+
+  // Replaces the shortcuts for the agent backed by `extension_id`, and notifies
+  // observers if they changed. Returns false if there is no such agent.
+  bool SetShortcuts(const extensions::ExtensionId& extension_id,
+                    std::vector<Agent::Shortcut> shortcuts);
+
+  // Notifies observers that the user took `action` in the flyout of the agent
+  // backed by `extension_id`. Returns false without notifying if there is no
+  // such agent, if `action` names a conversation or shortcut the agent doesn't
+  // have, or if `action` sets a field that its type doesn't use.
+  bool NotifyFlyoutAction(const extensions::ExtensionId& extension_id,
+                          const FlyoutAction& action);
+
+  // Returns whether agent permission requests are auto-approved without
+  // prompting the user (in-memory only for the current session).
+  bool auto_approve_permissions() const { return auto_approve_permissions_; }
+
+  // Updates the in-memory auto-approve permissions setting and notifies
+  // observers if the value changed.
+  void SetAutoApprovePermissions(bool auto_approve);
 
   // Replaces the agents and notifies observers. Extensions loaded or unloaded
   // afterwards still add and remove agents.
@@ -55,8 +188,29 @@ class AgentService : public KeyedService,
   void RemoveObserver(Observer* observer);
 
  private:
-  // Adds an agent for `extension`, keeping `agents_` sorted.
+  // Adds an agent for `extension`, keeping `agents_` sorted, and starts loading
+  // its icon.
   void AddAgent(const extensions::Extension& extension);
+  // Updates the agent's icon and notifies observers if `image` is non-empty and
+  // `extension` is still the enabled extension for its ID.
+  void OnIconLoaded(scoped_refptr<const extensions::Extension> extension,
+                    const gfx::Image& image);
+  // Creates a permissions manager for the agent backed by `extension_id`.
+  std::unique_ptr<AgentPermissionsManager> CreatePermissionsManager(
+      const extensions::ExtensionId& extension_id);
+  // Like GetAgent(), but mutable. Private so that agents can't be changed
+  // without notifying observers.
+  Agent* GetMutableAgent(const extensions::ExtensionId& extension_id);
+  // Returns the conversation identified by `conversation_id` for the agent
+  // backed by `extension_id`, or nullptr if there is no such agent or
+  // conversation.
+  const Agent::Conversation* GetConversation(
+      const extensions::ExtensionId& extension_id,
+      std::string_view conversation_id) const;
+  // Like GetConversation(), but mutable.
+  Agent::Conversation* GetMutableConversation(
+      const extensions::ExtensionId& extension_id,
+      std::string_view conversation_id);
 
   // KeyedService:
   void Shutdown() override;
@@ -68,12 +222,19 @@ class AgentService : public KeyedService,
                            const extensions::Extension* extension,
                            extensions::UnloadedExtensionReason reason) override;
 
+  const raw_ptr<content::BrowserContext> context_;
+  bool auto_approve_permissions_ = false;
   // Sorted by extension ID.
   std::vector<Agent> agents_;
+  // One permissions manager per agent in `agents_`, keyed by extension ID.
+  base::flat_map<extensions::ExtensionId,
+                 std::unique_ptr<AgentPermissionsManager>>
+      permissions_managers_;
   base::ObserverList<Observer> observers_;
   base::ScopedObservation<extensions::ExtensionRegistry,
                           extensions::ExtensionRegistryObserver>
       registry_observation_{this};
+  base::WeakPtrFactory<AgentService> weak_ptr_factory_{this};
 };
 
 }  // namespace agents

@@ -59,8 +59,7 @@ class GroupedLayoutDelegate extends TabListLayoutDelegate {
     int getAlertStateForGroupHeader(Token tabGroupId) {
         @TabAlert int stateToReturn = TabAlert.NONE;
         int statePriority = TabUtils.getTabAlertPriority(stateToReturn);
-        TabModel tabModel = mMediator.getCurrentTabModelChecked();
-        List<Tab> groupTabs = tabModel.getTabsInGroup(TabGroupId.fromOptionalToken(tabGroupId));
+        List<Tab> groupTabs = mMediator.getTabsInGroup(TabGroupId.fromRawToken(tabGroupId));
         for (Tab tab : groupTabs) {
             @TabAlert int currentState = getAlertStateForTab(tab);
             int currentPriority = TabUtils.getTabAlertPriority(currentState);
@@ -75,6 +74,7 @@ class GroupedLayoutDelegate extends TabListLayoutDelegate {
         return stateToReturn;
     }
 
+    // TODO(crbug.com/562590772): Remove once all surfaces use TabListDataProvider.
     @Override
     int getInsertionIndexOfTab(Tab tab) {
         int tabIndex = TabList.INVALID_TAB_INDEX;
@@ -155,6 +155,8 @@ class GroupedLayoutDelegate extends TabListLayoutDelegate {
         return Pair.create(index, tab);
     }
 
+    // TODO(crbug.com/562590772): Remove these TabModel observer methods, through tabClosureUndone,
+    // once all surfaces use TabListDataProvider.
     @Override
     void didAddTab(Tab tab, @TabLaunchType int type) {
         // Adds the card for the tab, or no-ops for a child tab of a group.
@@ -281,6 +283,7 @@ class GroupedLayoutDelegate extends TabListLayoutDelegate {
         // same tab as before entering the switcher), which is not tracked at this level.
     }
 
+    // TODO(crbug.com/562590772): Remove once all surfaces use TabListDataProvider.
     @Override
     void onTabClose(Tab tab) {
         TabModel tabModel = mMediator.getCurrentTabModelChecked();
@@ -329,6 +332,8 @@ class GroupedLayoutDelegate extends TabListLayoutDelegate {
      * When a tab moves within its tab group, only the group card thumbnail needs to be updated to
      * reflect the new tab ordering.
      */
+    // TODO(crbug.com/562590772): Remove these TabGroupObserver methods and their merge helpers,
+    // through onTabGroupMoved, once all surfaces use TabListDataProvider.
     @Override
     public void didMoveWithinGroup(Tab movedTab, int tabModelOldIndex, int tabModelNewIndex) {
         if (tabModelNewIndex == tabModelOldIndex || mThumbnailProvider == null) return;
@@ -556,6 +561,8 @@ class GroupedLayoutDelegate extends TabListLayoutDelegate {
         return mUseTabGroupCardType ? ModelType.TAB_GROUP : ModelType.TAB;
     }
 
+    // TODO(crbug.com/562590772): Remove this and all methods below once all surfaces use
+    // TabListDataProvider.
     @Override
     boolean areTabsInSameGroup(PropertyModel model, Tab newTab) {
         TabGroupId newGroupId = newTab.getTabGroupId();

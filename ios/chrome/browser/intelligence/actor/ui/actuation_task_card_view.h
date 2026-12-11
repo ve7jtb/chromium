@@ -24,6 +24,12 @@ inline constexpr NSString* const
 - (void)taskCardView:(ActuationTaskCardView*)view
     didChangeCollapsedState:(BOOL)isCollapsed;
 
+@optional
+
+// Called when a link in the subtitle is tapped. The delegate must implement
+// this to handle tapped links; otherwise they do nothing.
+- (void)taskCardView:(ActuationTaskCardView*)view didTapLinkWithURL:(NSURL*)URL;
+
 @end
 
 // Interactive card view component for agentic task interaction.
@@ -38,6 +44,9 @@ inline constexpr NSString* const
 // Mandatory action button title text.
 @property(nonatomic, copy) NSString* buttonTitle;
 
+// Optional icon leading the action button title.
+@property(nonatomic, strong) UIImage* buttonIcon;
+
 // Optional top-left header icon image.
 @property(nonatomic, strong) UIImage* headerIcon;
 
@@ -45,8 +54,15 @@ inline constexpr NSString* const
 // `attributedSubtitle`.
 @property(nonatomic, copy) NSString* subtitle;
 
-// Optional subtitle as attributed text, replacing `subtitle`.
+// Optional subtitle as attributed text, replacing `subtitle`. Ranges with
+// `NSLinkAttributeName` are shown as links and reported to the delegate when
+// tapped.
 @property(nonatomic, copy) NSAttributedString* attributedSubtitle;
+
+// Optional small print below the subtitle, as attributed text. Ranges without
+// a font or color use the footnote font and secondary text color. Hidden when
+// nil or empty.
+@property(nonatomic, copy) NSAttributedString* attributedFootnote;
 
 // Enables or disables the top-right collapsible chevron button.
 @property(nonatomic, assign, readonly, getter=isCollapsible) BOOL collapsible;

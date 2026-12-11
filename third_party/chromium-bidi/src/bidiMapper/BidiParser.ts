@@ -263,7 +263,10 @@ export interface BidiCommandParameterParser {
 
   // Session module
   // keep-sorted start block=yes
-  parseSetAclParams(params: unknown): GoogSession.SetAclParameters;
+  parseRequestAccessParams(
+    params: unknown,
+  ): GoogSession.RequestAccessParameters;
+  parseRevokeAccessParams(params: unknown): GoogSession.RevokeAccessParameters;
   parseSubscribeParams(params: unknown): Session.SubscribeParameters;
   parseUnsubscribeParams(params: unknown): Session.UnsubscribeParameters;
   // keep-sorted end

@@ -7,6 +7,7 @@
 # ==============================================================================
 
 import("//build/config/chromeos/args.gni")
+import("//build/config/compiler/compiler.gni")
 import("//build/config/compiler/pgo/pgo.gni")
 import("//build/config/devtools.gni")
 import("//build/config/gclient_args.gni")
@@ -57,6 +58,9 @@ if (is_android) {
   import("//build/config/ios/ios_sdk.gni")
   import("//build/config/ios/ios_test_runner_wrapper.gni")
   import("//build/config/ios/rules.gni")
+  if (build_with_chromium && target_platform == "iphoneos") {
+    import("//ios/build/chrome_build.gni")
+  }
 } else {
   import("//build/config/sanitizers/sanitizers.gni")
   import("//build/util/generate_wrapper.gni")
@@ -261,6 +265,12 @@ template("mixed_test") {
                      "/" + _fuzzer_binary_name),
                  "--output",
                  rebase_path(_output_name),
+
+                 # Long fuzzer names exceed `MAX_PATH` (260) on Windows
+                 # `CreateProcess`. Check on every platform so that local
+                 # builds catch it too.
+                 "--target_name",
+                 _fuzztest_target_name,
                  "--fuzztests",
                ] + invoker.fuzztests
       }
@@ -269,8 +279,11 @@ template("mixed_test") {
     # Make a wrapper executable for each individual fuzz test
     if (use_fuzztest_wrapper) {
       foreach(fuzztest_unit, invoker.fuzztests) {
+        # LINT.IfChange(FuzzTestWrapperName)
         _fuzzer_name = target_name + "_" +
                        string_replace(fuzztest_unit, ".", "_") + "_fuzzer"
+
+        # LINT.ThenChange(//testing/libfuzzer/confirm_fuzztests.py:FuzzTestWrapperName)
 
         # We generate an actual executable because currently our fuzz
         # builder recipes use `gn refs --type=executable` to find things
@@ -615,6 +628,25 @@ template("test") {
                   "deps",
                 ] + _apk_specific_vars + _wrapper_script_vars +
                 TESTONLY_AND_VISIBILITY)
+
+        # JNI entry points (Java_*) and ANativeActivity_onCreate are looked up
+        # at runtime via dlsym() and are not referenced by any native code, so
+        # the linker does not pull the object files that define them out of
+        # static_library deps (this used to be masked by --whole-archive).
+        # When generate_final_jni = true, shared_library_with_jni keeps Java_*
+        # (via either the generated final JNI source_set or
+        # //third_party/jni_zero:jni_undefined_glob), but standalone
+        # subprojects (such as ANGLE) set generate_final_jni = false and cannot
+        # depend on //third_party/jni_zero, so add the flags here.
+        if (!_generate_final_jni && (use_lld || use_mold)) {
+          if (!defined(ldflags)) {
+            ldflags = []
+          }
+          ldflags += [
+            "-Wl,--undefined-glob=ANativeActivity_onCreate",
+            "-Wl,--undefined-glob=Java_*",
+          ]
+        }
 
         # Use a crate name that avoids creating a warning due to double
         # underscore (ie. `__`).
@@ -1008,6 +1040,12 @@ template("test") {
         bundle_identifier = shared_bundle_id_for_test_apps
       }
 
+      if (build_with_chromium && target_platform == "iphoneos" &&
+          ios_enable_memory_tagging && !defined(entitlements_path) &&
+          !defined(entitlements_target)) {
+        entitlements_path = "//build/config/ios/entitlements_mte.plist"
+      }
+
       if (!defined(bundle_deps)) {
         bundle_deps = []
       }
@@ -1166,6 +1204,12 @@ template("test") {
         # Give tests the default manifest on Windows (a no-op elsewhere).
         "//build/win:default_exe_manifest",
       ]
+
+      if (is_mac) {
+        # Give tests MTE entitlements on arm64 macOS when enabled (a no-op
+        # otherwise).
+        deps += [ "//build/config/mac:mte_entitlements" ]
+      }
 
       write_runtime_deps = _runtime_deps_file
       deps += [ ":$_gen_runner_target" ]

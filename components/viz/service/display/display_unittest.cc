@@ -116,14 +116,12 @@ class TestDisplayScheduler : public DisplayScheduler {
 
   void ReportFrameTime(
       base::TimeDelta frame_time,
-      base::flat_set<base::PlatformThreadId> animation_thread_ids,
-      base::flat_set<base::PlatformThreadId> renderer_main_thread_ids,
+      base::flat_set<base::PlatformThreadId> thread_ids,
       base::flat_set<base::PlatformThreadId> excluded_renderer_main_thread_ids,
       base::TimeTicks draw_start,
       HintSession::BoostType boost_type) override {
     ++report_frame_time_count_;
-    last_animation_thread_ids_ = std::move(animation_thread_ids);
-    last_renderer_main_thread_ids_ = std::move(renderer_main_thread_ids);
+    last_thread_ids_ = std::move(thread_ids);
     last_excluded_renderer_main_thread_ids_ =
         std::move(excluded_renderer_main_thread_ids);
     if (report_frame_time_closure_) {
@@ -141,13 +139,8 @@ class TestDisplayScheduler : public DisplayScheduler {
   bool swapped() const { return swapped_; }
   void reset_swapped_for_test() { swapped_ = false; }
   int report_frame_time_count() const { return report_frame_time_count_; }
-  const base::flat_set<base::PlatformThreadId>& last_animation_thread_ids()
-      const {
-    return last_animation_thread_ids_;
-  }
-  const base::flat_set<base::PlatformThreadId>& last_renderer_main_thread_ids()
-      const {
-    return last_renderer_main_thread_ids_;
+  const base::flat_set<base::PlatformThreadId>& last_thread_ids() const {
+    return last_thread_ids_;
   }
   const base::flat_set<base::PlatformThreadId>&
   last_excluded_renderer_main_thread_ids() const {
@@ -158,8 +151,7 @@ class TestDisplayScheduler : public DisplayScheduler {
   bool damaged_ = false;
   bool swapped_ = false;
   int report_frame_time_count_ = 0;
-  base::flat_set<base::PlatformThreadId> last_animation_thread_ids_;
-  base::flat_set<base::PlatformThreadId> last_renderer_main_thread_ids_;
+  base::flat_set<base::PlatformThreadId> last_thread_ids_;
   base::flat_set<base::PlatformThreadId>
       last_excluded_renderer_main_thread_ids_;
   base::OnceClosure report_frame_time_closure_;
@@ -186,6 +178,21 @@ void CopyCallback(bool* called,
   *called = true;
   std::move(finished).Run();
 }
+
+// Records the result Display::DidFinishFrame() reports to observers.
+class FinishedFrameRecorder : public DisplayObserver {
+ public:
+  void OnDisplayDidFinishFrame(const BeginFrameId& frame_id,
+                               DisplaySchedulerDrawResult result) override {
+    result_ = result;
+  }
+  void OnDisplayDestroyed() override {}
+
+  DisplaySchedulerDrawResult result() const { return result_; }
+
+ private:
+  DisplaySchedulerDrawResult result_ = DisplaySchedulerDrawResult::kDidNotDraw;
+};
 
 }  // namespace
 
@@ -333,6 +340,8 @@ TEST_F(DisplayTest, DisplayDamaged) {
   settings.partial_swap_enabled = true;
   SetUpSoftwareDisplay(settings);
   display_->Initialize(client_.get(), manager_.surface_manager());
+  FinishedFrameRecorder finished_frame_recorder;
+  display_->AddObserver(&finished_frame_recorder);
 
   gfx::ColorSpace color_space_1 = gfx::ColorSpace::CreateXYZD50();
   gfx::ColorSpace color_space_2 = gfx::ColorSpace::CreateSRGBLinear();
@@ -363,6 +372,9 @@ TEST_F(DisplayTest, DisplayDamaged) {
   DrawAndSwapParams params1;
   params1.expected_display_time = base::TimeTicks::Now();
   display_->DrawAndSwap(params1);
+  display_->DidFinishFrame(BeginFrameId(), DisplaySchedulerDrawResult::kDrawn);
+  EXPECT_EQ(DisplaySchedulerDrawResult::kDrawn,
+            finished_frame_recorder.result());
   EXPECT_EQ(color_space_1, output_surface_->last_reshape_color_space());
   EXPECT_TRUE(scheduler_->swapped());
   EXPECT_EQ(1u, output_surface_->num_sent_frames());
@@ -447,6 +459,12 @@ TEST_F(DisplayTest, DisplayDamaged) {
     display_->DrawAndSwap(params4);
     EXPECT_TRUE(scheduler_->swapped());
     EXPECT_EQ(3u, output_surface_->num_sent_frames());
+    // The draw aggregated a frame but did not swap it, so observers must not
+    // be told that a frame was drawn.
+    display_->DidFinishFrame(BeginFrameId(),
+                             DisplaySchedulerDrawResult::kDrawn);
+    EXPECT_EQ(DisplaySchedulerDrawResult::kDidNotDraw,
+              finished_frame_recorder.result());
   }
 
   // Pass is wrong size so shouldn't be swapped. However, damage should
@@ -583,6 +601,7 @@ TEST_F(DisplayTest, DisplayDamaged) {
               software_output_device_->damage_rect());
     EXPECT_EQ(0u, output_surface_->last_sent_frame()->latency_info.size());
   }
+  display_->RemoveObserver(&finished_frame_recorder);
 }
 
 // Verifies latency info is stored only up to a limit if a swap fails.
@@ -975,8 +994,6 @@ TEST_F(DisplayTest, CompositorFrameWithPresentationToken) {
 }
 
 TEST_F(DisplayTest, BeginFrameThrottling) {
-  base::test::ScopedFeatureList scoped_features;
-  scoped_features.InitAndDisableFeature(features::kNoCompositorFrameAcks);
   id_allocator_.GenerateId();
   SetUpGpuDisplay(RendererSettings());
   display_->Initialize(client_.get(), manager_.surface_manager());
@@ -1054,8 +1071,6 @@ TEST_F(DisplayTest, BeginFrameThrottling) {
 }
 
 TEST_F(DisplayTest, BeginFrameThrottlingMultipleSurfaces) {
-  base::test::ScopedFeatureList scoped_features;
-  scoped_features.InitAndDisableFeature(features::kNoCompositorFrameAcks);
   id_allocator_.GenerateId();
   SetUpGpuDisplay(RendererSettings());
   display_->Initialize(client_.get(), manager_.surface_manager());
@@ -1213,9 +1228,8 @@ TEST_F(DisplayTest, DontThrottleWhenParentBlocked) {
 // surface, so the embedder isn't blocked on it.
 TEST_F(DisplayTest, DontThrottleUndrawnFramesWhileEmbedderAwaitsSurface) {
   base::test::ScopedFeatureList scoped_features;
-  scoped_features.InitWithFeatures(
-      {features::kNoUndrawnFrameThrottleWhileEmbedderWaits},
-      {features::kNoCompositorFrameAcks});
+  scoped_features.InitAndEnableFeature(
+      features::kNoUndrawnFrameThrottleWhileEmbedderWaits);
   id_allocator_.GenerateId();
   SetUpGpuDisplay(RendererSettings());
   display_->Initialize(client_.get(), manager_.surface_manager());
@@ -1307,9 +1321,8 @@ TEST_F(DisplayTest, DontThrottleUndrawnFramesWhileEmbedderAwaitsSurface) {
 // embedder references a newer surface of that client.
 TEST_F(DisplayTest, ThrottleUndrawnFramesWhileEmbedderAwaitsWhenDisabled) {
   base::test::ScopedFeatureList scoped_features;
-  scoped_features.InitWithFeatures(
-      {}, {features::kNoUndrawnFrameThrottleWhileEmbedderWaits,
-           features::kNoCompositorFrameAcks});
+  scoped_features.InitAndDisableFeature(
+      features::kNoUndrawnFrameThrottleWhileEmbedderWaits);
   id_allocator_.GenerateId();
   SetUpGpuDisplay(RendererSettings());
   display_->Initialize(client_.get(), manager_.surface_manager());
@@ -2712,18 +2725,18 @@ void DisplayTest::AdpfScrollNoRendererMainTest(bool unless_scrolls_on_main,
   // Non-scroll frame includes the renderer main thread.
   submit_and_draw(/*is_scroll=*/false, /*is_main_thread_scroll=*/false);
   EXPECT_EQ(scheduler_->report_frame_time_count(), 1);
-  EXPECT_THAT(scheduler_->last_renderer_main_thread_ids(),
-              testing::UnorderedElementsAre(kRendererMainId));
+  EXPECT_THAT(scheduler_->last_thread_ids(),
+              testing::UnorderedElementsAre(
+                  kBrowserMainId, kRendererCompositorId, kRendererMainId));
   EXPECT_THAT(scheduler_->last_excluded_renderer_main_thread_ids(),
               testing::IsEmpty());
-  EXPECT_THAT(
-      scheduler_->last_animation_thread_ids(),
-      testing::UnorderedElementsAre(kBrowserMainId, kRendererCompositorId));
 
   // Compositor scroll excludes the renderer main thread.
   submit_and_draw(/*is_scroll=*/true, /*is_main_thread_scroll=*/false);
   EXPECT_EQ(scheduler_->report_frame_time_count(), 2);
-  EXPECT_THAT(scheduler_->last_renderer_main_thread_ids(), testing::IsEmpty());
+  EXPECT_THAT(
+      scheduler_->last_thread_ids(),
+      testing::UnorderedElementsAre(kBrowserMainId, kRendererCompositorId));
   if (restore_on_wake_up) {
     EXPECT_THAT(scheduler_->last_excluded_renderer_main_thread_ids(),
                 testing::UnorderedElementsAre(kRendererMainId));
@@ -2731,22 +2744,21 @@ void DisplayTest::AdpfScrollNoRendererMainTest(bool unless_scrolls_on_main,
     EXPECT_THAT(scheduler_->last_excluded_renderer_main_thread_ids(),
                 testing::IsEmpty());
   }
-  EXPECT_THAT(
-      scheduler_->last_animation_thread_ids(),
-      testing::UnorderedElementsAre(kBrowserMainId, kRendererCompositorId));
 
   // Main-thread scroll keeps the renderer main thread only when
   // kADPFScrollNoRendererMainUnlessScrollsOnMain is true.
   submit_and_draw(/*is_scroll=*/true, /*is_main_thread_scroll=*/true);
   EXPECT_EQ(scheduler_->report_frame_time_count(), 3);
   if (unless_scrolls_on_main) {
-    EXPECT_THAT(scheduler_->last_renderer_main_thread_ids(),
-                testing::UnorderedElementsAre(kRendererMainId));
+    EXPECT_THAT(scheduler_->last_thread_ids(),
+                testing::UnorderedElementsAre(
+                    kBrowserMainId, kRendererCompositorId, kRendererMainId));
     EXPECT_THAT(scheduler_->last_excluded_renderer_main_thread_ids(),
                 testing::IsEmpty());
   } else {
-    EXPECT_THAT(scheduler_->last_renderer_main_thread_ids(),
-                testing::IsEmpty());
+    EXPECT_THAT(
+        scheduler_->last_thread_ids(),
+        testing::UnorderedElementsAre(kBrowserMainId, kRendererCompositorId));
     if (restore_on_wake_up) {
       EXPECT_THAT(scheduler_->last_excluded_renderer_main_thread_ids(),
                   testing::UnorderedElementsAre(kRendererMainId));
@@ -2755,9 +2767,6 @@ void DisplayTest::AdpfScrollNoRendererMainTest(bool unless_scrolls_on_main,
                   testing::IsEmpty());
     }
   }
-  EXPECT_THAT(
-      scheduler_->last_animation_thread_ids(),
-      testing::UnorderedElementsAre(kBrowserMainId, kRendererCompositorId));
 }
 
 TEST_F(DisplayTest, AdpfScrollNoRendererMainExcludesRendererMain) {

@@ -50,6 +50,7 @@ class MockDataSource : public CrossOriginDataSource {
   MOCK_METHOD(bool, DidRedirect, (), (const, override));
   MOCK_METHOD(GURL, GetUrlAfterRedirects, (), (const, override));
   MOCK_METHOD(GURL, GetUrlDataOrigin, (), (const, override));
+  MOCK_METHOD(bool, HasOpaqueServiceWorkerSubstitution, (), (const, override));
   MOCK_METHOD(void, StopPreloading, (), (override));
   MOCK_METHOD(void,
               OnMediaPlaybackRateChanged,
@@ -121,6 +122,7 @@ class MockManifestDemuxerEngineHost : public ManifestDemuxerEngineHost {
               ResetParserState,
               (std::string_view, base::TimeDelta, base::TimeDelta*),
               (override));
+  MOCK_METHOD(void, ForceConfigChange, (std::string_view), (override));
   MOCK_METHOD(void, OnError, (PipelineStatus), (override));
   MOCK_METHOD(void, RequestSeek, (base::TimeDelta), (override));
   MOCK_METHOD(void,

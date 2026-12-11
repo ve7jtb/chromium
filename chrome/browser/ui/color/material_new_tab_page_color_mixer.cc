@@ -164,6 +164,7 @@ void AddMaterialNewTabPageColorMixer(ui::ColorProvider* provider,
       ui::kColorSysTonalOutline};
   mixer[kColorNewTabPageModuleCalendarDividerColor] = {ui::kColorSysDivider};
 
+  mixer[kColorNewTabPageModuleLaunchpadErrorForeground] = {ui::kColorSysError};
   mixer[kColorNewTabPageModuleLaunchpadSuccessBackground] =
       ui::SelectBasedOnDarkInput(
           kColorNewTabPageModuleItemBackground,
@@ -176,6 +177,22 @@ void AddMaterialNewTabPageColorMixer(ui::ColorProvider* provider,
           gfx::kGoogleGreen700, kColorNewTabPageModuleBackground,
           kColorNewTabPageModuleLaunchpadSuccessBackground,
           color_utils::kMinimumReadableContrastRatio);
+
+  // Onboarding banner colors.
+  mixer[kColorNewTabPageOnboardingBannerBackground] = {
+      ui::kColorSysBaseContainer};
+  mixer[kColorNewTabPageOnboardingBannerCardBackground] = {
+      ui::kColorSysSurface};
+  mixer[kColorNewTabPageOnboardingBannerPrimaryForeground] = {
+      ui::kColorSysOnSurface};
+  mixer[kColorNewTabPageOnboardingBannerSecondaryForeground] = {
+      ui::kColorSysOnSurfaceSubtle};
+  mixer[kColorNewTabPageOnboardingBannerAccent] = {ui::kColorSysPrimary};
+  mixer[kColorNewTabPageOnboardingBannerOutline] = {ui::kColorSysTonalOutline};
+  mixer[kColorNewTabPageOnboardingBannerPrimaryButtonForeground] = {
+      ui::kColorSysOnPrimary};
+  mixer[kColorNewTabPageOnboardingBannerPrimaryButtonHoverBackground] = {
+      ui::kColorSysStateHoverOnProminent};
 
   // Tab group colors.
   mixer[kColorNewTabPageModuleTabGroupsGrey] = {kColorTabGroupBookmarkBarGrey};

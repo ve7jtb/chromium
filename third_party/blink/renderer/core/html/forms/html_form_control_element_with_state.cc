@@ -178,22 +178,13 @@ HTMLFormControlElementWithState::HTMLFormControlElementWithState(
 
 HTMLFormControlElementWithState::~HTMLFormControlElementWithState() = default;
 
-void HTMLFormControlElementWithState::DidMoveToNewDocument(
-    Document& old_document) {
-  HTMLFormControlElement::DidMoveToNewDocument(old_document);
-  old_document.UnscheduleClearSuggestedValueForCanvas(*this);
-  if (IsInCanvasSubtree()) {
-    ScheduleClearSuggestedValueForCanvas();
+bool HTMLFormControlElementWithState::ClearSensitiveStateForCanvas() {
+  if (!HasSuggestedValueForCanvas()) {
+    return false;
   }
-}
-
-void HTMLFormControlElementWithState::ScheduleClearSuggestedValueForCanvas() {
-  GetDocument().ScheduleClearSuggestedValueForCanvas(*this);
-}
-
-bool HTMLFormControlElementWithState::
-    RunScheduledClearSuggestedValueForCanvas() {
-  return IsInCanvasSubtree() && ClearSuggestedValueForCanvas();
+  ClearSuggestedValueForCanvas();
+  DCHECK(!HasSuggestedValueForCanvas());
+  return true;
 }
 
 bool HTMLFormControlElementWithState::ShouldAutocomplete() const {
@@ -413,6 +404,18 @@ void HTMLFormControlElementWithState::FinishParsingChildren() {
 
 bool HTMLFormControlElementWithState::IsFormControlElementWithState() const {
   return true;
+}
+
+void HTMLFormControlElementWithState::DidRecalcStyle(
+    const StyleRecalcChange change) {
+  HTMLFormControlElement::DidRecalcStyle(change);
+  // Hide suggested values when under canvas, to prevent leaking this
+  // information to javascript. There is no need to handle the case when an
+  // element is moved outside a canvas subtree, and it is okay to leave the
+  // previews hidden.
+  if (HasInCanvasSubtreeStyle() && HasSuggestedValueForCanvas()) {
+    GetDocument().ScheduleClearSensitiveStateForCanvas(*this);
+  }
 }
 
 void HTMLFormControlElementWithState::ResetImpl() {

@@ -171,16 +171,18 @@ class IDMap final {
    public:
     Iterator(IDMap<V, K>* map) : map_(map), iter_(map_->data_.begin()) {
       Init();
+      SkipRemovedEntries();
     }
 
     Iterator(const Iterator& iter) : map_(iter.map_), iter_(iter.iter_) {
       Init();
     }
 
-    const Iterator& operator=(const Iterator& iter) {
-      map_ = iter.map_;
-      iter_ = iter.iter_;
-      Init();
+    Iterator& operator=(const Iterator& iter) {
+      Iterator copy(iter);
+      using std::swap;
+      swap(map_, copy.map_);
+      swap(iter_, copy.iter_);
       return *this;
     }
 
@@ -227,7 +229,6 @@ class IDMap final {
       // Guard signed integer overflow.
       CHECK(map_->iteration_depth_ < std::numeric_limits<int>::max());
       ++map_->iteration_depth_;
-      SkipRemovedEntries();
     }
 
     void SkipRemovedEntries() {

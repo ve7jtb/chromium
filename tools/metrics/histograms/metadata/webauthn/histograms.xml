@@ -934,7 +934,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.Hybrid.Outcome"
-    enum="WebAuthenticationHybridPasskeyOutcome" expires_after="2027-04-01">
+    enum="WebAuthenticationHybridPasskeyOutcome" expires_after="2027-06-06">
   <owner>nsatragno@chromium.org</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -949,7 +949,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.Hybrid.QrEngagement"
-    enum="WebAuthenticationHybridPasskeyEngagement" expires_after="2027-04-01">
+    enum="WebAuthenticationHybridPasskeyEngagement" expires_after="2027-06-06">
   <owner>nsatragno@chromium.org</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -1074,6 +1074,20 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram
+    name="WebAuthentication.MakeCredential.RelyingPartySupportedAlgorithmsBitfield"
+    units="bitfield" expires_after="2027-12-08">
+  <owner>nsatragno@chromium.org</owner>
+  <owner>chrome-webauthn@google.com</owner>
+  <summary>
+    Records a bitfield snapshot of all known COSE algorithms supported by a
+    relying party in pubKeyCredParams when a WebAuthn make credential request is
+    initiated. Recorded as 0 if the relying party omits pubKeyCredParams (passes
+    an empty sequence). See device/fido/public/cose_algorithm_bitfield.h for bit
+    definitions.
+  </summary>
+</histogram>
+
 <histogram name="WebAuthentication.MakeCredential.ResidentKeyRequirement"
     enum="WebAuthenticationResidentKeyRequirement" expires_after="2027-11-17">
   <owner>kenrb@chromium.org</owner>
@@ -1144,7 +1158,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.OnboardingEvents" enum="OnboardingEvents"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>natiahlyi@google.com</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -1191,7 +1205,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.PinRenewalEvent"
-    enum="WebAuthenticationPinRenewalEvent" expires_after="2027-04-04">
+    enum="WebAuthenticationPinRenewalEvent" expires_after="2027-06-06">
   <owner>agl@google.com</owner>
   <owner>kenrb@chromium.org</owner>
   <summary>Records events related to GPM PIN renewals</summary>
@@ -1255,7 +1269,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram name="WebAuthentication.UnexportableKeyProviderType"
     enum="WebAuthenticationUnexportableKeyProviderType"
-    expires_after="2027-04-01">
+    expires_after="2027-06-06">
   <owner>nsatragno@chromium.org</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>

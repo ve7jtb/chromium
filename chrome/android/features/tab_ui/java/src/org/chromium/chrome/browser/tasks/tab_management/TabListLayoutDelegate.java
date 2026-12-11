@@ -49,6 +49,7 @@ import java.util.Set;
 abstract class TabListLayoutDelegate implements TabGroupObserver, TabObserver {
     protected final TabListMediator mMediator;
     protected final TabListModel mModelList;
+    // TODO(crbug.com/562590772): Remove once all surfaces use TabListDataProvider.
     private final Set<TabGroupId> mRemovingTabGroupIds = new HashSet<>();
     private @Nullable TabGridAccessibilityHelper mAccessibilityHelper;
 
@@ -58,12 +59,15 @@ abstract class TabListLayoutDelegate implements TabGroupObserver, TabObserver {
     }
 
     /**
-     * Whether a child tab in a tab group is represented by a group card in the UI.
+     * Whether a child tab in a tab group is represented by a group card in the UI. False by
+     * default, since only grouped layouts show a tab group as one card.
      *
      * @param tab The {@link Tab} to check.
      * @return Whether the tab is represented by a group card.
      */
-    abstract boolean isChildTabRepresentedByGroupCard(Tab tab);
+    boolean isChildTabRepresentedByGroupCard(Tab tab) {
+        return false;
+    }
 
     /** Whether this layout displays Actor tab alert indicators on the tab item. */
     boolean supportsActorTabAlerts() {
@@ -128,6 +132,7 @@ abstract class TabListLayoutDelegate implements TabGroupObserver, TabObserver {
     }
 
     /** Returns the insertion index for a new tab card. */
+    // TODO(crbug.com/562590772): Remove once all surfaces use TabListDataProvider.
     abstract int getInsertionIndexOfTab(Tab tab);
 
     /**
@@ -142,10 +147,7 @@ abstract class TabListLayoutDelegate implements TabGroupObserver, TabObserver {
         int headerIndex = mModelList.indexFromTabGroupId(tabGroupId);
         if (headerIndex == TabModel.INVALID_TAB_INDEX) return null;
 
-        List<Tab> tabs =
-                mMediator
-                        .getCurrentTabModelChecked()
-                        .getTabsInGroup(TabGroupId.fromOptionalToken(tabGroupId));
+        List<Tab> tabs = mMediator.getTabsInGroup(TabGroupId.fromRawToken(tabGroupId));
         if (tabs.isEmpty()) return null;
 
         return Pair.create(headerIndex, tabs.get(0));
@@ -161,6 +163,8 @@ abstract class TabListLayoutDelegate implements TabGroupObserver, TabObserver {
      * @return The UI index where the tab was inserted, or {@link TabModel#INVALID_TAB_INDEX} if the
      *     tab was not added to the model list (e.g. child tab of a collapsed group).
      */
+    // TODO(crbug.com/562590772): Remove these TabModel observer methods, through tabClosureUndone,
+    // once all surfaces use TabListDataProvider.
     int onTabAdded(Tab tab) {
         int existingIndex = getIndexFromTabId(tab.getId());
         if (existingIndex != TabModel.INVALID_TAB_INDEX) return existingIndex;
@@ -267,6 +271,7 @@ abstract class TabListLayoutDelegate implements TabGroupObserver, TabObserver {
      * @param type The {@link TabSelectionType} indicating the selection trigger.
      * @param lastId The ID of the previously selected tab.
      */
+    // TODO(crbug.com/562590772): Remove once all surfaces use TabListDataProvider.
     void didSelectTab(Tab tab, @TabSelectionType int type, int lastId) {
         int oldIndex = getUiIndexForTab(lastId);
         int newIndex = getUiIndexForTab(tab.getId());
@@ -477,6 +482,7 @@ abstract class TabListLayoutDelegate implements TabGroupObserver, TabObserver {
      *
      * @param tab The {@link Tab} being removed for closure.
      */
+    // TODO(crbug.com/562590772): Remove once all surfaces use TabListDataProvider.
     void onTabClose(Tab tab) {
         int index = getIndexFromTabId(tab.getId());
         if (index == TabModel.INVALID_TAB_INDEX) return;
@@ -499,6 +505,7 @@ abstract class TabListLayoutDelegate implements TabGroupObserver, TabObserver {
      * @param newIndex The new index of the tab in the {@link TabModel}.
      * @param curIndex The previous index of the tab in the {@link TabModel}.
      */
+    // TODO(crbug.com/562590772): Remove once all surfaces use TabListDataProvider.
     void didMoveTab(Tab tab, int newIndex, int curIndex) {
         // Standalone tab moves triggered from external sources need to be
         // explicitly synced to the ModelList for GROUPED and NESTED layouts.
@@ -527,6 +534,8 @@ abstract class TabListLayoutDelegate implements TabGroupObserver, TabObserver {
 
     // TabGroupObserver implementation.
 
+    // TODO(crbug.com/562590772): Remove these TabGroupObserver methods, through didRemoveTabGroup,
+    // once all surfaces use TabListDataProvider.
     @Override
     public void didChangeTabGroupTitle(TabGroupId tabGroupId, String newTitle) {
         mMediator.updateTabGroupTitle(tabGroupId.getToken());
@@ -595,6 +604,7 @@ abstract class TabListLayoutDelegate implements TabGroupObserver, TabObserver {
      *
      * @param tabGroupId The {@link Token} identifying the tab group.
      */
+    // TODO(crbug.com/562590772): Remove once all surfaces use TabListDataProvider.
     boolean isGroupCollapsed(Token tabGroupId) {
         return true;
     }
@@ -605,6 +615,7 @@ abstract class TabListLayoutDelegate implements TabGroupObserver, TabObserver {
      * @param tabGroupId The {@link TabGroupId} identifying the tab group.
      * @return True if the tab group is in the process of being removed.
      */
+    // TODO(crbug.com/562590772): Remove once all surfaces use TabListDataProvider.
     boolean isRemovingTabGroup(@Nullable TabGroupId tabGroupId) {
         return tabGroupId != null && mRemovingTabGroupIds.contains(tabGroupId);
     }
@@ -633,6 +644,8 @@ abstract class TabListLayoutDelegate implements TabGroupObserver, TabObserver {
      * @param newTab The incoming {@link Tab} to be displayed at this position.
      * @return Whether the card model and incoming tab belong to the same group card in this layout.
      */
+    // TODO(crbug.com/562590772): Remove this and adjustIndexForTabMovement below once all surfaces
+    // use TabListDataProvider.
     boolean areTabsInSameGroup(PropertyModel model, Tab newTab) {
         return false;
     }
@@ -723,14 +736,15 @@ abstract class TabListLayoutDelegate implements TabGroupObserver, TabObserver {
     /**
      * Returns whether a card at {@code sourceIndex} can be reordered to {@code targetIndex}.
      *
-     * <p>Reordering is valid if both indices are valid, both cards represent a tab or tab group,
-     * and their pinned status matches.
+     * <p>Reordering is valid if the list supports reordering (it isn't sorted), both indices are
+     * valid, both cards represent a tab or tab group, and their pinned status matches.
      *
      * @param sourceIndex The index of the item being moved.
      * @param targetIndex The target index where the item would be moved.
      * @return True if reordering between the two positions is valid, false otherwise.
      */
     boolean canReorderToPosition(int sourceIndex, int targetIndex) {
+        if (!mMediator.supportsReorder()) return false;
         if (sourceIndex == targetIndex
                 || !mModelList.isValidIndex(sourceIndex)
                 || !mModelList.isValidIndex(targetIndex)) {

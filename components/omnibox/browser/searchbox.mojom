@@ -55,12 +55,6 @@ struct UrlEmphasis {
   bool scheme_dangerous = false;
 };
 
-// See components/omnibox/browser/autocomplete_match.h.
-struct ACMatchClassification {
-  uint32 offset;
-  int32 style;
-};
-
 // See components/omnibox/browser/actions/omnibox_action.h
 struct Action {
   // Controls contents in action chip. Can be HTML or text.
@@ -277,6 +271,7 @@ enum FreStage {
 struct FreState {
   FreStage stage;
   array<string> current_hotkey_tokens;
+  bool is_google_dse;
 };
 
 // Branding for the default search engine (DSE), computed in the browser so

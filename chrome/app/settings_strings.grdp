@@ -395,7 +395,7 @@
       Credit and debit cards and IBANs
     </message>
     <message name="IDS_SETTINGS_YOUR_SAVED_INFO_OFFERS_AND_LOYALTY_CARDS_SUBLABEL" desc="Sublabel for the 'Deals and rewards' link row on the 'Your saved info' page. The page lists the user's offers (such as promo codes) and loyalty cards saved in Google Wallet.">
-      Promo codes and loyalty cards
+      Offers and loyalty cards
     </message>
     <message name="IDS_SETTINGS_YOUR_SAVED_INFO_CONTACT_INFO_SUBLABEL" desc="Sublabel for the Contact info link row on the 'Your saved info' page.">
       Home, work, and more
@@ -4139,9 +4139,18 @@
   <message name="IDS_SETTINGS_AI_PAGE_MAIN_SUBLABEL_1" desc="This is a bullet point on a card that sets the context for the ‘AI innovations’ section of Chrome’s settings. Here, the user can see settings related to AI (artificial intelligence) in this section; these settings include Help me write and more. This bullet point is after the ‘Reimagine Chrome, supercharged with AI’ title and ‘Things to consider’ subheading. We want users to read this card and understand the considerations that apply to all Chrome’s AI features. This bullet point specifically notes that AI features are actively developing and results may include errors. The tone should be informative." formatter_data="android_java">
     These features use AI, are in early development, and won’t always get it right
   </message>
-  <message name="IDS_SETTINGS_AI_PAGE_MAIN_SUBLABEL_2" desc="This is a bullet point on a card that sets the context for the ‘AI innovations’ section of Chrome’s settings. Here, the user can see settings related to AI (artificial intelligence) in this section; these settings include Help me write and more. This bullet point is after the ‘Reimagine Chrome, supercharged with AI’ title and ‘Things to consider’ subheading. We want users to read this card and understand the considerations that apply to all Chrome’s AI features. This bullet point specifically notes that AI features will send data to Google servers in order to provide the feature’s respective benefit. The tone should be informative." formatter_data="android_java">
-    When you use these features, relevant data is sent to Google in order to create AI experiences
-  </message>
+  <if expr="is_android">
+    <then>
+      <message name="IDS_SETTINGS_AI_PAGE_MAIN_SUBLABEL_2" desc="This is a bullet point on a card that sets the context for the ‘AI innovations’ section of Chrome’s settings. Here, the user can see settings related to AI (artificial intelligence) in this section; these settings include Help me write and more. This bullet point is after the ‘Reimagine Chrome, supercharged with AI’ title and ‘Things to consider’ subheading. We want users to read this card and understand the considerations that apply to all Chrome’s AI features. This bullet point specifically notes that AI features will send data to Google servers in order to provide the feature’s respective benefit. The tone should be informative." formatter_data="android_java">
+        When you use these features, relevant data is sent to Google in order to create AI experiences
+      </message>
+    </then>
+    <else>
+      <message name="IDS_SETTINGS_AI_PAGE_MAIN_SUBLABEL_2_DESKTOP" desc="This is a bullet point on a card that sets the context for the ‘AI innovations’ section of Chrome’s settings. Here, the user can see settings related to AI (artificial intelligence) in this section; these settings include Help me write and more. This bullet point is after the ‘Reimagine Chrome, supercharged with AI’ title and ‘Things to consider’ subheading. We want users to read this card and understand the considerations that apply to all Chrome’s AI features. This bullet point specifically notes that some (not all) AI features send data to Google servers and directs users to review the relevant feature settings for details. The tone should be informative.">
+        Some of these features send data to Google. Review the relevant settings for details
+      </message>
+    </else>
+  </if>
   <if expr="is_android">
     <then>
       <message name="IDS_SETTINGS_AI_PAGE_MAIN_MANAGED_SUBLABEL_3" desc="This is a bullet point on a card that sets the context for the ‘AI innovations’ section of Chrome’s settings. Here, the user can see settings related to AI (artificial intelligence) in this section; these settings include Help me write and more. This bullet point is after the ‘Reimagine Chrome, supercharged with AI’ title and ‘Things to consider’ subheading. We want users to read this card and understand the considerations that apply to all Chrome’s AI features. This bullet point specifically notes that AI features are actively developing, and that humans may review feature usage and corresponding data in order to further improve the feature. The tone should be informative." formatter_data="android_java">
@@ -4210,6 +4219,21 @@
   <message name="IDS_SETTINGS_SKILLS_THINGS_TO_CONSIDER_BULLET_TWO" desc="Second bullet point under the 'Things to consider' column in the Skills settings page.">
     Skills are saved to your Google Account
   </message>
+  <!-- Agents Settings Page -->
+  <!-- TODO(crbug.com/593046030): Make these translatable when finalized. -->
+  <message name="IDS_SETTINGS_AGENTS_SETTING_LABEL" translateable="false" desc="Label for the Agents settings entry and subpage title.">
+    Agents
+  </message>
+  <message name="IDS_SETTINGS_AGENTS_SETTING_SUBLABEL" translateable="false" desc="Sublabel for the Agents settings entry.">
+    Manage permissions for AI agents
+  </message>
+  <message name="IDS_SETTINGS_AGENTS_AUTO_APPROVE_PERMISSIONS_LABEL" translateable="false" desc="Label for the toggle that auto-approves agent permission requests.">
+    Auto-approve agent permissions
+  </message>
+  <message name="IDS_SETTINGS_AGENTS_AUTO_APPROVE_PERMISSIONS_SUBLABEL" translateable="false" desc="Sublabel for the toggle that auto-approves agent permission requests.">
+    Allow agents to perform tasks without asking for permission each time
+  </message>
+
   <!-- Dictation Settings Page -->
   <!-- TODO(b/510738735): Make these translatable when finalized. -->
   <message name="IDS_SETTINGS_DICTATION_PREFERENCES_HEADER" translateable="false" desc="Header for the Preferences section in Dictation settings page.">
@@ -4224,4 +4248,15 @@
   <message name="IDS_SETTINGS_DICTATION_SHORTCUT_CLEAR_LABEL" translateable="false" desc="Accessibility label for the clear keyboard shortcut button icon.">
     Clear keyboard shortcut
   </message>
+  <message name="IDS_SETTINGS_DICTATION_ON_DEVICE_LABEL" translateable="false" desc="Label for the toggle to use an on-device speech recognition model in Dictation settings page.">
+    Use on-device model
+  </message>
+  <message name="IDS_SETTINGS_DICTATION_ON_DEVICE_SUBLABEL" translateable="false" desc="Sublabel for the toggle to use an on-device speech recognition model in Dictation settings page.">
+    Turning this on will download a local Live Caption and Transcription Model.
+  </message>
+  <if expr="_google_chrome">
+    <message name="IDS_SETTINGS_DICTATION_ON_DEVICE_SUBLABEL_WITH_LINK" translateable="false" desc="Sublabel with a link to On-device AI settings for the toggle to use an on-device speech recognition model in Dictation settings page.">
+      Turning this on will download a local Live Caption and Transcription Model. You can manage all your on-device models <ph name="BEGIN_LINK">&lt;a href="$1"&gt;</ph>here<ph name="END_LINK">&lt;/a&gt;</ph>.
+    </message>
+  </if>
 </grit-part>

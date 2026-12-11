@@ -16,6 +16,7 @@
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/signin/account_switching_metrics.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "components/metrics/profile_metrics_service.h"
@@ -74,6 +75,7 @@ void RecordProfileSessionDuration(Profile* profile,
   ProfileMetricsServiceFactory::GetForProfile(profile)->UmaHistogramCustomTimes(
       "Profile.SessionDuration", session_length, base::Milliseconds(1),
       base::Hours(24), 50);
+  signin::MaybeRecordAccountSwitchingSessionDuration(profile, session_length);
 }
 
 void RecordBrowserActivation(Profile* profile) {
@@ -127,6 +129,16 @@ void ProfileActivityMetricsRecorder::Initialize() {
 }
 
 // static
+void ProfileActivityMetricsRecorder::ObserveProfileManager(
+    ProfileManager* profile_manager) {
+  if (!g_profile_activity_metrics_recorder || !profile_manager) {
+    return;
+  }
+  g_profile_activity_metrics_recorder->profile_manager_observation_.Observe(
+      profile_manager);
+}
+
+// static
 void ProfileActivityMetricsRecorder::CleanupForTesting() {
   CHECK(g_profile_activity_metrics_recorder, base::NotFatalUntil::M162);
   delete g_profile_activity_metrics_recorder;
@@ -138,6 +150,7 @@ void ProfileActivityMetricsRecorder::OnBrowserActivated(
   Profile* active_profile = browser->GetProfile()->GetOriginalProfile();
 
   RecordBrowserActivation(active_profile);
+  signin::MaybeRecordAccountSwitchingProfileActive(active_profile);
 
   if (running_session_profile_ != active_profile) {
     // No-op, if starting a new session (|running_session_profile_| is nullptr).
@@ -192,6 +205,15 @@ void ProfileActivityMetricsRecorder::OnSessionEnded(
   profile_observation_.Reset();
   running_session_profile_ = nullptr;
   last_session_end_ = base::TimeTicks::Now();
+}
+
+void ProfileActivityMetricsRecorder::OnProfileMarkedForPermanentDeletion(
+    Profile* profile) {
+  signin::MaybeRecordAccountSwitchingProfileDeleted(profile);
+}
+
+void ProfileActivityMetricsRecorder::OnProfileManagerDestroying() {
+  profile_manager_observation_.Reset();
 }
 
 void ProfileActivityMetricsRecorder::OnProfileWillBeDestroyed(

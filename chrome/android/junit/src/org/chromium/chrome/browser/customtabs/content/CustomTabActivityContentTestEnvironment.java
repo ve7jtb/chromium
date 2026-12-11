@@ -47,7 +47,6 @@ import org.chromium.chrome.browser.browserservices.ui.controller.Verifier;
 import org.chromium.chrome.browser.compositor.CompositorViewHolder;
 import org.chromium.chrome.browser.content.WebContentsFactory;
 import org.chromium.chrome.browser.content.WebContentsFactoryJni;
-import org.chromium.chrome.browser.crypto.CipherFactory;
 import org.chromium.chrome.browser.customtabs.CloseButtonNavigator;
 import org.chromium.chrome.browser.customtabs.CustomTabAuthUrlHeuristics;
 import org.chromium.chrome.browser.customtabs.CustomTabAuthUrlHeuristicsJni;
@@ -68,15 +67,15 @@ import org.chromium.chrome.browser.preloading.PreloadingDataBridge;
 import org.chromium.chrome.browser.preloading.PreloadingDataBridgeJni;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileProvider;
+import org.chromium.chrome.browser.session_crypto.SessionStateCryptor;
 import org.chromium.chrome.browser.tab.Tab;
-import org.chromium.chrome.browser.tabmodel.AsyncTabCreationParams;
 import org.chromium.chrome.browser.tabmodel.AsyncTabParams;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelInitializer;
 import org.chromium.chrome.browser.tabmodel.TabModelSelectorImpl;
 import org.chromium.chrome.browser.tabmodel.TabReparentingParams;
 import org.chromium.chrome.browser.toolbar.ToolbarManager;
-import org.chromium.content_public.browser.LoadUrlParams;
+import org.chromium.components.embedder_support.util.Origin;
 import org.chromium.content_public.browser.NavigationController;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.content_public.browser.test.mock.MockWebContents;
@@ -122,7 +121,7 @@ public class CustomTabActivityContentTestEnvironment extends TestWatcher {
     @Mock public MockWebContents webContents;
     @Mock public CustomTabMinimizationManagerHolder mMinimizationManagerHolder;
     @Spy public ProfileProvider profileProvider;
-    @Mock public CipherFactory cipherFactory;
+    @Mock public SessionStateCryptor sessionStateCryptor;
     @Mock private Profile mProfile;
     @Mock private Profile mIncognitoProfile;
     @Mock CustomTabAuthUrlHeuristics.Natives mCustomTabAuthUrlHeuristicsJniMock;
@@ -199,10 +198,20 @@ public class CustomTabActivityContentTestEnvironment extends TestWatcher {
         when(mIncognitoProfile.isOffTheRecord()).thenReturn(true);
         when(webContents.getLastCommittedUrl()).thenReturn(JUnitTestGURLs.INITIAL_URL);
         when(verifier.verify(any())).thenReturn(Promise.fulfilled(true));
+        when(verifier.wasPreviouslyVerified(any())).thenReturn(true);
+        when(verifier.getVerifiedScope(any()))
+                .thenAnswer(
+                        invocation -> {
+                            String url = invocation.getArgument(0);
+                            Origin origin = Origin.create(url);
+                            return origin != null ? origin.toString() : url;
+                        });
         when(currentPageVerifier.getState())
                 .thenReturn(
                         new CurrentPageVerifier.VerificationState(
-                                "", "", CurrentPageVerifier.VerificationStatus.SUCCESS));
+                                Origin.createOrThrow(INITIAL_URL).toString(),
+                                INITIAL_URL,
+                                CurrentPageVerifier.VerificationStatus.SUCCESS));
     }
 
     @Override
@@ -230,7 +239,7 @@ public class CustomTabActivityContentTestEnvironment extends TestWatcher {
                 () -> mSavedInstanceState,
                 /* windowAndroid= */ null,
                 tabModelInitializer,
-                cipherFactory,
+                sessionStateCryptor,
                 lifecycleDispatcher,
                 resumeManager);
     }
@@ -279,16 +288,6 @@ public class CustomTabActivityContentTestEnvironment extends TestWatcher {
         when(tabModelSelector.getCurrentTab()).thenReturn(tab);
         when(tabModelOrchestrator.getCurrentTab()).thenReturn(tab);
         when(tabModel.iterator()).thenAnswer(inv -> List.of(tab).iterator());
-    }
-
-    public WebContents prepareTransferredWebcontents() {
-        int tabId = 1;
-        WebContents webContents = mock(WebContents.class);
-        AsyncTabParamsManagerSingleton.getInstance()
-                .add(tabId, new AsyncTabCreationParams(mock(LoadUrlParams.class), webContents));
-        IntentHandler.setTabId(mIntent, tabId);
-        IntentUtils.setForceIsTrustedIntentForTesting(true);
-        return webContents;
     }
 
     public Tab prepareHiddenTab() {

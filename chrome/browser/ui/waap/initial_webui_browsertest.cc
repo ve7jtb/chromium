@@ -12,6 +12,7 @@
 #include "base/command_line.h"
 #include "base/files/file_path.h"
 #include "base/metrics/statistics_recorder.h"
+#include "base/process/process_handle.h"
 #include "base/run_loop.h"
 #include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
@@ -20,12 +21,15 @@
 #include "base/time/time.h"
 #include "base/values.h"
 #include "build/build_config.h"
+#include "chrome/browser/browser_features.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/extensions/api/tabs/windows_api.h"
+#include "chrome/browser/lifetime/termination_notification.h"
 #include "chrome/browser/page_load_metrics/page_load_metrics_initialize.h"
 #include "chrome/browser/prefs/session_startup_pref.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_test_util.h"
 #include "chrome/browser/sessions/session_restore.h"
@@ -39,6 +43,7 @@
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
+#include "chrome/browser/ui/location_bar/location_bar.h"
 #include "chrome/browser/ui/omnibox/omnibox_controller.h"
 #include "chrome/browser/ui/startup/startup_browser_creator_impl.h"
 #include "chrome/browser/ui/startup/startup_types.h"
@@ -46,13 +51,13 @@
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
 #include "chrome/browser/ui/views/toolbar/webui_toolbar_web_view.h"
-#include "chrome/browser/ui/waap/initial_web_ui_manager.h"
 #include "chrome/browser/ui/waap/initial_webui_metrics_dispatcher.h"
 #include "chrome/browser/ui/waap/initial_webui_profile_service.h"
 #include "chrome/browser/ui/waap/initial_webui_profile_service_factory.h"
 #include "chrome/browser/ui/waap/initial_webui_window_metrics_manager.h"
 #include "chrome/browser/ui/waap/waap_utils.h"
 #include "chrome/browser/ui/waap/window_creation.h"
+#include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_web_contents_helper.h"
 #include "chrome/browser/ui/webui/top_chrome/top_chrome_webui_profile.h"
 #include "chrome/browser/ui/webui/top_chrome/top_chrome_webui_user_profile.h"
 #include "chrome/browser/ui/webui/top_chrome/webui_contents_prerenderer.h"
@@ -81,7 +86,10 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
+#include "content/public/browser/site_instance.h"
+#include "content/public/browser/site_instance_process_assignment.h"
 #include "content/public/browser/spare_render_process_host_manager.h"
+#include "content/public/browser/web_contents.h"
 #include "content/public/common/content_features.h"
 #include "content/public/common/content_switches.h"
 #include "content/public/common/result_codes.h"
@@ -111,6 +119,11 @@
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 #include "url/url_constants.h"
+
+#if BUILDFLAG(IS_WIN)
+#include "base/scoped_observation.h"
+#include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
+#endif
 
 namespace waap {
 namespace {
@@ -262,7 +275,8 @@ class InitialWebUIBrowserTestBase : public InProcessBrowserTest {
     content::WebContents::CreateParams new_contents_params(
         browser_context,
         content::SiteInstance::CreateForURL(browser_context, url));
-    new_contents_params.is_for_initial_webui = waap::IsForInitialWebUI(url);
+    new_contents_params.is_for_initial_webui =
+        waap::IsForInitialWebUI(browser_context, url);
     std::unique_ptr<content::WebContents> new_web_contents(
         content::WebContents::Create(new_contents_params));
     if (initializer) {
@@ -305,8 +319,8 @@ IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
                        Flag_NonTopChromeCommittedFirst) {
   // 1) Navigate to non-TopChrome WebUI in a new WebContents.
   GURL url(chrome::kChromeUIVersionURL);
-  EXPECT_FALSE(IsTopChromeWebUIURL(url));
-  EXPECT_FALSE(IsForInitialWebUI(url));
+  EXPECT_FALSE(UsesTopChromeWebUIProcess(url));
+  EXPECT_FALSE(IsForInitialWebUI(browser()->GetProfile(), url));
   std::unique_ptr<content::WebContents> non_initial_webui_web_contents =
       CreateAndNavigateWebContents(url, nullptr);
   // Ensure that the process doesn't have the TopChrome WebUI flag set.
@@ -316,8 +330,8 @@ IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
 
   // 2) Navigate to initial WebUI in a new WebContents.
   GURL url2(chrome::kChromeUIWebUIToolbarURL);
-  EXPECT_TRUE(IsTopChromeWebUIURL(url2));
-  EXPECT_TRUE(IsForInitialWebUI(url2));
+  EXPECT_TRUE(UsesTopChromeWebUIProcess(url2));
+  EXPECT_TRUE(IsForInitialWebUI(browser()->GetProfile(), url2));
   WebUIToolbarInitializer initializer(browser());
 
   std::unique_ptr<content::WebContents> initial_webui_web_contents =
@@ -357,7 +371,7 @@ IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
                        InitialWebUIProcessSharing) {
   // 1) Navigate to initial WebUI in a new WebContents.
   GURL url(chrome::kChromeUIWebUIToolbarURL);
-  EXPECT_TRUE(IsTopChromeWebUIURL(url));
+  EXPECT_TRUE(UsesTopChromeWebUIProcess(url));
   WebUIToolbarInitializer initializer(browser());
   std::unique_ptr<content::WebContents> initial_webui_web_contents =
       CreateAndNavigateWebContents(url, &initializer);
@@ -370,7 +384,7 @@ IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
   // 2) Navigate to another TopChrome WebUI (but not Initial WebUI) in a new
   // WebContents.
   GURL url2(chrome::kChromeUITabSearchURL);
-  EXPECT_TRUE(IsTopChromeWebUIURL(url2));
+  EXPECT_TRUE(UsesTopChromeWebUIProcess(url2));
   std::unique_ptr<content::WebContents> non_initial_webui_web_contents =
       CreateAndNavigateWebContents(url2, nullptr);
 
@@ -394,7 +408,7 @@ IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
 
   // 4) Navigate to another non-Initial TopChrome WebUI in a new WebContents.
   GURL url3(chrome::kChromeUIReadLaterURL);
-  EXPECT_TRUE(IsTopChromeWebUIURL(url3));
+  EXPECT_TRUE(UsesTopChromeWebUIProcess(url3));
   std::unique_ptr<content::WebContents> non_initial_webui_web_contents2 =
       CreateAndNavigateWebContents(url3, nullptr);
 
@@ -465,15 +479,20 @@ class InitialWebUINavigationTimelineBrowserTest : public InProcessBrowserTest {
   ukm::TestAutoSetUkmRecorder& ukm_recorder() { return *ukm_recorder_; }
 
   std::unique_ptr<content::WebContents>
-  CreateAndNavigateWebContentsWithoutPrecreatedSiteInstance(
+  CreateAndNavigateWebContentsWithoutPrecreatedRenderer(
       const GURL& url,
       WebUIControllerInitalizer* initializer) {
     content::BrowserContext* browser_context = browser()
                                                    ->tab_strip_model()
                                                    ->GetActiveWebContents()
                                                    ->GetBrowserContext();
-    content::WebContents::CreateParams new_contents_params(browser_context);
-    new_contents_params.is_for_initial_webui = waap::IsForInitialWebUI(url);
+    content::WebContents::CreateParams new_contents_params(
+        browser_context,
+        content::SiteInstance::CreateForURL(browser_context, url));
+    new_contents_params.desired_renderer_state =
+        content::WebContents::CreateParams::kNoRendererProcess;
+    new_contents_params.is_for_initial_webui =
+        waap::IsForInitialWebUI(browser_context, url);
     std::unique_ptr<content::WebContents> new_web_contents(
         content::WebContents::Create(new_contents_params));
     if (initializer) {
@@ -520,11 +539,10 @@ IN_PROC_BROWSER_TEST_F(InitialWebUINavigationTimelineBrowserTest,
   ukm_recorder().SetOnAddEntryCallback(NavigationTimeline::kEntryName,
                                        ukm_loop.QuitClosure());
 
-  // Use the helper that does not pre-create SiteInstance to ensure the process
+  // Use the helper that defers renderer process creation to ensure the process
   // is created after navigation starts.
   std::unique_ptr<content::WebContents> initial_webui_web_contents =
-      CreateAndNavigateWebContentsWithoutPrecreatedSiteInstance(url,
-                                                                &initializer);
+      CreateAndNavigateWebContentsWithoutPrecreatedRenderer(url, &initializer);
 
   // 3) Wait for the UKM entry to be recorded.
   if (ukm_recorder().GetEntriesByName(NavigationTimeline::kEntryName).empty()) {
@@ -664,20 +682,10 @@ IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
       1);
 }
 
-class InitialWebUIDeferShowBrowserTest : public InitialWebUIBrowserTestBase {
- public:
-  InitialWebUIDeferShowBrowserTest()
-      : InitialWebUIBrowserTestBase(
-            {{features::kWebUIReloadButton,
-              {{"WebUIReloadButtonDeferBrowserViewShow", "true"}}}}) {}
-};
-
-// Verifies that showing a new browser window via `ShowInactive()` (e.g.
-// background `Target.createTarget` or inactive window navigations) defers
-// showing the window until the WebUI toolbar loads and records
-// `ShowRequestedToFirstPaint3`.
-IN_PROC_BROWSER_TEST_F(InitialWebUIDeferShowBrowserTest,
-                       RecordsShowRequestedToFirstPaintForShowInactive) {
+// Verifies that showing a new browser window via `Show()` notifies
+// `InitialWebUIWindowMetricsManager` and records `ShowRequestedToFirstPaint3`.
+IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
+                       RecordsShowRequestedToFirstPaintForShow) {
   base::HistogramTester histogram_tester;
 
   BrowserWindowCreateParams params(browser()->GetProfile(),
@@ -686,20 +694,11 @@ IN_PROC_BROWSER_TEST_F(InitialWebUIDeferShowBrowserTest,
       waap::CreateBrowserWindowAndRecordCreationSource(
           std::move(params), waap::NewWindowCreationSource::kNavigation);
 
-  auto* webui_manager = InitialWebUIManager::From(new_browser);
-  ASSERT_TRUE(webui_manager);
-  EXPECT_TRUE(webui_manager->IsInitialWebUIPending());
-
   auto* manager = InitialWebUIWindowMetricsManager::From(new_browser);
   ASSERT_TRUE(manager);
   manager->SkipStartupForTesting();
 
-  new_browser->GetWindow()->ShowInactive();
-  EXPECT_TRUE(webui_manager->IsShowPending());
-  EXPECT_FALSE(new_browser->GetWindow()->IsVisible());
-
-  webui_manager->OnWebUIToolbarLoaded();
-  EXPECT_FALSE(webui_manager->IsShowPending());
+  new_browser->GetWindow()->Show();
   EXPECT_TRUE(new_browser->GetWindow()->IsVisible());
 
   base::TimeTicks t1 = base::TimeTicks::Now();
@@ -714,6 +713,136 @@ IN_PROC_BROWSER_TEST_F(InitialWebUIDeferShowBrowserTest,
       "InitialWebUI.NewWindow.Navigation.WithExistingWindow.BrowserWindow."
       "ShowRequestedToFirstPaint3",
       1);
+
+  CloseBrowserSynchronously(new_browser);
+}
+
+// Verifies that showing a new browser window via `ShowInactive()` (e.g.
+// background `Target.createTarget` or inactive window navigations) shows the
+// window and records `ShowRequestedToFirstPaint3`.
+IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
+                       RecordsShowRequestedToFirstPaintForShowInactive) {
+  base::HistogramTester histogram_tester;
+
+  BrowserWindowCreateParams params(browser()->GetProfile(),
+                                   /*from_user_gesture=*/true);
+  BrowserWindowInterface* new_browser =
+      waap::CreateBrowserWindowAndRecordCreationSource(
+          std::move(params), waap::NewWindowCreationSource::kNavigation);
+
+  auto* manager = InitialWebUIWindowMetricsManager::From(new_browser);
+  ASSERT_TRUE(manager);
+  manager->SkipStartupForTesting();
+
+  new_browser->GetWindow()->ShowInactive();
+  EXPECT_TRUE(new_browser->GetWindow()->IsVisible());
+
+  base::TimeTicks t1 = base::TimeTicks::Now();
+  manager->OnBrowserWindowFirstPresentation(t1);
+  manager->GetMetricsDispatcher().OnFirstPaint(t1 + base::Milliseconds(50));
+
+  histogram_tester.ExpectTotalCount(
+      "InitialWebUI.NewWindow.AllSources.WithExistingWindow.BrowserWindow."
+      "ShowRequestedToFirstPaint3",
+      1);
+  histogram_tester.ExpectTotalCount(
+      "InitialWebUI.NewWindow.Navigation.WithExistingWindow.BrowserWindow."
+      "ShowRequestedToFirstPaint3",
+      1);
+
+  CloseBrowserSynchronously(new_browser);
+}
+
+// Verifies that activating a browser window via `Activate()` notifies
+// `InitialWebUIWindowMetricsManager` and records `ShowRequestedToFirstPaint3`.
+IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
+                       RecordsShowRequestedToFirstPaintForActivate) {
+  base::HistogramTester histogram_tester;
+
+  BrowserWindowCreateParams params(browser()->GetProfile(),
+                                   /*from_user_gesture=*/true);
+  BrowserWindowInterface* new_browser =
+      waap::CreateBrowserWindowAndRecordCreationSource(
+          std::move(params), waap::NewWindowCreationSource::kNavigation);
+
+  auto* manager = InitialWebUIWindowMetricsManager::From(new_browser);
+  ASSERT_TRUE(manager);
+  manager->SkipStartupForTesting();
+
+  new_browser->GetWindow()->Activate();
+
+  base::TimeTicks t1 = base::TimeTicks::Now();
+  manager->OnBrowserWindowFirstPresentation(t1);
+  manager->GetMetricsDispatcher().OnFirstPaint(t1 + base::Milliseconds(50));
+
+  histogram_tester.ExpectTotalCount(
+      "InitialWebUI.NewWindow.AllSources.WithExistingWindow.BrowserWindow."
+      "ShowRequestedToFirstPaint3",
+      1);
+  histogram_tester.ExpectTotalCount(
+      "InitialWebUI.NewWindow.Navigation.WithExistingWindow.BrowserWindow."
+      "ShowRequestedToFirstPaint3",
+      1);
+
+  CloseBrowserSynchronously(new_browser);
+}
+
+// Verifies that closing a shown browser window before its first presentation
+// records `ClosedBeforeFirstPaint` metrics for both new and startup windows.
+IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
+                       RecordsClosedBeforeFirstPaintForShow) {
+  base::HistogramTester histogram_tester;
+
+  {
+    BrowserWindowCreateParams params(browser()->GetProfile(),
+                                     /*from_user_gesture=*/true);
+    BrowserWindowInterface* new_browser =
+        waap::CreateBrowserWindowAndRecordCreationSource(
+            std::move(params), waap::NewWindowCreationSource::kNavigation);
+
+    auto* manager = InitialWebUIWindowMetricsManager::From(new_browser);
+    ASSERT_TRUE(manager);
+    manager->SkipStartupForTesting();
+
+    new_browser->GetWindow()->Show();
+    views::Widget* widget = views::Widget::GetWidgetForNativeWindow(
+        new_browser->GetWindow()->GetNativeWindow());
+    ASSERT_TRUE(widget);
+    widget->CloseNow();
+  }
+
+  histogram_tester.ExpectTotalCount(
+      "InitialWebUI.NewWindow.AllSources.WithExistingWindow.BrowserWindow."
+      "ClosedBeforeFirstPaint3",
+      1);
+  histogram_tester.ExpectTotalCount(
+      "InitialWebUI.NewWindow.Navigation.WithExistingWindow.BrowserWindow."
+      "ClosedBeforeFirstPaint3",
+      1);
+
+  {
+    startup_metric_utils::GetBrowser().ResetSessionForTesting();
+#if BUILDFLAG(IS_CHROMEOS)
+    startup_metric_utils::GetBrowser().RecordWebContentsStartTime(
+        base::TimeTicks::Now());
+#endif
+    InitialWebUIWindowMetricsManager::ResetForTesting();
+
+    BrowserWindowCreateParams startup_params(browser()->GetProfile(),
+                                             /*from_user_gesture=*/true);
+    BrowserWindowInterface* startup_browser =
+        CreateBrowserWindowForTesting(std::move(startup_params));
+    ASSERT_TRUE(startup_browser);
+
+    startup_browser->GetWindow()->Show();
+    views::Widget* startup_widget = views::Widget::GetWidgetForNativeWindow(
+        startup_browser->GetWindow()->GetNativeWindow());
+    ASSERT_TRUE(startup_widget);
+    startup_widget->CloseNow();
+  }
+
+  histogram_tester.ExpectTotalCount(
+      "InitialWebUI.Startup.BrowserWindow.ClosedBeforeFirstPaint", 1);
 }
 
 // Verifies that the WebUI toolbar records the reload button creation exactly
@@ -736,12 +865,52 @@ IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
                                      /*sample=*/1, 1);
 }
 
+class InitialWebUINonReloadToolbarBrowserTest : public InProcessBrowserTest {
+ public:
+  InitialWebUINonReloadToolbarBrowserTest() {
+    scoped_feature_list_.InitWithFeatures(
+        {features::kInitialWebUI, features::kWebUIHomeButton,
+         features::kSkipIPCChannelPausingForNonGuests,
+         features::kWebUIInProcessResourceLoadingV2},
+        {features::kWebUIToolbar, features::kWebUIReloadButton});
+  }
+
+ private:
+  base::test::ScopedFeatureList scoped_feature_list_;
+};
+
+// Verifies that when a non-reload WebUI toolbar element is enabled without
+// `kWebUIReloadButton`, both `WebUIToolbarWebView` and Views `ReloadButton` are
+// created, but only the WebUI toolbar reports InitialWebUI metrics.
+IN_PROC_BROWSER_TEST_F(InitialWebUINonReloadToolbarBrowserTest,
+                       RecordsCreationOnceForNonReloadWebUIToolbar) {
+  ASSERT_TRUE(features::IsWebUIToolbarEnabled());
+  ASSERT_FALSE(features::IsWebUIReloadButtonEnabled());
+  base::HistogramTester histogram_tester;
+
+  BrowserWindowCreateParams params(browser()->GetProfile(),
+                                   /*from_user_gesture=*/true);
+  BrowserWindowInterface* new_browser =
+      CreateBrowserWindowForTesting(std::move(params));
+  ASSERT_TRUE(InitialWebUIWindowMetricsManager::From(new_browser));
+  AddBlankTabAndShow(new_browser);
+
+  auto* toolbar_button_provider = ToolbarButtonProvider::From(new_browser);
+  ASSERT_TRUE(toolbar_button_provider);
+  EXPECT_TRUE(toolbar_button_provider->GetWebUIToolbarViewForTesting());
+  EXPECT_TRUE(toolbar_button_provider->GetReloadButton());
+
+  // Bucket 1 corresponds to `InitialWebUIView::kReloadButton`.
+  histogram_tester.ExpectBucketCount("InitialWebUI.View.Creation",
+                                     /*sample=*/1, 1);
+}
+
 // Verifies the `NewWindowCreationSource` that each window creation entry point
 // assigns to the window it creates.
 class InitialWebUIWindowCreationSourceBrowserTest
     : public InitialWebUIBrowserTestBase {
  protected:
-  static waap::NewWindowCreationSource GetCreationSource(
+  static std::optional<waap::NewWindowCreationSource> GetCreationSource(
       BrowserWindowInterface* browser) {
     auto* manager = InitialWebUIWindowMetricsManager::From(browser);
     CHECK(manager);
@@ -1122,37 +1291,12 @@ IN_PROC_BROWSER_TEST_F(InitialWebUIMetricsDropBrowserTest,
   }
 }
 
-// TODO(crbug.com/493786816): Add test case for startup metrics verification
-// once flaky behaviors on ChromeOS are fixed.
-// Note: On ChromeOS when run with `WebUIReloadButtonDeferBrowserViewShow=true`,
-// the `UserSessionManager::LaunchBrowser()` function is responsible for
-// triggering startup metrics profiling by calling
-// `metrics::BeginFirstWebContentsProfiling()`. However, it contains an explicit
-// guard that only triggers profiling if the browser window is "active"
-// according to the window manager:
-// ```cpp
-//   aura::Window* active_window = ash::window_util::GetActiveWindow();
-//   bool is_browser_window_active =
-//       active_window && active_window->GetProperty(chromeos::kAppTypeKey) ==
-//                            chromeos::AppType::BROWSER;
-//   if (is_browser_window_active) {
-//     metrics::BeginFirstWebContentsProfiling();
-//   }
-// ```
-// When the deferral feature is enabled, `is_browser_window_active` evaluates to
-// false at this initial trigger point. Hence,
-// `metrics::BeginFirstWebContentsProfiling()` is skipped, and the startup
-// metrics, such as `Startup.FirstWebContents.NonEmptyPaint3`, are never
-// recorded.
-
 class InitialWebUISurfaceSyncBrowserTest : public InitialWebUIBrowserTestBase {
  public:
   InitialWebUISurfaceSyncBrowserTest()
       : InitialWebUIBrowserTestBase(
             {{blink::features::kInitialWebUISurfaceSync, {}},
-             {features::kBypassOutdatedSurfaceActivation, {}},
-             {features::kWebUIReloadButton,
-              {{"WebUIReloadButtonDeferBrowserViewShow", "false"}}}}) {}
+             {features::kBypassOutdatedSurfaceActivation, {}}}) {}
 };
 
 IN_PROC_BROWSER_TEST_F(InitialWebUISurfaceSyncBrowserTest,
@@ -1191,18 +1335,9 @@ IN_PROC_BROWSER_TEST_F(InitialWebUISurfaceSyncBrowserTest,
 
 #if BUILDFLAG(IS_WIN)
 
-class InitialWebUIMinimizedWindowBrowserTest
-    : public InitialWebUIBrowserTestBase {
- public:
-  InitialWebUIMinimizedWindowBrowserTest()
-      : InitialWebUIBrowserTestBase(
-            {{features::kWebUIReloadButton,
-              {{"WebUIReloadButtonDeferBrowserViewShow", "true"}}}}) {}
-};
-
 // Tests that the duration metrics are not recorded for windows created as
 // minimized.
-IN_PROC_BROWSER_TEST_F(InitialWebUIMinimizedWindowBrowserTest,
+IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
                        InitiallyMinimizedWindowSkipsMetrics) {
   base::HistogramTester histogram_tester;
 
@@ -1236,20 +1371,30 @@ IN_PROC_BROWSER_TEST_F(InitialWebUIMinimizedWindowBrowserTest,
 
   // Verify ShowRequestedToFirstPaint was not recorded.
   histogram_tester.ExpectTotalCount(
+      "InitialWebUI.NewWindow.AllSources.WithExistingWindow.BrowserWindow."
+      "ShowRequestedToFirstPaint3",
+      0);
+  histogram_tester.ExpectTotalCount(
       "InitialWebUI.NewWindow.AllSources.WithoutExistingWindow.BrowserWindow."
       "ShowRequestedToFirstPaint3",
       0);
 
   // Verify FirstPaintGap was not recorded.
   histogram_tester.ExpectTotalCount(
+      "InitialWebUI.NewWindow.AllSources.WithExistingWindow."
+      "BrowserWindowToReloadButton.FirstPaintGap3",
+      0);
+  histogram_tester.ExpectTotalCount(
       "InitialWebUI.NewWindow.AllSources.WithoutExistingWindow."
       "BrowserWindowToReloadButton.FirstPaintGap3",
       0);
+
+  CloseBrowserSynchronously(new_browser);
 }
 
 // Tests that the duration metrics should be skipped for the windows that are
 // restored as minimized.
-IN_PROC_BROWSER_TEST_F(InitialWebUIMinimizedWindowBrowserTest,
+IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
                        SessionRestoreMinimizedWindow) {
   Profile* profile = browser()->GetProfile();
 
@@ -1271,6 +1416,30 @@ IN_PROC_BROWSER_TEST_F(InitialWebUIMinimizedWindowBrowserTest,
   CloseBrowserSynchronously(browser());
   InitialWebUIWindowMetricsManager::ResetForTesting();
 
+  // Observe browser creation to verify that SessionRestore creates the window
+  // in the minimized state (so `ShowBrowser()` calls `Show()` while minimized
+  // and latches `should_skip_latency_metrics_`) before activating the sole
+  // restored session window.
+  class MinimizedCreationObserver : public BrowserCollectionObserver {
+   public:
+    MinimizedCreationObserver() {
+      observation_.Observe(GlobalBrowserCollection::GetInstance());
+    }
+    void OnBrowserCreated(BrowserWindowInterface* created_browser) override {
+      observation_.Reset();
+      was_minimized_on_creation_ = created_browser->GetWindow() &&
+                                   created_browser->GetWindow()->IsMinimized();
+    }
+    bool was_minimized_on_creation() const {
+      return was_minimized_on_creation_;
+    }
+
+   private:
+    bool was_minimized_on_creation_ = false;
+    base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
+        observation_{this};
+  } creation_observer;
+
   // Create a new window, which should trigger session restore.
   base::HistogramTester histogram_tester;
   ui_test_utils::BrowserCreatedObserver browser_created_observer;
@@ -1279,12 +1448,13 @@ IN_PROC_BROWSER_TEST_F(InitialWebUIMinimizedWindowBrowserTest,
 
   BrowserWindowInterface* restored_browser = browser_created_observer.Wait();
   ASSERT_TRUE(restored_browser);
+  EXPECT_TRUE(creation_observer.was_minimized_on_creation());
 
-  // Verify the restored window is minimized.
-  EXPECT_TRUE(restored_browser->GetWindow()->IsMinimized());
-
-  // Restore (open) the window.
-  restored_browser->GetWindow()->Restore();
+  // SessionRestore activates the sole restored window after calling `Show()` on
+  // the minimized window, so ensure it is open before simulating paint events.
+  if (restored_browser->GetWindow()->IsMinimized()) {
+    restored_browser->GetWindow()->Restore();
+  }
   EXPECT_FALSE(restored_browser->GetWindow()->IsMinimized());
 
   // Simulate paint events (which now happen after the window is opened).
@@ -1610,6 +1780,467 @@ IN_PROC_BROWSER_TEST_F(InitialWebUISharedRendererProfilePrewarmingBrowserTest,
   ASSERT_TRUE(first_toolbar);
   EXPECT_EQ(first_toolbar->GetPrimaryMainFrame()->GetProcess(),
             toolbar->GetPrimaryMainFrame()->GetProcess());
+}
+
+// Shared base fixture for zero-window `TopChromeWebUIProfile` keep-alive
+// browser tests, providing helpers to close the last window and reopen in a
+// fresh profile directory.
+class InitialWebUISharedRendererKeepAliveTestBase
+    : public InitialWebUIBrowserTestBase {
+ protected:
+  // Forwards feature overrides to `InitialWebUIBrowserTestBase`.
+  explicit InitialWebUISharedRendererKeepAliveTestBase(
+      std::vector<base::test::FeatureRefAndParams> additional_features = {},
+      std::vector<base::test::FeatureRef> disabled_features = {})
+      : InitialWebUIBrowserTestBase(std::move(additional_features),
+                                    std::move(disabled_features)) {}
+
+  // Result of `ReopenBrowserInFreshProfile()`.
+  struct ReopenedWindow {
+    // Newly created browser window.
+    raw_ptr<BrowserWindowInterface> browser = nullptr;
+    // Fresh user profile backing `browser`.
+    raw_ptr<Profile> profile = nullptr;
+    // Loaded WebUI toolbar WebContents hosted by `browser`.
+    raw_ptr<content::WebContents> toolbar = nullptr;
+  };
+
+  // Closes `window` and waits for its user `Profile` to be destroyed.
+  void CloseWindowAndWaitForProfileDestruction(BrowserWindowInterface* window) {
+    Profile* profile = window->GetProfile();
+    const base::FilePath profile_path = profile->GetPath();
+    ProfileDestructionWaiter profile_waiter(profile);
+    CloseBrowserSynchronously(window);
+    profile_waiter.Wait();
+    EXPECT_TRUE(profile_waiter.destroyed());
+    EXPECT_FALSE(
+        g_browser_process->profile_manager()->GetProfileByPath(profile_path));
+  }
+
+  // Opens a new browser window in a fresh profile directory (simulating a
+  // zero-window reopen while avoiding races with background SQLite/pref
+  // teardown, such as `ShortcutsDatabase`, when immediately reopening a
+  // just-destroyed profile path on Windows).
+  ReopenedWindow ReopenBrowserInFreshProfile() {
+    ProfileManager* profile_manager = g_browser_process->profile_manager();
+    Profile& reopened_profile = profiles::testing::CreateProfileSync(
+        profile_manager, profile_manager->GenerateNextProfileDirectoryPath());
+    BrowserWindowInterface* reopened_browser = CreateBrowser(&reopened_profile);
+    content::WebContents* reopened_toolbar =
+        GetLoadedToolbarWebContents(reopened_browser);
+    return {reopened_browser, &reopened_profile, reopened_toolbar};
+  }
+};
+
+// Test fixture with `kTopChromeWebUISharedRenderer` and
+// `kDestroyProfileOnBrowserClose` enabled, parameterized on whether
+// `kTopChromeWebUIKeepProcessAlive` is enabled.
+class InitialWebUISharedRendererZeroWindowBrowserTest
+    : public InitialWebUISharedRendererKeepAliveTestBase,
+      public testing::WithParamInterface<bool> {
+ public:
+  // Configures `kTopChromeWebUISharedRenderer` and
+  // `kDestroyProfileOnBrowserClose`, toggling `kTopChromeWebUIKeepProcessAlive`
+  // according to the test parameter.
+  InitialWebUISharedRendererZeroWindowBrowserTest()
+      : InitialWebUISharedRendererKeepAliveTestBase(
+            GetEnabledFeatures(GetParam()),
+            GetDisabledFeatures(GetParam())) {}
+
+  // Returns whether `kTopChromeWebUIKeepProcessAlive` is enabled for this run.
+  bool IsKeepProcessAliveEnabled() const { return GetParam(); }
+
+ private:
+  // Builds the enabled feature list for the given `keep_process_alive` param.
+  static std::vector<base::test::FeatureRefAndParams> GetEnabledFeatures(
+      bool keep_process_alive) {
+    std::vector<base::test::FeatureRefAndParams> enabled = {
+        {features::kTopChromeWebUISharedRenderer, {}},
+        {features::kDestroyProfileOnBrowserClose, {}},
+    };
+    if (keep_process_alive) {
+      enabled.push_back({features::kTopChromeWebUIKeepProcessAlive, {}});
+    }
+    return enabled;
+  }
+
+  // Builds the disabled feature list for the given `keep_process_alive` param.
+  static std::vector<base::test::FeatureRef> GetDisabledFeatures(
+      bool keep_process_alive) {
+    if (keep_process_alive) {
+      return {};
+    }
+    return {features::kTopChromeWebUIKeepProcessAlive};
+  }
+};
+
+// Verifies Top Chrome WebUI renderer lifetime across zero-window states
+// (closing the last window while keeping the browser process alive, such as the
+// macOS Dock or Windows/Linux background mode and system-tray/Glic
+// keep-alive). Without `kTopChromeWebUIKeepProcessAlive`, the renderer exits
+// and reopening spawns a new process; with it enabled, the renderer stays warm
+// and is reused when a new window opens.
+IN_PROC_BROWSER_TEST_P(InitialWebUISharedRendererZeroWindowBrowserTest,
+                       RendererLifetimeAcrossZeroBrowserWindows) {
+  ScopedKeepAlive keep_alive(KeepAliveOrigin::APP_CONTROLLER,
+                             KeepAliveRestartOption::DISABLED);
+
+  content::WebContents* first_toolbar = GetLoadedToolbarWebContents(browser());
+  ASSERT_TRUE(first_toolbar);
+  content::RenderProcessHost* rph =
+      first_toolbar->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_TRUE(rph);
+  const content::ChildProcessId rph_id = rph->GetID();
+  const base::ProcessId rph_pid = rph->GetProcess().Pid();
+  ASSERT_NE(base::kNullProcessId, rph_pid);
+  EXPECT_EQ(IsKeepProcessAliveEnabled() ? 1 : 0,
+            rph->GetPendingReuseRefCountForTesting());
+
+  std::optional<content::RenderProcessHostWatcher> rph_watcher;
+  if (!IsKeepProcessAliveEnabled()) {
+    rph_watcher.emplace(
+        rph, content::RenderProcessHostWatcher::WATCH_FOR_HOST_DESTRUCTION);
+  }
+
+  CloseWindowAndWaitForProfileDestruction(browser());
+
+  if (IsKeepProcessAliveEnabled()) {
+    ASSERT_EQ(rph, content::RenderProcessHost::FromID(rph_id));
+    EXPECT_TRUE(rph->IsInitializedAndNotDead());
+    EXPECT_EQ(1, rph->GetPendingReuseRefCountForTesting());
+  } else {
+    rph_watcher->Wait();
+    EXPECT_FALSE(content::RenderProcessHost::FromID(rph_id));
+  }
+
+  base::HistogramTester histogram_tester;
+  ReopenedWindow reopened = ReopenBrowserInFreshProfile();
+  ASSERT_TRUE(reopened.toolbar);
+
+  EXPECT_EQ(webui::GetTopChromeWebUIProfile(),
+            reopened.toolbar->GetBrowserContext());
+  EXPECT_EQ(reopened.profile.get(), webui::GetUserProfile(reopened.toolbar));
+  ASSERT_TRUE(reopened.toolbar->GetWebUI());
+  EXPECT_TRUE(
+      reopened.toolbar->GetWebUI()->GetController()->GetAs<WebUIToolbarUI>());
+
+  // Wait for the reopened toolbar to finish its first non-empty paint so we
+  // verify it actually renders in the expected process.
+  WebUIToolbarWebView* reopened_toolbar_view =
+      ToolbarButtonProvider::From(reopened.browser)
+          ->GetWebUIToolbarViewForTesting();
+  ASSERT_TRUE(reopened_toolbar_view);
+  if (!reopened.toolbar->CompletedFirstVisuallyNonEmptyPaint()) {
+    base::RunLoop first_paint_loop;
+    reopened_toolbar_view->SetDidFirstNonEmptyPaintCallbackForTesting(
+        first_paint_loop.QuitClosure());
+    first_paint_loop.Run();
+  }
+  EXPECT_TRUE(reopened.toolbar->CompletedFirstVisuallyNonEmptyPaint());
+
+  content::RenderProcessHost* reopened_rph =
+      reopened.toolbar->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_TRUE(reopened_rph);
+  if (IsKeepProcessAliveEnabled()) {
+    EXPECT_EQ(rph, reopened_rph);
+    EXPECT_EQ(rph_pid, reopened_rph->GetProcess().Pid());
+    EXPECT_EQ(content::SiteInstanceProcessAssignment::REUSED_EXISTING_PROCESS,
+              reopened.toolbar->GetPrimaryMainFrame()
+                  ->GetSiteInstance()
+                  ->GetLastProcessAssignmentOutcome());
+    EXPECT_EQ(1, reopened_rph->GetPendingReuseRefCountForTesting());
+    EXPECT_GE(
+        histogram_tester.GetBucketCount(
+            "BrowserRenderProcessHost.ExistingRendererIsInitializedAndNotDead",
+            true),
+        1);
+    histogram_tester.ExpectBucketCount(
+        "BrowserRenderProcessHost.ExistingRendererIsInitializedAndNotDead",
+        false, 0);
+  } else {
+    EXPECT_NE(rph_id, reopened_rph->GetID());
+    EXPECT_EQ(content::SiteInstanceProcessAssignment::CREATED_NEW_PROCESS,
+              reopened.toolbar->GetPrimaryMainFrame()
+                  ->GetSiteInstance()
+                  ->GetLastProcessAssignmentOutcome());
+    EXPECT_EQ(0, reopened_rph->GetPendingReuseRefCountForTesting());
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         InitialWebUISharedRendererZeroWindowBrowserTest,
+                         testing::Bool(),
+                         [](const testing::TestParamInfo<bool>& info) {
+                           return info.param ? "KeepProcessAliveEnabled"
+                                             : "KeepProcessAliveDisabled";
+                         });
+
+// Test fixture with `kTopChromeWebUISharedRenderer`,
+// `kTopChromeWebUIKeepProcessAlive`, and `kDestroyProfileOnBrowserClose`
+// enabled.
+class InitialWebUISharedRendererKeepProcessAliveBrowserTest
+    : public InitialWebUISharedRendererKeepAliveTestBase {
+ public:
+  // Enables `kTopChromeWebUISharedRenderer`, `kTopChromeWebUIKeepProcessAlive`,
+  // and `kDestroyProfileOnBrowserClose`.
+  InitialWebUISharedRendererKeepProcessAliveBrowserTest()
+      : InitialWebUISharedRendererKeepAliveTestBase(
+            {{features::kTopChromeWebUISharedRenderer, {}},
+             {features::kTopChromeWebUIKeepProcessAlive, {}},
+             {features::kDestroyProfileOnBrowserClose, {}}}) {}
+};
+
+// Verifies that if the kept-alive Top Chrome WebUI renderer crashes while zero
+// browser windows are open, its pending-reuse refcount is released so the dead
+// `RenderProcessHost` is cleaned up, and reopening a window spawns a fresh
+// renderer and keeps it alive.
+IN_PROC_BROWSER_TEST_F(InitialWebUISharedRendererKeepProcessAliveBrowserTest,
+                       RecoversCleanlyIfKeptAliveRendererExitsAtZeroWindows) {
+  ScopedKeepAlive keep_alive(KeepAliveOrigin::APP_CONTROLLER,
+                             KeepAliveRestartOption::DISABLED);
+
+  content::WebContents* first_toolbar = GetLoadedToolbarWebContents(browser());
+  ASSERT_TRUE(first_toolbar);
+  content::RenderProcessHost* rph =
+      first_toolbar->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_TRUE(rph);
+  const content::ChildProcessId rph_id = rph->GetID();
+
+  CloseWindowAndWaitForProfileDestruction(browser());
+  ASSERT_EQ(rph, content::RenderProcessHost::FromID(rph_id));
+
+  content::ScopedAllowRendererCrashes allow_renderer_crashes(rph);
+  content::RenderProcessHostWatcher destruction_watcher(
+      rph, content::RenderProcessHostWatcher::WATCH_FOR_HOST_DESTRUCTION);
+  EXPECT_TRUE(rph->Shutdown(content::RESULT_CODE_KILLED));
+  destruction_watcher.Wait();
+  EXPECT_FALSE(content::RenderProcessHost::FromID(rph_id));
+
+  ReopenedWindow reopened = ReopenBrowserInFreshProfile();
+  ASSERT_TRUE(reopened.toolbar);
+
+  content::RenderProcessHost* new_rph =
+      reopened.toolbar->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_TRUE(new_rph);
+  EXPECT_NE(rph_id, new_rph->GetID());
+  EXPECT_TRUE(new_rph->IsInitializedAndNotDead());
+  EXPECT_EQ(1, new_rph->GetPendingReuseRefCountForTesting());
+}
+
+// Verifies that when the toolbar renderer crashes while a browser window is
+// still open, the dead process is unpinned, `WebUIToolbarWebView` reloads into
+// a fresh renderer process, and `TopChromeWebUIController` re-pins the
+// recovered process so it survives a subsequent zero-window transition.
+IN_PROC_BROWSER_TEST_F(InitialWebUISharedRendererKeepProcessAliveBrowserTest,
+                       RePinsAfterLiveWindowCrashAndRecovery) {
+  ScopedKeepAlive keep_alive(KeepAliveOrigin::APP_CONTROLLER,
+                             KeepAliveRestartOption::DISABLED);
+
+  content::WebContents* toolbar = GetLoadedToolbarWebContents(browser());
+  ASSERT_TRUE(toolbar);
+  content::RenderProcessHost* old_rph =
+      toolbar->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_TRUE(old_rph);
+  const base::ProcessId old_rph_pid = old_rph->GetProcess().Pid();
+  ASSERT_NE(base::kNullProcessId, old_rph_pid);
+  EXPECT_EQ(1, old_rph->GetPendingReuseRefCountForTesting());
+
+  content::ScopedAllowRendererCrashes allow_renderer_crashes(old_rph);
+  content::RenderProcessHostWatcher exit_watcher(
+      old_rph, content::RenderProcessHostWatcher::WATCH_FOR_PROCESS_EXIT);
+  content::TestNavigationObserver reload_observer(toolbar);
+
+  EXPECT_TRUE(old_rph->Shutdown(content::RESULT_CODE_KILLED));
+  exit_watcher.Wait();
+  reload_observer.Wait();
+
+  EXPECT_TRUE(reload_observer.last_navigation_succeeded());
+  EXPECT_FALSE(toolbar->IsCrashed());
+
+  content::RenderProcessHost* recovered_rph =
+      toolbar->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_TRUE(recovered_rph);
+  const content::ChildProcessId recovered_rph_id = recovered_rph->GetID();
+  const base::ProcessId recovered_rph_pid = recovered_rph->GetProcess().Pid();
+  ASSERT_NE(base::kNullProcessId, recovered_rph_pid);
+  EXPECT_NE(old_rph_pid, recovered_rph_pid);
+  EXPECT_TRUE(recovered_rph->IsInitializedAndNotDead());
+  EXPECT_EQ(1, recovered_rph->GetPendingReuseRefCountForTesting());
+
+  CloseWindowAndWaitForProfileDestruction(browser());
+
+  ASSERT_EQ(recovered_rph,
+            content::RenderProcessHost::FromID(recovered_rph_id));
+  EXPECT_TRUE(recovered_rph->IsInitializedAndNotDead());
+  EXPECT_EQ(recovered_rph_pid, recovered_rph->GetProcess().Pid());
+  EXPECT_EQ(1, recovered_rph->GetPendingReuseRefCountForTesting());
+
+  // Reopening a window reuses the recovered, re-pinned renderer process.
+  ReopenedWindow reopened = ReopenBrowserInFreshProfile();
+  ASSERT_TRUE(reopened.toolbar);
+  content::RenderProcessHost* reopened_rph =
+      reopened.toolbar->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_TRUE(reopened_rph);
+  EXPECT_EQ(recovered_rph, reopened_rph);
+  EXPECT_EQ(recovered_rph_pid, reopened_rph->GetProcess().Pid());
+  EXPECT_EQ(content::SiteInstanceProcessAssignment::REUSED_EXISTING_PROCESS,
+            reopened.toolbar->GetPrimaryMainFrame()
+                ->GetSiteInstance()
+                ->GetLastProcessAssignmentOutcome());
+  EXPECT_EQ(1, reopened_rph->GetPendingReuseRefCountForTesting());
+}
+
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+// Verifies that `kTopChromeWebUIKeepProcessAlive` only pins shared Top Chrome
+// WebUI processes (`IsForTopChromeWebUI()`) and does not pin a
+// `ProcessModel::kDedicatedProcess` WebUI loaded in `TopChromeWebUIProfile`
+// (such as `chrome://default-browser-modal/`), even when the keep-alive slot is
+// empty and `TopChromeWebUIController::WebUIPrimaryPageChanged()` runs.
+IN_PROC_BROWSER_TEST_F(InitialWebUISharedRendererKeepProcessAliveBrowserTest,
+                       DoesNotKeepDedicatedProcessWebUIAlive) {
+  content::WebContents* toolbar = GetLoadedToolbarWebContents(browser());
+  ASSERT_TRUE(toolbar);
+  content::RenderProcessHost* toolbar_rph =
+      toolbar->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_TRUE(toolbar_rph);
+  EXPECT_TRUE(toolbar_rph->IsForTopChromeWebUI());
+  EXPECT_EQ(1, toolbar_rph->GetPendingReuseRefCountForTesting());
+
+  // Empty the keep-alive slot before loading `chrome://default-browser-modal/`
+  // so rejecting the modal's dedicated process via
+  // `TopChromeWebUIController::WebUIPrimaryPageChanged()` does not rely on an
+  // already occupied slot.
+  webui::ReleaseTopChromeWebUIProcessKeepAliveForTesting(toolbar_rph);
+  ASSERT_EQ(0, toolbar_rph->GetPendingReuseRefCountForTesting());
+
+  Profile* top_chrome_profile = webui::GetTopChromeWebUIProfile();
+  const GURL modal_url(chrome::kChromeUIDefaultBrowserModalURL);
+  std::unique_ptr<content::WebContents> modal_contents =
+      content::WebContents::Create(content::WebContents::CreateParams(
+          top_chrome_profile,
+          content::SiteInstance::CreateForURL(top_chrome_profile, modal_url)));
+  webui::SetUserProfile(modal_contents.get(), browser()->GetProfile());
+  ASSERT_TRUE(content::NavigateToURL(modal_contents.get(), modal_url));
+
+  content::RenderProcessHost* modal_rph =
+      modal_contents->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_TRUE(modal_rph);
+  EXPECT_NE(toolbar_rph, modal_rph);
+  EXPECT_FALSE(modal_rph->IsForTopChromeWebUI());
+  EXPECT_EQ(0, modal_rph->GetPendingReuseRefCountForTesting());
+
+  content::RenderProcessHostWatcher modal_rph_watcher(
+      modal_rph, content::RenderProcessHostWatcher::WATCH_FOR_HOST_DESTRUCTION);
+  modal_contents.reset();
+  modal_rph_watcher.Wait();
+
+  EXPECT_TRUE(toolbar_rph->IsInitializedAndNotDead());
+  EXPECT_EQ(0, toolbar_rph->GetPendingReuseRefCountForTesting());
+}
+#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+
+// Verifies that under the shared `chrome://top-chrome/` process lock, the
+// WebUI toolbar and omnibox popup share the pinned `TopChromeWebUIProfile`
+// renderer process, that non-toolbar Top Chrome WebUIs (such as
+// `chrome://omnibox-popup.top-chrome/`) also pin it via
+// `TopChromeWebUIController`, and that the same process stays warm across zero
+// windows and is reused by both on reopen.
+IN_PROC_BROWSER_TEST_F(
+    InitialWebUISharedRendererKeepProcessAliveBrowserTest,
+    SharedLockBetweenToolbarAndOmniboxPopupAcrossZeroWindows) {
+  ScopedKeepAlive keep_alive(KeepAliveOrigin::APP_CONTROLLER,
+                             KeepAliveRestartOption::DISABLED);
+
+  Profile* initial_profile = browser()->GetProfile();
+  content::WebContents* first_toolbar = GetLoadedToolbarWebContents(browser());
+  ASSERT_TRUE(first_toolbar);
+  content::RenderProcessHost* rph =
+      first_toolbar->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_TRUE(rph);
+  const content::ChildProcessId rph_id = rph->GetID();
+  const base::ProcessId rph_pid = rph->GetProcess().Pid();
+  ASSERT_NE(base::kNullProcessId, rph_pid);
+  EXPECT_TRUE(rph->IsForTopChromeWebUI());
+  EXPECT_EQ(1, rph->GetPendingReuseRefCountForTesting());
+
+  auto create_and_load_omnibox_popup = [](BrowserWindowInterface* window,
+                                          Profile* user_profile) {
+    Profile* top_chrome_profile = webui::GetTopChromeWebUIProfile();
+    const GURL omnibox_url(chrome::kChromeUIOmniboxPopupURL);
+    std::unique_ptr<content::WebContents> contents =
+        content::WebContents::Create(content::WebContents::CreateParams(
+            top_chrome_profile, content::SiteInstance::CreateForURL(
+                                    top_chrome_profile, omnibox_url)));
+    webui::SetUserProfile(contents.get(), user_profile);
+    webui::SetBrowserWindowInterface(contents.get(), window);
+    OmniboxPopupWebContentsHelper::CreateForWebContents(contents.get());
+    OmniboxPopupWebContentsHelper::FromWebContents(contents.get())
+        ->set_omnibox_controller(BrowserWindow::FromBrowser(window)
+                                     ->GetLocationBar()
+                                     ->GetOmniboxController());
+    EXPECT_TRUE(content::NavigateToURL(contents.get(), omnibox_url));
+    return contents;
+  };
+
+  // Clear the toolbar's pin, then load `chrome://omnibox-popup.top-chrome/` in
+  // `TopChromeWebUIProfile` and verify it shares and re-pins the same process
+  // via `TopChromeWebUIController::WebUIPrimaryPageChanged()`.
+  webui::ReleaseTopChromeWebUIProcessKeepAliveForTesting(rph);
+  ASSERT_EQ(0, rph->GetPendingReuseRefCountForTesting());
+  std::unique_ptr<content::WebContents> omnibox_contents =
+      create_and_load_omnibox_popup(browser(), initial_profile);
+  EXPECT_EQ(rph, omnibox_contents->GetPrimaryMainFrame()->GetProcess());
+  EXPECT_EQ(1, rph->GetPendingReuseRefCountForTesting());
+  omnibox_contents.reset();
+
+  CloseWindowAndWaitForProfileDestruction(browser());
+
+  ASSERT_EQ(rph, content::RenderProcessHost::FromID(rph_id));
+  EXPECT_TRUE(rph->IsInitializedAndNotDead());
+  EXPECT_EQ(1, rph->GetPendingReuseRefCountForTesting());
+
+  ReopenedWindow reopened = ReopenBrowserInFreshProfile();
+  ASSERT_TRUE(reopened.toolbar);
+
+  content::RenderProcessHost* reopened_rph =
+      reopened.toolbar->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_TRUE(reopened_rph);
+  EXPECT_EQ(rph, reopened_rph);
+  EXPECT_EQ(rph_pid, reopened_rph->GetProcess().Pid());
+  EXPECT_EQ(content::SiteInstanceProcessAssignment::REUSED_EXISTING_PROCESS,
+            reopened.toolbar->GetPrimaryMainFrame()
+                ->GetSiteInstance()
+                ->GetLastProcessAssignmentOutcome());
+  EXPECT_EQ(1, reopened_rph->GetPendingReuseRefCountForTesting());
+
+  // Reopening `chrome://omnibox-popup.top-chrome/` in the new profile also
+  // reuses the same kept-alive process.
+  std::unique_ptr<content::WebContents> reopened_omnibox_contents =
+      create_and_load_omnibox_popup(reopened.browser, reopened.profile);
+  EXPECT_EQ(rph,
+            reopened_omnibox_contents->GetPrimaryMainFrame()->GetProcess());
+  reopened_omnibox_contents.reset();
+}
+
+// Verifies that `browser_shutdown::NotifyAppTerminating()` invokes the
+// `AddAppTerminatingCallback()` subscription registered by
+// `TopChromeWebUIProfile`, releasing the active keep-alive pin and blocking
+// subsequent re-pinning.
+IN_PROC_BROWSER_TEST_F(InitialWebUISharedRendererKeepProcessAliveBrowserTest,
+                       AppTerminatingReleasesKeepAliveAndBlocksRepinning) {
+  content::WebContents* toolbar = GetLoadedToolbarWebContents(browser());
+  ASSERT_TRUE(toolbar);
+  content::RenderProcessHost* rph =
+      toolbar->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_TRUE(rph);
+  ASSERT_EQ(1, rph->GetPendingReuseRefCountForTesting());
+
+  browser_shutdown::NotifyAppTerminating();
+  EXPECT_EQ(0, rph->GetPendingReuseRefCountForTesting());
+
+  // Subsequent pin attempts after termination starts must be ignored.
+  webui::MaybeKeepTopChromeWebUIProcessAlive(rph);
+  EXPECT_EQ(0, rph->GetPendingReuseRefCountForTesting());
 }
 #endif  // !BUILDFLAG(IS_CHROMEOS)
 

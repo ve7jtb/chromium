@@ -52,10 +52,14 @@ mojom::AdditionalContextPtr CreateAdditionalContext(
   context_data->data = mojo_base::BigBuffer(thumbnail_data);
   parts.push_back(
       mojom::AdditionalContextPart::NewData(std::move(context_data)));
-  context->name = src_url.spec();
+  if (src_url.is_valid()) {
+    context->name = src_url.spec();
+  }
   context->tab_id = handle.raw_value();
   context->origin = frame_origin;
-  context->frameUrl = frame_url;
+  if (frame_url.is_valid()) {
+    context->frameUrl = frame_url;
+  }
   context->parts = std::move(parts);
   return context;
 }
@@ -333,14 +337,14 @@ void GlicShareImageHandler::ShareComplete(ShareImageResult result) {
 void GlicShareImageHandler::RecordShareImageComplete(ShareImageResult result) {
   if (!share_image_start_time_.is_null() &&
       result == ShareImageResult::kSentImageToClient) {
-    // Justification: Existing unsplit ShareImage histogram moved from
-    // GlicMetrics.
+    // Justification: Only the consumer provider supports share image, so
+    // there is nothing to split.
     base::UmaHistogramMediumTimes(
         "Glic.TabContext.ShareImageDuration",
         base::TimeTicks::Now() - share_image_start_time_);
   }
-  // Justification: Existing unsplit ShareImage histogram moved from
-  // GlicMetrics.
+  // Justification: Only the consumer provider supports share image, so
+  // there is nothing to split.
   base::UmaHistogramEnumeration("Glic.TabContext.ShareImageResult", result);
 }
 

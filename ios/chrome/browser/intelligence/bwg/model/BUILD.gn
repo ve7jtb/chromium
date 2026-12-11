@@ -67,8 +67,10 @@ source_set("model") {
     "//ios/chrome/browser/default_browser/model:utils",
     "//ios/chrome/browser/feature_engagement/model",
     "//ios/chrome/browser/intelligence/actor/model",
+    "//ios/chrome/browser/intelligence/actor/public:actor_task_options",
     "//ios/chrome/browser/intelligence/actor/public:actor_task_ui_protocols",
     "//ios/chrome/browser/intelligence/actor/public:actor_types",
+    "//ios/chrome/browser/intelligence/actor/public:enterprise_policy_checker",
     "//ios/chrome/browser/intelligence/actor/tools/public",
     "//ios/chrome/browser/intelligence/bwg/metrics",
     "//ios/chrome/browser/intelligence/bwg/utils:constants",
@@ -82,6 +84,7 @@ source_set("model") {
     "//ios/chrome/browser/shared/public/commands",
     "//ios/chrome/browser/shared/public/snackbar",
     "//ios/chrome/browser/shared/ui/util",
+    "//ios/chrome/browser/signin/model:authentication_service",
     "//ios/chrome/browser/snackbar/ui_bundled/ui",
     "//ios/chrome/browser/tab_picker/public",
     "//ios/chrome/browser/url_loading/model",
@@ -131,6 +134,7 @@ source_set("browser_agent") {
     "//ios/chrome/browser/fullscreen/public:metrics",
     "//ios/chrome/browser/fullscreen/ui_bundled",
     "//ios/chrome/browser/fullscreen/ui_bundled:ui",
+    "//ios/chrome/browser/intelligence/actor/public:enterprise_policy_checker",
     "//ios/chrome/browser/intelligence/bwg/coordinator:container_mediator",
     "//ios/chrome/browser/intelligence/bwg/metrics",
     "//ios/chrome/browser/intelligence/bwg/utils:availability",
@@ -253,6 +257,28 @@ source_set("gemini_capabilities_manager_factory") {
   ]
 }
 
+source_set("gemini_actuation_policy_checker") {
+  sources = [
+    "gemini_actuation_policy_checker.h",
+    "gemini_actuation_policy_checker.mm",
+  ]
+  public_deps = [
+    "//base",
+    "//components/policy/core/browser",
+    "//components/prefs",
+    "//components/signin/public/identity_manager",
+    "//ios/chrome/browser/intelligence/actor/public:enterprise_policy_checker",
+  ]
+  deps = [
+    "//components/policy/core/common",
+    "//components/signin/public/base",
+    "//ios/chrome/browser/intelligence/bwg/utils:feature_availability",
+    "//ios/chrome/browser/intelligence/features",
+    "//ios/chrome/browser/shared/model/prefs:pref_names",
+    "//url",
+  ]
+}
+
 source_set("gemini_service") {
   sources = [
     "gemini_service.h",
@@ -262,6 +288,7 @@ source_set("gemini_service") {
     "gemini_service_observer_bridge.mm",
   ]
   deps = [
+    ":gemini_actuation_policy_checker",
     "//components/keyed_service/core",
     "//components/optimization_guide/core",
     "//components/policy/core/common",
@@ -311,6 +338,8 @@ source_set("gateway_manager") {
   ]
   deps = [
     ":custom_ui",
+    ":gemini_service",
+    ":gemini_service_factory",
     ":model",
     "//base",
     "//components/feature_engagement/public",
@@ -323,6 +352,7 @@ source_set("gateway_manager") {
     "//ios/chrome/browser/shared/model/profile",
     "//ios/chrome/browser/shared/model/web_state_list",
     "//ios/chrome/browser/shared/public/commands",
+    "//ios/chrome/browser/signin/model:authentication_service_factory",
     "//ios/public/provider/chrome/browser/bwg:gemini_api",
   ]
 }
@@ -384,7 +414,11 @@ source_set("test_support") {
     ":custom_ui",
     ":gemini_capabilities_manager",
     ":gemini_service",
+    "//base",
     "//ios/chrome/browser/intelligence/bwg/metrics",
+  ]
+  deps = [
+    "//ios/chrome/browser/intelligence/actor/public:enterprise_policy_checker",
   ]
 }
 
@@ -392,6 +426,7 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "gemini_actuation_handler_unittest.mm",
+    "gemini_actuation_policy_checker_unittest.mm",
     "gemini_browser_agent_unittest.mm",
     "gemini_camera_handler_unittest.mm",
     "gemini_capabilities_manager_factory_unittest.mm",
@@ -416,6 +451,7 @@ source_set("unit_tests") {
     ":browser_agent",
     ":config",
     ":gateway_manager",
+    ":gemini_actuation_policy_checker",
     ":gemini_capabilities_manager",
     ":gemini_capabilities_manager_factory",
     ":gemini_service",
@@ -436,9 +472,12 @@ source_set("unit_tests") {
     "//components/optimization_guide/proto:optimization_guide_proto",
     "//components/policy/core/common",
     "//components/policy/core/common:test_support",
+    "//components/prefs",
     "//components/prefs:test_support",
     "//components/safe_browsing/core/common:threat_enums",
     "//components/safe_browsing/ios/browser:allow_list",
+    "//components/signin/public/base",
+    "//components/signin/public/identity_manager",
     "//components/signin/public/identity_manager:test_support",
     "//components/sync:test_support",
     "//components/sync/base",
@@ -456,6 +495,8 @@ source_set("unit_tests") {
     "//ios/chrome/browser/intelligence/actor/model",
     "//ios/chrome/browser/intelligence/actor/model:tab_helper",
     "//ios/chrome/browser/intelligence/actor/public:actor_task_ui_protocols",
+    "//ios/chrome/browser/intelligence/actor/public:enterprise_policy_checker",
+    "//ios/chrome/browser/intelligence/actor/test:fake_enterprise_policy_checker",
     "//ios/chrome/browser/intelligence/actor/test:test_support",
     "//ios/chrome/browser/intelligence/actor/tools/model:actor_tool_interface",
     "//ios/chrome/browser/intelligence/actor/util:test_support",
@@ -480,7 +521,6 @@ source_set("unit_tests") {
     "//ios/chrome/browser/shared/model/application_context",
     "//ios/chrome/browser/shared/model/browser",
     "//ios/chrome/browser/shared/model/browser/test:test_support",
-    "//ios/chrome/browser/shared/model/prefs:browser_prefs",
     "//ios/chrome/browser/shared/model/prefs:pref_names",
     "//ios/chrome/browser/shared/model/profile",
     "//ios/chrome/browser/shared/model/profile/test",

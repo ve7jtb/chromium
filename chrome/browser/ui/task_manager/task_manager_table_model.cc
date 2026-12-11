@@ -190,8 +190,16 @@ class TaskManagerValuesStringifier {
     if (std::isnan(cpu_usage)) {
       return n_a_string_;
     }
-    return base::FormatDouble(cpu_usage, /*min_fractional_digits=*/1,
-                              /*max_fractional_digits=*/1);
+
+    // There is mixed precedent on the platforms when it comes to CPU usage. In
+    // the Mac's Activity Monitor, CPU usage is labeled as a percentage relative
+    // to the core, so you can get a total usage up to 100% × the number of
+    // cores. In the Windows Task Manager, CPU usage is scaled to be relative to
+    // the total CPU capacity, with a total percentage of 100% overall.
+    //
+    // For consistency across all Chromium platforms and to avoid conflict with
+    // platform precedent, intentionally don't use a percent sign here.
+    return base::FormatDouble(cpu_usage, /*fractional_digits=*/1);
   }
 
   std::u16string GetStartTimeText(base::Time start_time) {
@@ -220,17 +228,7 @@ class TaskManagerValuesStringifier {
       return n_a_string_;
     }
 
-#if BUILDFLAG(IS_MAC)
-    // System expectation is to show "100 kB", "200 MB", etc.
     std::u16string memory_text = ui::FormatBytes(memory_usage.value());
-#else
-    std::u16string memory_text = base::FormatNumber(memory_usage->InKiB());
-    // Adjust number string if necessary.
-    base::i18n::AdjustStringForLocaleDirection(&memory_text);
-    memory_text =
-        l10n_util::GetStringFUTF16(IDS_TASK_MANAGER_MEM_CELL_TEXT, memory_text);
-#endif  // BUILDFLAG(IS_MAC)
-
     if (has_duplicates) {
       memory_text += asterisk_string_;
     }
@@ -282,10 +280,9 @@ class TaskManagerValuesStringifier {
 
   std::u16string FormatAllocatedAndUsedMemory(base::ByteSize allocated,
                                               base::ByteSize used) {
-    return l10n_util::GetStringFUTF16(
-        IDS_TASK_MANAGER_CACHE_SIZE_CELL_TEXT,
-        ui::FormatBytesWithUnits(allocated, ui::DataUnits::kKibibyte, false),
-        ui::FormatBytesWithUnits(used, ui::DataUnits::kKibibyte, false));
+    return l10n_util::GetStringFUTF16(IDS_TASK_MANAGER_CACHE_SIZE_CELL_TEXT,
+                                      ui::FormatBytes(allocated),
+                                      ui::FormatBytes(used));
   }
 
   std::u16string GetWebCacheStatText(

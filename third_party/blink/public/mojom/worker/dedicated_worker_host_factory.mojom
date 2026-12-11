@@ -36,13 +36,19 @@ interface DedicatedWorkerHostFactoryClient {
   // side. It might differ from the origin that is used on the browser side
   // when `script_url` is a data: URL, due to the linked bug.
   // TODO(crbug.com/40051700): Remove the mismatch cases.
+  // `devtools_worker_token` identifies the worker to DevTools. The browser
+  // creates it, and it is the ID of the DevTools agent host of the worker in
+  // the browser. The renderer must use it as the DevTools token of the worker,
+  // and must send it back in DevToolsAgentHost.ChildTargetCreated(). It has no
+  // relation to the DedicatedWorkerToken, which the renderer creates.
   OnWorkerHostCreated(
       // Used for accessing services from the worker.
       pending_remote<blink.mojom.BrowserInterfaceBroker>
           browser_interface_broker,
       // Used for updating its state from the worker.
       pending_remote<DedicatedWorkerHost> host,
-      url.mojom.Origin origin);
+      url.mojom.Origin origin,
+      DevToolsWorkerToken devtools_worker_token);
 
   // Called when the worker host started loading the main worker script. This
   // is called after OnWorkerHostCreated(). This is never called when

@@ -14,13 +14,13 @@
 
 #include "base/functional/callback.h"
 #include "base/scoped_observation.h"
-#include "base/threading/sequence_bound.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
 #include "chrome/common/read_anything/read_anything.mojom.h"
 #include "chrome/renderer/accessibility/read_anything/read_aloud_app_model.h"
 #include "chrome/renderer/accessibility/read_anything/read_anything_app_model.h"
 #include "chrome/renderer/accessibility/read_anything/read_anything_distiller.h"
+#include "chrome/renderer/accessibility/read_anything/read_anything_text_analyzer.h"
 #include "content/public/renderer/render_frame_observer.h"
 #include "gin/wrappable.h"
 #include "mojo/public/cpp/bindings/receiver.h"
@@ -48,7 +48,6 @@ class UkmRecorder;
 }  // namespace ukm
 
 class AXTreeDistiller;
-class DependencyParserModel;
 class ReadAnythingAppControllerReadabilityTest;
 class ReadAnythingAppControllerTest;
 class ReadAnythingDistillerFactory;
@@ -157,17 +156,15 @@ class ReadAnythingAppController
   void ScreenAIServiceReady() override;
   void OnGetVoicePackInfo(
       read_anything::mojom::VoicePackInfoPtr voice_pack_info) override;
-  void OnReadingModeHidden(bool tab_active,
-                           read_anything::mojom::ReadAnythingPresentationState
-                               web_ui_owner) override;
+  void OnReadingModeHidden(
+      bool tab_active,
+      read_anything::mojom::ReadAnythingWebUiOwner web_ui_owner) override;
   void OnReadingModeShown(
       read_anything::mojom::ReadAnythingOpenTrigger open_trigger,
-      read_anything::mojom::ReadAnythingPresentationState web_ui_owner)
-      override;
+      read_anything::mojom::ReadAnythingWebUiOwner web_ui_owner) override;
   void OnPresentationTransitioned(
       read_anything::mojom::ReadAnythingOpenTrigger open_trigger,
-      read_anything::mojom::ReadAnythingPresentationState web_ui_owner)
-      override;
+      read_anything::mojom::ReadAnythingWebUiOwner web_ui_owner) override;
   void OnTabWillDetach() override;
   void OnTabMuteStateChange(bool muted) override;
   void UpdateContent(const std::string& title,
@@ -285,7 +282,7 @@ class ReadAnythingAppController
   int GetTranslationState() const;
   bool IsImprovedReadAloudEnabled() const;
   bool IsReadAnythingImprovedUiEnabled() const;
-  bool IsReadAnythingTranslateEntryPointEnabled() const;
+  bool IsReadAnythingTranslationEnabled() const;
   bool IsReadAnythingSendFeedbackEnabled() const;
   bool IsTranslatePdfEnabled() const;
   bool IsReadAnythingReadAloudExperimentalPlaybackUiEnabled() const;
@@ -337,12 +334,6 @@ class ReadAnythingAppController
       const std::string& locale,
       const std::string& display_locale) const;
 
-  // Called when a new dependency parser model file has been loaded and is
-  // available.
-  void UpdateDependencyParserModel(base::File model_file);
-
-  void OnDependencyParserModelAvailabilityChecked(bool is_available);
-
   // Asynchronously calculates phrase boundaries for each of `sentences` using
   // the dependency parser model. The result is sent to WebUI via
   // chrome.readingMode.onPhraseBoundariesReady(), along with `request_id` so
@@ -355,9 +346,6 @@ class ReadAnythingAppController
   // the start offsets of the phrases in that sentence.
   void OnPhraseBoundariesComputed(int request_id,
                                   std::vector<std::vector<int>> boundaries);
-
-  base::SequenceBound<DependencyParserModel>&
-  GetDependencyParserModelForTesting();
 
   // Called when distillation has completed.
   void OnAXTreeDistilled(const ui::AXTreeID& tree_id,
@@ -416,6 +404,12 @@ class ReadAnythingAppController
       read_anything::mojom::UntrustedPageHandler::
           RequestReadabilityDistillationCallback callback);
 
+  // Forwards a dependency parser model request to the browser process via
+  // `page_handler_`. Passed as a callback to `ReadAnythingTextAnalyzer`.
+  void RequestDependencyParserModel(
+      read_anything::mojom::UntrustedPageHandler::
+          GetDependencyParserModelCallback callback);
+
   void DrawSelection();
   void DrawEmptyState();
   void DrawReadabilityContent();
@@ -472,7 +466,7 @@ class ReadAnythingAppController
 
   // Applies the WebUI owner that a lifecycle message carries.
   void ApplyWebUiOwner(
-      read_anything::mojom::ReadAnythingPresentationState web_ui_owner);
+      read_anything::mojom::ReadAnythingWebUiOwner web_ui_owner);
 
   // Applies what the entry point that opened Reading Mode asks for, both when
   // it's shown and when it moves to the other presentation.
@@ -571,6 +565,11 @@ class ReadAnythingAppController
   base::ScopedObservation<ReadAnythingAppModel,
                           ReadAnythingAppModel::ModelObserver>
       model_observer_{this};
+
+  // Loads and queries process-shared text analysis models (e.g. phrase
+  // segmentation) off the main thread. Initialized in OnConnected() once
+  // `page_handler_` is bound.
+  ReadAnythingTextAnalyzer text_analyzer_;
 
   // Factory used to instantiate concrete `ReadAnythingDistiller` engines based
   // on the requested distillation method.

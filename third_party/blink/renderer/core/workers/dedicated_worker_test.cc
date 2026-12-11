@@ -14,6 +14,7 @@
 
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
@@ -45,6 +46,7 @@
 #include "third_party/blink/public/mojom/worker/dedicated_worker_host.mojom-blink.h"
 #include "third_party/blink/public/platform/scheduler/web_scoped_virtual_time_pauser.h"
 #include "third_party/blink/public/platform/task_type.h"
+#include "third_party/blink/public/platform/web_isolated_world_info.h"
 #include "third_party/blink/public/platform/web_worker_fetch_context.h"
 #include "third_party/blink/renderer/bindings/core/v8/sanitize_script_errors.h"
 #include "third_party/blink/renderer/bindings/core/v8/serialization/post_message_helper.h"
@@ -70,6 +72,7 @@
 #include "third_party/blink/renderer/core/inspector/console_message.h"
 #include "third_party/blink/renderer/core/inspector/console_message_storage.h"
 #include "third_party/blink/renderer/core/inspector/thread_debugger_common_impl.h"
+#include "third_party/blink/renderer/core/inspector/worker_thread_debugger.h"
 #include "third_party/blink/renderer/core/loader/empty_clients.h"
 #include "third_party/blink/renderer/core/loader/worker_fetch_context.h"
 #include "third_party/blink/renderer/core/loader/worker_resource_timing_notifier_impl.h"
@@ -78,6 +81,7 @@
 #include "third_party/blink/renderer/core/messaging/message_port.h"
 #include "third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.h"
 #include "third_party/blink/renderer/core/page/page.h"
+#include "third_party/blink/renderer/core/probe/core_probes.h"
 #include "third_party/blink/renderer/core/script/script.h"
 #include "third_party/blink/renderer/core/testing/page_test_base.h"
 #include "third_party/blink/renderer/core/testing/wait_for_event.h"
@@ -96,6 +100,8 @@
 #include "third_party/blink/renderer/core/workers/worker_settings.h"
 #include "third_party/blink/renderer/core/workers/worker_thread.h"
 #include "third_party/blink/renderer/core/workers/worker_thread_test_helper.h"
+#include "third_party/blink/renderer/platform/bindings/dom_wrapper_world.h"
+#include "third_party/blink/renderer/platform/bindings/exception_code.h"
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
 #include "third_party/blink/renderer/platform/bindings/script_state.h"
 #include "third_party/blink/renderer/platform/bindings/source_location.h"
@@ -417,8 +423,7 @@ class DedicatedWorkerMessagingProxyForTest
     StartWorker(/*source_code=*/"", std::move(params));
   }
 
-  void StartWorker(
-      const String& source_code,
+  void StartWorkerWithoutEvaluatingScript(
       std::unique_ptr<GlobalScopeCreationParams> params = nullptr) {
     if (!params) {
       params = CreateGlobalScopeCreationParamsForTest();
@@ -428,7 +433,13 @@ class DedicatedWorkerMessagingProxyForTest
         WorkerBackingThreadStartupData(
             WorkerBackingThreadStartupData::HeapLimitMode::kDefault,
             WorkerBackingThreadStartupData::AtomicsWaitMode::kAllow),
-        WorkerObjectProxy().token());
+        base::UnguessableToken::Create());
+  }
+
+  void StartWorker(
+      const String& source_code,
+      std::unique_ptr<GlobalScopeCreationParams> params = nullptr) {
+    StartWorkerWithoutEvaluatingScript(std::move(params));
 
     // `DedicatedWorkerGlobalScope::Initialize()` is called upon worker
     // top-level script evaluation.
@@ -1447,7 +1458,7 @@ TEST_F(DedicatedWorkerDisabledTest, DedicatedWorkerDisabledInFrame) {
   NavigateTo(KURL("https://example.com/"));
   DummyExceptionStateForTesting exception_state;
   DedicatedWorker* worker = DedicatedWorker::Create(
-      GetFrame().DomWindow(),
+      ToScriptStateForMainWorld(&GetFrame()),
       MakeGarbageCollected<V8UnionTrustedScriptURLOrUSVString>(
           "https://example.com/worker.js"),
       WorkerOptions::Create(), exception_state);
@@ -1482,11 +1493,43 @@ class DedicatedWorkerConstructorTestBase : public PageTestBase {
   DedicatedWorker* CreateWorker(const String& url,
                                 ExceptionState& exception_state) {
     return DedicatedWorker::Create(
-        GetFrame().DomWindow(),
+        ToScriptStateForMainWorld(&GetFrame()),
         MakeGarbageCollected<V8UnionTrustedScriptURLOrUSVString>(url),
         WorkerOptions::Create(), exception_state);
   }
 };
+
+TEST_F(DedicatedWorkerConstructorTestBase,
+       StorageRestrictedIsolatedWorldBlocksWorkerCreation) {
+  constexpr int32_t kBlockedWorldId = 34;
+  WebIsolatedWorldInfo info;
+  info.is_restricted = true;
+  SetIsolatedWorldInfo(kBlockedWorldId, info);
+  base::ScopedClosureRunner reset_world(base::BindOnce([] {
+    SetIsolatedWorldInfo(kBlockedWorldId, WebIsolatedWorldInfo());
+    ClearIsolatedWorldRestrictionForTesting(kBlockedWorldId);
+  }));
+
+  LocalFrame& frame = GetFrame();
+  ScriptState* main_state = ToScriptStateForMainWorld(&frame);
+  ScriptState* blocked_state =
+      ToScriptState(&frame, *DOMWrapperWorld::EnsureIsolatedWorld(
+                                main_state->GetIsolate(), kBlockedWorldId));
+  {
+    ScriptState::Scope scope(blocked_state);
+    DummyExceptionStateForTesting dedicated_ec;
+    auto* url = MakeGarbageCollected<V8UnionTrustedScriptURLOrUSVString>(
+        "https://example.test/worker.js");
+    EXPECT_EQ(DedicatedWorker::Create(blocked_state, url,
+                                      WorkerOptions::Create(), dedicated_ec),
+              nullptr);
+    EXPECT_EQ(dedicated_ec.CodeAs<DOMExceptionCode>(),
+              DOMExceptionCode::kSecurityError);
+    EXPECT_EQ(dedicated_ec.Message(),
+              "Worker creation is disabled in this isolated world.");
+  }
+  EXPECT_FALSE(GetDocument().IsUseCounted(WebFeature::kWorkerStart));
+}
 
 class DedicatedWorkerConstructorTest
     : public DedicatedWorkerConstructorTestBase,
@@ -2520,7 +2563,7 @@ class DedicatedWorkerPermissionsPolicyTest : public PageTestBase {
       options->setAllow(allow);
     }
     return DedicatedWorker::Create(
-        GetFrame().DomWindow(),
+        ToScriptStateForMainWorld(&GetFrame()),
         MakeGarbageCollected<V8UnionTrustedScriptURLOrUSVString>(url), options,
         exception_state);
   }
@@ -2615,7 +2658,8 @@ TEST_F(DedicatedWorkerPermissionsPolicyTest,
 
   worker->OnWorkerHostCreated(
       mojo::NullRemote(), mojo::NullRemote(),
-      WebSecurityOrigin(SecurityOrigin::CreateUniqueOpaque()));
+      WebSecurityOrigin(SecurityOrigin::CreateUniqueOpaque()),
+      DevToolsWorkerToken());
   auto params = CreateGlobalScopeCreationParams(worker, data_url);
   ASSERT_TRUE(params->worker_permissions_policy);
   EXPECT_FALSE(params->worker_permissions_policy->IsFeatureEnabled(
@@ -2699,7 +2743,8 @@ TEST_F(DedicatedWorkerPermissionsPolicyTest,
 
   worker->OnWorkerHostCreated(
       mojo::NullRemote(), mojo::NullRemote(),
-      WebSecurityOrigin(SecurityOrigin::CreateUniqueOpaque()));
+      WebSecurityOrigin(SecurityOrigin::CreateUniqueOpaque()),
+      DevToolsWorkerToken());
   auto params = CreateGlobalScopeCreationParams(worker, data_url);
   ASSERT_TRUE(params->worker_permissions_policy);
   EXPECT_TRUE(params->worker_permissions_policy->IsFeatureEnabled(
@@ -3006,7 +3051,7 @@ TEST_F(DedicatedWorkerTest, PermissionsPolicyInWorkerGlobalScope) {
   WorkerOptions* options = WorkerOptions::Create();
   options->setAllow("usb 'none'");
   DedicatedWorker* worker = DedicatedWorker::Create(
-      GetFrame().DomWindow(),
+      ToScriptStateForMainWorld(&GetFrame()),
       MakeGarbageCollected<V8UnionTrustedScriptURLOrUSVString>(
           script_url.GetString()),
       options, exception_state);
@@ -3184,5 +3229,65 @@ TEST_P(DedicatedWorkerCspSandboxedOpaqueOriginTest,
 INSTANTIATE_TEST_SUITE_P(All,
                          DedicatedWorkerCspSandboxedOpaqueOriginTest,
                          testing::Bool());
+
+TEST_F(DedicatedWorkerTest, EvaluateScriptBlockBeforeWorkerUrlInitialized) {
+  ASSERT_TRUE(RuntimeEnabledFeatures::LongAnimationFrameWorkerEnabled());
+  WorkerMessagingProxy()->StartWorkerWithoutEvaluatingScript();
+
+  RunOnWorkerThread(CrossThreadBindOnce([](ExecutionContext* context) {
+    auto* global_scope = To<DedicatedWorkerGlobalScope>(context);
+    ASSERT_FALSE(global_scope->IsUrlValid());
+    ASSERT_FALSE(global_scope->ScriptController()->IsReadyToEvaluate());
+    ScriptState* script_state =
+        global_scope->ScriptController()->GetScriptState();
+    ASSERT_TRUE(script_state);
+    ScriptState::Scope scope(script_state);
+    // Regression test for AnimationFrameTimingMonitor receiving an empty
+    // source URL before WorkerGlobalScope::Initialize() sets a valid URL.
+    // Must not call WorkerGlobalScope::Url() and hit CHECK(url_.IsValid()).
+    const KURL empty_url;
+    probe::EvaluateScriptBlock probe_scope(*script_state, empty_url,
+                                           /*is_module=*/false,
+                                           /*sanitize=*/false);
+  }));
+}
+
+TEST_F(DedicatedWorkerTest,
+       InstallAdditionalCommandLineAPIBeforeWorkerInitialized) {
+  ASSERT_TRUE(RuntimeEnabledFeatures::LongAnimationFrameWorkerEnabled());
+  WorkerMessagingProxy()->StartWorkerWithoutEvaluatingScript();
+
+  RunOnWorkerThread(CrossThreadBindOnce([](ExecutionContext* context) {
+    auto* global_scope = To<DedicatedWorkerGlobalScope>(context);
+    ASSERT_FALSE(global_scope->IsUrlValid());
+    ASSERT_FALSE(global_scope->ScriptController()->IsReadyToEvaluate());
+    ScriptState* script_state =
+        global_scope->ScriptController()->GetScriptState();
+    ASSERT_TRUE(script_state);
+    ScriptState::Scope scope(script_state);
+
+    v8::Isolate* isolate = global_scope->GetIsolate();
+    v8::Local<v8::Context> v8_context = script_state->GetContext();
+    v8::MicrotasksScope microtasks(v8_context,
+                                   v8::MicrotasksScope::kDoNotRunMicrotasks);
+    WorkerThreadDebugger* debugger = WorkerThreadDebugger::From(isolate);
+    ASSERT_TRUE(debugger);
+
+    // Regression test for DevTools installing the command-line API on a worker
+    // immediately after contextCreated, before WorkerGlobalScope::Initialize()
+    // sets a valid URL and calls PrepareForEvaluation(). Must not crash in
+    // AnimationFrameTimingMonitor or V8ScriptRunner::CompileAndRunScript().
+    v8::Local<v8::Object> command_line_api = v8::Object::New(isolate);
+    static_cast<v8_inspector::V8InspectorClient*>(debugger)
+        ->installAdditionalCommandLineAPI(v8_context, command_line_api);
+
+    EXPECT_TRUE(command_line_api
+                    ->Has(v8_context, V8String(isolate, "getEventListeners"))
+                    .FromMaybe(false));
+    EXPECT_FALSE(
+        command_line_api->Has(v8_context, V8String(isolate, "monitorEvents"))
+            .FromMaybe(true));
+  }));
+}
 
 }  // namespace blink

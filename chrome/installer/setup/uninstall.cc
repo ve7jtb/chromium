@@ -22,12 +22,15 @@
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
 #include "base/files/file_enumerator.h"
+#include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/path_service.h"
 #include "base/process/kill.h"
 #include "base/process/launch.h"
+#include "base/process/process.h"
+#include "base/process/process_handle.h"
 #include "base/process/process_iterator.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -158,15 +161,13 @@ class ProcessPathPrefixFilter : public base::ProcessFilter {
       return false;
     }
 
-    DWORD path_len = MAX_PATH;
-    wchar_t path_string[MAX_PATH];
-    if (::QueryFullProcessImageName(process.Handle(), 0, path_string,
-                                    &path_len)) {
-      base::FilePath file_path(path_string);
+    const base::FilePath file_path =
+        base::GetProcessExecutablePath(process.Handle());
+    if (!file_path.empty()) {
       return base::StartsWith(file_path.value(), process_path_prefix_,
                               base::CompareCase::INSENSITIVE_ASCII);
     }
-    PLOG(WARNING) << "QueryFullProcessImageName failed for PID "
+    PLOG(WARNING) << "GetProcessExecutablePath failed for PID "
                   << entry.th32ProcessID;
     return false;
   }

@@ -198,6 +198,7 @@
 #include "components/lens/lens_metadata.mojom.h"
 #include "components/lens/lens_metrics.h"
 #include "components/lens/lens_overlay_invocation_source.h"
+#include "components/lens/lens_url_utils.h"
 #include "components/live_caption/caption_util.h"
 #include "components/live_caption/pref_names.h"
 #include "components/media_router/browser/media_router_dialog_controller.h"
@@ -454,6 +455,11 @@ constexpr int IDC_SPELLCHECK_LANGUAGES_LAST =
     IDC_SPELLCHECK_LANGUAGES_FIRST + kMaxLanguages - 1;
 
 constexpr int kTabMenuIconSize = 16;
+
+// If enabled, restricts sending of paste commands to the frame the menu was
+// opened on.
+BASE_FEATURE(kContextMenuPasteRequiresFocusedSourceFrame,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 base::OnceCallback<void(RenderViewContextMenu*)>* GetMenuShownCallback() {
   static base::NoDestructor<base::OnceCallback<void(RenderViewContextMenu*)>>
@@ -1676,11 +1682,9 @@ Profile* RenderViewContextMenu::GetProfile() const {
 }
 
 int RenderViewContextMenu::GetSearchForImageIdc() const {
-  if (base::FeatureList::IsEnabled(lens::features::kLensStandalone) &&
-      lens::IsDefaultSearchProviderGoogleForLens(GetProfile())) {
-    return IDC_CONTENT_CONTEXT_SEARCHLENSFORIMAGE;
-  }
-  return IDC_CONTENT_CONTEXT_SEARCHWEBFORIMAGE;
+  return lens::IsDefaultSearchProviderGoogleForLens(GetProfile())
+             ? IDC_CONTENT_CONTEXT_SEARCHLENSFORIMAGE
+             : IDC_CONTENT_CONTEXT_SEARCHWEBFORIMAGE;
 }
 
 int RenderViewContextMenu::GetRegionSearchIdc() const {
@@ -2471,7 +2475,7 @@ void RenderViewContextMenu::AppendGlicShareImageItem() {
   if (tab) {
     menu_model_.AddItemWithIcon(
         IDC_CONTENT_CONTEXT_GLICSHAREIMAGE,
-        l10n_util::GetStringUTF16(IDS_GLIC_BUTTON_ENTRYPOINT_ASK_GEMINI_LABEL),
+        l10n_util::GetStringUTF16(IDS_GLIC_CONTEXT_MENU_ASK_GEMINI_ABOUT_IMAGE),
         ui::ImageModel::FromVectorIcon(
             glic::GlicVectorIconManager::GetVectorIcon(
                 IDR_GLIC_BUTTON_VECTOR_ICON),
@@ -3290,6 +3294,8 @@ void RenderViewContextMenu::AppendOtherEditableItems() {
       CreateClipboardHistorySubmenuModel(
           chromeos::clipboard_history::ShowSource::kRenderViewContextSubmenu,
           base::BindRepeating(&RenderViewContextMenu::ShowClipboardHistoryMenu,
+                              base::Unretained(this)),
+          base::BindRepeating(&RenderViewContextMenu::PasteClipboardHistoryItem,
                               base::Unretained(this)));
   menu_model_.AddSubMenuWithStringId(IDC_CONTENT_PASTE_FROM_CLIPBOARD,
                                      IDS_CONTEXT_MENU_PASTE_FROM_CLIPBOARD,
@@ -4419,11 +4425,15 @@ void RenderViewContextMenu::ExecuteCommand(int id, int event_flags) {
       break;
 
     case IDC_CONTENT_CONTEXT_PASTE:
-      source_web_contents_->Paste();
+      if (CanPasteIntoSourceFrame()) {
+        source_web_contents_->Paste();
+      }
       break;
 
     case IDC_CONTENT_CONTEXT_PASTE_AND_MATCH_STYLE:
-      source_web_contents_->PasteAndMatchStyle();
+      if (CanPasteIntoSourceFrame()) {
+        source_web_contents_->PasteAndMatchStyle();
+      }
       break;
 
     case IDC_CONTENT_CONTEXT_DELETE:
@@ -4883,6 +4893,19 @@ bool RenderViewContextMenu::IsPasteAndMatchStyleEnabled() const {
   return is_paste_and_match_style_enabled_;
 }
 
+bool RenderViewContextMenu::CanPasteIntoSourceFrame() const {
+  if (!base::FeatureList::IsEnabled(
+          kContextMenuPasteRequiresFocusedSourceFrame)) {
+    return true;
+  }
+
+  content::RenderFrameHost* source_frame =
+      source_document_at_menu_open_.AsRenderFrameHostIfValid();
+  // Ensure the target frame is the same frame the menu was opened on.
+  return source_frame && source_frame->IsActive() &&
+         source_web_contents_->GetFocusedFrame() == source_frame;
+}
+
 bool RenderViewContextMenu::IsPrintPreviewEnabled() const {
   if (IsAnyGlicWebContents(this)) {
     return GetPrefs(browser_context_)->GetBoolean(prefs::kPrintingEnabled) &&
@@ -4904,8 +4927,7 @@ bool RenderViewContextMenu::IsQRCodeGeneratorEnabled() const {
   }
 
   if (sharing_hub::SharingIsDisabledByPolicy(GetProfile())) {
-    // If the sharing hub is disabled, clicking the QR code item (which tries to
-    // show the sharing hub) won't work.
+    // Hide the QR code item when sharing is disabled by enterprise policy.
     return false;
   }
 
@@ -4940,8 +4962,7 @@ bool RenderViewContextMenu::IsRegionSearchEnabled() const {
   }
 #endif  // BUILDFLAG(IS_MAC)
 
-  return base::FeatureList::IsEnabled(lens::features::kLensStandalone) &&
-         GetImageSearchProvider() &&
+  return GetImageSearchProvider() &&
          !params_.frame_url.SchemeIs(content::kChromeUIScheme) &&
          GetPrefs(browser_context_)
              ->GetBoolean(prefs::kLensRegionSearchEnabled);
@@ -6279,12 +6300,9 @@ void RenderViewContextMenu::MaybePrepareForLensQuery() {
   }
 
   // Lens preparation
-  if (lens::features::GetShouldIssuePreconnectForLens()) {
-    IssuePreconnectionToUrl(lens::features::GetPreconnectKeyForLens(),
-                            lens::features::GetHomepageURLForLens());
-  }
-  if (lens::features::GetShouldIssueProcessPrewarmingForLens() &&
-      !base::SysInfo::IsLowEndDevice()) {
+  IssuePreconnectionToUrl(/*anonymization_key_url=*/"https://google.com",
+                          lens::kHomepageURLForLens);
+  if (!base::SysInfo::IsLowEndDevice()) {
     content::SpareRenderProcessHostManager::Get().WarmupSpare(browser_context_);
   }
 }
@@ -6308,7 +6326,42 @@ void RenderViewContextMenu::ShowClipboardHistoryMenu(int event_flags) {
 
   ash::ClipboardHistoryController::Get()->ShowMenu(
       gfx::Rect(anchor_point_in_screen, gfx::Size()), source_type,
-      chromeos::clipboard_history::ShowSource::kRenderViewContextMenu);
+      chromeos::clipboard_history::ShowSource::kRenderViewContextMenu,
+      ash::ClipboardHistoryController::OnMenuClosingCallback(),
+      CreateCanPasteCallback());
+}
+
+void RenderViewContextMenu::PasteClipboardHistoryItem(
+    const base::UnguessableToken& item_id,
+    int event_flags) {
+  ash::ClipboardHistoryController::Get()->PasteClipboardItemById(
+      item_id.ToString(), event_flags,
+      chromeos::clipboard_history::ShowSource::kRenderViewContextSubmenu,
+      CreateCanPasteCallback());
+}
+
+base::RepeatingCallback<bool()>
+RenderViewContextMenu::CreateCanPasteCallback() {
+  // With the feature disabled, paste into whichever frame is focused, as
+  // before.
+  if (!base::FeatureList::IsEnabled(
+          kContextMenuPasteRequiresFocusedSourceFrame)) {
+    return base::RepeatingCallback<bool()>();
+  }
+
+  // Ash delivers the paste from a task that it posts after an item is chosen,
+  // possibly after this menu has been destroyed. Ash pastes into whichever view
+  // has focus, so the source frame's view must have focus too.
+  return base::BindRepeating(
+      [](base::WeakPtr<RenderViewContextMenu> menu) {
+        if (!menu || !menu->CanPasteIntoSourceFrame()) {
+          return false;
+        }
+        content::RenderFrameHost* source_frame =
+            menu->source_document_at_menu_open_.AsRenderFrameHostIfValid();
+        return source_frame->GetView() && source_frame->GetView()->HasFocus();
+      },
+      weak_pointer_factory_.GetWeakPtr());
 }
 #endif  // BUILDFLAG(IS_CHROMEOS)
 

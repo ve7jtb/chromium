@@ -7,38 +7,57 @@
 #include <memory>
 #include <string>
 
+#include "base/command_line.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
+#include "base/test/scoped_command_line.h"
 #include "base/test/scoped_feature_list.h"
 #include "build/build_config.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
+#include "chrome/browser/signin/identity_test_environment_profile_adaptor.h"
+#include "chrome/browser/sync/sync_service_factory.h"
+#include "chrome/browser/sync/sync_ui_util.h"
 #include "chrome/browser/universal_optout/universal_optout_service_factory.h"
 #include "chrome/test/base/testing_browser_process.h"
 #include "chrome/test/base/testing_profile.h"
 #include "components/metrics/metrics_state_manager.h"
 #include "components/metrics/startup_visibility.h"
 #include "components/metrics/test/test_enabled_state_provider.h"
+#include "components/permissions/features.h"
 #include "components/prefs/pref_service.h"
 #include "components/search_engines/template_url.h"
 #include "components/search_engines/template_url_data.h"
 #include "components/search_engines/template_url_service.h"
+#include "components/signin/public/base/consent_level.h"
 #include "components/signin/public/base/signin_buildflags.h"
+#include "components/signin/public/identity_manager/identity_test_environment.h"
+#include "components/strings/grit/components_strings.h"
+#include "components/subresource_filter/core/browser/subresource_filter_features.h"
+#include "components/sync/test/test_sync_service.h"
 #include "components/universal_optout/features.h"
 #include "components/universal_optout/prefs.h"
 #include "components/variations/service/test_variations_service.h"
 #include "content/public/common/content_features.h"
+#include "content/public/common/content_switches.h"
 #include "content/public/test/browser_task_environment.h"
 #include "device/vr/buildflags/buildflags.h"
+#include "media/base/media_switches.h"
+#include "services/device/public/cpp/device_features.h"
 #include "services/network/public/cpp/features.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/public_buildflags.h"
 #include "url/gurl.h"
 
+#if !BUILDFLAG(IS_CHROMEOS)
+#include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/profiles/profile_shortcut_manager.h"
+#include "chrome/test/base/testing_profile_manager.h"
+#endif
+
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
-#include "chrome/test/base/testing_profile_manager.h"
 #endif
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -281,6 +300,147 @@ TEST(SettingsUtilsTest, IsSmartCardReadersContentSettingEnabledWithoutFeature) {
 }
 #endif
 
+TEST(SettingsUtilsTest, IsAdsContentSettingEnabled) {
+  base::test::ScopedFeatureList feature_list(
+      subresource_filter::kSafeBrowsingSubresourceFilter);
+  EXPECT_TRUE(IsAdsContentSettingEnabled());
+}
+
+TEST(SettingsUtilsTest, IsAdsContentSettingEnabledWithoutFeature) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(
+      subresource_filter::kSafeBrowsingSubresourceFilter);
+  EXPECT_FALSE(IsAdsContentSettingEnabled());
+}
+
+TEST(SettingsUtilsTest, IsBlockAutoplayContentSettingEnabled) {
+  base::test::ScopedFeatureList feature_list(media::kAutoplayDisableSettings);
+  EXPECT_TRUE(IsBlockAutoplayContentSettingEnabled());
+}
+
+TEST(SettingsUtilsTest, IsBlockAutoplayContentSettingEnabledWithoutFeature) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(media::kAutoplayDisableSettings);
+  EXPECT_FALSE(IsBlockAutoplayContentSettingEnabled());
+}
+
+TEST(SettingsUtilsTest, IsPaymentHandlerContentSettingEnabled) {
+  base::test::ScopedFeatureList feature_list(
+      features::kServiceWorkerPaymentApps);
+  EXPECT_TRUE(IsPaymentHandlerContentSettingEnabled());
+}
+
+TEST(SettingsUtilsTest, IsPaymentHandlerContentSettingEnabledWithoutFeature) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(features::kServiceWorkerPaymentApps);
+  EXPECT_FALSE(IsPaymentHandlerContentSettingEnabled());
+}
+
+TEST(SettingsUtilsTest, IsFederatedIdentityApiContentSettingEnabled) {
+  base::test::ScopedFeatureList feature_list(features::kFedCm);
+  EXPECT_TRUE(IsFederatedIdentityApiContentSettingEnabled());
+}
+
+TEST(SettingsUtilsTest,
+     IsFederatedIdentityApiContentSettingEnabledWithoutFeature) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(features::kFedCm);
+  EXPECT_FALSE(IsFederatedIdentityApiContentSettingEnabled());
+}
+
+TEST(SettingsUtilsTest, AreExperimentalWebPlatformFeaturesEnabled) {
+  base::test::ScopedCommandLine command_line;
+  ASSERT_FALSE(AreExperimentalWebPlatformFeaturesEnabled());
+
+  command_line.GetProcessCommandLine()->AppendSwitch(
+      switches::kEnableExperimentalWebPlatformFeatures);
+  EXPECT_TRUE(AreExperimentalWebPlatformFeaturesEnabled());
+}
+
+TEST(SettingsUtilsTest, IsBluetoothDevicesContentSettingEnabled) {
+  base::test::ScopedFeatureList feature_list(
+      features::kWebBluetoothNewPermissionsBackend);
+  EXPECT_TRUE(IsBluetoothDevicesContentSettingEnabled());
+}
+
+TEST(SettingsUtilsTest, IsBluetoothDevicesContentSettingEnabledWithoutFeature) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(
+      features::kWebBluetoothNewPermissionsBackend);
+  EXPECT_FALSE(IsBluetoothDevicesContentSettingEnabled());
+}
+
+TEST(SettingsUtilsTest, IsCapturedSurfaceControlContentSettingEnabled) {
+  base::test::ScopedFeatureList feature_list(
+      blink::features::kCapturedSurfaceControl);
+  EXPECT_TRUE(IsCapturedSurfaceControlContentSettingEnabled());
+}
+
+TEST(SettingsUtilsTest,
+     IsCapturedSurfaceControlContentSettingEnabledWithoutFeature) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(blink::features::kCapturedSurfaceControl);
+  EXPECT_FALSE(IsCapturedSurfaceControlContentSettingEnabled());
+}
+
+TEST(SettingsUtilsTest, IsKeyboardLockContentSettingEnabled) {
+  base::test::ScopedFeatureList feature_list(
+      permissions::features::kKeyboardLockPrompt);
+  EXPECT_TRUE(IsKeyboardLockContentSettingEnabled());
+}
+
+TEST(SettingsUtilsTest, IsKeyboardLockContentSettingEnabledWithoutFeature) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(
+      permissions::features::kKeyboardLockPrompt);
+  EXPECT_FALSE(IsKeyboardLockContentSettingEnabled());
+}
+
+TEST(SettingsUtilsTest, IsWebAppInstallationContentSettingEnabled) {
+  base::test::ScopedFeatureList feature_list(
+      blink::features::kWebAppInstallation);
+  EXPECT_TRUE(IsWebAppInstallationContentSettingEnabled());
+}
+
+TEST(SettingsUtilsTest,
+     IsWebAppInstallationContentSettingEnabledWithoutFeature) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(blink::features::kWebAppInstallation);
+  EXPECT_FALSE(IsWebAppInstallationContentSettingEnabled());
+}
+
+#if BUILDFLAG(IS_CHROMEOS)
+TEST(SettingsUtilsTest, IsWebPrintingContentSettingEnabled) {
+  base::test::ScopedFeatureList feature_list(features::kIsolatedWebApps);
+  content::BrowserTaskEnvironment task_environment;
+  TestingProfile profile;
+  EXPECT_TRUE(IsWebPrintingContentSettingEnabled(&profile));
+}
+
+// Only Isolated Web Apps can use advanced printer features.
+TEST(SettingsUtilsTest, IsWebPrintingContentSettingEnabledWithoutFeature) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(features::kIsolatedWebApps);
+  content::BrowserTaskEnvironment task_environment;
+  TestingProfile profile;
+  EXPECT_FALSE(IsWebPrintingContentSettingEnabled(&profile));
+}
+#endif
+
+TEST(SettingsUtilsTest, GetSensorsSiteSettingTitleId) {
+  base::test::ScopedFeatureList feature_list(
+      features::kGenericSensorExtraClasses);
+  EXPECT_EQ(IDS_SITE_SETTINGS_TYPE_MOTION_AND_LIGHT_SENSORS,
+            GetSensorsSiteSettingTitleId());
+}
+
+TEST(SettingsUtilsTest, GetSensorsSiteSettingTitleIdWithoutExtraClasses) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(features::kGenericSensorExtraClasses);
+  EXPECT_EQ(IDS_SITE_SETTINGS_TYPE_MOTION_SENSORS,
+            GetSensorsSiteSettingTitleId());
+}
+
 TEST(SettingsUtilsTest, FixupAndValidateStartupPage) {
   EXPECT_FALSE(FixupAndValidateStartupPage(std::string(), nullptr));
   EXPECT_FALSE(FixupAndValidateStartupPage("   ", nullptr));
@@ -341,5 +501,100 @@ TEST(SettingsUtilsTest, ShouldShowSearchAggregatorSuggest) {
   service->Add(std::make_unique<TemplateURL>(data));
   EXPECT_TRUE(ShouldShowSearchAggregatorSuggest(&profile));
 }
+
+TEST(SettingsUtilsTest, GetSyncStatusLabelsForPeopleSettings) {
+  content::BrowserTaskEnvironment task_environment;
+  TestingProfile::Builder builder;
+  builder.AddTestingFactories(IdentityTestEnvironmentProfileAdaptor::
+                                  GetIdentityTestEnvironmentFactories());
+  builder.AddTestingFactory(
+      SyncServiceFactory::GetInstance(),
+      base::BindRepeating(
+          [](content::BrowserContext*) -> std::unique_ptr<KeyedService> {
+            return std::make_unique<syncer::TestSyncService>();
+          }));
+  std::unique_ptr<TestingProfile> profile = builder.Build();
+  IdentityTestEnvironmentProfileAdaptor identity_adaptor(profile.get());
+  auto* sync_service = static_cast<syncer::TestSyncService*>(
+      SyncServiceFactory::GetForProfile(profile.get()));
+
+  // Without Sync consent, kSignInNeedsUpdate is not treated as an error.
+  identity_adaptor.identity_test_env()->MakePrimaryAccountAvailable(
+      "user@example.com", signin::ConsentLevel::kSignin);
+  sync_service->SetPersistentAuthError();
+  EXPECT_NE(SyncStatusActionType::kReauthenticate,
+            GetSyncStatusLabelsForPeopleSettings(profile.get()).action_type);
+
+  // With Sync consent, kSignInNeedsUpdate reports the reauth error.
+  identity_adaptor.identity_test_env()->MakePrimaryAccountAvailable(
+      "user@example.com", signin::ConsentLevel::kSync);
+  sync_service->SetSignedIn(signin::ConsentLevel::kSync);
+  sync_service->SetPersistentAuthError();
+  EXPECT_EQ(SyncStatusActionType::kReauthenticate,
+            GetSyncStatusLabelsForPeopleSettings(profile.get()).action_type);
+}
+
+#if !BUILDFLAG(IS_CHROMEOS)
+namespace {
+
+class FakeProfileShortcutManager : public ProfileShortcutManager {
+ public:
+  explicit FakeProfileShortcutManager(bool can_create)
+      : can_create_(can_create) {}
+  ~FakeProfileShortcutManager() override = default;
+
+  void CreateOrUpdateProfileIcon(const base::FilePath& profile_path) override {}
+  void CreateProfileShortcut(const base::FilePath& profile_path) override {}
+  void RemoveProfileShortcuts(const base::FilePath& profile_path) override {}
+  void HasProfileShortcuts(const base::FilePath& profile_path,
+                           base::OnceCallback<void(bool)> callback) override {}
+  void GetShortcutProperties(const base::FilePath& profile_path,
+                             base::CommandLine* command_line,
+                             std::wstring* name,
+                             base::FilePath* icon_path) override {}
+  bool CanCreateProfileShortcut(const base::FilePath& profile_path) override {
+    return can_create_;
+  }
+
+  void set_can_create(bool can_create) { can_create_ = can_create; }
+
+ private:
+  bool can_create_;
+};
+
+}  // namespace
+
+TEST(SettingsUtilsTest, IsProfileShortcutSettingVisible) {
+  content::BrowserTaskEnvironment task_environment;
+  TestingProfileManager profile_manager(TestingBrowserProcess::GetGlobal());
+  ASSERT_TRUE(profile_manager.SetUp());
+  TestingProfile* profile = profile_manager.CreateTestingProfile("p1");
+
+  // Hidden without a ProfileShortcutManager.
+  EXPECT_FALSE(IsProfileShortcutSettingVisible(profile));
+
+  auto shortcut_manager =
+      std::make_unique<FakeProfileShortcutManager>(/*can_create=*/true);
+  FakeProfileShortcutManager* raw_shortcut_manager = shortcut_manager.get();
+  profile_manager.profile_manager()->SetProfileShortcutManagerForTesting(
+      std::move(shortcut_manager));
+
+  // Hidden with only one profile.
+  EXPECT_FALSE(IsProfileShortcutSettingVisible(profile));
+
+  // Shown once a second profile exists and shortcuts can be created.
+  profile_manager.CreateTestingProfile("p2");
+  EXPECT_TRUE(IsProfileShortcutSettingVisible(profile));
+
+  // Hidden when CanCreateProfileShortcut() returns false.
+  raw_shortcut_manager->set_can_create(false);
+  EXPECT_FALSE(IsProfileShortcutSettingVisible(profile));
+
+  // Hidden again once the second profile is removed.
+  raw_shortcut_manager->set_can_create(true);
+  profile_manager.DeleteTestingProfile("p2");
+  EXPECT_FALSE(IsProfileShortcutSettingVisible(profile));
+}
+#endif
 
 }  // namespace settings_utils

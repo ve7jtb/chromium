@@ -16,6 +16,7 @@ interface Element {
   setHTML(html: string, options?: SetHtmlOptions): void;
 }
 
+// LINT.IfChange(AxTreeAnchorMetadata)
 interface AxTreeAnchorMetadata {
   axId: number;
   htmlId?: string;
@@ -25,6 +26,7 @@ interface AxTreeAnchorMetadata {
   textBefore?: string;
   textAfter?: string;
 }
+// LINT.ThenChange(//chrome/renderer/accessibility/read_anything/read_anything_app_controller.cc:AxTreeAnchorMetadata)
 
 // Information about content on the original page, used for capturing
 // differences in types of content on the original page and on the distilled
@@ -92,8 +94,8 @@ declare namespace chrome {
     // Whether the Read Anything Improved UI feature flag is enabled.
     let isReadAnythingImprovedUiEnabled: boolean;
 
-    // Whether the Read Anything Translate Entry Point feature flag is enabled.
-    let isReadAnythingTranslateEntryPointEnabled: boolean;
+    // Whether the Read Anything Translation feature flag is enabled.
+    let isReadAnythingTranslationEnabled: boolean;
 
     // Whether the Read Anything Send Feedback feature flag is enabled.
     let isReadAnythingSendFeedbackEnabled: boolean;
@@ -170,8 +172,8 @@ declare namespace chrome {
     // distillation method.
     let distillationTypeReadability: number;
 
-    // The active presentation state of Reading mode.
-    let activePresentationState: number;
+    // The current ReadAnythingWebUiOwner enum value (0 if unset).
+    let webUiOwner: number;
 
     // Returns the AXTree mapping segments for the distilled block at the given
     // index. A segment links a character range within the block to its AXnode.
@@ -405,8 +407,8 @@ declare namespace chrome {
     // Display a loading screen to tell the user we are distilling the page.
     function showLoading(): void;
 
-    // Sets the current presentation state.
-    function onPresentationStateReceived(presentationState: number): void;
+    // Updates the WebUI with the current ReadAnythingWebUiOwner enum value.
+    function onWebUiOwnerReceived(webUiOwner: number): void;
 
     function onPinStateReceived(pinState: boolean): void;
 

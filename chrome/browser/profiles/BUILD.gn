@@ -207,6 +207,7 @@ source_set("misc") {
     deps += [
       "//chrome/browser/metrics",
       "//chrome/browser/metrics/desktop_session_duration",
+      "//chrome/browser/signin",
       "//chrome/browser/ui:chrome_pages",
       "//components/metrics",
     ]
@@ -634,6 +635,7 @@ source_set("profile_util") {
     "//components/enterprise/common/proto:upload_request_response",
     "//components/keyed_service/core",
     "//components/password_manager/core/browser/password_store:password_store_interface",
+    "//components/signin/public/base",
     "//components/signin/public/identity_manager:tribool",
     "//device/fido",
     "//mojo/public/cpp/bindings",
@@ -751,6 +753,7 @@ source_set("profiles_extra_parts_impl") {
     ":profiles_extra_parts",
     ":renderer_updater",
     "//base",
+    "//build:android_buildflags",
     "//chrome/browser:browser_process",
     "//chrome/browser:chrome_browser_main",
     "//chrome/browser:font_pref",
@@ -973,7 +976,6 @@ source_set("profiles_extra_parts_impl") {
       "//chrome/browser/profile_resetter",
       "//chrome/browser/search",
       "//chrome/browser/search_engine_choice",
-      "//chrome/browser/sharing_hub",
       "//chrome/browser/ui:browser_manager_service",
       "//chrome/browser/ui/desktop_to_mobile_promos:service",
       "//chrome/browser/ui/global_error",
@@ -1032,6 +1034,8 @@ source_set("profiles_extra_parts_impl") {
     deps += [
       "//chrome/browser/screen_ai:main_content_extraction_service_handler",
       "//chrome/browser/screen_ai:ocr_service_handler",
+      "//chrome/browser/screen_ai:screen_ai_library_provider",
+      "//chrome/browser/screen_ai:screen_ai_library_provider_impl",
     ]
   }
 
@@ -1124,7 +1128,10 @@ source_set("profiles_extra_parts_impl") {
   }
 
   if (is_mac) {
-    deps += [ "//chrome/browser/browser_actuator/profile_registry" ]
+    deps += [
+      "//chrome/browser/browser_actuator/colocation",
+      "//chrome/browser/browser_actuator/profile_registry",
+    ]
   }
 
   if (!is_android) {
@@ -1397,8 +1404,13 @@ if (is_android) {
       "//base/test:test_support",
       "//chrome/browser:browser_process",
       "//chrome/browser/flags:flags_android",
+      "//chrome/browser/prefs:util",
       "//chrome/test:test_support",
+      "//components/policy:generated",
+      "//components/policy/core/browser",
+      "//components/policy/core/common:test_support",
       "//content/test:test_support",
+      "//testing/gmock",
       "//testing/gtest",
     ]
   }

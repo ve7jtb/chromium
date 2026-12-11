@@ -35,9 +35,16 @@ class TtcDebugPageHandler : public ttc_debug::mojom::PageHandler {
       const TtcDebugSession::Snapshot& snapshot);
   static ttc_debug::mojom::TimelineEventPtr ToMojo(
       const TtcDebugSession::TimelineEvent& event);
+  static ttc_debug::mojom::IssuePtr ToMojo(const TtcDebugSession::Issue& issue);
 
   // ttc_debug::mojom::PageHandler:
   void RequestState() override;
+  void GetAudio(ttc_debug::mojom::AudioStream stream,
+                ttc_debug::mojom::AudioSegmentPtr range,
+                GetAudioCallback callback) override;
+  void GetAudioSegments(ttc_debug::mojom::AudioStream stream,
+                        GetAudioSegmentsCallback callback) override;
+  void ExportSession(ExportSessionCallback callback) override;
 
  private:
   // Returns the session to serve, or null if there is none.

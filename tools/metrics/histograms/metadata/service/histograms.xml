@@ -427,28 +427,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="ServiceWorker.DiskCache.ReadResponseResult"
-    enum="ServiceWorkerReadResponseResult" expires_after="2023-12-04">
-  <owner>yyanagisawa@chromium.org</owner>
-  <owner>chikamune@chromium.org</owner>
-  <owner>chrome-worker@google.com</owner>
-  <summary>
-    Records result of reading response from ServiceWorkerDiskCache.
-  </summary>
-</histogram>
-
-<histogram name="ServiceWorker.DiskCache.WriteResponseResult"
-    enum="ServiceWorkerWriteResponseResult" expires_after="2024-10-28">
-  <owner>yyanagisawa@chromium.org</owner>
-  <owner>chrome-worker@google.com</owner>
-  <summary>
-    Records result of writing response into ServiceWorkerDiskCache. This is not
-    recorded when response has no body. Note that this is recorded on every
-    write operation, and can there can be multiple write operations for the same
-    response if it is large enough.
-  </summary>
-</histogram>
-
 <histogram name="ServiceWorker.EvaluateTopLevelScript.{ResultStatus}.Time"
     units="ms" expires_after="2028-01-20">
   <owner>chikamune@chromium.org</owner>
@@ -661,17 +639,6 @@ chromium-metrics-reviews@google.com.
     The reason why the service worker fetch handler has been skipped. If the
     fetch handler has not been skipped for any reasons, it is just recorded as
     not skipped instead.
-  </summary>
-</histogram>
-
-<histogram name="ServiceWorker.FetchHandler.TypeAtContinueWithActivatedVersion"
-    enum="ServiceWorkerFetchHandlerType" expires_after="2024-09-01">
-  <owner>yyanagisawa@chromium.org</owner>
-  <owner>chrome-worker@google.com</owner>
-  <summary>
-    The type of the fetch handler recorded just before dispatching the fetch
-    handler. This represent the fetch handler type, and does not represent if
-    the fetch handler is skipped or not.
   </summary>
 </histogram>
 
@@ -899,7 +866,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="ServiceWorker.LoadTiming.MainFrame.MainResource.AutoPreloadResponseReceivedToFetchHandlerEnd.{ServiceWorkerFetchResponseFromName}"
-    units="ms" expires_after="2027-04-04">
+    units="ms" expires_after="2027-06-06">
   <owner>sisidovski@chromium.org</owner>
   <owner>chrome-worker@google.com</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -1457,17 +1424,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="ServiceWorker.NumberOfRegisteredFetchHandlers"
-    units="handlers" expires_after="2024-02-01">
-  <owner>yyanagisawa@chromium.org</owner>
-  <owner>chrome-worker@google.com</owner>
-  <summary>
-    The number of fetch handlers registered in a service worker script. This
-    metrics is recorded every time a service worker starts and only includes
-    fetch event handlers registered at script evaluation time.
-  </summary>
-</histogram>
-
 <histogram
     name="ServiceWorker.OnBrowserStartup.FirstFindRegistrationForClientUrl.Time"
     units="ms" expires_after="2028-01-20">
@@ -1567,17 +1523,6 @@ chromium-metrics-reviews@google.com.
     The time taken between dispatching an PaymentRequestEvent to a Service
     Worker and receiving a message that it finished handling the event. Includes
     the time for the waitUntil() promise to settle.
-  </summary>
-</histogram>
-
-<histogram name="ServiceWorker.PeriodicBackgroundSyncEvent.Time" units="ms"
-    expires_after="2023-10-01">
-  <owner>nator@chromium.org</owner>
-  <owner>platform-capabilities@chromium.org</owner>
-  <summary>
-    The time taken between dispatching a PeriodicSyncEvent to a Service Worker
-    and receiving a message that it finished handling the event. Includes the
-    time for the waitUntil() promise to settle.
   </summary>
 </histogram>
 
@@ -2007,22 +1952,6 @@ chromium-metrics-reviews@google.com.
   </token>
 </histogram>
 
-<histogram name="ServiceWorker.StaticRouter.{Resource}.CacheStorageError"
-    enum="CacheStorageErrorType" expires_after="2025-04-06">
-  <owner>yyanagisawa@chromium.org</owner>
-  <owner>chrome-worker@google.com</owner>
-  <summary>
-    Records the cache storage error when the cache source is set by a rule for
-    the ServiceWorker static routing API and the cache storage match call
-    returns a status instead of a result. This metric is recorded for
-    {Resource}.
-  </summary>
-  <token key="Resource">
-    <variant name="MainResource" summary="main resource"/>
-    <variant name="Subresource" summary="subresource"/>
-  </token>
-</histogram>
-
 <histogram name="ServiceWorker.StaticRouter.{Resource}.CORPCheckResult"
     enum="ServiceWorkerStaticRouterCORPCheckResult" expires_after="2027-04-15">
   <owner>yyanagisawa@chromium.org</owner>
@@ -2298,6 +2227,23 @@ chromium-metrics-reviews@google.com.
         summary="Required data pipes are all created, and there is a local
                  response header."/>
   </token>
+</histogram>
+
+<histogram name="ServiceWorker.SyntheticResponse.ParseHeadersRoundTripTime"
+    units="microseconds" expires_after="2027-05-30">
+  <owner>sisidovski@chromium.org</owner>
+  <owner>chrome-worker@google.com</owner>
+  <summary>
+    Records the round trip time of the network service's parse header IPC call
+    for the locally stored response headers of a synthetic response.
+
+    This is recorded in navigation when the stored headers have no parsed
+    headers yet (e.g. they were restored from storage) and the network service
+    runs out of process, at the time the reply arrives. The synthetic response
+    is not passed to the client until then. Not recorded if the reply is lost.
+
+    Note: Only reported from clients with a high-resolution clock.
+  </summary>
 </histogram>
 
 <histogram name="ServiceWorker.SyntheticResponse.ReceiveResponseToComplete"
@@ -2578,44 +2524,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="ServiceWorkerCache.ListOriginsIndexValidity"
-    enum="CacheStorageIndexResult" expires_after="2025-05-26">
-  <owner>ayui@chromium.org</owner>
-  <owner>chrome-owp-storage@google.com</owner>
-  <summary>
-    The result from parsing and validating the index protobuf while calculating
-    the list of cache_storage origins.
-  </summary>
-</histogram>
-
-<histogram
-    name="ServiceWorkerCache.{ServiceWorkerCacheClientType}.Scheduler.OperationDuration2"
-    units="ms" expires_after="2025-10-12">
-  <owner>ayui@chromium.org</owner>
-  <owner>chrome-owp-storage@google.com</owner>
-  <summary>
-    The time in ms from when an operation is started until it completes. This
-    histogram differs from the old OperationDuration in that it uses a different
-    bucket size to measure longer values.
-  </summary>
-  <token key="ServiceWorkerCacheClientType"
-      variants="ServiceWorkerCacheClientType"/>
-</histogram>
-
-<histogram
-    name="ServiceWorkerCache.{ServiceWorkerCacheClientType}.Scheduler.QueueDuration2"
-    units="ms" expires_after="2025-10-12">
-  <owner>ayui@chromium.org</owner>
-  <owner>chrome-owp-storage@google.com</owner>
-  <summary>
-    The time in ms from when an operation is started until it completes. This
-    histogram differs from the old OperationDuration in that it uses a different
-    bucket size to measure longer values.
-  </summary>
-  <token key="ServiceWorkerCacheClientType"
-      variants="ServiceWorkerCacheClientType"/>
-</histogram>
-
 <histogram
     name="ServiceWorkerCache.{ServiceWorkerCacheClientType}.Scheduler.QueueLength"
     units="operations" expires_after="2025-08-10">
@@ -2651,20 +2559,6 @@ chromium-metrics-reviews@google.com.
   <summary>
     The time in ms from when an operation is started until it completes for the
     {ServiceWorkerCacheSchedulerOpClientType} instance.
-  </summary>
-  <token key="ServiceWorkerCacheSchedulerOpClientType"
-      variants="ServiceWorkerCacheSchedulerOpClientType"/>
-  <token key="ServiceWorkerSchedulerOp" variants="ServiceWorkerSchedulerOp"/>
-</histogram>
-
-<histogram
-    name="ServiceWorkerCache.{ServiceWorkerCacheSchedulerOpClientType}.Scheduler.QueueLength.{ServiceWorkerSchedulerOp}"
-    units="operations" expires_after="2025-08-10">
-  <owner>ayui@chromium.org</owner>
-  <owner>chrome-owp-storage@google.com</owner>
-  <summary>
-    The number of operations in the scheduling queue just before enqueuing a new
-    operation for the {ServiceWorkerCacheSchedulerOpClientType} instance.
   </summary>
   <token key="ServiceWorkerCacheSchedulerOpClientType"
       variants="ServiceWorkerCacheSchedulerOpClientType"/>

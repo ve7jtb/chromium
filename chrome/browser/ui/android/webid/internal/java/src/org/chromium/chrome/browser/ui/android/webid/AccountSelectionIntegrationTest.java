@@ -69,6 +69,8 @@ import org.chromium.components.browser_ui.bottomsheet.BottomSheetType;
 import org.chromium.components.browser_ui.bottomsheet.TestBottomSheetContent;
 import org.chromium.components.browser_ui.bottomsheet.UserCriticalFeature;
 import org.chromium.content.webid.IdentityRequestDialogDismissReason;
+import org.chromium.content_public.browser.NavigationEntry;
+import org.chromium.ui.base.PageTransition;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -169,6 +171,23 @@ public class AccountSelectionIntegrationTest extends AccountSelectionIntegration
         verify(mMockBridge, never()).onAccountSelected(any());
     }
 
+    /**
+     * Checks that the Custom Tab in {@code activity} loaded its URL as a normal link, not as a load
+     * that another app asked for.
+     */
+    private static void assertLoadedAsLink(CustomTabActivity activity) {
+        NavigationEntry entry =
+                runOnUiThreadBlocking(
+                        () ->
+                                activity.getActivityTab()
+                                        .getWebContents()
+                                        .getNavigationController()
+                                        .getVisibleEntry());
+        assertNotNull(entry);
+        assertEquals(PageTransition.LINK, entry.getTransition() & PageTransition.CORE_MASK);
+        assertEquals(0, entry.getTransition() & PageTransition.FROM_API);
+    }
+
     private void testClickOnConsentLink(int linkIndex, String expectedUrl) {
         runOnUiThreadBlocking(
                 () -> {
@@ -226,6 +245,7 @@ public class AccountSelectionIntegrationTest extends AccountSelectionIntegration
                     return activity.getActivityTab() != null
                             && activity.getActivityTab().getUrl().getSpec().equals(expectedUrl);
                 });
+        assertLoadedAsLink(activity);
     }
 
     @Test
@@ -400,6 +420,10 @@ public class AccountSelectionIntegrationTest extends AccountSelectionIntegration
                             customTabComponent.getWebContents(), Matchers.notNullValue());
                     Criteria.checkThat(
                             customTabComponent.getRpWebContents(), Matchers.notNullValue());
+                    // The opener gets the custom tab's WebContents, so that it can tie the
+                    // custom tab to the request that opened it.
+                    verify(mMockBridge)
+                            .onModalDialogAssociated(activity.getActivityTab().getWebContents());
                     mAccountSelection.closeModalDialog();
                 });
         verify(mCustomTabMockBridge, never()).getWebContents();
@@ -420,6 +444,30 @@ public class AccountSelectionIntegrationTest extends AccountSelectionIntegration
         CriteriaHelper.pollUiThread(() -> activity.isDestroyed());
         waitForEvent(mMockBridge).onDismissed(IdentityRequestDialogDismissReason.OTHER);
         verify(mMockBridge, never()).onAccountSelected(any());
+    }
+
+    /**
+     * Tests that the pop-up's Custom Tab loads the identity provider's URL as a normal link, not as
+     * a load that another app asked for. Regression test for crbug.com/586376751.
+     */
+    @Test
+    @MediumTest
+    public void testShowModalDialogLoadsUrlAsLink() {
+        CustomTabActivity activity =
+                ApplicationTestUtils.waitForActivityWithClass(
+                        CustomTabActivity.class,
+                        Stage.RESUMED,
+                        () -> mAccountSelection.showModalDialog(TEST_URL));
+        CriteriaHelper.pollUiThread(
+                () -> {
+                    Criteria.checkThat(activity.getActivityTab(), Matchers.notNullValue());
+                    Criteria.checkThat(activity.getActivityTab().getUrl(), is(TEST_URL));
+                });
+        assertLoadedAsLink(activity);
+
+        runOnUiThreadBlocking(() -> activity.finish());
+        CriteriaHelper.pollUiThread(() -> activity.isDestroyed());
+        waitForEvent(mMockBridge).onDismissed(IdentityRequestDialogDismissReason.OTHER);
     }
 
     @Test

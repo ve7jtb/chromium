@@ -4,10 +4,12 @@
 
 #include "net/android/network_library.h"
 
+#include <android/multinetwork.h>
 #include <dlfcn.h>
 
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/android/android_info.h"
@@ -19,16 +21,26 @@
 #include "base/feature_list.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/native_library.h"
+#include "base/notreached.h"
+#include "base/scoped_clear_last_error.h"
 #include "base/strings/string_split.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
 #include "base/timer/elapsed_timer.h"
+#include "base/types/expected.h"
 #include "net/base/cronet_buildflags.h"
 #include "net/base/features.h"
 #include "net/base/net_errors.h"
 #include "net/base/network_handle.h"
 #include "net/dns/public/dns_protocol.h"
+
+#if BUILDFLAG(CRONET_FOR_AOSP_BUILD)
+#include <android/net/address_sorter.h>
+
+#include "base/containers/to_vector.h"
+#include "base/metrics/histogram_macros.h"
+#endif  // BUILDFLAG(CRONET_FOR_AOSP_BUILD)
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "net/net_jni_headers/AndroidNetworkLibrary_jni.h"
@@ -391,6 +403,50 @@ void UnregisterQuicConnectionClosePayload(int fd) {
   Java_AndroidNetworkLibrary_unregisterQuicConnectionClosePayload(env, fd);
 }
 
+#if BUILDFLAG(CRONET_FOR_AOSP_BUILD)
+namespace {
+
+net_handle_t MapNetworkHandle(handles::NetworkHandle network) {
+  if (network == handles::kInvalidNetworkHandle) {
+    return NETWORK_UNSPECIFIED;
+  }
+  return static_cast<net_handle_t>(network);
+}
+
+}  // namespace
+#endif  // BUILDFLAG(CRONET_FOR_AOSP_BUILD)
+
+base::expected<std::vector<IPAddress>, Error> SortAddresses(
+    handles::NetworkHandle network,
+    const std::vector<IPAddress>& addresses) {
+#if BUILDFLAG(CRONET_FOR_AOSP_BUILD)
+  std::vector<std::string> str_addresses =
+      base::ToVector(addresses, &IPAddress::ToString);
+
+  auto sorted_str_addresses = [&] {
+    SCOPED_UMA_HISTOGRAM_TIMER_MICROS("Net.Android.SortAddressesDuration");
+    return ::android::net::sortAddresses(MapNetworkHandle(network),
+                                         str_addresses);
+  }();
+  if (!sorted_str_addresses.has_value()) {
+    return base::unexpected(MapSystemError(sorted_str_addresses.error()));
+  }
+
+  std::vector<IPAddress> result;
+  result.reserve(sorted_str_addresses->size());
+  for (const auto& str_addr : *sorted_str_addresses) {
+    auto parsed_addr = IPAddress::FromIPLiteral(str_addr);
+    if (!parsed_addr) {
+      return base::unexpected(ERR_FAILED);
+    }
+    result.push_back(std::move(*parsed_addr));
+  }
+  return result;
+#else
+  NOTREACHED() << "SortAddresses is only supported in Cronet for AOSP builds.";
+#endif  // BUILDFLAG(CRONET_FOR_AOSP_BUILD)
+}
+
 namespace {
 
 using AndroidGetNetworkBlockedReason = int (*)(int fd);
@@ -405,9 +461,41 @@ AndroidGetNetworkBlockedReason GetAndroidGetNetworkBlockedReason() {
       dlsym(dl, "android_getnetworkblockedreason"));
 }
 
+NetworkBlockedReason GetNetworkBlockedReasonWithWeakSymbol(int fd) {
+  if (__builtin_available(android 37, *)) {
+    if (!base::FeatureList::IsEnabled(features::kLocalNetworkPermissionCheck)) {
+      return NetworkBlockedReason::kNone;
+    }
+#if __ANDROID_API__ < 37
+    // Preview/canary OS images (`codename != "REL"`) make
+    // `__builtin_available()` return true even before `libandroid.so` exports
+    // this symbol. Guarded by `__ANDROID_API__ < 37` because on API 37+
+    // (e.g., `riscv64`) the symbol is strongly linked and a null check fails
+    // `-Waddress`.
+    if (&android_getnetworkblockedreason == nullptr) {
+      return NetworkBlockedReason::kNone;
+    }
+#endif
+    if (android_getnetworkblockedreason(fd) ==
+        ANDROID_NETWORK_BLOCKED_REASON_LNP) {
+      return NetworkBlockedReason::kLnp;
+    }
+  }
+  return NetworkBlockedReason::kNone;
+}
+
 }  // namespace
 
 NetworkBlockedReason GetNetworkBlockedReason(int fd) {
+  // Callers (such as `TCPSocketPosix`) inspect `errno` after
+  // `MapConnectError()` returns, so preserve `errno` across
+  // `base::FeatureList::IsEnabled()` (which may invoke trial observers),
+  // `__builtin_available()`, and the NDK / `dlopen()` calls.
+  base::ScopedClearLastError scoped_clear_last_error;
+  if (base::FeatureList::IsEnabled(
+          features::kAvoidDlopenForNetworkBlockedReason)) {
+    return GetNetworkBlockedReasonWithWeakSymbol(fd);
+  }
   static AndroidGetNetworkBlockedReason get_network_blocked_reason =
       GetAndroidGetNetworkBlockedReason();
   if (!base::FeatureList::IsEnabled(features::kLocalNetworkPermissionCheck)) {

@@ -138,7 +138,6 @@
 <translation id="1227224963052638717">Naməlum siyasət.</translation>
 <translation id="1227677022489889280">Köçürmə səbəbini bildirin (tələb edilir)</translation>
 <translation id="1228893227497259893">Yanlış şəxs identifikatoru</translation>
-<translation id="122989279399348496">Hesaba daxil olduğunuz zaman <ph name="DOMAIN" /> dəstəklənən saytlarda <ph name="EMAIL" /> ünvanını təsdiqləyə bilər, beləliklə gələnlər qutusunu yoxlamaq məcburiyyətində qalmayacaqsınız</translation>
 <translation id="1230244617745022071"><ph name="SOURCE" /> (avtomatik aşkarlanıb)</translation>
 <translation id="1232569758102978740">Başlıqsız</translation>
 <translation id="1234539281285007945"><ph name="FIELD_1" /> tələb olunur</translation>
@@ -204,7 +203,6 @@
           <ph name="LIST_ITEM" />İnternet xidmət provayderinə        
          <ph name="END_LIST" /></translation>
 <translation id="133753543318803399">Sənədi verən ölkə</translation>
-<translation id="1337692097987160377">Bu tabı paylaşın</translation>
 <translation id="1339601241726513588">Qeydiyyat domeni:</translation>
 <translation id="1340482604681802745">Götürmə ünvanı</translation>
 <translation id="1343830902827845050">Chrome-a daxil olun</translation>
@@ -547,7 +545,6 @@
 <translation id="1919367280705858090">Spesifik xəta mesajı ilə bağlı yardım əldə edin</translation>
 <translation id="1919526244108283799">400 x 600 mm</translation>
 <translation id="192020519938775529">{COUNT,plural, =0{Yoxdur}=1{1 sayt}other{# sayt}}</translation>
-<translation id="192095259937375524">"Bu tabı paylaşın" düyməsi, aktivləşdirərək keçid paylaşmaq, QR kodu yaratmaq, yayımlamaq və s. yollarla bu tabı paylaşın</translation>
 <translation id="1924727005275031552">Yeni</translation>
 <translation id="1927930548546198515">Chrome funksiyadan necə istifadə etdiyinizi (məsələn, sorğularınızı və təklifləri qəbul etdiyiniz və ya görməzdən gəldiyiniz zaman davranışınızı) qeyd edir</translation>
 <translation id="1932098463447129402">Öncə yox</translation>
@@ -2910,6 +2907,7 @@ Sonra ödəmə seçimlərini gizlətmək üçün <ph name="BEGIN_LINK" />ödəni
 <translation id="5841007907672481419">Mənbə: <ph name="TYPE_1" /></translation>
 <translation id="5843987376989109187">Bu dil dəstəklənmir.
     <ph name="BEGIN_LINK" />Ətraflı məlumat<ph name="END_LINK" /></translation>
+<translation id="5847430652732393677">Təşkilat şəbəkə trafikinə nəzarət edir</translation>
 <translation id="5848445080378515710">Sifarişinizi nəzərdən keçirdikdən sonra hesabınıza daxil olmalı və ya <ph name="BNPL_ISSUER_NAME" /> ilə yeni hesab yaratmalısınız. Bu hesab avtomatik olaraq Google Pulqabıda əlaqələndiriləcək.</translation>
 <translation id="5848916806551637625">Pix hesabı <ph name="ACCOUNT_EMAIL" /> ilə əlaqələndiriləcək. Pix kod aşkarlamasını söndürmək üçün <ph name="BEGIN_LINK1" />Chrome ayarlarına<ph name="END_LINK1" /> keçin.</translation>
 <translation id="5851548754964597211">Panel siyahısı</translation>
@@ -3338,6 +3336,7 @@ Sonra ödəmə seçimlərini gizlətmək üçün <ph name="BEGIN_LINK" />ödəni
 <translation id="654687379535971584"><ph name="ORIGIN" />-<ph name="DESTINATION" /></translation>
 <translation id="6547208576736763147">Soldan qoşa deşik açın</translation>
 <translation id="6550245281449521513">Maus kilidinə icazə verilmir</translation>
+<translation id="6550289909915742225">Təklif və mükafatlar</translation>
 <translation id="6551737294564628267"><ph name="ATTRIBUTE_NAME" />, yeni</translation>
 <translation id="6552244083450538912">Fəaliyyətiniz aşağıdakılara görünə bilər: daxil olduğunuz veb-saytlar, işəgötürəniniz və ya məktəbiniz, internet xidməti provayderiniz</translation>
 <translation id="6552566579578780089">Ödənişlər</translation>
@@ -3825,7 +3824,6 @@ Sonra ödəmə seçimlərini gizlətmək üçün <ph name="BEGIN_LINK" />ödəni
 <translation id="7399616692258236448">İcazə verilənlərdən başqa bütün saytlar üçün məkan sorğuları avtomatik bloklanır</translation>
 <translation id="7400418766976504921">URL</translation>
 <translation id="7402375256128852434">Son tabları əlavə edin</translation>
-<translation id="7403392780200267761">Keçid paylaşaraq, QR kodu yaradaraq, yayımlayaraq və digər əməliyyatları edərək bu tabı paylaşın</translation>
 <translation id="7403591733719184120"><ph name="DEVICE_NAME" /> idarə edilir</translation>
 <translation id="7404785524901232736">{NUM_SOURCES,plural, =1{Təklif silindi. Orijinal mənbə silinməyəcək.}other{Təklif silindi. Orijinal mənbələr silinməyəcək.}}</translation>
 <translation id="7405878640835614059"><ph name="ENROLLMENT_DOMAIN" /> əlavə funksiyalar üçün tətbiqlər quraşdırıb. Tətbiqlər müəyyən dataya daxil ola bilər.</translation>
@@ -4628,6 +4626,7 @@ Sonra ödəmə seçimlərini gizlətmək üçün <ph name="BEGIN_LINK" />ödəni
 <translation id="8755125092386286553">A4x9</translation>
 <translation id="875657606603537618">daxil edilmiş kontent</translation>
 <translation id="8757526089434340176">Google Pay təklifi əlçatandır</translation>
+<translation id="8757610766390556726">Təklif və mükafatları daxil edin</translation>
 <translation id="8758529215314160755">Adınızı <ph name="BEGIN_LINK" />Google hesabınızda<ph name="END_LINK" /> (<ph name="ACCOUNT" />) redaktə edə bilərsiniz</translation>
 <translation id="8759274551635299824">Bu kartın vaxtı bitib</translation>
 <translation id="87601671197631245">Bu sayt vaxtı keçmiş təhlükəsizlik konfiqurasiyasından istifadə edir və bu da sayta göndərilən məlumatınızın (məsələn, parollar, mesajlar və ya kredit kartları) paylaşılmasına səbəb ola bilər.</translation>
@@ -4778,7 +4777,6 @@ Sonra ödəmə seçimlərini gizlətmək üçün <ph name="BEGIN_LINK" />ödəni
 <translation id="901834265349196618">e-poçt</translation>
 <translation id="90196294733273307">Kredit kartı detalları olan dialoq göstərildi</translation>
 <translation id="9020742383383852663">A8</translation>
-<translation id="9021429684248523859"><ph name="SHARE_THIS_PAGE_FOCUSED_FRIENDLY_MATCH_TEXT" />, Tab düyməsi, sonra Enter düyməsinə basaraq keçid paylaşaraq, QR kodu yaradaraq, yayımlayaraq və digər əməliyyatları edərək bu tabı paylaşın</translation>
 <translation id="902590795160480390">PDF yüklənir</translation>
 <translation id="9026253329950610248">Google Sayt</translation>
 <translation id="9027020981272345766">Chrome Enterprise Core-u sınayın</translation>

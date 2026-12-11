@@ -29,6 +29,7 @@
 #include "chrome/browser/ui/views/tabs/common/tab_view.h"
 #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
 #include "chrome/browser/ui/views/tabs/horizontal/tab_scroll_button_container.h"
+#include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_bubble_view.h"
 #include "chrome/browser/ui/views/tabs/new_tab_button.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_close_button.h"
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
@@ -611,15 +612,28 @@ IN_PROC_BROWSER_TEST_F(HorizontalTabStripRegionViewNewInteractiveUiTest,
               base::Unretained(this), last_tab_index)),
       WaitForState(kFirstTabVisibleObserver, true),
       WaitForState(kLastTabVisibleObserver, false),
+      CheckViewProperty(TabScrollButtonContainer::kStartScrollButton,
+                        &views::View::GetEnabled, false),
+      CheckViewProperty(TabScrollButtonContainer::kEndScrollButton,
+                        &views::View::GetEnabled, true),
       // After scrolling to the end, last tab should be scrolled into view and
       // first tab should no longer be visible.
       PressButton(TabScrollButtonContainer::kEndScrollButton),
       WaitForState(kFirstTabVisibleObserver, false),
       WaitForState(kLastTabVisibleObserver, true),
+      CheckViewProperty(TabScrollButtonContainer::kStartScrollButton,
+                        &views::View::GetEnabled, true),
+      CheckViewProperty(TabScrollButtonContainer::kEndScrollButton,
+                        &views::View::GetEnabled, false),
       // We should be in previous state.
       PressButton(TabScrollButtonContainer::kStartScrollButton),
       WaitForState(kFirstTabVisibleObserver, true),
-      WaitForState(kLastTabVisibleObserver, false), Do([&histogram_tester]() {
+      WaitForState(kLastTabVisibleObserver, false),
+      CheckViewProperty(TabScrollButtonContainer::kStartScrollButton,
+                        &views::View::GetEnabled, false),
+      CheckViewProperty(TabScrollButtonContainer::kEndScrollButton,
+                        &views::View::GetEnabled, true),
+      Do([&histogram_tester]() {
         histogram_tester.ExpectBucketCount(
             "TabStrip.Horizontal.ScrollSource",
             tabs::HorizontalTabStripScrollSource::kButtons, 2);
@@ -939,15 +953,73 @@ IN_PROC_BROWSER_TEST_F(HorizontalTabStripRegionViewNewRTLInteractiveUiTest,
               base::Unretained(this), last_tab_index)),
       WaitForState(kFirstTabVisibleObserver, true),
       WaitForState(kLastTabVisibleObserver, false),
+      CheckViewProperty(TabScrollButtonContainer::kStartScrollButton,
+                        &views::View::GetEnabled, true),
+      CheckViewProperty(TabScrollButtonContainer::kEndScrollButton,
+                        &views::View::GetEnabled, false),
       // After scrolling to the left, last tab should be scrolled into view and
       // first tab should no longer be visible. Note we are in RTL.
       PressButton(TabScrollButtonContainer::kStartScrollButton),
       WaitForState(kFirstTabVisibleObserver, false),
       WaitForState(kLastTabVisibleObserver, true),
+      CheckViewProperty(TabScrollButtonContainer::kStartScrollButton,
+                        &views::View::GetEnabled, false),
+      CheckViewProperty(TabScrollButtonContainer::kEndScrollButton,
+                        &views::View::GetEnabled, true),
       PressButton(TabScrollButtonContainer::kEndScrollButton),
       // We should be in previous state.
       WaitForState(kFirstTabVisibleObserver, true),
-      WaitForState(kLastTabVisibleObserver, false));
+      WaitForState(kLastTabVisibleObserver, false),
+      CheckViewProperty(TabScrollButtonContainer::kStartScrollButton,
+                        &views::View::GetEnabled, true),
+      CheckViewProperty(TabScrollButtonContainer::kEndScrollButton,
+                        &views::View::GetEnabled, false));
+}
+
+IN_PROC_BROWSER_TEST_F(HorizontalTabStripRegionViewNewInteractiveUiTest,
+                       HoverCardDismissedWhenHoveringScrollButtons) {
+  AddTabsUntilScrollable();
+
+  constexpr char kFirstTabName[] = "FirstTab";
+  RunTestSequence(
+      EnsurePresent(kTabStripRegionElementId),
+      EnsurePresent(kNewTabButtonElementId),
+      WaitForShow(TabScrollButtonContainer::kTabScrollButtonContainer),
+      MoveMouseTo(kNewTabButtonElementId),
+      NameDescendantViewByType<TabView>(kTabStripRegionElementId, kFirstTabName,
+                                        0),
+      MoveMouseTo(kFirstTabName),
+      WaitForShow(TabHoverCardBubbleView::kHoverCardBubbleElementId),
+      MoveMouseTo(TabScrollButtonContainer::kStartScrollButton),
+      WaitForHide(TabHoverCardBubbleView::kHoverCardBubbleElementId),
+      MoveMouseTo(kFirstTabName),
+      WaitForShow(TabHoverCardBubbleView::kHoverCardBubbleElementId),
+      MoveMouseTo(TabScrollButtonContainer::kEndScrollButton),
+      WaitForHide(TabHoverCardBubbleView::kHoverCardBubbleElementId));
+}
+
+IN_PROC_BROWSER_TEST_F(HorizontalTabStripRegionViewNewInteractiveUiTest,
+                       HoverCardDismissedWhenFocusingScrollButtons) {
+  AddTabsUntilScrollable();
+
+  constexpr char kFirstTabName[] = "FirstTab";
+  RunTestSequence(
+      EnsurePresent(kTabStripRegionElementId),
+      WaitForShow(TabScrollButtonContainer::kTabScrollButtonContainer),
+      NameDescendantViewByType<TabView>(kTabStripRegionElementId, kFirstTabName,
+                                        0),
+      WithView(kFirstTabName,
+               [](views::View* view) {
+                 view->GetFocusManager()->SetFocusedView(view);
+                 EXPECT_TRUE(view->HasFocus());
+               }),
+      WaitForShow(TabHoverCardBubbleView::kHoverCardBubbleElementId),
+      WithView(TabScrollButtonContainer::kEndScrollButton,
+               [](views::View* view) {
+                 view->GetFocusManager()->SetFocusedView(view);
+                 EXPECT_TRUE(view->HasFocus());
+               }),
+      WaitForHide(TabHoverCardBubbleView::kHoverCardBubbleElementId));
 }
 
 // Verify tab strip draggable bounds extend across the available region space to

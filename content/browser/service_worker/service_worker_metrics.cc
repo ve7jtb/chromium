@@ -226,18 +226,6 @@ const char* ServiceWorkerMetrics::StartSituationToString(
                << static_cast<int>(start_situation);
 }
 
-void ServiceWorkerMetrics::CountReadResponseResult(
-    ServiceWorkerMetrics::ReadResponseResult result) {
-  UMA_HISTOGRAM_ENUMERATION("ServiceWorker.DiskCache.ReadResponseResult",
-                            result, NUM_READ_RESPONSE_RESULT_TYPES);
-}
-
-void ServiceWorkerMetrics::CountWriteResponseResult(
-    ServiceWorkerMetrics::WriteResponseResult result) {
-  UMA_HISTOGRAM_ENUMERATION("ServiceWorker.DiskCache.WriteResponseResult",
-                            result, NUM_WRITE_RESPONSE_RESULT_TYPES);
-}
-
 void ServiceWorkerMetrics::RecordStartInstalledWorkerStatus(
     blink::ServiceWorkerStatusCode status,
     EventType purpose) {
@@ -355,9 +343,6 @@ void ServiceWorkerMetrics::RecordEventDuration(EventType event,
           "ServiceWorker.PaymentRequestEvent.Time", time);
       break;
     case EventType::PERIODIC_SYNC:
-      DEPRECATED_UMA_HISTOGRAM_MEDIUM_TIMES(
-          "ServiceWorker.PeriodicBackgroundSyncEvent.Time", time);
-      break;
     case EventType::SYNC:
     case EventType::NOTIFICATION_CLICK:
     case EventType::PUSH:

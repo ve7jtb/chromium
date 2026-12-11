@@ -152,7 +152,8 @@ public class KeyboardShortcuts {
         // KeyboardShortcutsSemanticMeaning.ZOOM_OUT_LEGACY,
         KeyboardShortcutsSemanticMeaning.FOCUS_APP_MENU_BUTTON,
         KeyboardShortcutsSemanticMeaning.OPEN_FILE,
-        KeyboardShortcutsSemanticMeaning.TOGGLE_VERTICAL_TABS_COLLAPSE
+        KeyboardShortcutsSemanticMeaning.TOGGLE_VERTICAL_TABS_COLLAPSE,
+        KeyboardShortcutsSemanticMeaning.DUPLICATE_TAB
     })
     @Retention(RetentionPolicy.SOURCE)
     public @interface KeyboardShortcutsSemanticMeaning {
@@ -275,8 +276,11 @@ public class KeyboardShortcuts {
         // Toggle vertical tabs collapse state.
         int TOGGLE_VERTICAL_TABS_COLLAPSE = 69;
 
+        // Duplicate current tab.
+        int DUPLICATE_TAB = 70;
+
         // Number of entries.
-        int NUM_ENTRIES = 70;
+        int NUM_ENTRIES = 71;
     }
 
     // LINT.ThenChange(//tools/metrics/histograms/metadata/accessibility/enums.xml:KeyboardShortcutsSemanticMeaning, //tools/metrics/histograms/metadata/accessibility/histograms.xml:KeyboardShortcutsSemanticMeaning)
@@ -525,6 +529,9 @@ public class KeyboardShortcuts {
         new KeyboardShortcutDefinition(
                 KeyboardShortcutsSemanticMeaning.TOGGLE_VERTICAL_TABS_COLLAPSE,
                 new KeyCombo(KeyEvent.KEYCODE_L, KeyEvent.META_CTRL_ON | KeyEvent.META_SHIFT_ON));
+        new KeyboardShortcutDefinition(
+                KeyboardShortcutsSemanticMeaning.DUPLICATE_TAB,
+                new KeyCombo(KeyEvent.KEYCODE_D, KeyEvent.META_ALT_ON | KeyEvent.META_SHIFT_ON));
 
         // Navigation shortcuts (keyboard_shortcut_tab_navigation_group_header).
         new KeyboardShortcutDefinition(
@@ -747,7 +754,7 @@ public class KeyboardShortcuts {
                 new KeyCombo(KeyEvent.KEYCODE_C, (KeyEvent.META_CTRL_ON | KeyEvent.META_SHIFT_ON)));
         new KeyboardShortcutDefinition(
                 KeyboardShortcutsSemanticMeaning.TASK_MANAGER,
-                new KeyCombo(KeyEvent.KEYCODE_ESCAPE, KeyEvent.META_CTRL_ON));
+                new KeyCombo(KeyEvent.KEYCODE_ESCAPE, KeyEvent.META_SHIFT_ON));
 
         // Webpage shortcuts (keyboard_shortcut_webpage_group_header).
         new KeyboardShortcutDefinition(
@@ -1098,7 +1105,7 @@ public class KeyboardShortcuts {
                     R.string.keyboard_shortcut_developer_group_header,
                     R.string.keyboard_shortcut_task_manager,
                     KeyEvent.KEYCODE_ESCAPE,
-                    KeyEvent.META_CTRL_ON);
+                    KeyEvent.META_SHIFT_ON);
         }
         // LINT.ThenChange(:KeyboardShortcutsHelperUnified)
         return new ArrayList<>(shortcutGroupsById.values());
@@ -1357,7 +1364,9 @@ public class KeyboardShortcuts {
                 && keyCode != KeyEvent.KEYCODE_F10
                 && keyCode != KeyEvent.KEYCODE_F11
                 && keyCode != KeyEvent.KEYCODE_FORWARD
-                && keyCode != KeyEvent.KEYCODE_REFRESH) {
+                && keyCode != KeyEvent.KEYCODE_REFRESH
+                && !(keyCode == KeyEvent.KEYCODE_ESCAPE
+                        && event.hasModifiers(KeyEvent.META_SHIFT_ON))) {
             return false;
         }
 
@@ -1487,9 +1496,15 @@ public class KeyboardShortcuts {
                             R.id.close_tab, /* fromMenu= */ false);
                     return true;
                 case KeyboardShortcutsSemanticMeaning.FIND_IN_PAGE:
-                    menuOrKeyboardActionController.onMenuOrKeyboardAction(
-                            R.id.find_in_page_id, false);
-                    return true;
+                    int findActionId;
+                    if (keyCode == KeyEvent.KEYCODE_F) {
+                        findActionId = R.id.find_in_page_id;
+                    } else {
+                        findActionId =
+                                event.isShiftPressed() ? R.id.find_previous_id : R.id.find_next_id;
+                    }
+                    return menuOrKeyboardActionController.onMenuOrKeyboardAction(
+                            findActionId, /* fromMenu= */ false);
                 case KeyboardShortcutsSemanticMeaning.JUMP_TO_OMNIBOX:
                     menuOrKeyboardActionController.onMenuOrKeyboardAction(
                             R.id.focus_url_bar, false);
@@ -1604,6 +1619,10 @@ public class KeyboardShortcuts {
                 case KeyboardShortcutsSemanticMeaning.TOGGLE_VERTICAL_TABS_COLLAPSE:
                     return menuOrKeyboardActionController.onMenuOrKeyboardAction(
                             R.id.toggle_vertical_tabs_collapse, /* fromMenu= */ false);
+                case KeyboardShortcutsSemanticMeaning.DUPLICATE_TAB:
+                    return tabSwitchingEnabled
+                            && menuOrKeyboardActionController.onMenuOrKeyboardAction(
+                                    R.id.duplicate_tab_menu_id, /* fromMenu= */ false);
             }
         }
         // LINT.ThenChange(//chrome/android/java/src/org/chromium/chrome/browser/shortcuts/BrowserCommandDelegate.java:BrowserCommandDelegateCommands)
@@ -1651,6 +1670,8 @@ public class KeyboardShortcuts {
             commandId = ChromeCommandIds.NEW_TAB;
         } else if (menuItemId == R.id.close_tab) {
             commandId = ChromeCommandIds.CLOSE_TAB;
+        } else if (menuItemId == R.id.duplicate_tab_menu_id) {
+            commandId = ChromeCommandIds.DUPLICATE_TAB;
         } else if (menuItemId == R.id.reopen_closed_entry) {
             commandId = ChromeCommandIds.RESTORE_TAB;
         } else if (menuItemId == R.id.bookmark_this_page_id

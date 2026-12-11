@@ -103,7 +103,6 @@ import org.chromium.components.browser_ui.site_settings.WebsitePreferenceBridge;
 import org.chromium.components.browser_ui.site_settings.WebsitePreferenceBridgeJni;
 import org.chromium.components.external_intents.RedirectHandler;
 import org.chromium.components.prefs.PrefChangeRegistrar;
-import org.chromium.components.prefs.PrefChangeRegistrarJni;
 import org.chromium.components.prefs.PrefService;
 import org.chromium.components.security_state.ConnectionSecurityLevel;
 import org.chromium.components.security_state.SecurityStateModel;
@@ -156,7 +155,7 @@ public class TabUnitTest {
     @Mock private SecurityStateModel.Natives mSecurityStateModelNatives;
     @Mock private SelectionPopupControllerImpl mSelectionPopupController;
     @Mock private WebsitePreferenceBridge.Natives mWebsitePreferenceBridgeJniMock;
-    @Mock private PrefChangeRegistrar.Natives mPrefChangeRegistrarJniMock;
+    @Mock private PrefChangeRegistrar mPrefChangeRegistrar;
     @Mock private BeforeUnloadCallback mBeforeUnloadCallback;
 
     private final SettableLookAheadObservableSupplier<Tab> mTabSupplier =
@@ -178,9 +177,9 @@ public class TabUnitTest {
         SecurityStateModelJni.setInstanceForTesting(mSecurityStateModelNatives);
         AutofillProviderJni.setInstanceForTesting(mAutofillProviderNatives);
         WebsitePreferenceBridgeJni.setInstanceForTesting(mWebsitePreferenceBridgeJniMock);
-        PrefChangeRegistrarJni.setInstanceForTesting(mPrefChangeRegistrarJniMock);
         TabImplJni.setInstanceForTesting(mNativeMock);
         when(mUserPrefsNatives.get(mProfile)).thenReturn(mPrefs);
+        when(mPrefs.createPrefChangeRegistrar()).thenReturn(mPrefChangeRegistrar);
         when(mWebContents.getOrSetUserData(eq(SelectionPopupControllerImpl.class), any()))
                 .thenReturn(mSelectionPopupController);
         when(mNavigationController.loadUrl(any())).thenReturn(NavigationResult.createSuccess(null));
@@ -1179,15 +1178,14 @@ public class TabUnitTest {
 
         tab.updateWindowAndroid(mWindowAndroid);
         assertNull(tab.getPrefChangeRegistrarForTesting());
-        verify(mPrefChangeRegistrarJniMock, never()).init(any(), any());
-        verify(mPrefChangeRegistrarJniMock, never()).add(anyLong(), any());
+        verify(mPrefs, never()).createPrefChangeRegistrar();
 
         tab.setWebContentsForTesting(mWebContents);
         tab.initAutofillPrefObserver();
         assertNotNull(tab.getPrefChangeRegistrarForTesting());
-        verify(mPrefChangeRegistrarJniMock).init(any(), eq(mPrefs));
-        verify(mPrefChangeRegistrarJniMock)
-                .add(anyLong(), eq(TabImpl.AUTOFILL_PREF_USES_VIRTUAL_STRUCTURE));
+        verify(mPrefs).createPrefChangeRegistrar();
+        verify(mPrefChangeRegistrar)
+                .addObserver(eq(TabImpl.AUTOFILL_PREF_USES_VIRTUAL_STRUCTURE), any());
     }
 
     private AutofillManager setUpAutofillManagerMock(boolean isSupported) {
@@ -1762,6 +1760,69 @@ public class TabUnitTest {
                 .didFinishNavigationInPrimaryMainFrame(navigation);
 
         verify(mObserver).onUrlUpdated(mTab);
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.ANDROID_SETTINGS_URL)
+    public void testDidFinishNavigationInPrimaryMainFrame_NotifiesSSLStateWhenThemingChanges() {
+        mTab.setNativePtrForTesting(1);
+        mTab.updateAttachment(mWindowAndroid, mDelegateFactory);
+        when(mWebContents.getNavigationController()).thenReturn(mNavigationController);
+        mTab.setWebContentsForTesting(mWebContents);
+        TabWebContentsObserver tabWebContentsObserver = TabWebContentsObserver.from(mTab);
+        tabWebContentsObserver.initWebContents(mWebContents);
+
+        // No notification when leaving an error page does not change isThemingAllowed().
+        mTab.setIsShowingErrorPage(true);
+        when(mSecurityStateModelNatives.getSecurityLevelForWebContents(mWebContents))
+                .thenReturn(ConnectionSecurityLevel.NONE);
+        NavigationHandle normalNavigation = mock(NavigationHandle.class);
+        when(normalNavigation.hasCommitted()).thenReturn(true);
+        when(normalNavigation.getUrl()).thenReturn(new GURL("https://example.com"));
+        when(normalNavigation.isErrorPage()).thenReturn(false);
+
+        tabWebContentsObserver
+                .getWebContentsObserverForTesting()
+                .didFinishNavigationInPrimaryMainFrame(normalNavigation);
+        verify(mObserver, never()).onSSLStateUpdated(mTab);
+
+        // Leaving an error page notifies observers after updating the flag when theming changes.
+        mTab.setIsShowingErrorPage(true);
+        when(mSecurityStateModelNatives.getSecurityLevelForWebContents(mWebContents))
+                .thenReturn(ConnectionSecurityLevel.DANGEROUS);
+        doAnswer(
+                        invocation -> {
+                            assertFalse(mTab.isShowingErrorPage());
+                            assertFalse(mTab.isThemingAllowed());
+                            return null;
+                        })
+                .when(mObserver)
+                .onSSLStateUpdated(mTab);
+
+        tabWebContentsObserver
+                .getWebContentsObserverForTesting()
+                .didFinishNavigationInPrimaryMainFrame(normalNavigation);
+        verify(mObserver, times(1)).onSSLStateUpdated(mTab);
+
+        // Entering an error page notifies observers once theming becomes allowed again.
+        clearInvocations(mObserver);
+        doAnswer(
+                        invocation -> {
+                            assertTrue(mTab.isShowingErrorPage());
+                            assertTrue(mTab.isThemingAllowed());
+                            return null;
+                        })
+                .when(mObserver)
+                .onSSLStateUpdated(mTab);
+        NavigationHandle errorNavigation = mock(NavigationHandle.class);
+        when(errorNavigation.hasCommitted()).thenReturn(true);
+        when(errorNavigation.getUrl()).thenReturn(new GURL("https://example.com"));
+        when(errorNavigation.isErrorPage()).thenReturn(true);
+
+        tabWebContentsObserver
+                .getWebContentsObserverForTesting()
+                .didFinishNavigationInPrimaryMainFrame(errorNavigation);
+        verify(mObserver, times(1)).onSSLStateUpdated(mTab);
     }
 
     private void handleDidFinishNavigation(TabImpl tab, GURL url) {
@@ -2500,6 +2561,33 @@ public class TabUnitTest {
         assertTrue(mTab.isDetachedFromActivity());
 
         verify(mObserver, never()).onActivityAttachmentChanged(eq(mTab), notNull());
+    }
+
+    @Test
+    public void testGetContextFallbackWhenWindowDestroyedOrContextCleared() {
+        Context themedAppContext = TabImpl.getThemedApplicationContext();
+        assertEquals(themedAppContext, mTab.getContext());
+
+        doReturn(new WeakReference<>(mActivity)).when(mWindowAndroid).getContext();
+        setUpTabWithWebContents();
+        assertFalse(mTab.isDetachedFromActivity());
+        assertEquals(mActivity, mTab.getContext());
+
+        // Simulate the Activity WeakReference being cleared while attached.
+        doReturn(new WeakReference<>(null)).when(mWindowAndroid).getContext();
+        assertEquals(themedAppContext, mTab.getContext());
+
+        // Detached tabs retain their WindowAndroid and live Activity context (e.g. for popups).
+        doReturn(new WeakReference<>(mActivity)).when(mWindowAndroid).getContext();
+        when(mWebContents.getTopLevelNativeWindow()).thenReturn(null);
+        mTab.updateAttachment(/* window= */ null, /* tabDelegateFactory= */ null);
+        assertTrue(mTab.isDetachedFromActivity());
+        assertEquals(mActivity, mTab.getContext());
+
+        // Once the retained WindowAndroid is destroyed, fall back to the themed application
+        // context.
+        doReturn(true).when(mWindowAndroid).isDestroyed();
+        assertEquals(themedAppContext, mTab.getContext());
     }
 
     private TabImpl createThemeColorTestTab(boolean isNativePage) {

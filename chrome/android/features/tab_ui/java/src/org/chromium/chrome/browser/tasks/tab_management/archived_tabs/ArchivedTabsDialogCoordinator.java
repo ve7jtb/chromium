@@ -74,9 +74,9 @@ import org.chromium.chrome.browser.tasks.tab_management.TabListEditorAction;
 import org.chromium.chrome.browser.tasks.tab_management.TabListEditorArchiveSettingsAction;
 import org.chromium.chrome.browser.tasks.tab_management.TabListEditorCloseArchivedTabsAction;
 import org.chromium.chrome.browser.tasks.tab_management.TabListEditorCoordinator;
-import org.chromium.chrome.browser.tasks.tab_management.TabListEditorCoordinator.CreationMode;
 import org.chromium.chrome.browser.tasks.tab_management.TabListEditorCoordinator.NavigationProvider;
 import org.chromium.chrome.browser.tasks.tab_management.TabListEditorCoordinator.TabListEditorController;
+import org.chromium.chrome.browser.tasks.tab_management.TabListEditorCreationMode;
 import org.chromium.chrome.browser.tasks.tab_management.TabListEditorItemSelectionId;
 import org.chromium.chrome.browser.tasks.tab_management.TabListEditorRestoreAllArchivedTabsAction;
 import org.chromium.chrome.browser.tasks.tab_management.TabListEditorRestoreArchivedTabsAction;
@@ -222,9 +222,7 @@ public class ArchivedTabsDialogCoordinator implements SnackbarManager.SnackbarMa
                 @Override
                 public void goBack() {
                     if (mTabActionState == TabActionState.CLOSABLE) {
-                        hide(
-                                ANIM_DURATION_MS,
-                                /* animationFinishCallback= */ CallbackUtils.emptyRunnable());
+                        hideWithExitAction();
                     } else {
                         moveToState(TabActionState.CLOSABLE);
                     }
@@ -243,9 +241,7 @@ public class ArchivedTabsDialogCoordinator implements SnackbarManager.SnackbarMa
                                     == BackPressResult.SUCCESS) {
                         return BackPressResult.SUCCESS;
                     }
-                    hide(
-                            ANIM_DURATION_MS,
-                            /* animationFinishCallback= */ CallbackUtils.emptyRunnable());
+                    hideWithExitAction();
                     return BackPressResult.SUCCESS;
                 }
 
@@ -579,7 +575,8 @@ public class ArchivedTabsDialogCoordinator implements SnackbarManager.SnackbarMa
                                 mArchivedTabModelOrchestrator.acquireLease(
                                         LeaseReason.ARCHIVED_TABS_DIALOG),
                         /* snackbarManageable= */ this,
-                        tabGroupSyncService);
+                        tabGroupSyncService,
+                        /* isDialogShowingSupplier= */ this::isShowing);
         mTabSwitcherView = tabSwitcherView;
 
         // Inflate the dialog view and hook it up
@@ -911,6 +908,13 @@ public class ArchivedTabsDialogCoordinator implements SnackbarManager.SnackbarMa
                 });
     }
 
+    private void hideWithExitAction() {
+        if (isShowing()) {
+            RecordUserAction.record("Tabs.ArchivedTabsDialogExit");
+        }
+        hide(ANIM_DURATION_MS, /* animationFinishCallback= */ CallbackUtils.emptyRunnable());
+    }
+
     /** Returns whether the dialog is currently showing. */
     public boolean isShowing() {
         return mIsShowing && !mIsHiding;
@@ -1031,7 +1035,7 @@ public class ArchivedTabsDialogCoordinator implements SnackbarManager.SnackbarMa
                         mModalDialogManager,
                         mDesktopWindowStateManager,
                         mEdgeToEdgeSupplier,
-                        CreationMode.FULL_SCREEN,
+                        TabListEditorCreationMode.FULL_SCREEN,
                         /* itemPickerSelectionHandler= */ null,
                         mUndoBarController,
                         TabComponentId.ARCHIVED_TABS_DIALOG,

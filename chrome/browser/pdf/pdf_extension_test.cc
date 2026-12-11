@@ -94,6 +94,7 @@
 #include "content/public/browser/site_instance.h"
 #include "content/public/browser/site_isolation_policy.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/common/child_process_id.h"
 #include "content/public/common/content_features.h"
 #include "content/public/common/content_switches.h"
 #include "content/public/common/url_constants.h"
@@ -112,13 +113,16 @@
 #include "extensions/browser/app_window/app_window.h"
 #include "extensions/browser/app_window/app_window_registry.h"
 #include "extensions/browser/event_router.h"
+#include "extensions/browser/extension_util.h"
 #include "extensions/browser/mime_handler/mime_handler_stream_manager.h"
 #include "extensions/browser/mime_handler/stream_container.h"
+#include "extensions/browser/process_map.h"
 #include "extensions/browser/test_event_router_observer.h"
 #include "extensions/common/constants.h"
 #include "extensions/test/result_catcher.h"
 #include "extensions/test/test_extension_dir.h"
 #include "net/base/filename_util.h"
+#include "net/base/net_errors.h"
 #include "net/test/embedded_test_server/controllable_http_response.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "net/test/embedded_test_server/http_request.h"
@@ -927,7 +931,7 @@ IN_PROC_BROWSER_TEST_F(PDFExtensionTest, EnsureCrossOriginRepliesBlocked) {
   TestGetSelectedTextReply(extension_host, false);
   EXPECT_EQ("",
             content::EvalJs(extension_host,
-                            "viewer.currentController.getSelectedText().then("
+                            "viewer.pluginController.getSelectedText().then("
                             "    result => result.selectedText);"));
 }
 
@@ -1601,12 +1605,9 @@ IN_PROC_BROWSER_TEST_F(PDFExtensionTest, GetStringAtPoint) {
   content::RenderFrameHost* extension_host = LoadPdfGetExtensionHost(
       embedded_test_server()->GetURL("/pdf/text_large.pdf"));
   ASSERT_TRUE(extension_host);
-  content::WaitForHitTestData(extension_host);
-
   content::RenderFrameHost* plugin_frame =
       pdf_frame_util::FindPdfChildFrame(extension_host);
   ASSERT_TRUE(plugin_frame);
-  content::WaitForHitTestData(plugin_frame);
   content::RenderWidgetHostView* plugin_view = plugin_frame->GetView();
 
   // A point on the text, converted from the extension frame's coordinates to
@@ -1670,11 +1671,9 @@ IN_PROC_BROWSER_TEST_F(PDFExtensionHighDpiTest, LookUpDictionaryAtPoint) {
   content::RenderFrameHost* extension_host =
       LoadPdfGetExtensionHost(embedded_test_server()->GetURL("/pdf/test.pdf"));
   ASSERT_TRUE(extension_host);
-  content::WaitForHitTestData(extension_host);
   content::RenderFrameHost* plugin_frame =
       pdf_frame_util::FindPdfChildFrame(extension_host);
   ASSERT_TRUE(plugin_frame);
-  content::WaitForHitTestData(plugin_frame);
 
   // A point on the "o" of "more". It is the only "more" in the document, and
   // it is small, so a point that is off by the plugin frame's offset in the
@@ -1687,6 +1686,32 @@ IN_PROC_BROWSER_TEST_F(PDFExtensionHighDpiTest, LookUpDictionaryAtPoint) {
   content::AskForLookUpDictionaryAtPoint(
       GetActiveWebContents()->GetRenderWidgetHostView(), point_in_root);
   EXPECT_EQ("more", observer.WaitForWord());
+}
+
+// "Look Up" in the context menu shows the definition of the selected text.
+// That has to work for the selection in a PDF too.
+IN_PROC_BROWSER_TEST_F(PDFExtensionTest, ShowDefinitionForSelection) {
+  content::RenderFrameHost* extension_host = LoadPdfGetExtensionHost(
+      embedded_test_server()->GetURL("/pdf/text_large.pdf"));
+  ASSERT_TRUE(extension_host);
+  content::RenderFrameHost* plugin_frame =
+      pdf_frame_util::FindPdfChildFrame(extension_host);
+  ASSERT_TRUE(plugin_frame);
+
+  // Give the PDF focus, then select its text.
+  SetInputFocusOnPlugin(extension_host, GetActiveWebContents());
+  content::SimulateKeyPress(GetActiveWebContents(),
+                            ui::DomKey::FromCharacter('a'), ui::DomCode::US_A,
+                            ui::VKEY_A, /*control=*/false, /*shift=*/false,
+                            /*alt=*/false, /*command=*/true);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return plugin_frame->GetView()->GetSelectedText() == u"LargeText";
+  }));
+
+  // This is what the context menu item does.
+  ShowDefinitionObserver observer(GetActiveWebContents());
+  plugin_frame->GetView()->ShowDefinitionForSelection();
+  EXPECT_EQ("LargeText", observer.WaitForWord());
 }
 #endif  // BUILDFLAG(IS_MAC)
 
@@ -4653,6 +4678,31 @@ IN_PROC_BROWSER_TEST_F(PDFExtensionBlockPdfFrameNavigationTest,
   TestBlockNavigationInContentHost(GURL());
 }
 
+// Test that after the PDF load in a full page PDF, the PDF extension frame and
+// the PDF content frame cannot navigate to about:blank.
+IN_PROC_BROWSER_TEST_F(PDFExtensionBlockPdfFrameNavigationTest,
+                       AboutBlankNavigationFullPage) {
+  const GURL pdf_url = embedded_test_server()->GetURL("/pdf/test.pdf");
+  const GURL about_blank_url(url::kAboutBlankURL);
+
+  content::RenderFrameHost* extension_host = LoadPdfGetExtensionHost(pdf_url);
+  ASSERT_TRUE(extension_host);
+  content::RenderFrameHost* content_host =
+      pdf_extension_test_util::GetOnlyPdfPluginFrame(GetActiveWebContents());
+  ASSERT_TRUE(content_host);
+
+  for (content::RenderFrameHost* host : {extension_host, content_host}) {
+    const GURL expected_url = host->GetLastCommittedURL();
+    content::TestNavigationManager nav_manager(GetActiveWebContents(),
+                                               about_blank_url);
+    ASSERT_TRUE(content::ExecJs(
+        host, content::JsReplace("location = $1", about_blank_url)));
+    ASSERT_TRUE(nav_manager.WaitForNavigationFinished());
+    ASSERT_FALSE(nav_manager.was_committed());
+    EXPECT_EQ(expected_url, host->GetLastCommittedURL());
+  }
+}
+
 // Verifies that the stream URL sent with `onShouldUpdateViewport` matches the
 // stream URL the target PDF viewer filters on.
 IN_PROC_BROWSER_TEST_F(PDFExtensionTest,
@@ -4792,4 +4842,246 @@ INSTANTIATE_TEST_SUITE_P(All,
                          testing::Bool(),
                          [](const testing::TestParamInfo<bool>& info) {
                            return info.param ? "XFA" : "NoXFA";
+                         });
+
+// Regression tests for crbug.com/590265566: dedicated PDF content processes
+// hosting chrome-extension:// or blob:chrome-extension:// PDFs must never be
+// treated as extension processes, whether or not kPdfOpaqueOrigin is enabled.
+class PDFExtensionIsolationTest : public PDFExtensionTest,
+                                  public testing::WithParamInterface<bool> {
+ protected:
+  bool EnableOpaqueOrigin() const { return GetParam(); }
+
+  std::vector<base::test::FeatureRefAndParams> GetEnabledFeatures()
+      const override {
+    auto enabled = PDFExtensionTest::GetEnabledFeatures();
+    if (EnableOpaqueOrigin()) {
+      enabled.push_back({::features::kPdfOpaqueOrigin, {}});
+    }
+    return enabled;
+  }
+
+  std::vector<base::test::FeatureRef> GetDisabledFeatures() const override {
+    auto disabled = PDFExtensionTest::GetDisabledFeatures();
+    if (!EnableOpaqueOrigin()) {
+      disabled.push_back(::features::kPdfOpaqueOrigin);
+    }
+    return disabled;
+  }
+
+  // Returns the response body if `rfh` can fetch `url` with HTTP 200, or
+  // `"error"` if the fetch fails or returns a non-OK status.
+  static std::string FetchText(content::RenderFrameHost* rfh, const GURL& url) {
+    return content::EvalJs(rfh,
+                           content::JsReplace(
+                               "fetch($1).then(r => r.ok ? r.text() : 'error')"
+                               ".catch(() => 'error')",
+                               url))
+        .ExtractString();
+  }
+
+  void VerifyPdfContentFrameIsolated(content::WebContents* pdf_contents,
+                                     const extensions::Extension& extension,
+                                     const GURL& cross_origin_url) {
+    content::RenderFrameHost* extension_host =
+        pdf_extension_test_util::GetOnlyPdfExtensionHost(pdf_contents);
+    ASSERT_TRUE(extension_host);
+    content::RenderFrameHost* content_frame =
+        pdf_extension_test_util::GetOnlyPdfPluginFrame(pdf_contents);
+    ASSERT_TRUE(content_frame);
+
+    auto* process_map = extensions::ProcessMap::Get(profile());
+    auto* policy = content::ChildProcessSecurityPolicy::GetInstance();
+
+    // The built-in PDF Viewer extension frame keeps its privileged extension
+    // process.
+    EXPECT_FALSE(extension_host->GetProcess()->IsPdf());
+    EXPECT_TRUE(process_map->Contains(extension_misc::kPdfExtensionId,
+                                      extension_host->GetProcess()->GetID()));
+
+    // The PDF content frame must run in a dedicated PDF process excluded from
+    // ProcessMap and extension frame/SiteInstance attribution.
+    content::RenderProcessHost* pdf_process = content_frame->GetProcess();
+    EXPECT_TRUE(pdf_process->IsPdf());
+    EXPECT_NE(pdf_process, extension_host->GetProcess());
+    EXPECT_FALSE(process_map->Contains(pdf_process->GetID()));
+    EXPECT_TRUE(
+        extensions::util::GetExtensionIdFromFrame(content_frame).empty());
+    EXPECT_TRUE(extensions::util::GetExtensionIdForSiteInstance(
+                    *content_frame->GetSiteInstance())
+                    .empty());
+    // Even though the extension was loaded with file access enabled, the PDF
+    // content process must not inherit file:// privileges.
+    EXPECT_FALSE(policy->CanRequestURL(pdf_process->GetDeprecatedID(),
+                                       GURL("file:///etc/hosts")));
+
+    // Extension-only WAR fetches must fail from the PDF content process.
+    // Cross-origin fetches must not receive `unsafe_non_webby_initiator`
+    // (`Sec-Fetch-Site: cross-site` instead of `none`, proving
+    // `URLLoaderFactoryManager` did not grant extension privileges), and with
+    // `kPdfOpaqueOrigin` enabled a non-CORS cross-origin fetch is blocked
+    // outright despite the extension's `<all_urls>` host permission.
+    EXPECT_EQ("error",
+              FetchText(content_frame, extension.GetResourceURL("scoped.txt")));
+    EXPECT_EQ("cross-site", FetchText(content_frame, cross_origin_url));
+    if (EnableOpaqueOrigin()) {
+      EXPECT_EQ("error",
+                FetchText(content_frame, embedded_test_server()->GetURL(
+                                             "a.com", "/title1.html")));
+    }
+
+    // Subframe navigations from the PDF content frame to an extension-only WAR
+    // resource must be blocked by ExtensionNavigationThrottle (exercising
+    // initiator sanitization even when kPdfOpaqueOrigin is enabled).
+    {
+      content::TestNavigationObserver nav_observer(pdf_contents);
+      ASSERT_TRUE(content::ExecJs(
+          content_frame,
+          content::JsReplace("const f = document.createElement('iframe');"
+                             "f.src = $1;"
+                             "document.body.appendChild(f);",
+                             extension.GetResourceURL("scoped.txt"))));
+      nav_observer.Wait();
+      EXPECT_FALSE(nav_observer.last_navigation_succeeded());
+      EXPECT_EQ(net::ERR_BLOCKED_BY_CLIENT, nav_observer.last_net_error_code());
+    }
+
+    // The PDF renderer process must remain alive throughout.
+    EXPECT_EQ(1, content::EvalJs(content_frame, "1"));
+  }
+};
+
+IN_PROC_BROWSER_TEST_P(PDFExtensionIsolationTest,
+                       ExtensionAndBlobPdfContentFramesHaveNoPrivileges) {
+  extensions::TestExtensionDir dir;
+  dir.WriteManifest(R"({
+    "name": "PDF Extension Isolation Test",
+    "version": "1.0",
+    "manifest_version": 3,
+    "host_permissions": ["<all_urls>"],
+    "web_accessible_resources": [{
+      "resources": ["scoped.txt"],
+      "extension_ids": ["*"]
+    }]
+  })");
+  dir.WriteFile(FILE_PATH_LITERAL("page.html"), "<!doctype html>ok");
+  dir.WriteFile(FILE_PATH_LITERAL("scoped.txt"), "ext-only");
+  {
+    base::ScopedAllowBlockingForTesting allow_blocking;
+    std::string pdf_contents;
+    ASSERT_TRUE(base::ReadFileToString(
+        GetTestResourcesParentDir().AppendASCII("pdf").AppendASCII("test.pdf"),
+        &pdf_contents));
+    dir.WriteFile(FILE_PATH_LITERAL("test.pdf"), pdf_contents);
+  }
+
+  const extensions::Extension* extension =
+      LoadExtension(dir.UnpackedPath(), {.allow_file_access = true});
+  ASSERT_TRUE(extension);
+
+  // Use localhost (potentially trustworthy) so Fetch Metadata sends
+  // Sec-Fetch-Site.
+  const GURL cross_origin_url =
+      embedded_test_server()->GetURL("localhost", "/echoheader?Sec-Fetch-Site");
+
+  // Positive control: a normal extension page retains file:// access,
+  // extension-only WAR access, and extension fetch privileges.
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), extension->GetResourceURL("page.html")));
+  content::RenderFrameHost* ext_rfh =
+      GetActiveWebContents()->GetPrimaryMainFrame();
+  EXPECT_TRUE(content::ChildProcessSecurityPolicy::GetInstance()->CanRequestURL(
+      ext_rfh->GetProcess()->GetDeprecatedID(), GURL("file:///etc/hosts")));
+  EXPECT_EQ("ext-only",
+            FetchText(ext_rfh, extension->GetResourceURL("scoped.txt")));
+  EXPECT_EQ("none", FetchText(ext_rfh, cross_origin_url));
+
+  // 1. Direct chrome-extension://<id>/test.pdf (not listed in WAR).
+  ASSERT_TRUE(LoadPdfInNewTab(extension->GetResourceURL("test.pdf")));
+  content::WebContents* direct_pdf_contents = GetActiveWebContents();
+  VerifyPdfContentFrameIsolated(direct_pdf_contents, *extension,
+                                cross_origin_url);
+  direct_pdf_contents->Close();
+
+  // 2. blob:chrome-extension://<id>/<uuid> PDF created from the extension page.
+  const std::string blob_url =
+      content::EvalJs(ext_rfh,
+                      content::JsReplace(
+                          "(async () => {"
+                          "  const resp = await fetch($1);"
+                          "  const buf = await resp.arrayBuffer();"
+                          "  return URL.createObjectURL("
+                          "      new Blob([buf], {type: 'application/pdf'}));"
+                          "})()",
+                          extension->GetResourceURL("test.pdf")))
+          .ExtractString();
+  ASSERT_TRUE(blob_url.starts_with("blob:chrome-extension://"));
+
+  const GURL blob_gurl(blob_url);
+  content::WebContents* blob_pdf_contents = nullptr;
+  {
+    content::WebContentsAddedObserver new_tab_observer;
+    content::TestNavigationObserver blob_nav_observer(blob_gurl);
+    blob_nav_observer.StartWatchingNewWebContents();
+    ASSERT_TRUE(content::ExecJs(
+        ext_rfh, content::JsReplace("window.open($1)", blob_url)));
+    blob_pdf_contents = new_tab_observer.GetWebContents();
+    blob_nav_observer.Wait();
+    blob_nav_observer.StopWatchingNewWebContents();
+  }
+  ASSERT_TRUE(EnsureFullPagePDFHasLoadedWithValidFrameTree(
+      blob_pdf_contents, /*allow_multiple_frames=*/false));
+  VerifyPdfContentFrameIsolated(blob_pdf_contents, *extension,
+                                cross_origin_url);
+
+  // 3. A `noopener` navigation opened by the PDF content frame that redirects
+  // to an extension-only WAR resource *after* the PDF process exits must still
+  // be blocked via the PDF initiator state cached in
+  // ExtensionNavigationThrottle.
+  net::test_server::EmbeddedTestServer redirect_server;
+  net::test_server::ControllableHttpResponse slow_redirect(&redirect_server,
+                                                           "/slow-redirect");
+  auto redirect_server_handle = redirect_server.StartAndReturnHandle();
+  ASSERT_TRUE(redirect_server_handle);
+
+  content::RenderFrameHost* blob_content_frame =
+      pdf_extension_test_util::GetOnlyPdfPluginFrame(blob_pdf_contents);
+  ASSERT_TRUE(blob_content_frame);
+  content::RenderProcessHost* blob_pdf_process =
+      blob_content_frame->GetProcess();
+  const content::ChildProcessId blob_pdf_process_id = blob_pdf_process->GetID();
+  content::RenderProcessHostWatcher pdf_process_exit(
+      blob_pdf_process,
+      content::RenderProcessHostWatcher::WATCH_FOR_HOST_DESTRUCTION);
+
+  content::TestNavigationObserver redirect_nav_observer(nullptr);
+  redirect_nav_observer.StartWatchingNewWebContents();
+  ASSERT_TRUE(content::ExecJs(
+      blob_content_frame,
+      content::JsReplace("window.open($1, '_blank', 'noopener')",
+                         redirect_server.GetURL("a.com", "/slow-redirect"))));
+  slow_redirect.WaitForRequest();
+  redirect_nav_observer.StopWatchingNewWebContents();
+
+  blob_pdf_contents->Close();
+  pdf_process_exit.Wait();
+  ASSERT_EQ(nullptr, content::RenderProcessHost::FromID(blob_pdf_process_id));
+
+  slow_redirect.Send("HTTP/1.1 302 Found\r\nLocation: " +
+                     extension->GetResourceURL("scoped.txt").spec() +
+                     "\r\n\r\n");
+  slow_redirect.Done();
+
+  redirect_nav_observer.Wait();
+  EXPECT_FALSE(redirect_nav_observer.last_navigation_succeeded());
+  EXPECT_EQ(net::ERR_BLOCKED_BY_CLIENT,
+            redirect_nav_observer.last_net_error_code());
+}
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         PDFExtensionIsolationTest,
+                         testing::Bool(),
+                         [](const testing::TestParamInfo<bool>& info) {
+                           return info.param ? "OpaqueOrigin"
+                                             : "NoOpaqueOrigin";
                          });

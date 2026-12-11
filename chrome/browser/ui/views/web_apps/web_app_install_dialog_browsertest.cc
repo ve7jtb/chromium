@@ -7,20 +7,22 @@
 #include <numeric>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
 
-#include "base/callback_list.h"
-#include "base/check.h"
-#include "base/containers/flat_set.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
+#include "base/i18n/rtl.h"
+#include "base/i18n/test/scoped_rtl_for_testing.h"
 #include "base/memory/weak_ptr.h"
 #include "base/run_loop.h"
 #include "base/strings/string_split.h"
+#include "base/strings/string_util.h"
 #include "base/strings/to_string.h"
 #include "base/test/bind.h"
+#include "base/test/icu_test_util.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
@@ -32,6 +34,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/test/test_browser_dialog.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/web_apps/progress_delay.h"
 #include "chrome/browser/ui/views/web_apps/web_app_install_flow_dialog_delegate.h"
 #include "chrome/browser/ui/views/web_apps/web_app_install_options_view.h"
@@ -61,6 +64,7 @@
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/accessibility/ax_enums.mojom.h"
+#include "ui/base/interaction/element_identifier.h"
 #include "ui/base/interaction/element_tracker.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/models/image_model.h"
@@ -73,10 +77,14 @@
 #include "ui/events/types/event_type.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/geometry/insets.h"
+#include "ui/gfx/geometry/point.h"
+#include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/range/range.h"
+#include "ui/gfx/text_constants.h"
+#include "ui/gfx/text_elider.h"
 #include "ui/views/accessibility/ax_update_notifier.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
@@ -84,10 +92,11 @@
 #include "ui/views/controls/button/button.h"
 #include "ui/views/controls/button/md_text_button.h"
 #include "ui/views/controls/image_view.h"
+#include "ui/views/controls/label.h"
+#include "ui/views/controls/scroll_view.h"
 #include "ui/views/controls/textfield/textfield.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/interaction/element_tracker_views.h"
-#include "ui/views/layout/box_layout_view.h"
 #include "ui/views/layout/layout_provider.h"
 #include "ui/views/test/ax_event_counter.h"
 #include "ui/views/test/button_test_api.h"
@@ -95,6 +104,7 @@
 #include "ui/views/test/mock_activation_controller.h"
 #include "ui/views/test/widget_test.h"
 #include "ui/views/view.h"
+#include "ui/views/view_class_properties.h"
 #include "ui/views/view_utils.h"
 #include "ui/views/widget/any_widget_observer.h"
 #include "ui/views/widget/widget.h"
@@ -142,23 +152,11 @@ class TestWebAppScreenshotFetcher : public WebAppScreenshotFetcher {
     SkBitmap bitmap;
     bitmap.allocN32Pixels(sizes_[index].width(), sizes_[index].height());
     bitmap.eraseColor(SK_ColorGREEN);
-    base::OnceClosure deliver =
-        base::BindOnce(std::move(callback), std::move(bitmap),
-                       std::u16string(u"Test Screenshot"));
-    if (indices_to_skip_.contains(index)) {
-      delayed_callbacks_.AddUnsafe(std::move(deliver));
-      return;
-    }
-    std::move(deliver).Run();
+    std::move(callback).Run(std::move(bitmap),
+                            std::u16string(u"Test Screenshot"));
   }
 
   const std::vector<gfx::Size>& GetScreenshotSizes() override { return sizes_; }
-
-  void set_indices_to_skip(base::flat_set<int> indices_to_skip) {
-    indices_to_skip_ = std::move(indices_to_skip);
-  }
-
-  void LoadDelayedScreenshots() { delayed_callbacks_.Notify(); }
 
   base::WeakPtr<WebAppScreenshotFetcher> GetWeakPtr() {
     return weak_ptr_factory_.GetWeakPtr();
@@ -167,8 +165,6 @@ class TestWebAppScreenshotFetcher : public WebAppScreenshotFetcher {
  private:
   std::vector<gfx::Size> sizes_ = {gfx::Size(400, 300), gfx::Size(400, 300),
                                    gfx::Size(400, 300)};
-  base::flat_set<int> indices_to_skip_;
-  base::OnceClosureList delayed_callbacks_;
   base::WeakPtrFactory<TestWebAppScreenshotFetcher> weak_ptr_factory_{this};
 };
 
@@ -206,8 +202,8 @@ class WebAppInstallDialogBrowserTest
   void ShowUi(const std::string& name) override {
     InstallOsType os_type = GetOsType();
     InstallDialogType dialog_type = GetDialogType();
-    auto install_info = WebAppInstallInfo::CreateWithStartUrlForTesting(
-        GURL("https://example.com"));
+    auto install_info =
+        WebAppInstallInfo::CreateWithStartUrlForTesting(start_url_);
     install_info->title = u"Test App";
     auto icon = ::shortcuts::GenerateBitmap(kIconSize, u"A");
     install_info->icon_bitmaps.any[kIconSize] = icon;
@@ -232,7 +228,7 @@ class WebAppInstallDialogBrowserTest
       folder_image_model = ui::ImageModel::FromVectorIcon(
           vector_icons::kFolderChromeRefreshOldIcon, ui::kColorIcon,
           kLargeImageSize);
-      folder_label = u"Test Folder";
+      folder_label = folder_label_override_.value_or(u"Test Folder");
     }
 
     delegate_ = WebAppInstallFlowDialogDelegate::Show(
@@ -354,6 +350,8 @@ class WebAppInstallDialogBrowserTest
   TestWebAppScreenshotFetcher screenshot_fetcher_;
   base::WeakPtr<views::Widget> widget_ = nullptr;
   base::WeakPtr<WebAppInstallFlowDialogDelegate> delegate_ = nullptr;
+  GURL start_url_{"https://example.com"};
+  std::optional<std::u16string> folder_label_override_;
 
  private:
   base::test::ScopedFeatureList feature_list_;
@@ -1059,14 +1057,15 @@ class WebAppInstallDialogBehaviorTest : public InProcessBrowserTest {
       std::u16string title = u"Test App",
       PwaInProductHelpState iph_state = PwaInProductHelpState::kNotShown,
       GURL start_url = GURL("https://example.com"),
-      base::WeakPtr<WebAppScreenshotFetcher> screenshot_fetcher = nullptr) {
+      base::WeakPtr<WebAppScreenshotFetcher> screenshot_fetcher = nullptr,
+      std::u16string description = u"This is a test app") {
     auto install_info =
         WebAppInstallInfo::CreateWithStartUrlForTesting(start_url);
     install_info->title = std::move(title);
     SkBitmap icon = ::shortcuts::GenerateBitmap(kIconSize, u"A");
     install_info->icon_bitmaps.any[kIconSize] = icon;
     install_info->trusted_icon_bitmaps.any[kIconSize] = icon;
-    install_info->description = u"This is a test app";
+    install_info->description = std::move(description);
     install_info->is_diy_app = (dialog_type == InstallDialogType::kDiy);
 
     views::NamedWidgetShownWaiter waiter(views::test::AnyWidgetTestPasskey{},
@@ -1100,82 +1099,116 @@ class WebAppInstallDialogBehaviorTest : public InProcessBrowserTest {
   WebAppInstallationAcceptanceResultCallback install_result_callback_;
 };
 
-class WebAppInstallDialogCarouselTest : public WebAppInstallDialogBehaviorTest {
- protected:
-  enum class CarouselState {
-    kLoading = 0,
-    kScreenshot = 1,
-  };
+IN_PROC_BROWSER_TEST_F(WebAppInstallDialogBehaviorTest,
+                       DetailedDialogScrolledScrollsBackOnAccept) {
+  TestWebAppScreenshotFetcher screenshot_fetcher;
+  const std::u16string long_description =
+      u"First line of a detailed app description.\n"
+      u"Second line of a detailed app description.\n"
+      u"Third line of a detailed app description.\n"
+      u"Fourth line of a detailed app description.\n"
+      u"Fifth line of a detailed app description.\n"
+      u"Sixth line of a detailed app description.";
+  views::Widget* widget = ShowInstallDialog(
+      InstallDialogType::kDetailed, u"Test App",
+      PwaInProductHelpState::kNotShown, GURL("https://example.com"),
+      screenshot_fetcher.GetWeakPtr(), long_description);
+  ASSERT_NE(widget, nullptr);
 
-  views::Widget* ShowDetailedInstallDialog() {
-    return ShowInstallDialog(InstallDialogType::kDetailed, u"Test App",
-                             PwaInProductHelpState::kNotShown,
-                             GURL("https://example.com"),
-                             screenshot_fetcher_.GetWeakPtr());
-  }
-
-  std::vector<CarouselState> GetActualCarouselStateFromWidget(
-      views::Widget* widget) const {
-    std::vector<CarouselState> carousel_state;
-    views::View* image_container =
-        views::ElementTrackerViews::GetInstance()->GetUniqueView(
-            kDetailedInstallDialogImageContainer,
-            views::ElementTrackerViews::GetContextForWidget(widget));
-    CHECK(image_container);
-
-    for (views::View* view : image_container->children()) {
-      if (views::IsViewClass<views::BoxLayoutView>(view)) {
-        carousel_state.push_back(CarouselState::kLoading);
-        continue;
-      }
-      CHECK(views::IsViewClass<views::ImageView>(view));
-      carousel_state.push_back(CarouselState::kScreenshot);
+  const ui::ElementContext context =
+      views::ElementTrackerViews::GetContextForWidget(widget);
+  views::View* origin_label =
+      views::ElementTrackerViews::GetInstance()->GetFirstMatchingView(
+          kSimpleInstallDialogAppInfoLabel, context);
+  ASSERT_NE(origin_label, nullptr);
+  views::ScrollView* scroll_view = nullptr;
+  for (views::View* ancestor = origin_label->parent(); ancestor;
+       ancestor = ancestor->parent()) {
+    if (auto* candidate = views::AsViewClass<views::ScrollView>(ancestor)) {
+      scroll_view = candidate;
+      break;
     }
-    return carousel_state;
   }
+  ASSERT_NE(scroll_view, nullptr);
 
-  TestWebAppScreenshotFetcher screenshot_fetcher_;
-};
+  const gfx::Size current_size = widget->GetSize();
+  const int shrunk_height =
+      current_size.height() -
+      (GetMaxAllowedShrinkage(InstallDialogType::kDetailed)
+           .max_height_shrinkage -
+       10);
+  widget->SetSize(gfx::Size(current_size.width(), shrunk_height));
+  widget->LayoutRootViewIfNecessary();
+  ASSERT_FALSE(IsWidgetCurrentSizeSmallerThanPreferredSize(
+      widget, GetMaxAllowedShrinkage(InstallDialogType::kDetailed)));
 
-IN_PROC_BROWSER_TEST_F(WebAppInstallDialogCarouselTest, PendingScreenshots) {
-  screenshot_fetcher_.set_indices_to_skip({0, 1, 2});
-  views::Widget* widget = ShowDetailedInstallDialog();
-  ASSERT_NE(widget, nullptr);
+  const int scroll_target =
+      views::View::ConvertRectToTarget(origin_label, scroll_view->contents(),
+                                       origin_label->GetLocalBounds())
+          .bottom() +
+      8;
+  scroll_view->ScrollToOffset(gfx::PointF(0, scroll_target));
+  widget->LayoutRootViewIfNecessary();
+  ASSERT_GT(scroll_view->CurrentOffset().y(), 0.0f);
+  ASSERT_NE(origin_label->GetVisibleBounds(), origin_label->GetLocalBounds());
 
-  EXPECT_EQ(GetActualCarouselStateFromWidget(widget),
-            std::vector<CarouselState>({CarouselState::kLoading,
-                                        CarouselState::kLoading,
-                                        CarouselState::kLoading}));
+  // First Accept scrolls back to the top without advancing or closing so the
+  // user sees the title and origin clearly before confirming.
+  auto* dialog_delegate = widget->widget_delegate()->AsDialogDelegate();
+  ASSERT_NE(dialog_delegate, nullptr);
+  dialog_delegate->AcceptDialog();
+  EXPECT_FALSE(widget->IsClosed());
+  EXPECT_FALSE(dialog_accepted_.has_value());
+  EXPECT_EQ(scroll_view->CurrentOffset().y(), 0.0f);
+  EXPECT_EQ(origin_label->GetVisibleBounds(), origin_label->GetLocalBounds());
+
+  // Once the origin is visible again, accepting proceeds normally.
+  dialog_delegate->AcceptDialog();
+  EXPECT_EQ(dialog_accepted_, true);
 }
 
-IN_PROC_BROWSER_TEST_F(WebAppInstallDialogCarouselTest, PartialScreenshots) {
-  screenshot_fetcher_.set_indices_to_skip({1});
-  views::Widget* widget = ShowDetailedInstallDialog();
+IN_PROC_BROWSER_TEST_F(WebAppInstallDialogBehaviorTest,
+                       SameContextSiblingViewDoesNotBlockAccept) {
+  views::Widget* browser_widget =
+      BrowserView::GetBrowserViewForBrowser(browser())->GetWidget();
+  ASSERT_NE(browser_widget, nullptr);
+
+  // Register drawn zero-sized views with the intro title/origin IDs in a
+  // sibling widget sharing the browser window's ElementContext before showing
+  // the install dialog, simulating concurrent dialogs in Split View.
+  views::Widget sibling_widget;
+  views::Widget::InitParams params(
+      views::Widget::InitParams::CLIENT_OWNS_WIDGET,
+      views::Widget::InitParams::TYPE_CONTROL);
+  params.parent = browser_widget->GetNativeView();
+  params.activatable = views::Widget::InitParams::Activatable::kNo;
+  params.bounds = gfx::Rect(0, 0, 10, 10);
+  sibling_widget.Init(std::move(params));
+  auto sibling_contents = std::make_unique<views::View>();
+  auto* sibling_title =
+      sibling_contents->AddChildView(std::make_unique<views::View>());
+  sibling_title->SetProperty(views::kElementIdentifierKey,
+                             kSimpleInstallDialogAppTitle);
+  auto* sibling_origin =
+      sibling_contents->AddChildView(std::make_unique<views::View>());
+  sibling_origin->SetProperty(views::kElementIdentifierKey,
+                              kSimpleInstallDialogAppInfoLabel);
+  sibling_widget.SetContentsView(std::move(sibling_contents));
+  sibling_widget.ShowInactive();
+  ASSERT_TRUE(sibling_origin->IsDrawn());
+
+  views::Widget* widget = ShowInstallDialog(InstallDialogType::kSimple);
   ASSERT_NE(widget, nullptr);
+  ASSERT_EQ(views::ElementTrackerViews::GetContextForWidget(&sibling_widget),
+            views::ElementTrackerViews::GetContextForWidget(widget));
 
-  EXPECT_EQ(GetActualCarouselStateFromWidget(widget),
-            std::vector<CarouselState>({CarouselState::kScreenshot,
-                                        CarouselState::kLoading,
-                                        CarouselState::kScreenshot}));
-}
+  widget->widget_delegate()->AsDialogDelegate()->AcceptDialog();
+  EXPECT_EQ(dialog_accepted_, true);
 
-IN_PROC_BROWSER_TEST_F(WebAppInstallDialogCarouselTest,
-                       PendingScreenshotsDelay) {
-  screenshot_fetcher_.set_indices_to_skip({2});
-  views::Widget* widget = ShowDetailedInstallDialog();
-  ASSERT_NE(widget, nullptr);
-
-  EXPECT_EQ(GetActualCarouselStateFromWidget(widget),
-            std::vector<CarouselState>({CarouselState::kScreenshot,
-                                        CarouselState::kScreenshot,
-                                        CarouselState::kLoading}));
-
-  screenshot_fetcher_.LoadDelayedScreenshots();
-
-  EXPECT_EQ(GetActualCarouselStateFromWidget(widget),
-            std::vector<CarouselState>({CarouselState::kScreenshot,
-                                        CarouselState::kScreenshot,
-                                        CarouselState::kScreenshot}));
+  views::test::WidgetDestroyedWaiter destroyed_waiter(widget);
+  widget->Close();
+  destroyed_waiter.Wait();
+  sibling_widget.CloseNow();
 }
 
 IN_PROC_BROWSER_TEST_F(WebAppInstallDialogBehaviorTest,
@@ -1367,5 +1400,846 @@ IN_PROC_BROWSER_TEST_F(WebAppInstallDialogBehaviorTest,
 }
 
 }  // namespace
+
+// Regression tests for origin formatting, directionality, and elision in the
+// install options step (crbug.com/578335203). Kept as a separate fixture from
+// `WebAppInstallDialogBrowserTest` so it does not match the Skia Gold CI
+// filter.
+class WebAppInstallDialogOriginTest : public WebAppInstallDialogBrowserTest {
+ protected:
+  views::Label* GetOriginLabel(ui::ElementIdentifier id) {
+    EXPECT_TRUE(widget_);
+    if (!widget_) {
+      return nullptr;
+    }
+    widget_->LayoutRootViewIfNecessary();
+    views::Label* origin_label =
+        views::ElementTrackerViews::GetInstance()
+            ->GetFirstMatchingViewAs<views::Label>(
+                id,
+                views::ElementTrackerViews::GetContextForWidget(widget_.get()),
+                /*require_visible=*/true);
+    EXPECT_NE(origin_label, nullptr);
+    return origin_label;
+  }
+
+  void ExpectOriginLabel(views::Label* label,
+                         std::u16string_view expected_text) {
+    ASSERT_NE(label, nullptr);
+    EXPECT_EQ(label->GetText(), expected_text);
+    EXPECT_EQ(label->GetDirectionalityMode(),
+              gfx::DirectionalityMode::DIRECTIONALITY_AS_URL);
+    EXPECT_EQ(label->GetTextDirectionForTesting(), base::i18n::LEFT_TO_RIGHT);
+    EXPECT_EQ(label->GetElideBehavior(), gfx::ELIDE_HEAD);
+    EXPECT_FALSE(label->GetMultiLine());
+  }
+
+  void ExpectOptionsLayoutWithinDialogBounds(views::Label* origin_label) {
+    ASSERT_TRUE(widget_);
+    ASSERT_NE(origin_label, nullptr);
+    widget_->LayoutRootViewIfNecessary();
+
+    views::View* options_view =
+        views::ElementTrackerViews::GetInstance()->GetFirstMatchingView(
+            WebAppInstallFlowDialogDelegate::kOptionsViewId,
+            views::ElementTrackerViews::GetContextForWidget(widget_.get()),
+            /*require_visible=*/true);
+    ASSERT_NE(options_view, nullptr);
+
+    ASSERT_FALSE(options_view->children().empty());
+    views::View* row_wrapper = options_view->children().front();
+    EXPECT_TRUE(
+        options_view->GetContentsBounds().Contains(row_wrapper->bounds()));
+    ASSERT_EQ(row_wrapper->children().size(), 1u);
+    views::View* table_view = row_wrapper->children().front();
+    EXPECT_TRUE(
+        row_wrapper->GetContentsBounds().Contains(table_view->bounds()));
+    ASSERT_EQ(table_view->children().size(), 6u);
+    EXPECT_LE(origin_label->width(), table_view->width() / 2);
+    for (const views::View* child : table_view->children()) {
+      EXPECT_EQ(child->GetVisibleBounds(), child->GetLocalBounds());
+    }
+    EXPECT_EQ(origin_label->GetVisibleBounds(), origin_label->GetLocalBounds());
+  }
+
+  void CloseDialog() {
+    ASSERT_TRUE(widget_);
+    views::test::WidgetDestroyedWaiter destruction_waiter(widget_.get());
+    widget_->widget_delegate()->AsDialogDelegate()->CancelDialog();
+    destruction_waiter.Wait();
+    widget_.reset();
+    delegate_.reset();
+  }
+};
+
+IN_PROC_BROWSER_TEST_P(WebAppInstallDialogOriginTest,
+                       DistinctRtlIdnOriginsInInstallOptions) {
+  // Distinct RTL IDN origins must render as distinct punycode strings.
+  start_url_ = GURL("https://xn--ngbc5azd.eg/launch");
+  ShowUi("InstallOptions");
+  views::Label* origin_label_a =
+      GetOriginLabel(WebAppInstallOptionsView::kOriginLabelId);
+  ASSERT_NE(origin_label_a, nullptr);
+  ExpectOriginLabel(origin_label_a, u"xn--ngbc5azd.eg");
+  const std::u16string display_text_a(
+      origin_label_a->GetDisplayTextForTesting());
+  EXPECT_EQ(display_text_a, u"xn--ngbc5azd.eg");
+  ExpectOptionsLayoutWithinDialogBounds(origin_label_a);
+  CloseDialog();
+
+  start_url_ = GURL("https://eg.xn--ngbc5azd/launch");
+  ShowUi("InstallOptions");
+  views::Label* origin_label_b =
+      GetOriginLabel(WebAppInstallOptionsView::kOriginLabelId);
+  ASSERT_NE(origin_label_b, nullptr);
+  ExpectOriginLabel(origin_label_b, u"eg.xn--ngbc5azd");
+  const std::u16string display_text_b(
+      origin_label_b->GetDisplayTextForTesting());
+  EXPECT_EQ(display_text_b, u"eg.xn--ngbc5azd");
+  EXPECT_NE(display_text_a, display_text_b);
+  ExpectOptionsLayoutWithinDialogBounds(origin_label_b);
+  CloseDialog();
+
+  // Multi-label mixed-RTL origin in an RTL UI locale: verify Intro and
+  // InstallOptions keep LTR URL directionality and head-elide to preserve the
+  // trailing registrable domain.
+  base::i18n::ScopedRTLForTesting rtl_for_testing(/*rtl=*/true);
+  ASSERT_TRUE(base::i18n::IsRTL());
+
+  start_url_ =
+      GURL("https://xn--mgb.google.com.xn--mgb.yen.summa.sbs/webapp.html");
+  ShowUi("Intro");
+  ExpectOriginLabel(GetOriginLabel(kSimpleInstallDialogAppInfoLabel),
+                    u"xn--mgb.google.com.xn--mgb.yen.summa.sbs");
+
+  ASSERT_TRUE(widget_);
+  widget_->widget_delegate()->AsDialogDelegate()->AcceptDialog();
+
+  views::Label* mixed_rtl_label =
+      GetOriginLabel(WebAppInstallOptionsView::kOriginLabelId);
+  ASSERT_NE(mixed_rtl_label, nullptr);
+  ExpectOriginLabel(mixed_rtl_label,
+                    u"xn--mgb.google.com.xn--mgb.yen.summa.sbs");
+  const std::u16string_view mixed_rtl_display =
+      mixed_rtl_label->GetDisplayTextForTesting();
+  EXPECT_TRUE(base::StartsWith(mixed_rtl_display, gfx::kEllipsisUTF16));
+  EXPECT_TRUE(base::EndsWith(mixed_rtl_display, u"summa.sbs"));
+  ExpectOptionsLayoutWithinDialogBounds(mixed_rtl_label);
+  CloseDialog();
+}
+
+IN_PROC_BROWSER_TEST_P(WebAppInstallDialogOriginTest,
+                       LongHostHeadElisionInInstallOptions) {
+  // Long subdomain paired with a long localized Mac folder label must
+  // head-elide while keeping all three columns within dialog bounds.
+  folder_label_override_ = u"Aplicativos Canary do Google Chrome";
+  start_url_ = GURL(
+      "https://"
+      "aaaaaaaaaaaaaaaaaaaaa-accounts-google-com-aaaaaaaaaaaaaaaaaaaaa."
+      "attacker-evil.test/app");
+  ShowUi("InstallOptions");
+  views::Label* long_subdomain_label =
+      GetOriginLabel(WebAppInstallOptionsView::kOriginLabelId);
+  ASSERT_NE(long_subdomain_label, nullptr);
+  ExpectOriginLabel(
+      long_subdomain_label,
+      u"aaaaaaaaaaaaaaaaaaaaa-accounts-google-com-aaaaaaaaaaaaaaaaaaaaa."
+      u"attacker-evil.test");
+  const std::u16string_view long_subdomain_display =
+      long_subdomain_label->GetDisplayTextForTesting();
+  EXPECT_TRUE(base::StartsWith(long_subdomain_display, gfx::kEllipsisUTF16));
+  EXPECT_TRUE(base::EndsWith(long_subdomain_display, u"attacker-evil.test"));
+  ExpectOptionsLayoutWithinDialogBounds(long_subdomain_label);
+  folder_label_override_.reset();
+  CloseDialog();
+
+  // Long 63-char single-label domain must head-elide to preserve the TLD.
+  start_url_ = GURL(
+      "https://"
+      "accounts-google-com-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com/app");
+  ShowUi("InstallOptions");
+  views::Label* single_label_domain =
+      GetOriginLabel(WebAppInstallOptionsView::kOriginLabelId);
+  ASSERT_NE(single_label_domain, nullptr);
+  ExpectOriginLabel(
+      single_label_domain,
+      u"accounts-google-com-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com");
+  const std::u16string_view single_label_display =
+      single_label_domain->GetDisplayTextForTesting();
+  EXPECT_TRUE(base::StartsWith(single_label_display, gfx::kEllipsisUTF16));
+  EXPECT_TRUE(base::EndsWith(single_label_display, u".com"));
+  ExpectOptionsLayoutWithinDialogBounds(single_label_domain);
+  CloseDialog();
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    /* prefix */,
+    WebAppInstallDialogOriginTest,
+    testing::Combine(testing::Values(InstallOsType::kCros, InstallOsType::kMac),
+                     testing::Values(InstallDialogType::kSimple)),
+    [](const testing::TestParamInfo<WebAppInstallDialogTestParams>& info) {
+      std::string os_type = base::ToString(std::get<0>(info.param));
+      std::string dialog_type = base::ToString(std::get<1>(info.param));
+      return os_type + "_" + dialog_type;
+    });
+
+class WebAppInstallOptionsLayoutBrowserTest
+    : public DialogBrowserTest,
+      public testing::WithParamInterface<InstallOsType> {
+ public:
+  WebAppInstallOptionsLayoutBrowserTest() = default;
+  WebAppInstallOptionsLayoutBrowserTest(
+      const WebAppInstallOptionsLayoutBrowserTest&) = delete;
+  WebAppInstallOptionsLayoutBrowserTest& operator=(
+      const WebAppInstallOptionsLayoutBrowserTest&) = delete;
+
+  void SetUp() override {
+#if defined(USE_MOCK_ACTIVATION_CONTROLLER)
+    activation_controller_ =
+        std::make_unique<views::test::MockActivationController>();
+#endif
+    DialogBrowserTest::SetUp();
+  }
+
+  void TearDownOnMainThread() override {
+#if defined(USE_MOCK_ACTIVATION_CONTROLLER)
+    activation_controller_.reset();
+#endif
+    scoped_rtl_.reset();
+    DialogBrowserTest::TearDownOnMainThread();
+  }
+
+  // DialogBrowserTest:
+  void ShowUi(const std::string& name) override {
+    dialog_accepted_.reset();
+    scenario_name_ = name;
+    const InstallOsType os_type = GetParam();
+    InstallDialogType dialog_type = InstallDialogType::kSimple;
+    std::u16string title;
+    GURL start_url;
+    std::optional<std::u16string> folder_label_override;
+
+    if (name == "ShortText") {
+      title = u"  App  ";
+      start_url = GURL("https://a.co");
+    } else if (name == "MediumSubdomain") {
+      title = u"Google Calendar";
+      start_url = GURL("https://calendar.google.com");
+    } else if (name == "NonDefaultPort") {
+      title = u"Local App";
+      start_url = GURL("https://app.test:8443");
+    } else if (name == "LongSubdomainSpoof") {
+      title = u"Google Accounts";
+      start_url = GURL(
+          "https://"
+          "aaaaaaaaaaaaaaaaaaaaa-accounts-google-com-aaaaaaaaaaaaaaaaaaaaa."
+          "attacker-evil.test");
+    } else if (name == "LongSubdomainWithPort") {
+      title = u"Google Accounts";
+      start_url = GURL(
+          "https://"
+          "aaaaaaaaaaaaaaaaaaaaa-accounts-google-com-aaaaaaaaaaaaaaaaaaaaa."
+          "evil.test:8443");
+    } else if (name == "LongRegistrableDomain") {
+      title = u"Long Domain";
+      start_url = GURL(
+          "https://"
+          "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijk."
+          "com");
+    } else if (name == "LongDestinationLabel") {
+      title = u"Short";
+      start_url = GURL("https://example.com");
+      folder_label_override =
+          u"Very Long Localized Chrome Web Applications Folder Name That "
+          u"Should Wrap And Elide";
+    } else if (name == "NonHttpOrigin") {
+      title = u"Settings";
+      start_url = GURL("chrome://settings");
+    } else if (name == "RtlLayout") {
+      scoped_rtl_.emplace("he");
+      title = u"Google Accounts";
+      start_url = GURL(
+          "https://"
+          "aaaaaaaaaaaaaaaaaaaaa-accounts-google-com-aaaaaaaaaaaaaaaaaaaaa."
+          "attacker-evil.test");
+    } else if (name == "LongMultilineTitle") {
+      title =
+          u"Very Long Progressive Web Application Title That Should Wrap "
+          u"Cleanly";
+      start_url = GURL("https://docs.google.com");
+    } else if (name == "LongMultilineDetailedTitle") {
+      dialog_type = InstallDialogType::kDetailed;
+      title =
+          u"Very Long Progressive Web Application Title That Should Wrap "
+          u"Cleanly";
+      start_url = GURL("https://docs.google.com");
+    } else if (name == "DiyEditedTitle") {
+      dialog_type = InstallDialogType::kDiy;
+      title = u"Initial";
+      start_url = GURL("https://docs.google.com");
+    } else {
+      NOTREACHED() << "Unknown layout test scenario: " << name;
+    }
+
+    auto install_info =
+        WebAppInstallInfo::CreateWithStartUrlForTesting(start_url);
+    install_info->title = title;
+    SkBitmap icon = ::shortcuts::GenerateBitmap(kIconSize, u"A");
+    install_info->icon_bitmaps.any[kIconSize] = icon;
+    install_info->trusted_icon_bitmaps.any[kIconSize] = icon;
+    install_info->description = u"This is a test app";
+    install_info->is_diy_app = (dialog_type == InstallDialogType::kDiy);
+
+    views::NamedWidgetShownWaiter waiter(views::test::AnyWidgetTestPasskey{},
+                                         "WebAppInstallFlowDialog");
+
+    auto* promoter = webapps::MLInstallabilityPromoter::FromWebContents(
+        browser()->GetTabStripModel()->GetActiveWebContents());
+    auto install_tracker = promoter->RegisterCurrentInstallForWebContents(
+        webapps::WebappInstallSource::MENU_BROWSER_TAB);
+
+    std::optional<ui::ImageModel> folder_image_model;
+    std::optional<std::u16string> folder_label;
+    if (os_type == InstallOsType::kMac) {
+      folder_image_model = ui::ImageModel::FromVectorIcon(
+          vector_icons::kFolderChromeRefreshOldIcon, ui::kColorIcon,
+          kLargeImageSize);
+      folder_label = folder_label_override.value_or(u"Test Folder");
+    }
+
+    delegate_ = WebAppInstallFlowDialogDelegate::Show(
+        browser()->GetTabStripModel()->GetActiveWebContents(),
+        std::move(install_info), std::move(install_tracker),
+        base::BindOnce(
+            &WebAppInstallOptionsLayoutBrowserTest::OnDialogCompleted,
+            weak_ptr_factory_.GetWeakPtr()),
+        PwaInProductHelpState::kNotShown,
+        dialog_type == InstallDialogType::kDetailed
+            ? screenshot_fetcher_.GetWeakPtr()
+            : base::WeakPtr<WebAppScreenshotFetcher>(),
+        /*show_initiating_origin=*/false, dialog_type, os_type,
+        std::make_unique<ProgressDelay>(/*delay_time=*/base::Seconds(0),
+                                        /*steps=*/1),
+        folder_image_model, folder_label);
+
+    views::Widget* widget = waiter.WaitIfNeededAndGet();
+    ASSERT_NE(nullptr, widget);
+    widget_ = widget->GetWeakPtr();
+
+    if (name == "DiyEditedTitle") {
+      views::Textfield* textfield =
+          views::ElementTrackerViews::GetInstance()
+              ->GetFirstMatchingViewAs<views::Textfield>(
+                  WebAppInstallFlowDialogDelegate::kIntroViewId,
+                  views::ElementTrackerViews::GetContextForWidget(widget));
+      ASSERT_NE(nullptr, textfield);
+      textfield->SelectAll(false);
+      textfield->InsertOrReplaceText(
+          u"  Custom Edited Progressive Web Application Name  ");
+    }
+
+    widget_->widget_delegate()->AsDialogDelegate()->AcceptDialog();
+    ASSERT_TRUE(delegate_);
+    ASSERT_EQ(delegate_->GetCurrentStepForTesting(),
+              InstallDialogStep::kInstallerOptions);
+  }
+
+  bool VerifyUi() override {
+    if (!DialogBrowserTest::VerifyUi()) {
+      return false;
+    }
+    VerifyScenarioLayout();
+    return !testing::Test::HasFailure();
+  }
+
+ protected:
+  void OnDialogCompleted(
+      bool accepted,
+      std::unique_ptr<WebAppInstallInfo> install_info,
+      WebAppInstallationAcceptanceResultCallback result_callback) {
+    dialog_accepted_ = accepted;
+  }
+
+  void ShrinkToOccludeStep2Origin() {
+    ASSERT_TRUE(widget_);
+    const ui::ElementContext context =
+        views::ElementTrackerViews::GetContextForWidget(widget_.get());
+    auto* tracker = views::ElementTrackerViews::GetInstance();
+    auto* options_view =
+        tracker->GetFirstMatchingViewAs<WebAppInstallOptionsView>(
+            WebAppInstallFlowDialogDelegate::kOptionsViewId, context);
+    auto* app_origin_label = tracker->GetFirstMatchingViewAs<views::Label>(
+        WebAppInstallOptionsView::kOriginLabelId, context);
+    ASSERT_TRUE(options_view);
+    ASSERT_TRUE(app_origin_label);
+    views::View* widget_contents = widget_->GetContentsView();
+    ASSERT_TRUE(widget_contents);
+
+    // `options_view` lives inside `BubbleDialogModelHostContentsView`, which is
+    // hosted inside a `ScrollView` viewport for modal dialogs. Shrink the
+    // dialog height just enough for that viewport to vertically clip
+    // `app_origin_label` while staying within `kDetailedMaxShrinkage`.
+    views::ScrollView* scroll_view = nullptr;
+    for (views::View* ancestor = options_view->parent(); ancestor;
+         ancestor = ancestor->parent()) {
+      if ((scroll_view = views::AsViewClass<views::ScrollView>(ancestor))) {
+        break;
+      }
+    }
+    ASSERT_TRUE(scroll_view);
+    ASSERT_TRUE(scroll_view->contents());
+    ASSERT_TRUE(scroll_view->contents()->parent());
+    const gfx::Rect viewport_screen =
+        scroll_view->contents()->parent()->GetBoundsInScreen();
+    const gfx::Rect origin_screen = app_origin_label->GetBoundsInScreen();
+    const int shrink_height =
+        std::max(0, viewport_screen.bottom() - origin_screen.bottom()) + 6;
+    const gfx::Size current_size = widget_->GetSize();
+    const int min_allowed_height =
+        widget_contents->GetPreferredSize().height() -
+        GetMaxAllowedShrinkage(InstallDialogType::kDetailed)
+            .max_height_shrinkage;
+    const int shrunk_height = current_size.height() - shrink_height;
+    ASSERT_GE(shrunk_height, min_allowed_height);
+
+    widget_->SetSize(gfx::Size(current_size.width(), shrunk_height));
+    widget_->LayoutRootViewIfNecessary();
+    ASSERT_NE(app_origin_label->GetVisibleBounds(),
+              app_origin_label->GetLocalBounds());
+    ASSERT_FALSE(IsWidgetCurrentSizeSmallerThanPreferredSize(
+        widget_.get(), GetMaxAllowedShrinkage(InstallDialogType::kDetailed)));
+  }
+
+  void VerifyScenarioLayout() {
+    ASSERT_TRUE(widget_);
+    const ui::ElementContext context =
+        views::ElementTrackerViews::GetContextForWidget(widget_.get());
+    auto* tracker = views::ElementTrackerViews::GetInstance();
+
+    auto* options_view =
+        tracker->GetFirstMatchingViewAs<WebAppInstallOptionsView>(
+            WebAppInstallFlowDialogDelegate::kOptionsViewId, context);
+    auto* app_icon_view = tracker->GetFirstMatchingViewAs<views::ImageView>(
+        WebAppInstallOptionsView::kAppIconViewId, context);
+    auto* app_title_label = tracker->GetFirstMatchingViewAs<views::Label>(
+        WebAppInstallOptionsView::kAppTitleLabelId, context);
+    auto* app_origin_label = tracker->GetFirstMatchingViewAs<views::Label>(
+        WebAppInstallOptionsView::kOriginLabelId, context);
+    auto* arrow_view = tracker->GetFirstMatchingViewAs<views::ImageView>(
+        WebAppInstallOptionsView::kArrowViewId, context);
+    auto* destination_icon_view =
+        tracker->GetFirstMatchingViewAs<views::ImageView>(
+            WebAppInstallOptionsView::kDestinationIconViewId, context);
+    auto* destination_label = tracker->GetFirstMatchingViewAs<views::Label>(
+        WebAppInstallOptionsView::kDestinationLabelId, context);
+
+    ASSERT_TRUE(options_view);
+    ASSERT_TRUE(app_icon_view);
+    ASSERT_TRUE(app_title_label);
+    ASSERT_TRUE(app_origin_label);
+    ASSERT_TRUE(arrow_view);
+    ASSERT_TRUE(destination_icon_view);
+    ASSERT_TRUE(destination_label);
+
+    views::View* table_view = arrow_view->parent();
+    ASSERT_TRUE(table_view);
+
+    auto bounds_in_options = [options_view](const views::View* view,
+                                            const gfx::Rect& local_rect) {
+      return views::View::ConvertRectToTarget(view, options_view, local_rect);
+    };
+
+    const gfx::Rect options_bounds = options_view->GetLocalBounds();
+    const gfx::Rect table_bounds =
+        bounds_in_options(table_view, table_view->GetLocalBounds());
+    gfx::Rect unshadowed_app_icon_local = app_icon_view->GetImageBounds();
+    ASSERT_EQ(unshadowed_app_icon_local.size(), gfx::Size(84, 84));
+    unshadowed_app_icon_local.Inset(gfx::Insets::TLBR(0, 2, 4, 2));
+    ASSERT_EQ(unshadowed_app_icon_local.size(),
+              gfx::Size(kLargeImageSize, kLargeImageSize));
+
+    const gfx::Rect app_icon_bounds =
+        bounds_in_options(app_icon_view, unshadowed_app_icon_local);
+    const gfx::Rect arrow_bounds =
+        bounds_in_options(arrow_view, arrow_view->GetImageBounds());
+    const gfx::Rect dest_icon_bounds = bounds_in_options(
+        destination_icon_view, destination_icon_view->GetImageBounds());
+    const gfx::Rect app_title_bounds =
+        bounds_in_options(app_title_label, app_title_label->GetLocalBounds());
+    const gfx::Rect app_origin_bounds =
+        bounds_in_options(app_origin_label, app_origin_label->GetLocalBounds());
+    const gfx::Rect dest_label_bounds = bounds_in_options(
+        destination_label, destination_label->GetLocalBounds());
+
+    // Bounds must fit cleanly inside both `options_view` and the dialog's
+    // contents view without horizontal clipping/overflow.
+    EXPECT_TRUE(options_bounds.Contains(table_bounds));
+    EXPECT_TRUE(options_bounds.Contains(app_title_bounds));
+    EXPECT_TRUE(options_bounds.Contains(app_origin_bounds));
+    EXPECT_TRUE(options_bounds.Contains(dest_label_bounds));
+
+    views::View* widget_contents = widget_->GetContentsView();
+    ASSERT_TRUE(widget_contents);
+    const gfx::Rect table_in_contents = views::View::ConvertRectToTarget(
+        table_view, widget_contents, table_view->GetLocalBounds());
+    EXPECT_TRUE(widget_contents->GetLocalBounds().Contains(table_in_contents));
+    const gfx::Rect arrow_in_contents = views::View::ConvertRectToTarget(
+        arrow_view, widget_contents, arrow_view->GetImageBounds());
+    EXPECT_NEAR(arrow_in_contents.CenterPoint().x(),
+                widget_contents->GetLocalBounds().CenterPoint().x(), 1);
+
+    // Symmetric column widths and horizontal centering around the arrow.
+    EXPECT_EQ(app_title_bounds.width(), dest_label_bounds.width());
+    EXPECT_NEAR(arrow_bounds.CenterPoint().x(), table_bounds.CenterPoint().x(),
+                1);
+    if (base::i18n::IsRTL()) {
+      EXPECT_GT(app_icon_bounds.CenterPoint().x(),
+                dest_icon_bounds.CenterPoint().x());
+    } else {
+      EXPECT_LT(app_icon_bounds.CenterPoint().x(),
+                dest_icon_bounds.CenterPoint().x());
+    }
+    const int left_distance =
+        arrow_bounds.CenterPoint().x() - app_icon_bounds.CenterPoint().x();
+    const int right_distance =
+        dest_icon_bounds.CenterPoint().x() - arrow_bounds.CenterPoint().x();
+    EXPECT_NEAR(left_distance, right_distance, 1);
+    EXPECT_NEAR(app_title_bounds.CenterPoint().x(),
+                app_icon_bounds.CenterPoint().x(), 1);
+    EXPECT_NEAR(app_origin_bounds.CenterPoint().x(),
+                app_icon_bounds.CenterPoint().x(), 1);
+    EXPECT_NEAR(dest_label_bounds.CenterPoint().x(),
+                dest_icon_bounds.CenterPoint().x(), 1);
+
+    // Vertical alignment of unshadowed app icon, arrow, and destination icon.
+    EXPECT_NEAR(app_icon_bounds.CenterPoint().y(),
+                dest_icon_bounds.CenterPoint().y(), 1);
+    EXPECT_NEAR(arrow_bounds.CenterPoint().y(),
+                dest_icon_bounds.CenterPoint().y(), 1);
+    EXPECT_EQ(app_icon_bounds.y(), dest_icon_bounds.y());
+    EXPECT_EQ(app_icon_bounds.bottom(), dest_icon_bounds.bottom());
+
+    // Expected max column width from LayoutProvider metrics.
+    const views::LayoutProvider* layout_provider = views::LayoutProvider::Get();
+    const int related_vertical = layout_provider->GetDistanceMetric(
+        views::DISTANCE_RELATED_CONTROL_VERTICAL);
+    EXPECT_EQ(app_title_bounds.y() - app_icon_bounds.bottom(),
+              related_vertical);
+    EXPECT_EQ(dest_label_bounds.y() - dest_icon_bounds.bottom(),
+              related_vertical);
+
+    const int modal_width = layout_provider->GetDistanceMetric(
+        views::DISTANCE_MODAL_DIALOG_PREFERRED_WIDTH);
+    const int dialog_horizontal_insets =
+        layout_provider->GetInsetsMetric(views::INSETS_DIALOG).width();
+    const int available_width = modal_width - dialog_horizontal_insets;
+    const int arrow_spacing =
+        GetParam() == InstallOsType::kMac
+            ? 4
+            : layout_provider->GetDistanceMetric(
+                  views::DISTANCE_RELATED_CONTROL_HORIZONTAL);
+    const int max_column_width =
+        (available_width - arrow_bounds.width() - 2 * arrow_spacing) / 2;
+    EXPECT_LE(app_title_bounds.width(), max_column_width);
+
+    if (scenario_name_ == "ShortText") {
+      EXPECT_EQ(app_title_label->GetText(), u"App");
+      EXPECT_EQ(app_title_label->GetDisplayTextForTesting(), u"App");
+      EXPECT_EQ(app_origin_label->GetText(), u"a.co");
+      EXPECT_EQ(app_origin_label->GetDisplayTextForTesting(), u"a.co");
+      EXPECT_LT(app_title_bounds.width(), max_column_width);
+      EXPECT_FALSE(app_origin_label->IsDisplayTextTruncated());
+      EXPECT_TRUE(app_origin_label->GetTooltipText().empty());
+      EXPECT_TRUE(
+          app_origin_label->GetRenderedTooltipText(gfx::Point()).empty());
+    } else if (scenario_name_ == "MediumSubdomain") {
+      EXPECT_EQ(app_title_label->GetText(), u"Google Calendar");
+      EXPECT_EQ(app_title_label->GetDisplayTextForTesting(),
+                u"Google Calendar");
+      EXPECT_EQ(app_origin_label->GetText(), u"calendar.google.com");
+      EXPECT_EQ(app_origin_label->GetDisplayTextForTesting(),
+                u"calendar.google.com");
+      EXPECT_GT(gfx::Canvas::GetStringWidth(app_origin_label->GetText(),
+                                            app_origin_label->font_list()),
+                app_icon_view->GetPreferredSize().width());
+      EXPECT_GT(app_origin_bounds.width(),
+                app_icon_view->GetPreferredSize().width());
+      EXPECT_FALSE(app_origin_label->IsDisplayTextTruncated());
+      EXPECT_TRUE(app_origin_label->GetTooltipText().empty());
+      EXPECT_TRUE(
+          app_origin_label->GetRenderedTooltipText(gfx::Point()).empty());
+    } else if (scenario_name_ == "NonDefaultPort") {
+      EXPECT_EQ(app_title_label->GetText(), u"Local App");
+      EXPECT_EQ(app_title_label->GetDisplayTextForTesting(), u"Local App");
+      EXPECT_EQ(app_origin_label->GetText(), u"app.test:8443");
+      EXPECT_EQ(app_origin_label->GetDisplayTextForTesting(), u"app.test:8443");
+      EXPECT_FALSE(app_origin_label->IsDisplayTextTruncated());
+      EXPECT_TRUE(app_origin_label->GetTooltipText().empty());
+      EXPECT_TRUE(
+          app_origin_label->GetRenderedTooltipText(gfx::Point()).empty());
+    } else if (scenario_name_ == "LongSubdomainSpoof") {
+      EXPECT_FALSE(app_origin_label->GetMultiLine());
+      EXPECT_EQ(app_origin_label->GetElideBehavior(), gfx::ELIDE_HEAD);
+      const std::u16string_view display_text =
+          app_origin_label->GetDisplayTextForTesting();
+      EXPECT_NE(display_text, app_origin_label->GetText());
+      EXPECT_TRUE(display_text.starts_with(gfx::kEllipsisUTF16));
+      EXPECT_FALSE(display_text.contains(u"accounts-google-com"));
+      EXPECT_TRUE(display_text.ends_with(u"attacker-evil.test"));
+      EXPECT_TRUE(app_origin_label->IsDisplayTextTruncated());
+      EXPECT_EQ(app_origin_label->GetTooltipText(),
+                app_origin_label->GetText());
+      EXPECT_EQ(app_origin_label->GetRenderedTooltipText(gfx::Point()),
+                app_origin_label->GetText());
+    } else if (scenario_name_ == "LongSubdomainWithPort") {
+      EXPECT_FALSE(app_origin_label->GetMultiLine());
+      EXPECT_EQ(app_origin_label->GetElideBehavior(), gfx::ELIDE_HEAD);
+      EXPECT_TRUE(app_origin_label->IsDisplayTextTruncated());
+      const std::u16string_view display_text =
+          app_origin_label->GetDisplayTextForTesting();
+      EXPECT_TRUE(display_text.starts_with(gfx::kEllipsisUTF16));
+      EXPECT_TRUE(display_text.ends_with(u"evil.test:8443"));
+      EXPECT_FALSE(display_text.contains(u"accounts-google-com"));
+      EXPECT_EQ(app_origin_label->GetTooltipText(),
+                app_origin_label->GetText());
+      EXPECT_EQ(app_origin_label->GetRenderedTooltipText(gfx::Point()),
+                app_origin_label->GetText());
+    } else if (scenario_name_ == "LongRegistrableDomain") {
+      EXPECT_FALSE(app_origin_label->GetMultiLine());
+      EXPECT_EQ(app_origin_label->GetElideBehavior(), gfx::ELIDE_HEAD);
+      EXPECT_LT(app_origin_label->GetDisplayTextForTesting().size(),
+                app_origin_label->GetText().size());
+      EXPECT_TRUE(
+          app_origin_label->GetDisplayTextForTesting().ends_with(u".com"));
+      EXPECT_TRUE(app_origin_label->IsDisplayTextTruncated());
+      EXPECT_EQ(app_origin_label->GetTooltipText(),
+                app_origin_label->GetText());
+    } else if (scenario_name_ == "LongDestinationLabel") {
+      ASSERT_EQ(GetParam(), InstallOsType::kMac);
+      EXPECT_TRUE(destination_label->GetMultiLine());
+      EXPECT_EQ(destination_label->GetMaxLines(), 2u);
+      EXPECT_EQ(destination_label->GetElideBehavior(), gfx::ELIDE_TAIL);
+      EXPECT_GT(destination_label->GetRequiredLines(), 2u);
+      EXPECT_TRUE(destination_label->IsDisplayTextTruncated());
+      EXPECT_GT(app_title_bounds.width(), app_icon_bounds.width());
+    } else if (scenario_name_ == "NonHttpOrigin") {
+      EXPECT_EQ(app_origin_label->GetText(), u"chrome://settings");
+      EXPECT_EQ(app_origin_label->GetDisplayTextForTesting(),
+                u"chrome://settings");
+      EXPECT_FALSE(app_origin_label->IsDisplayTextTruncated());
+      EXPECT_TRUE(app_origin_label->GetTooltipText().empty());
+    } else if (scenario_name_ == "RtlLayout") {
+      EXPECT_TRUE(base::i18n::IsRTL());
+      EXPECT_TRUE(arrow_view->GetFlipCanvasOnPaintForRTLUI());
+      EXPECT_FALSE(app_origin_label->GetMultiLine());
+      EXPECT_EQ(app_origin_label->GetElideBehavior(), gfx::ELIDE_HEAD);
+      EXPECT_TRUE(app_origin_label->IsDisplayTextTruncated());
+      EXPECT_TRUE(app_origin_label->GetDisplayTextForTesting().ends_with(
+          u"attacker-evil.test"));
+    } else if (scenario_name_ == "LongMultilineTitle" ||
+               scenario_name_ == "LongMultilineDetailedTitle") {
+      EXPECT_TRUE(app_title_label->GetMultiLine());
+      EXPECT_EQ(app_title_label->GetMaxLines(), 2u);
+      EXPECT_EQ(app_title_label->GetElideBehavior(), gfx::ELIDE_TAIL);
+      EXPECT_EQ(app_origin_label->GetText(), u"docs.google.com");
+      EXPECT_EQ(app_origin_label->GetDisplayTextForTesting(),
+                u"docs.google.com");
+      EXPECT_GT(app_title_label->GetRequiredLines(), 2u);
+      EXPECT_TRUE(app_title_label->IsDisplayTextTruncated());
+      EXPECT_EQ(app_title_label->GetTooltipText(), app_title_label->GetText());
+    } else if (scenario_name_ == "DiyEditedTitle") {
+      EXPECT_EQ(app_title_label->GetText(),
+                u"Custom Edited Progressive Web Application Name");
+      EXPECT_TRUE(app_title_label->GetDisplayTextForTesting().starts_with(
+          u"Custom Edited"));
+      EXPECT_EQ(app_title_label->GetHeightForWidth(app_title_label->width()),
+                2 * app_title_label->GetLineHeight());
+      EXPECT_GE(app_title_label->GetRequiredLines(), 2u);
+      EXPECT_EQ(app_title_label->height(),
+                2 * app_title_label->GetLineHeight());
+    } else {
+      FAIL() << "Unhandled scenario: " << scenario_name_;
+    }
+  }
+
+  std::string scenario_name_;
+  std::optional<bool> dialog_accepted_;
+  std::optional<base::test::ScopedRestoreICUDefaultLocale> scoped_rtl_;
+  TestWebAppScreenshotFetcher screenshot_fetcher_;
+  base::WeakPtr<views::Widget> widget_;
+  base::WeakPtr<WebAppInstallFlowDialogDelegate> delegate_;
+#if defined(USE_MOCK_ACTIVATION_CONTROLLER)
+  std::unique_ptr<views::test::MockActivationController> activation_controller_;
+#endif
+  base::WeakPtrFactory<WebAppInstallOptionsLayoutBrowserTest> weak_ptr_factory_{
+      this};
+};
+
+IN_PROC_BROWSER_TEST_P(WebAppInstallOptionsLayoutBrowserTest,
+                       InvokeUi_ShortText) {
+  ShowAndVerifyUi();
+}
+
+IN_PROC_BROWSER_TEST_P(WebAppInstallOptionsLayoutBrowserTest,
+                       InvokeUi_MediumSubdomain) {
+  ShowAndVerifyUi();
+}
+
+IN_PROC_BROWSER_TEST_P(WebAppInstallOptionsLayoutBrowserTest,
+                       InvokeUi_NonDefaultPort) {
+  ShowAndVerifyUi();
+}
+
+IN_PROC_BROWSER_TEST_P(WebAppInstallOptionsLayoutBrowserTest,
+                       InvokeUi_LongSubdomainSpoof) {
+  ShowAndVerifyUi();
+}
+
+IN_PROC_BROWSER_TEST_P(WebAppInstallOptionsLayoutBrowserTest,
+                       InvokeUi_LongSubdomainWithPort) {
+  ShowAndVerifyUi();
+}
+
+IN_PROC_BROWSER_TEST_P(WebAppInstallOptionsLayoutBrowserTest,
+                       InvokeUi_LongRegistrableDomain) {
+  ShowAndVerifyUi();
+}
+
+IN_PROC_BROWSER_TEST_P(WebAppInstallOptionsLayoutBrowserTest,
+                       InvokeUi_LongDestinationLabel) {
+  if (GetParam() != InstallOsType::kMac) {
+    GTEST_SKIP() << "Long destination label override is only supported on kMac";
+  }
+  ShowAndVerifyUi();
+}
+
+IN_PROC_BROWSER_TEST_P(WebAppInstallOptionsLayoutBrowserTest,
+                       InvokeUi_NonHttpOrigin) {
+  ShowAndVerifyUi();
+}
+
+IN_PROC_BROWSER_TEST_P(WebAppInstallOptionsLayoutBrowserTest,
+                       InvokeUi_RtlLayout) {
+  ShowAndVerifyUi();
+}
+
+IN_PROC_BROWSER_TEST_P(WebAppInstallOptionsLayoutBrowserTest,
+                       InvokeUi_LongMultilineTitle) {
+  ShowAndVerifyUi();
+}
+
+IN_PROC_BROWSER_TEST_P(WebAppInstallOptionsLayoutBrowserTest,
+                       InvokeUi_DiyEditedTitle) {
+  ShowAndVerifyUi();
+}
+
+IN_PROC_BROWSER_TEST_P(WebAppInstallOptionsLayoutBrowserTest,
+                       NarrowDialogShrinksSymmetrically) {
+  ShowUi("LongSubdomainSpoof");
+  ASSERT_TRUE(VerifyUi());
+
+  const ui::ElementContext context =
+      views::ElementTrackerViews::GetContextForWidget(widget_.get());
+  auto* tracker = views::ElementTrackerViews::GetInstance();
+
+  auto* options_view =
+      tracker->GetFirstMatchingViewAs<WebAppInstallOptionsView>(
+          WebAppInstallFlowDialogDelegate::kOptionsViewId, context);
+  auto* app_icon_view = tracker->GetFirstMatchingViewAs<views::ImageView>(
+      WebAppInstallOptionsView::kAppIconViewId, context);
+  auto* app_origin_label = tracker->GetFirstMatchingViewAs<views::Label>(
+      WebAppInstallOptionsView::kOriginLabelId, context);
+  auto* arrow_view = tracker->GetFirstMatchingViewAs<views::ImageView>(
+      WebAppInstallOptionsView::kArrowViewId, context);
+  auto* destination_icon_view =
+      tracker->GetFirstMatchingViewAs<views::ImageView>(
+          WebAppInstallOptionsView::kDestinationIconViewId, context);
+  ASSERT_TRUE(options_view);
+  ASSERT_TRUE(app_icon_view);
+  ASSERT_TRUE(app_origin_label);
+  ASSERT_TRUE(arrow_view);
+  ASSERT_TRUE(destination_icon_view);
+
+  views::View* table_view = arrow_view->parent();
+  ASSERT_TRUE(table_view);
+  const int initial_origin_width = app_origin_label->width();
+
+  // Narrow the dialog widget by 60dp below its preferred width and force a
+  // synchronous layout before any posted close task executes.
+  const gfx::Size current_widget_size = widget_->GetSize();
+  widget_->SetSize(gfx::Size(current_widget_size.width() - 60,
+                             current_widget_size.height()));
+  widget_->LayoutRootViewIfNecessary();
+
+  EXPECT_LE(table_view->width(), options_view->GetContentsBounds().width());
+  EXPECT_LT(app_origin_label->width(), initial_origin_width);
+  EXPECT_TRUE(app_origin_label->IsDisplayTextTruncated());
+  const std::u16string_view display_text =
+      app_origin_label->GetDisplayTextForTesting();
+  EXPECT_TRUE(display_text.starts_with(gfx::kEllipsisUTF16));
+  EXPECT_TRUE(app_origin_label->GetText().ends_with(display_text.substr(1)));
+  EXPECT_TRUE(display_text.ends_with(u".test"));
+  EXPECT_FALSE(display_text.contains(u"accounts-google-com"));
+
+  const gfx::Rect table_bounds = views::View::ConvertRectToTarget(
+      table_view, options_view, table_view->GetLocalBounds());
+  gfx::Rect unshadowed_app_icon_local = app_icon_view->GetImageBounds();
+  unshadowed_app_icon_local.Inset(gfx::Insets::TLBR(0, 2, 4, 2));
+  const gfx::Rect app_icon_bounds = views::View::ConvertRectToTarget(
+      app_icon_view, options_view, unshadowed_app_icon_local);
+  const gfx::Rect arrow_bounds = views::View::ConvertRectToTarget(
+      arrow_view, options_view, arrow_view->GetImageBounds());
+  const gfx::Rect dest_icon_bounds =
+      views::View::ConvertRectToTarget(destination_icon_view, options_view,
+                                       destination_icon_view->GetImageBounds());
+
+  EXPECT_NEAR(arrow_bounds.CenterPoint().x(), table_bounds.CenterPoint().x(),
+              1);
+  EXPECT_NEAR(
+      arrow_bounds.CenterPoint().x() - app_icon_bounds.CenterPoint().x(),
+      dest_icon_bounds.CenterPoint().x() - arrow_bounds.CenterPoint().x(), 1);
+}
+
+IN_PROC_BROWSER_TEST_P(WebAppInstallOptionsLayoutBrowserTest,
+                       Step2OriginOcclusionClosesDialog) {
+  ShowUi("LongMultilineDetailedTitle");
+  ASSERT_TRUE(VerifyUi());
+
+  views::test::WidgetDestroyedWaiter destroyed_waiter(widget_.get());
+  ASSERT_NO_FATAL_FAILURE(ShrinkToOccludeStep2Origin());
+  destroyed_waiter.Wait();
+}
+
+IN_PROC_BROWSER_TEST_P(WebAppInstallOptionsLayoutBrowserTest,
+                       Step2AcceptBlockedWhenOriginOccluded) {
+  ShowUi("LongMultilineDetailedTitle");
+  ASSERT_TRUE(VerifyUi());
+  ASSERT_FALSE(dialog_accepted_.has_value());
+
+  views::test::WidgetDestroyedWaiter destroyed_waiter(widget_.get());
+  ASSERT_NO_FATAL_FAILURE(ShrinkToOccludeStep2Origin());
+
+  // Accept synchronously before the posted `CloseDialogAsIgnored()` task runs;
+  // when step-2 origin clipping cannot be recovered by scrolling, accepting
+  // must synchronously dismiss the dialog as ignored without advancing to
+  // `kProgress`.
+  widget_->widget_delegate()->AsDialogDelegate()->AcceptDialog();
+  EXPECT_FALSE(delegate_);
+  EXPECT_EQ(dialog_accepted_, false);
+  if (widget_) {
+    EXPECT_TRUE(widget_->IsClosed());
+  }
+
+  destroyed_waiter.Wait();
+  EXPECT_EQ(dialog_accepted_, false);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    /* prefix */,
+    WebAppInstallOptionsLayoutBrowserTest,
+    testing::Values(InstallOsType::kMac, InstallOsType::kCros),
+    [](const testing::TestParamInfo<InstallOsType>& info) {
+      return base::ToString(info.param);
+    });
 
 }  // namespace web_app

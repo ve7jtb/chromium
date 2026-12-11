@@ -45,7 +45,7 @@ export class PrivacyGuideSafeBrowsingFragmentElement extends
 
   private metricsBrowserProxy_: MetricsBrowserProxy =
       MetricsBrowserProxyImpl.getInstance();
-  private startStateEnhanced_: boolean;
+  private startStateEnhanced_: boolean = false;
   private enableHashPrefixRealTimeLookups_: boolean =
       loadTimeData.getBoolean('enableHashPrefixRealTimeLookups');
 
@@ -106,20 +106,6 @@ export class PrivacyGuideSafeBrowsingFragmentElement extends
         this.enableHashPrefixRealTimeLookups_ ?
             'safeBrowsingStandardDescProxy' :
             'safeBrowsingStandardDesc');
-  }
-
-  private getStandardProtectionFeatureDescription2_(): string {
-    return this.i18n(
-        this.enableHashPrefixRealTimeLookups_ ?
-            'privacyGuideSafeBrowsingCardStandardProtectionFeatureDescription2Proxy' :
-            'privacyGuideSafeBrowsingCardStandardProtectionFeatureDescription2');
-  }
-
-  private getStandardProtectionPrivacyDescription1_(): string {
-    return this.i18n(
-        this.enableHashPrefixRealTimeLookups_ ?
-            'privacyGuideSafeBrowsingCardStandardProtectionPrivacyDescription1Proxy' :
-            'privacyGuideSafeBrowsingCardStandardProtectionPrivacyDescription1');
   }
 }
 

@@ -10,9 +10,11 @@ import 'chrome://resources/cr_elements/cr_button/cr_button.js';
 import 'chrome://resources/cr_elements/cr_icon/cr_icon.js';
 import 'chrome://resources/cr_elements/cr_link_row/cr_link_row.js';
 
+import {assert} from 'chrome://resources/js/assert.js';
 import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 
-import type {YourSavedInfoDataCategory, YourSavedInfoDataChip} from '../metrics_browser_proxy.js';
+import type {YourSavedInfoDataChip} from '../metrics_browser_proxy.js';
+import {YourSavedInfoDataCategory} from '../metrics_browser_proxy.js';
 
 import type {DataChip} from './autofill_page.js';
 import {getCss} from './category_reference_card.css.js';
@@ -56,7 +58,8 @@ export class CategoryReferenceCardElement extends CrLitElement {
   }
 
   accessor cardTitle: string = '';
-  accessor categoryId: YourSavedInfoDataCategory;
+  accessor categoryId: YourSavedInfoDataCategory =
+      YourSavedInfoDataCategory.PASSWORD_MANAGER;
   accessor chips: DataChip[] = [];
   accessor isExternal: boolean = false;
 
@@ -68,6 +71,7 @@ export class CategoryReferenceCardElement extends CrLitElement {
     const target = event.currentTarget as HTMLElement;
     const index = Number(target.dataset['index']);
     const chip = this.chips[index];
+    assert(chip);
     this.fire('data-chip-click', {chipId: chip.id});
   }
 

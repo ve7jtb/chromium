@@ -18,11 +18,15 @@
 #include <string>
 #include <tuple>
 
+#include "base/apple/foundation_util.h"
 #include "base/apple/scoped_cftyperef.h"
 #include "base/apple/scoped_nsautorelease_pool.h"
+#import "base/apple/scoped_objc_class_swizzler.h"
+#include "base/auto_reset.h"
 #include "base/command_line.h"
 #include "base/containers/queue.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/location.h"
 #include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr.h"
@@ -38,10 +42,13 @@
 #include "base/test/simple_test_tick_clock.h"
 #include "base/test/test_future.h"
 #include "base/time/time.h"
+#include "components/viz/client/frame_eviction_manager.h"
+#include "components/viz/common/features.h"
 #include "components/viz/common/surfaces/child_local_surface_id_allocator.h"
 #import "content/app_shim_remote_cocoa/render_widget_host_view_cocoa.h"
 #include "content/browser/compositor/image_transport_factory.h"
 #include "content/browser/gpu/compositor_util.h"
+#include "content/browser/renderer_host/browser_compositor_view_mac.h"
 #include "content/browser/renderer_host/frame_token_message_queue.h"
 #include "content/browser/renderer_host/frame_tree.h"
 #include "content/browser/renderer_host/input/motion_event_web.h"
@@ -52,6 +59,7 @@
 #include "content/common/features.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/browser/render_widget_host_observer.h"
 #include "content/public/browser/render_widget_host_view_mac_delegate.h"
 #include "content/public/common/content_switches.h"
 #include "content/public/common/page_visibility_state.h"
@@ -240,6 +248,43 @@ using SpellCheckerCompletionHandlerType = void (
 }
 
 - (void)dismissCorrectionIndicatorForView:(NSView*)view {
+}
+
+@end
+
+namespace {
+
+struct TouchBarCharacterPickerTestState {
+  int order_front_character_palette_count = 0;
+  int show_popover_count = 0;
+  NSTextInputContext* __weak fake_input_context = nil;
+};
+
+TouchBarCharacterPickerTestState* g_character_picker_test_state = nullptr;
+
+}  // namespace
+
+@interface TouchBarCharacterPickerTestDonor : NSObject
+@end
+
+@implementation TouchBarCharacterPickerTestDonor
+
+- (void)orderFrontCharacterPalette:(id)sender {
+  if (g_character_picker_test_state) {
+    ++g_character_picker_test_state->order_front_character_palette_count;
+  }
+}
+
+- (void)showPopover:(id)sender {
+  if (g_character_picker_test_state) {
+    ++g_character_picker_test_state->show_popover_count;
+  }
+}
+
++ (NSTextInputContext*)currentInputContext {
+  return g_character_picker_test_state
+             ? g_character_picker_test_state->fake_input_context
+             : nil;
 }
 
 @end
@@ -460,10 +505,11 @@ class MockRenderWidgetHostImpl : public RenderWidgetHostImpl {
                            base::SafeRef<SiteInstanceGroup> site_instance_group,
                            int32_t routing_id,
                            bool for_frame_widget,
-                           FrameTree* frame_tree = nullptr)
+                           FrameTree* frame_tree = nullptr,
+                           bool self_owned = false)
       : RenderWidgetHostImpl(
             frame_tree,
-            /*self_owned=*/false,
+            self_owned,
             DefaultFrameSinkId(*site_instance_group, routing_id),
             delegate,
             std::move(site_instance_group),
@@ -1566,6 +1612,89 @@ TEST_F(RenderWidgetHostViewMacTest, LostFocusAndGotFocusOnSetActive) {
   testing::Mock::VerifyAndClearExpectations(host_.get());
 }
 
+TEST_F(RenderWidgetHostViewMacTest, DestroyDuringGotFocusOnSetActive) {
+  EXPECT_CALL(*host_, Focus()).Times(::testing::AnyNumber());
+  EXPECT_CALL(mock_owner_delegate_, RenderWidgetGotFocus());
+  [window_ makeFirstResponder:rwhv_mac_->GetInProcessNSView()];
+  testing::Mock::VerifyAndClearExpectations(host_.get());
+
+  EXPECT_CALL(*host_, Focus());
+  EXPECT_CALL(mock_owner_delegate_, RenderWidgetGotFocus()).WillOnce([&]() {
+    rwhv_mac_.ExtractAsDangling()->DestroyOrDefer();
+  });
+  rwhv_mac_->SetActive(true);
+}
+
+TEST_F(RenderWidgetHostViewMacTest, DestroyDuringLostFocusOnSetActive) {
+  EXPECT_CALL(*host_, Blur());
+  EXPECT_CALL(mock_owner_delegate_, RenderWidgetLostFocus()).WillOnce([&]() {
+    rwhv_mac_.ExtractAsDangling()->DestroyOrDefer();
+  });
+  rwhv_mac_->SetActive(false);
+}
+
+TEST_F(RenderWidgetHostViewMacTest,
+       DestroyDuringGotFocusOnFirstResponderChanged) {
+  EXPECT_CALL(*host_, Focus());
+  EXPECT_CALL(mock_owner_delegate_, RenderWidgetGotFocus()).WillOnce([&]() {
+    rwhv_mac_.ExtractAsDangling()->DestroyOrDefer();
+  });
+  [window_ makeFirstResponder:rwhv_mac_->GetInProcessNSView()];
+}
+
+TEST_F(RenderWidgetHostViewMacTest, RequestShutdownDuringGotFocusOnSetActive) {
+  auto* self_owned_host = new MockRenderWidgetHostImpl(
+      &delegate_, site_instance_group_->GetSafeRef(),
+      process_host_->GetNextRoutingID(), /*for_frame_widget=*/true,
+      &contents()->GetPrimaryFrameTree(), /*self_owned=*/true);
+  self_owned_host->set_owner_delegate(&mock_owner_delegate_);
+  auto* view = new RenderWidgetHostViewMac(self_owned_host);
+  [window_.contentView addSubview:view->GetInProcessNSView()];
+
+  class DestructionObserver : public RenderWidgetHostObserver {
+   public:
+    DestructionObserver(RenderWidgetHost* host,
+                        base::RunLoop* run_loop,
+                        bool* destroyed)
+        : host_(host), run_loop_(run_loop), destroyed_(destroyed) {
+      host_->AddObserver(this);
+    }
+    ~DestructionObserver() override {
+      if (host_) {
+        host_->RemoveObserver(this);
+      }
+    }
+    void RenderWidgetHostDestroyed(RenderWidgetHost* widget_host) override {
+      host_->RemoveObserver(this);
+      host_ = nullptr;
+      *destroyed_ = true;
+      run_loop_->Quit();
+    }
+
+   private:
+    raw_ptr<RenderWidgetHost> host_;
+    raw_ptr<base::RunLoop> run_loop_;
+    raw_ptr<bool> destroyed_;
+  };
+
+  base::RunLoop run_loop;
+  bool destroyed = false;
+  DestructionObserver observer(self_owned_host, &run_loop, &destroyed);
+
+  EXPECT_CALL(*self_owned_host, Focus()).Times(::testing::AnyNumber());
+  EXPECT_CALL(mock_owner_delegate_, RenderWidgetGotFocus());
+  [window_ makeFirstResponder:view->GetInProcessNSView()];
+  testing::Mock::VerifyAndClearExpectations(self_owned_host);
+
+  EXPECT_CALL(*self_owned_host, Focus());
+  EXPECT_CALL(mock_owner_delegate_, RenderWidgetGotFocus()).WillOnce([&]() {
+    view->RequestShutdown();
+  });
+  view->SetActive(true);
+  run_loop.Run();
+  EXPECT_TRUE(destroyed);
+}
+
 TEST_F(RenderWidgetHostViewMacTest, LastWheelEventLatencyInfoExists) {
   // Send an initial wheel event for scrolling by 3 lines.
   // Verifies that ui::INPUT_EVENT_LATENCY_UI_COMPONENT is added
@@ -2631,6 +2760,53 @@ TEST_F(InputMethodMacTest, SecureHasBeenAPasswordInput) {
   EXPECT_FALSE(ui::ScopedPasswordInputEnabler::IsPasswordInputEnabled());
 }
 
+TEST_F(InputMethodMacTest, MaskedPasswordSelectionNotExposedToCocoa) {
+  RenderWidgetHostViewCocoa* cocoa_view = tab_GetInProcessNSView();
+  NSArray* types = @[ NSPasteboardTypeString ];
+  auto write_to_pasteboard = [&]() {
+    NSPasteboard* pboard = [NSPasteboard pasteboardWithUniqueName];
+    return [cocoa_view writeSelectionToPasteboard:pboard types:types];
+  };
+
+  // Positive control: normal selection is exposed to Cocoa and Services.
+  SetTextInputType(tab_view(), ui::TEXT_INPUT_TYPE_TEXT);
+  tab_view()->SelectionChanged(u"public", 0, gfx::Range(0, 6));
+  EXPECT_EQ(u"public", [cocoa_view selectedText]);
+  EXPECT_NSEQ(cocoa_view,
+              [cocoa_view validRequestorForSendType:NSPasteboardTypeString
+                                         returnType:nil]);
+  EXPECT_TRUE(write_to_pasteboard());
+
+  // Focused password field: range is preserved, text and Services are blocked.
+  SetTextInputType(tab_view(), ui::TEXT_INPUT_TYPE_PASSWORD);
+  tab_view()->SelectionChanged(u"secret", 0, gfx::Range(0, 6));
+  EXPECT_TRUE([cocoa_view selectedText].empty());
+  EXPECT_NSEQ(NSMakeRange(0, 6), cocoa_view.selectedRange);
+  EXPECT_NSEQ(nil, [cocoa_view validRequestorForSendType:NSPasteboardTypeString
+                                              returnType:nil]);
+  EXPECT_FALSE(write_to_pasteboard());
+
+  // Blurred password field (TEXT_INPUT_TYPE_NONE): remains blocked.
+  SetTextInputType(tab_view(), ui::TEXT_INPUT_TYPE_NONE);
+  EXPECT_TRUE([cocoa_view selectedText].empty());
+  EXPECT_NSEQ(nil, [cocoa_view validRequestorForSendType:NSPasteboardTypeString
+                                              returnType:nil]);
+  EXPECT_FALSE(write_to_pasteboard());
+
+  // Non-active OOPIF masked selection while tab_view() holds active_view_ with
+  // TEXT_INPUT_TYPE_TEXT (so cocoa_view is not password-like).
+  SetTextInputType(child_view_, ui::TEXT_INPUT_TYPE_PASSWORD);
+  SetTextInputType(tab_view(), ui::TEXT_INPUT_TYPE_TEXT);
+  delegate_.set_focused_widget(child_widget_.get());
+  child_view_->SelectionChanged(u"secret", 0, gfx::Range(0, 6));
+  EXPECT_EQ(ui::TEXT_INPUT_TYPE_TEXT, cocoa_view.textInputType);
+  EXPECT_TRUE([cocoa_view selectedText].empty());
+  EXPECT_NSEQ(NSMakeRange(0, 6), cocoa_view.selectedRange);
+  EXPECT_NSEQ(nil, [cocoa_view validRequestorForSendType:NSPasteboardTypeString
+                                              returnType:nil]);
+  EXPECT_FALSE(write_to_pasteboard());
+}
+
 // This test creates a test view to mimic a child frame's view and verifies that
 // calling ImeCancelComposition on either the child view or the tab's view will
 // always lead to a call to cancelComposition on the cocoa view.
@@ -2749,6 +2925,125 @@ TEST_F(InputMethodMacTest, TouchBarTextSuggestionsPresence) {
   EXPECT_NSNE(nil, candidate_list_item());
   SetTextInputType(tab_view(), ui::TEXT_INPUT_TYPE_TEXT);
   EXPECT_NSNE(nil, candidate_list_item());
+}
+
+TEST_F(InputMethodMacTest, TouchBarCharacterPickerExcludedForRevealedPassword) {
+  auto has_character_picker = [&]() {
+    return [tab_GetInProcessNSView().touchBar.defaultItemIdentifiers
+        containsObject:NSTouchBarItemIdentifierCharacterPicker];
+  };
+
+  SetTextInputType(tab_view(), ui::TEXT_INPUT_TYPE_TEXT);
+  EXPECT_TRUE(has_character_picker());
+
+  // Password field excludes the character picker.
+  SetTextInputType(tab_view(), ui::TEXT_INPUT_TYPE_PASSWORD);
+  EXPECT_FALSE(has_character_picker());
+
+  // Revealed password field (TEXT + HAS_BEEN_PASSWORD) also excludes it even
+  // when transitioning directly from PASSWORD.
+  SetTextInputType(tab_view(), ui::TEXT_INPUT_TYPE_TEXT,
+                   ui::TEXT_INPUT_FLAG_HAS_BEEN_PASSWORD);
+  EXPECT_FALSE(has_character_picker());
+
+  // Returning to a normal text field restores it.
+  SetTextInputType(tab_view(), ui::TEXT_INPUT_TYPE_TEXT);
+  EXPECT_TRUE(has_character_picker());
+
+  // Switching from normal text to a revealed password field keeps the same
+  // TextInputType; setTextInputFlags: must still invalidate the Touch Bar.
+  SetTextInputType(tab_view(), ui::TEXT_INPUT_TYPE_TEXT,
+                   ui::TEXT_INPUT_FLAG_HAS_BEEN_PASSWORD);
+  EXPECT_FALSE(has_character_picker());
+}
+
+TEST_F(InputMethodMacTest, TouchBarCharacterPickerShowPopoverGuard) {
+  SetTextInputType(tab_view(), ui::TEXT_INPUT_TYPE_TEXT);
+
+  // Retain the Touch Bar and item to mirror AppKit hosting it while an
+  // in-flight tap is delivered during teardown.
+  NSTouchBar* touch_bar = tab_GetInProcessNSView().touchBar;
+  ASSERT_NE(touch_bar, nil);
+  NSPopoverTouchBarItem* item = base::apple::ObjCCast<NSPopoverTouchBarItem>(
+      [touch_bar itemForIdentifier:NSTouchBarItemIdentifierCharacterPicker]);
+  ASSERT_NE(item, nil);
+  NSControl* button =
+      base::apple::ObjCCast<NSControl>(item.collapsedRepresentation);
+  ASSERT_NE(button, nil);
+
+  TouchBarCharacterPickerTestState state;
+  base::AutoReset<TouchBarCharacterPickerTestState*> reset_state(
+      &g_character_picker_test_state, &state);
+
+  NSTextView* text_view =
+      [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 100, 30)];
+  NSTextInputContext* input_context =
+      [[NSTextInputContext alloc] initWithClient:text_view];
+  ASSERT_NE(input_context, nil);
+  base::ScopedClosureRunner deactivate_on_exit(base::BindOnce(^{
+    [input_context deactivate];
+  }));
+
+  base::apple::ScopedObjCClassSwizzler palette_swizzler(
+      [NSApplication class], [TouchBarCharacterPickerTestDonor class],
+      @selector(orderFrontCharacterPalette:));
+
+  // 1. No active TSM document or NSTextInputContext. Leaving -showPopover:
+  //    unswizzled ensures HIToolbox would crash if the guard were absent.
+  [window_ makeFirstResponder:nil];
+  [[NSApp keyWindow] makeFirstResponder:nil];
+  [[NSTextInputContext currentInputContext] deactivate];
+  [input_context activate];
+  [input_context deactivate];
+  ASSERT_EQ([NSTextInputContext currentInputContext], nil);
+  ASSERT_EQ(TSMGetActiveDocument(), nullptr);
+
+  [button performClick:nil];
+  EXPECT_EQ(state.order_front_character_palette_count, 1);
+
+  // 2. In-flight tap arriving after blur / invalidateTouchBar is still guarded.
+  SetTextInputType(tab_view(), ui::TEXT_INPUT_TYPE_NONE);
+  [button performClick:nil];
+  EXPECT_EQ(state.order_front_character_palette_count, 2);
+
+  // 3. No active TSM document with a non-nil NSTextInputContext still
+  //    redirects without crashing HIToolbox.
+  ASSERT_EQ(TSMGetActiveDocument(), nullptr);
+  {
+    state.fake_input_context = input_context;
+    base::apple::ScopedObjCClassSwizzler input_context_swizzler(
+        [NSTextInputContext class], [TouchBarCharacterPickerTestDonor class],
+        @selector(currentInputContext));
+
+    [button performClick:nil];
+    state.fake_input_context = nil;
+  }
+  EXPECT_EQ(state.order_front_character_palette_count, 3);
+
+  // 4. Active TSM document with a nil NSTextInputContext still redirects.
+  [input_context activate];
+  ASSERT_NE(TSMGetActiveDocument(), nullptr);
+  {
+    base::apple::ScopedObjCClassSwizzler input_context_swizzler(
+        [NSTextInputContext class], [TouchBarCharacterPickerTestDonor class],
+        @selector(currentInputContext));
+    base::apple::ScopedObjCClassSwizzler show_popover_swizzler(
+        [item class], [TouchBarCharacterPickerTestDonor class],
+        @selector(showPopover:));
+
+    [button performClick:nil];
+    EXPECT_EQ(state.show_popover_count, 0);
+    EXPECT_EQ(state.order_front_character_palette_count, 4);
+
+    // 5. Both active TSM document and NSTextInputContext preserve normal
+    //    inline Touch Bar emoji popover dispatch.
+    state.fake_input_context = input_context;
+    [button performClick:nil];
+    state.fake_input_context = nil;
+  }
+
+  EXPECT_EQ(state.show_popover_count, 1);
+  EXPECT_EQ(state.order_front_character_palette_count, 4);
 }
 
 TEST_F(InputMethodMacTest, TouchBarTextSuggestionsReplacement) {
@@ -3167,6 +3462,206 @@ TEST_F(RenderWidgetHostViewMacTest, GetFirstRectForRangeClamped) {
 
   // Restore default delegate.
   TextInputClientMac::GetInstance()->SetAsyncRequestDelegateForTesting(nullptr);
+}
+
+class RenderWidgetHostViewMacFrameEvictionTest
+    : public RenderWidgetHostViewMacTest {
+ public:
+  RenderWidgetHostViewMacFrameEvictionTest() {
+    feature_list_.InitWithFeatures({::features::kHideDelegatedFrameHostMac,
+                                    kBrowserCompositorMacRespectHiddenState},
+                                   {});
+  }
+
+  void SetUp() override {
+    RenderWidgetHostViewMacTest::SetUp();
+
+    compositor_ = std::make_unique<ui::RecyclableCompositorMac>(
+        ImageTransportFactory::GetInstance()->GetContextFactory());
+    root_layer_ = std::make_unique<ui::LayerSolidColor>();
+    parent_layer_ = std::make_unique<ui::LayerSolidColor>();
+    compositor_->compositor()->SetRootLayer(root_layer_.get());
+    root_layer_->Add(parent_layer_.get());
+
+    rwhv_mac_->SetParentUiLayer(parent_layer_.get());
+    rwhv_mac_->SetBounds(gfx::Rect(0, 0, 400, 300));
+    ASSERT_TRUE(rwhv_mac_->HasSavedCompositorFrame());
+  }
+
+  void TearDown() override {
+    if (rwhv_mac_) {
+      rwhv_mac_->SetParentUiLayer(nullptr);
+    }
+    parent_layer_.reset();
+    root_layer_.reset();
+    compositor_.reset();
+    RenderWidgetHostViewMacTest::TearDown();
+  }
+
+ protected:
+  void PurgeUnlockedFrames() {
+    // `mock_owner_delegate_` is a StubRenderWidgetHostOwnerDelegate, not a
+    // RenderViewHostImpl, so clear it while FrameEvictionManager queries
+    // RenderWidgetHostImpl::CollectSurfaceIdsForEviction().
+    host_->set_owner_delegate(nullptr);
+    viz::FrameEvictionManager::GetInstance()->PurgeAllUnlockedFrames();
+    host_->set_owner_delegate(&mock_owner_delegate_);
+  }
+
+  base::test::ScopedFeatureList feature_list_;
+  std::unique_ptr<ui::RecyclableCompositorMac> compositor_;
+  std::unique_ptr<ui::LayerSolidColor> root_layer_;
+  std::unique_ptr<ui::LayerSolidColor> parent_layer_;
+};
+
+TEST_F(RenderWidgetHostViewMacFrameEvictionTest,
+       HiddenViewStaysUnlockedOnParentLayerReattach) {
+  auto* eviction_manager = viz::FrameEvictionManager::GetInstance();
+  const size_t locked_before =
+      eviction_manager->GetLockedFramesCountForTesting();
+  const size_t unlocked_before =
+      eviction_manager->GetUnlockedFramesCountForTesting();
+  ASSERT_GE(locked_before, 1u);
+
+  rwhv_mac_->Hide();
+  EXPECT_EQ(eviction_manager->GetLockedFramesCountForTesting(),
+            locked_before - 1);
+  EXPECT_EQ(eviction_manager->GetUnlockedFramesCountForTesting(),
+            unlocked_before + 1);
+
+  // Detaching and reattaching the parent layer (as happens to hidden BFCache
+  // views on tab switch away and back) must not re-lock the frame.
+  rwhv_mac_->SetParentUiLayer(nullptr);
+  rwhv_mac_->SetParentUiLayer(parent_layer_.get());
+  EXPECT_EQ(eviction_manager->GetLockedFramesCountForTesting(),
+            locked_before - 1);
+  EXPECT_EQ(eviction_manager->GetUnlockedFramesCountForTesting(),
+            unlocked_before + 1);
+
+  rwhv_mac_->ShowWithVisibility(PageVisibilityState::kVisible);
+  EXPECT_EQ(eviction_manager->GetLockedFramesCountForTesting(), locked_before);
+  EXPECT_EQ(eviction_manager->GetUnlockedFramesCountForTesting(),
+            unlocked_before);
+}
+
+TEST_F(RenderWidgetHostViewMacFrameEvictionTest,
+       EvictedHiddenViewNotResurrectedOnParentLayerReattach) {
+  auto* dfh = rwhv_mac_->BrowserCompositor()->GetDelegatedFrameHost();
+  auto* eviction_manager = viz::FrameEvictionManager::GetInstance();
+
+  rwhv_mac_->Hide();
+  rwhv_mac_->SetParentUiLayer(nullptr);
+  PurgeUnlockedFrames();
+  ASSERT_FALSE(rwhv_mac_->HasSavedCompositorFrame());
+  ASSERT_FALSE(dfh->HasPrimarySurface());
+
+  const size_t locked_after_evict =
+      eviction_manager->GetLockedFramesCountForTesting();
+  const size_t unlocked_after_evict =
+      eviction_manager->GetUnlockedFramesCountForTesting();
+
+  rwhv_mac_->SetParentUiLayer(parent_layer_.get());
+  EXPECT_FALSE(rwhv_mac_->HasSavedCompositorFrame());
+  EXPECT_FALSE(dfh->HasPrimarySurface());
+  EXPECT_EQ(eviction_manager->GetLockedFramesCountForTesting(),
+            locked_after_evict);
+  EXPECT_EQ(eviction_manager->GetUnlockedFramesCountForTesting(),
+            unlocked_after_evict);
+
+  // Showing the view re-embeds and locks a new frame.
+  rwhv_mac_->ShowWithVisibility(PageVisibilityState::kVisible);
+  EXPECT_TRUE(rwhv_mac_->HasSavedCompositorFrame());
+  EXPECT_TRUE(dfh->HasPrimarySurface());
+  EXPECT_EQ(eviction_manager->GetLockedFramesCountForTesting(),
+            locked_after_evict + 1);
+}
+
+TEST_F(RenderWidgetHostViewMacFrameEvictionTest,
+       ResizeWhileHiddenDoesNotResurrectEvictedFrame) {
+  auto* dfh = rwhv_mac_->BrowserCompositor()->GetDelegatedFrameHost();
+  auto* eviction_manager = viz::FrameEvictionManager::GetInstance();
+
+  rwhv_mac_->Hide();
+  PurgeUnlockedFrames();
+  ASSERT_FALSE(rwhv_mac_->HasSavedCompositorFrame());
+  ASSERT_FALSE(dfh->HasPrimarySurface());
+
+  const size_t locked_after_evict =
+      eviction_manager->GetLockedFramesCountForTesting();
+  const size_t unlocked_after_evict =
+      eviction_manager->GetUnlockedFramesCountForTesting();
+
+  rwhv_mac_->SetBounds(gfx::Rect(0, 0, 500, 400));
+  ASSERT_EQ(rwhv_mac_->BrowserCompositor()->GetRendererSize(),
+            gfx::Size(500, 400));
+  EXPECT_FALSE(rwhv_mac_->HasSavedCompositorFrame());
+  EXPECT_FALSE(dfh->HasPrimarySurface());
+  EXPECT_EQ(eviction_manager->GetLockedFramesCountForTesting(),
+            locked_after_evict);
+  EXPECT_EQ(eviction_manager->GetUnlockedFramesCountForTesting(),
+            unlocked_after_evict);
+
+  // Showing the view after a hidden resize re-embeds at the new size.
+  rwhv_mac_->ShowWithVisibility(PageVisibilityState::kVisible);
+  EXPECT_TRUE(rwhv_mac_->HasSavedCompositorFrame());
+  EXPECT_TRUE(dfh->HasPrimarySurface());
+  EXPECT_EQ(rwhv_mac_->BrowserCompositor()->GetRendererSize(),
+            gfx::Size(500, 400));
+}
+
+TEST_F(RenderWidgetHostViewMacFrameEvictionTest,
+       ResizeWhileHiddenAdvancesFallbackAndStaysUnlocked) {
+  auto* eviction_manager = viz::FrameEvictionManager::GetInstance();
+  auto* layer = rwhv_mac_->BrowserCompositor()->GetDelegatedFrameHostLayer();
+  const size_t locked_before =
+      eviction_manager->GetLockedFramesCountForTesting();
+  const size_t unlocked_before =
+      eviction_manager->GetUnlockedFramesCountForTesting();
+  ASSERT_GE(locked_before, 1u);
+
+  rwhv_mac_->Hide();
+  const viz::LocalSurfaceId lsi_before =
+      rwhv_mac_->BrowserCompositor()->GetRendererLocalSurfaceId();
+
+  // Resizing an un-evicted hidden view takes EmbedSurface()'s hidden-resize
+  // branch: advancing oldest_acceptable_fallback while keeping it unlocked.
+  rwhv_mac_->SetBounds(gfx::Rect(0, 0, 500, 400));
+  ASSERT_EQ(rwhv_mac_->BrowserCompositor()->GetRendererSize(),
+            gfx::Size(500, 400));
+  const viz::SurfaceId* fallback = layer->GetOldestAcceptableFallback();
+  ASSERT_TRUE(fallback);
+  EXPECT_TRUE(fallback->local_surface_id().IsNewerThan(lsi_before));
+  EXPECT_EQ(eviction_manager->GetLockedFramesCountForTesting(),
+            locked_before - 1);
+  EXPECT_EQ(eviction_manager->GetUnlockedFramesCountForTesting(),
+            unlocked_before + 1);
+}
+
+TEST_F(RenderWidgetHostViewMacFrameEvictionTest,
+       OccludedThenHiddenStaysUnlockedOnReattach) {
+  auto* eviction_manager = viz::FrameEvictionManager::GetInstance();
+  const size_t locked_before =
+      eviction_manager->GetLockedFramesCountForTesting();
+  const size_t unlocked_before =
+      eviction_manager->GetUnlockedFramesCountForTesting();
+  ASSERT_GE(locked_before, 1u);
+
+  // Occlusion keeps the frame locked.
+  rwhv_mac_->WasOccluded();
+  EXPECT_TRUE(rwhv_mac_->HasSavedCompositorFrame());
+  EXPECT_EQ(eviction_manager->GetLockedFramesCountForTesting(), locked_before);
+  EXPECT_EQ(eviction_manager->GetUnlockedFramesCountForTesting(),
+            unlocked_before);
+
+  // Hiding an already-occluded view unlocks it, and reattaching keeps it
+  // unlocked.
+  rwhv_mac_->Hide();
+  rwhv_mac_->SetParentUiLayer(nullptr);
+  rwhv_mac_->SetParentUiLayer(parent_layer_.get());
+  EXPECT_EQ(eviction_manager->GetLockedFramesCountForTesting(),
+            locked_before - 1);
+  EXPECT_EQ(eviction_manager->GetUnlockedFramesCountForTesting(),
+            unlocked_before + 1);
 }
 
 }  // namespace content

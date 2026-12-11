@@ -14,7 +14,6 @@
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
-#include "base/functional/callback_helpers.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/types/expected.h"
 #include "components/autofill/content/common/mojom/autofill_agent.mojom.h"
@@ -58,7 +57,8 @@ void CustomFormControlAgent::LoadUnsafeScript(
     const std::string& script,
     LoadUnsafeScriptCallback callback) {
   if (!IsCurrentDocument(document)) {
-    std::move(callback).Run(false);
+    std::move(callback).Run(
+        mojom::CustomFormControlOperationResult::kDocumentGone);
     return;
   }
   const bool success = executor_.LoadScript(script);
@@ -69,7 +69,9 @@ void CustomFormControlAgent::LoadUnsafeScript(
     // affected forms.
     autofill_agent_->TriggerFormExtraction(/*force=*/false);
   }
-  std::move(callback).Run(success);
+  std::move(callback).Run(
+      success ? mojom::CustomFormControlOperationResult::kSuccess
+              : mojom::CustomFormControlOperationResult::kScriptError);
 }
 
 void CustomFormControlAgent::DetectCustomFormControls(
@@ -150,11 +152,16 @@ void CustomFormControlAgent::SetValue(const blink::DocumentToken& document,
                                       FieldRendererId field,
                                       mojom::SelectOptionPtr option,
                                       SetValueCallback callback) {
-  executor_.SetValue(
-      GetElement(document, field).value_or(blink::WebElement()),
-      SelectOption{.value = std::move(option->value),
-                   .text = std::move(option->text)},
-      base::IgnoreArgs<CustomFormControlSetValueResult>(std::move(callback)));
+  base::expected<blink::WebElement, mojom::CustomFormControlOperationResult>
+      element = GetElement(document, field);
+  if (!element.has_value()) {
+    std::move(callback).Run(element.error());
+    return;
+  }
+  executor_.SetValue(*element,
+                     SelectOption{.value = std::move(option->value),
+                                  .text = std::move(option->text)},
+                     std::move(callback));
 }
 
 bool CustomFormControlAgent::IsCurrentDocument(

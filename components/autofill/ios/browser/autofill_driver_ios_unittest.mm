@@ -7,27 +7,33 @@
 #import <memory>
 #import <optional>
 #import <string>
+#import <vector>
 
 #import "base/test/bind.h"
+#import "base/test/metrics/histogram_tester.h"
 #import "base/test/mock_callback.h"
 #import "base/test/scoped_feature_list.h"
 #import "base/test/test_future.h"
+#import "base/time/time.h"
 #import "components/autofill/core/browser/foundations/browser_autofill_manager.h"
 #import "components/autofill/core/browser/test_utils/autofill_form_test_util.h"
 #import "components/autofill/core/browser/test_utils/autofill_test_util.h"
 #import "components/autofill/core/common/aliases.h"
+#import "components/autofill/core/common/autofill_features.h"
 #import "components/autofill/core/common/autofill_test_util.h"
 #import "components/autofill/core/common/form_data.h"
 #import "components/autofill/core/common/form_field_data.h"
+#import "components/autofill/core/common/mojom/autofill_types.mojom-shared.h"
 #import "components/autofill/core/common/unique_ids.h"
 #import "components/autofill/ios/browser/autofill_driver_ios_bridge.h"
 #import "components/autofill/ios/browser/autofill_driver_ios_factory.h"
 #import "components/autofill/ios/browser/autofill_driver_ios_factory_test_api.h"
-#import "components/autofill/ios/browser/autofill_driver_ios_test_api.h"
 #import "components/autofill/ios/browser/autofill_java_script_feature.h"
 #import "components/autofill/ios/browser/test_autofill_client_ios.h"
+#import "components/autofill/ios/browser/test_autofill_manager_injector.h"
 #import "components/autofill/ios/common/features.h"
 #import "components/autofill/ios/form_util/child_frame_registrar.h"
+#import "components/translate/core/common/language_detection_details.h"
 #import "ios/web/public/test/fakes/fake_web_frame.h"
 #import "ios/web/public/test/fakes/fake_web_frames_manager.h"
 #import "ios/web/public/test/fakes/fake_web_state.h"
@@ -162,6 +168,11 @@ class MockAutofillManager : public BrowserAutofillManager {
 constexpr char kTestFrameOrigin[] = "https://example.com";
 // ID of a frame that is never registered in the frames manager.
 constexpr char kUnregisteredFrameId[] = "22222222222222222222222222222222";
+// IDs of the frames nested in the iframe.
+constexpr char kNestedIframe1Id[] = "33333333333333333333333333333333";
+constexpr char kNestedIframe2Id[] = "44444444444444444444444444444444";
+// ID of an iframe that is in another form than the iframe.
+constexpr char kOtherIframeId[] = "55555555555555555555555555555555";
 // Name of the form looked up by `FetchFormsFilteredByName`.
 constexpr char16_t kTestFormName[] = u"form";
 
@@ -197,6 +208,9 @@ class AutofillDriverIOSTest : public web::WebTest {
     test_bridge_ = [[FakeAutofillDriverIOSBridge alloc] init];
     autofill_client_ =
         std::make_unique<TestAutofillClientIOS>(&web_state_, test_bridge_);
+    autofill_manager_injector_ = std::make_unique<
+        TestAutofillManagerInjectorIOS<testing::NiceMock<MockAutofillManager>>>(
+        &web_state_);
     main_frame_driver_ =
         AutofillDriverIOS::FromWebStateAndWebFrame(&web_state_, main_frame);
     iframe_driver_ =
@@ -215,6 +229,9 @@ class AutofillDriverIOSTest : public web::WebTest {
   }
 
   AutofillDriverIOS* main_frame_driver() { return main_frame_driver_; }
+  MockAutofillManager* main_frame_manager() {
+    return autofill_manager_injector_->GetForMainFrame();
+  }
   AutofillDriverIOS* iframe_driver() { return iframe_driver_; }
   FakeAutofillDriverIOSBridge* bridge() { return test_bridge_; }
 
@@ -249,6 +266,38 @@ class AutofillDriverIOSTest : public web::WebTest {
     return form;
   }
 
+  // Returns the driver of a new child frame with ID `frame_id`. Registers the
+  // frame's remote-local frame token mapping so that the driver of the
+  // frame's parent can set itself as the parent of the returned driver.
+  AutofillDriverIOS* CreateIframeDriver(const std::string& frame_id) {
+    std::unique_ptr<web::FakeWebFrame> frame = web::FakeWebFrame::Create(
+        frame_id, /*is_main_frame=*/false, GURL(kTestFrameOrigin));
+    frame->set_browser_state(GetBrowserState());
+    web::WebFrame* frame_ptr = frame.get();
+    web_frames_manager_->AddWebFrame(std::move(frame));
+    AutofillDriverIOS* driver =
+        AutofillDriverIOS::FromWebStateAndWebFrame(&web_state_, frame_ptr);
+    registrar()->RegisterMapping(GetRemoteFrameToken(driver),
+                                 driver->GetFrameToken());
+    return driver;
+  }
+
+  // Returns a form with one field in the frame of `driver`, whose child frames
+  // are the frames of `child_frame_drivers`.
+  FormData MakeFormInFrame(
+      const AutofillDriverIOS& driver,
+      const std::vector<AutofillDriverIOS*>& child_frame_drivers = {}) {
+    FormData form = test::GetFormData(
+        {.fields = {{}}, .host_frame = driver.GetFrameToken()});
+    std::vector<FrameTokenWithPredecessor> child_frames;
+    for (AutofillDriverIOS* child_frame_driver : child_frame_drivers) {
+      child_frames.emplace_back().token =
+          GetRemoteFrameToken(child_frame_driver);
+    }
+    form.set_child_frames(std::move(child_frames));
+    return form;
+  }
+
  private:
   web::WebFrame* CreateFrame(GURL url, bool main_frame) {
     auto frame = main_frame ? web::FakeWebFrame::CreateMainWebFrame(url)
@@ -272,6 +321,9 @@ class AutofillDriverIOSTest : public web::WebTest {
   raw_ptr<web::FakeWebFramesManager> web_frames_manager_ = nullptr;
   FakeAutofillDriverIOSBridge* test_bridge_ = nullptr;
   std::unique_ptr<TestAutofillClientIOS> autofill_client_;
+  std::unique_ptr<
+      TestAutofillManagerInjectorIOS<testing::NiceMock<MockAutofillManager>>>
+      autofill_manager_injector_;
   raw_ptr<AutofillDriverIOS> main_frame_driver_ = nullptr;
   raw_ptr<AutofillDriverIOS> iframe_driver_ = nullptr;
 };
@@ -479,86 +531,6 @@ TEST_F(AutofillDriverIOSTest, FetchFormsFilteredByName_NoWebFrame) {
   EXPECT_EQ(future.Get(), std::nullopt);
 }
 
-// Test that `ApplyFieldAction` directly calls bridge when the frame has not
-// been registered in the router's form forest and the feature is enabled.
-TEST_F(AutofillDriverIOSTest, ApplyFieldActionFallbackWhenFrameNotRegistered) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndEnableFeature(kAutofillSupportContentEditableIos);
-
-  FieldRendererId field_id(123);
-  FieldGlobalId field_global_id{main_frame_driver()->GetFrameToken(), field_id};
-  std::u16string test_value = u"test_val";
-
-  main_frame_driver()->ApplyFieldAction(
-      mojom::FieldActionType::kReplaceSelectionForAtMemory,
-      mojom::ActionPersistence::kFill, field_global_id, test_value);
-
-  EXPECT_EQ(bridge().fillSpecificFormFieldRunCount, 1);
-  EXPECT_EQ(bridge().lastFilledField, field_id);
-  EXPECT_EQ(bridge().lastFilledValue, test_value);
-  EXPECT_EQ(bridge().lastFilledActionType,
-            mojom::FieldActionType::kReplaceSelectionForAtMemory);
-  EXPECT_EQ(bridge().lastFilledFrameId,
-            main_frame_driver()->web_frame()->GetFrameId());
-}
-
-// Test that `ApplyFieldAction` resolves and invokes the child frame driver
-// when the target field is in a child iframe not registered in the router's
-// form forest.
-TEST_F(AutofillDriverIOSTest,
-       ApplyFieldActionFallbackWhenChildFrameNotRegistered) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndEnableFeature(kAutofillSupportContentEditableIos);
-
-  FieldRendererId field_id(456);
-  FieldGlobalId field_global_id{iframe_driver()->GetFrameToken(), field_id};
-  std::u16string test_value = u"test_iframe_val";
-
-  main_frame_driver()->ApplyFieldAction(
-      mojom::FieldActionType::kReplaceSelectionForAtMemory,
-      mojom::ActionPersistence::kFill, field_global_id, test_value);
-
-  EXPECT_EQ(bridge().fillSpecificFormFieldRunCount, 1);
-  EXPECT_EQ(bridge().lastFilledField, field_id);
-  EXPECT_EQ(bridge().lastFilledValue, test_value);
-  EXPECT_EQ(bridge().lastFilledActionType,
-            mojom::FieldActionType::kReplaceSelectionForAtMemory);
-  EXPECT_EQ(bridge().lastFilledFrameId,
-            iframe_driver()->web_frame()->GetFrameId());
-}
-
-// Test that `ApplyFieldAction` does not fallback for non-AtMemory action types.
-TEST_F(AutofillDriverIOSTest, ApplyFieldActionNoFallbackForNonAtMemoryAction) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndEnableFeature(kAutofillSupportContentEditableIos);
-
-  FieldRendererId field_id(123);
-  FieldGlobalId field_global_id{main_frame_driver()->GetFrameToken(), field_id};
-  std::u16string test_value = u"test_val";
-
-  main_frame_driver()->ApplyFieldAction(mojom::FieldActionType::kReplaceAll,
-                                        mojom::ActionPersistence::kFill,
-                                        field_global_id, test_value);
-
-  EXPECT_EQ(bridge().fillSpecificFormFieldRunCount, 0);
-}
-
-// Test that `ApplyFieldAction` does not fallback when the feature is disabled.
-TEST_F(AutofillDriverIOSTest, ApplyFieldActionNoFallbackWhenFeatureDisabled) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndDisableFeature(kAutofillSupportContentEditableIos);
-
-  FieldRendererId field_id(123);
-  FieldGlobalId field_global_id{main_frame_driver()->GetFrameToken(), field_id};
-  std::u16string test_value = u"test_val";
-
-  main_frame_driver()->ApplyFieldAction(
-      mojom::FieldActionType::kReplaceSelectionForAtMemory,
-      mojom::ActionPersistence::kFill, field_global_id, test_value);
-
-  EXPECT_EQ(bridge().fillSpecificFormFieldRunCount, 0);
-}
-
 // Tests that `AskForValuesToFill` forwards `trigger_source` through the router
 // to the root driver's `AutofillManager::OnAskForValuesToFill`.
 TEST_F(AutofillDriverIOSTest, AskForValuesToFill_ForwardsTriggerSource) {
@@ -569,10 +541,8 @@ TEST_F(AutofillDriverIOSTest, AskForValuesToFill_ForwardsTriggerSource) {
   iframe_driver()->FormsSeen({iframe_form}, /*removed_forms=*/{});
   ASSERT_EQ(iframe_driver()->GetParent(), main_frame_driver());
 
-  auto manager = std::make_unique<testing::NiceMock<MockAutofillManager>>(
-      main_frame_driver());
-  MockAutofillManager* mock_manager = manager.get();
-  test_api(*main_frame_driver()).SetAutofillManager(std::move(manager));
+  MockAutofillManager* mock_manager = main_frame_manager();
+  ASSERT_NE(nullptr, mock_manager);
 
   const FieldGlobalId field_id = iframe_form.fields()[0].global_id();
   EXPECT_CALL(
@@ -584,6 +554,190 @@ TEST_F(AutofillDriverIOSTest, AskForValuesToFill_ForwardsTriggerSource) {
   iframe_driver()->AskForValuesToFill(
       iframe_form, field_id,
       AutofillSuggestionTriggerSource::kTextFieldValueChanged);
+}
+
+// Tests that `IsMain` reflects the frame's main-frame status even
+// when an iframe has no registered parent driver.
+TEST_F(AutofillDriverIOSTest, IsMain) {
+  EXPECT_TRUE(main_frame_driver()->IsMain());
+  EXPECT_EQ(iframe_driver()->GetParent(), nullptr);
+  EXPECT_FALSE(iframe_driver()->IsMain());
+}
+
+// Tests that `OnLanguageDetermined` only triggers form extraction from the
+// main frame, not from an unparented iframe.
+TEST_F(AutofillDriverIOSTest, OnLanguageDetermined_OnlyTriggersFromMainFrame) {
+  // Disable scan throttling so `ScanForms(/*immediately=*/false)` invokes the
+  // bridge synchronously.
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      /*enabled_features=*/{features::kAutofillPageLanguageDetection},
+      /*disabled_features=*/{kAutofillThrottleDocumentFormScanIos});
+
+  ASSERT_EQ(iframe_driver()->GetParent(), nullptr);
+
+  int fetch_calls = 0;
+  [bridge() setFetchFormsCompletionHandler:base::BindLambdaForTesting(
+                                               [&](FormFetchCompletion cb) {
+                                                 ++fetch_calls;
+                                                 std::move(cb).Run({});
+                                               })];
+
+  translate::LanguageDetectionDetails details;
+  details.adopted_language = "en";
+
+  iframe_driver()->GetAutofillManager().OnLanguageDetermined(details);
+  EXPECT_EQ(fetch_calls, 0);
+
+  // Triggers extraction across both fixture frames (main frame and iframe).
+  main_frame_driver()->GetAutofillManager().OnLanguageDetermined(details);
+  EXPECT_EQ(fetch_calls, 2);
+}
+
+// Test fixture with a form across frames where two frames are nested in the
+// iframe, like on checkout pages that host card fields in iframes inside
+// another iframe: main frame > iframe > {nested iframe 1, nested iframe 2}.
+//
+// Tests enable `kAutofillFixXhrForXframe` because it makes each frame keep the
+// last interacted form of its own fields, which these tests check.
+class AutofillDriverIOSNestedIframesTest : public AutofillDriverIOSTest {
+ protected:
+  void SetUp() override {
+    ASSERT_NO_FATAL_FAILURE(AutofillDriverIOSTest::SetUp());
+
+    nested_iframe_1_driver_ = CreateIframeDriver(kNestedIframe1Id);
+    nested_iframe_2_driver_ = CreateIframeDriver(kNestedIframe2Id);
+    iframe_form_ = MakeFormInFrame(
+        *iframe_driver(),
+        {nested_iframe_1_driver_.get(), nested_iframe_2_driver_.get()});
+    nested_iframe_1_form_ = MakeFormInFrame(*nested_iframe_1_driver_);
+    nested_iframe_2_form_ = MakeFormInFrame(*nested_iframe_2_driver_);
+
+    // Notify the drivers of their forms from the top frame down, so that each
+    // driver sets itself as the parent of the frames that its form hosts.
+    main_frame_driver()->FormsSeen(
+        {MakeFormInFrame(*main_frame_driver(), {iframe_driver()})},
+        /*removed_forms=*/{});
+    iframe_driver()->FormsSeen({iframe_form_}, /*removed_forms=*/{});
+    nested_iframe_1_driver_->FormsSeen({nested_iframe_1_form_},
+                                       /*removed_forms=*/{});
+    nested_iframe_2_driver_->FormsSeen({nested_iframe_2_form_},
+                                       /*removed_forms=*/{});
+    ASSERT_EQ(iframe_driver()->GetParent(), main_frame_driver());
+    ASSERT_EQ(nested_iframe_1_driver_->GetParent(), iframe_driver());
+    ASSERT_EQ(nested_iframe_2_driver_->GetParent(), iframe_driver());
+  }
+
+  // Simulates the user typing in the field of `form`, which is in the frame of
+  // `driver`.
+  static void TypeInForm(AutofillDriverIOS& driver, const FormData& form) {
+    driver.TextFieldValueChanged(form, form.fields()[0].global_id(),
+                                 base::TimeTicks::Now());
+  }
+
+  // Simulates the page removing `form`, which is in the frame of `driver`.
+  static void RemoveForm(AutofillDriverIOS& driver, const FormData& form) {
+    driver.FormsRemoved(/*removed_forms=*/{form.renderer_id()},
+                        /*removed_unowned_fields=*/{});
+  }
+
+  FormData iframe_form_;
+  raw_ptr<AutofillDriverIOS> nested_iframe_1_driver_ = nullptr;
+  raw_ptr<AutofillDriverIOS> nested_iframe_2_driver_ = nullptr;
+  FormData nested_iframe_1_form_;
+  FormData nested_iframe_2_form_;
+};
+
+// Tests that a submission clears the last interacted form of every frame in the
+// submitted form, including frames nested in a child frame, so that none of
+// these frames submits the form again.
+TEST_F(AutofillDriverIOSNestedIframesTest,
+       FormSubmitted_ClearsLastInteractedFormOfAllFramesInForm) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      /*enabled_features=*/{kAutofillClearLastInteractedFormInAllFramesIos,
+                            kAutofillFixXhrForXframe},
+      /*disabled_features=*/{});
+  base::HistogramTester histogram_tester;
+  TypeInForm(*iframe_driver(), iframe_form_);
+  TypeInForm(*nested_iframe_1_driver_, nested_iframe_1_form_);
+  TypeInForm(*nested_iframe_2_driver_, nested_iframe_2_form_);
+
+  // Removing the form of the first nested iframe submits the form.
+  RemoveForm(*nested_iframe_1_driver_, nested_iframe_1_form_);
+  histogram_tester.ExpectUniqueSample(
+      kAutofillSubmissionDetectionSourceHistogram,
+      mojom::SubmissionSource::XHR_SUCCEEDED, /*expected_count=*/1);
+
+  // Removing the forms of the other frames doesn't submit the form again.
+  RemoveForm(*nested_iframe_2_driver_, nested_iframe_2_form_);
+  RemoveForm(*iframe_driver(), iframe_form_);
+  histogram_tester.ExpectUniqueSample(
+      kAutofillSubmissionDetectionSourceHistogram,
+      mojom::SubmissionSource::XHR_SUCCEEDED, /*expected_count=*/1);
+  histogram_tester.ExpectBucketCount(kFormSubmissionAfterFormRemovalHistogram,
+                                     /*sample=*/false, /*expected_count=*/2);
+}
+
+// Tests that a submission keeps the last interacted form of a frame that has no
+// field in the submitted form.
+TEST_F(AutofillDriverIOSNestedIframesTest,
+       FormSubmitted_KeepsLastInteractedFormOfFramesNotInForm) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      /*enabled_features=*/{kAutofillClearLastInteractedFormInAllFramesIos,
+                            kAutofillFixXhrForXframe},
+      /*disabled_features=*/{});
+  base::HistogramTester histogram_tester;
+
+  // Add another iframe to another form of the main frame, so that the field of
+  // the other iframe is in another form than the fields of the nested iframes.
+  AutofillDriverIOS* other_iframe_driver = CreateIframeDriver(kOtherIframeId);
+  FormData other_iframe_form = MakeFormInFrame(*other_iframe_driver);
+  main_frame_driver()->FormsSeen(
+      {MakeFormInFrame(*main_frame_driver(), {other_iframe_driver})},
+      /*removed_forms=*/{});
+  other_iframe_driver->FormsSeen({other_iframe_form}, /*removed_forms=*/{});
+  ASSERT_EQ(other_iframe_driver->GetParent(), main_frame_driver());
+
+  TypeInForm(*nested_iframe_1_driver_, nested_iframe_1_form_);
+  TypeInForm(*other_iframe_driver, other_iframe_form);
+
+  // Removing the form of the first nested iframe submits the form of the nested
+  // iframes. Removing the form of the other iframe then submits the other form.
+  RemoveForm(*nested_iframe_1_driver_, nested_iframe_1_form_);
+  RemoveForm(*other_iframe_driver, other_iframe_form);
+  histogram_tester.ExpectUniqueSample(
+      kAutofillSubmissionDetectionSourceHistogram,
+      mojom::SubmissionSource::XHR_SUCCEEDED, /*expected_count=*/2);
+}
+
+// Tests the legacy behavior with
+// `kAutofillClearLastInteractedFormInAllFramesIos` disabled: a submission
+// clears the last interacted form of the child frames of the root form, but not
+// of the frames nested in them, which submit the form again.
+TEST_F(AutofillDriverIOSNestedIframesTest,
+       FormSubmitted_KeepsLastInteractedFormOfNestedIframesIfFeatureDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      /*enabled_features=*/{kAutofillFixXhrForXframe},
+      /*disabled_features=*/{kAutofillClearLastInteractedFormInAllFramesIos});
+  base::HistogramTester histogram_tester;
+  TypeInForm(*iframe_driver(), iframe_form_);
+  TypeInForm(*nested_iframe_1_driver_, nested_iframe_1_form_);
+  TypeInForm(*nested_iframe_2_driver_, nested_iframe_2_form_);
+
+  RemoveForm(*nested_iframe_1_driver_, nested_iframe_1_form_);
+  RemoveForm(*nested_iframe_2_driver_, nested_iframe_2_form_);
+  RemoveForm(*iframe_driver(), iframe_form_);
+
+  // Only the removal of the form of the second nested iframe submits the form
+  // again.
+  histogram_tester.ExpectUniqueSample(
+      kAutofillSubmissionDetectionSourceHistogram,
+      mojom::SubmissionSource::XHR_SUCCEEDED, /*expected_count=*/2);
+  histogram_tester.ExpectBucketCount(kFormSubmissionAfterFormRemovalHistogram,
+                                     /*sample=*/false, /*expected_count=*/1);
 }
 
 }  // namespace

@@ -74,7 +74,7 @@ BASE_FEATURE(kRealboxCr23Theming,
 // If enabled, the NTP realbox uses virtual focus for keyboard navigation,
 // allowing users to tab through suggestions and their actions while DOM focus
 // stays on the input.
-BASE_FEATURE(kRealboxVirtualFocusNavigation, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kRealboxVirtualFocusNavigation, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // If enabled, alpha NTP backgrounds will show in Customize Chrome.
 // This is a development switch. Keep indefinitely.
@@ -172,6 +172,12 @@ BASE_FEATURE(kNtpModulesLoadedWithOtherModulesMaxInstanceCount,
 // requirement for all modules.
 BASE_FEATURE(kNtpModuleSignInRequirement, base::FEATURE_ENABLED_BY_DEFAULT);
 
+// If enabled, the OneGoogleBar on the New Tab Page is a document assembled and
+// served by the server and loaded directly from the Google base URL, instead of
+// the chrome-untrusted://new-tab-page/one-google-bar document assembled by the
+// browser.
+BASE_FEATURE(kNtpOgbServerSide, base::FEATURE_DISABLED_BY_DEFAULT);
+
 // If enabled, OneGoogleBar will be shown. Disabled on Android to save memory.
 // This is a kill switch. Keep indefinitely.
 BASE_FEATURE(kNtpOneGoogleBar,
@@ -191,10 +197,10 @@ BASE_FEATURE(kNtpOutlookCalendarModule,
 
 // If enabled, scaled merchandising action chips (e.g., dynamic tool
 // suggestions and resource pickers) will be shown on the NTP.
-BASE_FEATURE(kNtpScaledActionChips, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kNtpScaledActionChips, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // If enabled, scaled merchandising action chips will be in a smaller format.
-BASE_FEATURE(kNtpScaledActionChipsSmall, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kNtpScaledActionChipsSmall, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // If enabled, small scaled merchandising action chips have no max width.
 BASE_FEATURE(kNtpScaledActionChipsUncappedWidth,
@@ -361,9 +367,6 @@ BASE_FEATURE(kNtpLazyLoadComposebox, base::FEATURE_DISABLED_BY_DEFAULT);
 // If enabled, the customizable widget platform will be rendered on the NTP.
 BASE_FEATURE(kNtpWidgetPlatform, base::FEATURE_DISABLED_BY_DEFAULT);
 
-// If enabled, the Launchpad widget will be shown on the NTP.
-BASE_FEATURE(kNtpLaunchpadWidget, base::FEATURE_DISABLED_BY_DEFAULT);
-
 // If enabled, lazily pins the most recently committed desktop
 // `chrome://new-tab-page/` renderer process per profile for warm reuse,
 // releasing it under moderate or critical memory pressure.
@@ -439,7 +442,7 @@ const base::FeatureParam<bool> kNtpNextShowStaticRecentTabChipParam(
 const base::FeatureParam<bool> kAddTabUploadDelayOnActionChipClick(
     &ntp_features::kNtpNextFeatures,
     "AddTabUploadDelayOnActionChipClick",
-    false);
+    true);
 const base::FeatureParam<int> kNtpMaxSmallChips(
     &ntp_features::kNtpScaledActionChipsSmall,
     "kNtpMaxSmallChips",
@@ -593,8 +596,31 @@ const base::FeatureParam<base::TimeDelta> kBookmarkBarMinStalenessTimeInterval(
     "BookmarkBarMinStalenessTimeInterval",
     base::Days(1));
 
+const base::FeatureParam<int> kNtpThreadsRailLoadTimeoutMsParam{
+    &ntp_features::kNtpThreadsRail, "NtpThreadsRailLoadTimeoutMs", 0};
 const base::FeatureParam<int> kNtpThreadsRailPreloadDebounceMsParam{
     &ntp_features::kNtpThreadsRail, "NtpThreadsRailPreloadDebounceMs", 100};
+
+const base::FeatureParam<std::string> kNtpLaunchpadFeedbackUrlParam{
+    &ntp_features::kNtpWidgetPlatform, "NtpLaunchpadFeedbackUrl", ""};
+
+const base::FeatureParam<bool> kNtpWidgetPlatformCalendarParam{
+    &ntp_features::kNtpWidgetPlatform, "calendar", true};
+
+const base::FeatureParam<bool> kNtpWidgetPlatformDriveParam{
+    &ntp_features::kNtpWidgetPlatform, "drive", true};
+
+const base::FeatureParam<bool> kNtpWidgetPlatformLaunchpadParam{
+    &ntp_features::kNtpWidgetPlatform, "launchpad", true};
+
+const base::FeatureParam<bool> kNtpWidgetPlatformTabResumptionParam{
+    &ntp_features::kNtpWidgetPlatform, "tab_resumption", true};
+
+const base::FeatureParam<bool> kNtpWidgetPlatformChromeShortcutsParam{
+    &ntp_features::kNtpWidgetPlatform, "chrome_shortcuts", true};
+
+const base::FeatureParam<bool> kNtpRecentlyClosedWidgetParam{
+    &ntp_features::kNtpWidgetPlatform, "NtpRecentlyClosedWidgetParam", true};
 
 base::TimeDelta GetModulesLoadTimeout() {
   std::string param_value = base::GetFieldTrialParamValueByFeature(

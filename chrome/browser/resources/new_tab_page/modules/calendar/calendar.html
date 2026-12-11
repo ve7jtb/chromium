@@ -1,16 +1,24 @@
-${this.events.map((item, index) => html`
-  <ntp-calendar-event
-      class="row"
-      ?double-booked="${this.isDoubleBooked_(index)}"
-      ?expanded="${this.isExpanded_(index)}"
-      .event="${item}"
-      .index="${index}"
-      .moduleName="${this.moduleName}">
-  </ntp-calendar-event>
-  ${this.isExpanded_(index) && this.hasDoubleBooked_() ? html`
-    <div class="divider"><hr></hr></div>
-  ` : ''}
-`)}
+${this.widgetPlatformEnabled_ ? html`
+  <ntp-calendar-timeline id="timeline"
+      .events="${this.events}"
+      .expandedEventIndex="${this.expandedEventIndex_}">
+  </ntp-calendar-timeline>
+` : ''}
+<div id="eventsList">
+  ${this.events.map((item, index) => html`
+    <ntp-calendar-event
+        class="row"
+        ?double-booked="${this.isDoubleBooked_(index)}"
+        ?expanded="${this.isExpanded_(index)}"
+        .event="${item}"
+        .index="${index}"
+        .moduleName="${this.moduleName}">
+    </ntp-calendar-event>
+    ${this.isExpanded_(index) && this.hasDoubleBooked_() ? html`
+      <div class="divider"><hr></hr></div>
+    ` : ''}
+  `)}
+</div>
 <div id="seeMore" class="row">
   <a href="${this.calendarLink}" @click="${this.onSeeMoreClick_}"
       aria-label="${this.i18n('modulesCalendarSeeMoreAcc')}">

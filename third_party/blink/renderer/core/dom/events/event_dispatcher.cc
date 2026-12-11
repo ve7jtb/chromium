@@ -36,7 +36,6 @@
 #include "build/build_config.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/input/web_keyboard_event.h"
-#include "third_party/blink/public/web/web_local_frame_client.h"
 #include "third_party/blink/renderer/core/accessibility/ax_object_cache.h"
 #include "third_party/blink/renderer/core/ad_tracker/ad_tracker.h"
 #include "third_party/blink/renderer/core/dom/active_template_mutation_scope.h"
@@ -61,6 +60,7 @@
 #include "third_party/blink/renderer/core/execution_context/agent.h"
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
 #include "third_party/blink/renderer/core/frame/local_frame.h"
+#include "third_party/blink/renderer/core/frame/local_frame_client.h"
 #include "third_party/blink/renderer/core/frame/settings.h"
 #include "third_party/blink/renderer/core/html/forms/html_input_element.h"
 #include "third_party/blink/renderer/core/html/forms/html_select_element.h"
@@ -415,6 +415,7 @@ inline void EventDispatcher::DispatchEventPostProcess(
 
   // 8. Set event's currentTarget attribute to null.
   event_->SetCurrentTarget(nullptr);
+  event_->ClearPseudoElementTarget();
 
   // 10. Unset event's dispatch flag, stop propagation flag, and stop immediate
   // propagation flag.

@@ -539,9 +539,12 @@ export class HistoryListElement extends HistoryListElementBase {
   }
 
   private deleteItems_(items: HistoryEntry[]): Promise<void> {
-    const removalList = items.flatMap(
-        item => Object.entries(item.allTimestamps)
-                    .map(([url, timestamps]) => ({url, timestamps})));
+    const removalList = items.flatMap(item => {
+      return Object.entries(item.allTimestamps).map(([
+                                                      url,
+                                                      timestamps,
+                                                    ]) => ({url, timestamps}));
+    });
 
     this.pendingDelete = true;
     return BrowserProxyImpl.getInstance().handler.removeVisits(removalList);
@@ -853,15 +856,29 @@ export class HistoryListElement extends HistoryListElementBase {
         this.queryState.domain !== '';
   }
 
-  protected noResultsMessage_(): string {
+  protected showEmptyStateIllustration_(): boolean {
+    // <if expr="is_android">
+    return true;
+    // </if>
+    // <if expr="not is_android">
+    // Show illustration only when history is empty.
+    return loadTimeData.getBoolean('isHistoryPageRefreshEnabled') &&
+        this.noResultsMessageId_() === 'noResults';
+    // </if>
+  }
+
+  // The loadTimeData id of the message shown when the list is empty.
+  private noResultsMessageId_(): string {
     if (this.isHistoryFilteringEnabled_()) {
-      return loadTimeData.getString(
-          this.searchedTerm !== '' || this.hasActiveFilter_() ?
-              'noMatchingResults' :
-              'noResults');
+      return this.searchedTerm !== '' || this.hasActiveFilter_() ?
+          'noMatchingResults' :
+          'noResults';
     }
-    return loadTimeData.getString(
-        this.searchedTerm !== '' ? 'noSearchResults' : 'noResults');
+    return this.searchedTerm !== '' ? 'noSearchResults' : 'noResults';
+  }
+
+  protected noResultsMessage_(): string {
+    return loadTimeData.getString(this.noResultsMessageId_());
   }
 
   protected canSearchMoreFromSite_(): boolean {

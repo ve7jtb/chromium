@@ -190,6 +190,7 @@ import org.chromium.components.browser_ui.widget.gesture.BackPressHandler;
 import org.chromium.components.browser_ui.widget.gesture.OnSystemNavigationObserver;
 import org.chromium.components.content_settings.CookieControlsMode;
 import org.chromium.components.embedder_support.util.Origin;
+import org.chromium.components.externalauth.ExternalAuthUtils;
 import org.chromium.components.page_info.PageInfoController;
 import org.chromium.components.prefs.PrefService;
 import org.chromium.components.user_prefs.UserPrefs;
@@ -2198,6 +2199,12 @@ public class CustomTabActivityTest {
         "enable-features=ExternalExperimentAllowlist:101/x",
     })
     public void testExperimentIds() throws Exception {
+        ExternalAuthUtils externalAuthUtils = Mockito.spy(ExternalAuthUtils.getInstance());
+        doReturn(true)
+                .when(externalAuthUtils)
+                .isGoogleSigned("com.google.android.googlequicksearchbox");
+        ExternalAuthUtils.setInstanceForTesting(externalAuthUtils);
+
         Context context = getInstrumentation().getTargetContext().getApplicationContext();
         Intent intent = CustomTabsIntentTestUtils.createMinimalCustomTabIntent(context, mTestPage);
         intent.setData(Uri.parse(mTestPage));
@@ -2222,6 +2229,12 @@ public class CustomTabActivityTest {
         "enable-features=ExternalExperimentAllowlist:101/x",
     })
     public void testExperimentIdsFromMayLaunchUrl() throws Exception {
+        ExternalAuthUtils externalAuthUtils = Mockito.spy(ExternalAuthUtils.getInstance());
+        doReturn(true)
+                .when(externalAuthUtils)
+                .isGoogleSigned("com.google.android.googlequicksearchbox");
+        ExternalAuthUtils.setInstanceForTesting(externalAuthUtils);
+
         CallbackHelper warmupHelper = new CallbackHelper();
         CustomTabsSession session =
                 CustomTabsTestUtils.bindWithCallback(
@@ -2314,6 +2327,10 @@ public class CustomTabActivityTest {
     @SmallTest
     @Restriction(DeviceRestriction.RESTRICTION_TYPE_NON_AUTO)
     @EnableFeatures({ChromeFeatureList.CCT_RESIZABLE_FOR_THIRD_PARTIES})
+    // TODO(crbug.com/428281172): Fails on Android 17 Desktop (window height is MATCH_PARENT).
+    @DisableIf.Build(
+            sdk_is_greater_than = Build.VERSION_CODES.VANILLA_ICE_CREAM,
+            message = "crbug.com/428281172")
     public void testLaunchPartialCustomTabActivity_BottomSheet() throws Exception {
         Intent intent = createMinimalCustomTabIntent();
         var token = SessionHolder.of(CustomTabsSessionToken.getSessionTokenFromIntent(intent));

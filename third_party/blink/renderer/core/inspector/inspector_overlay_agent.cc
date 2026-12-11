@@ -33,6 +33,7 @@
 #include <utility>
 
 #include "base/no_destructor.h"
+#include "base/unguessable_token.h"
 #include "build/build_config.h"
 #include "cc/layers/content_layer_client.h"
 #include "cc/layers/picture_layer.h"
@@ -1573,6 +1574,7 @@ void InspectorOverlayAgent::LoadOverlayPageResource() {
       nullptr, mojo::NullRemote());
   frame->SetView(MakeGarbageCollected<LocalFrameView>(*frame));
   frame->Init(/*opener=*/nullptr, DocumentToken(),
+              /*devtools_navigation_token=*/base::UnguessableToken::Create(),
               /*initiator_state_token=*/InitiatorStateToken(),
               /*policy_container=*/nullptr, StorageKey(),
               /*document_ukm_source_id=*/ukm::kInvalidSourceId,
@@ -1752,10 +1754,7 @@ void InspectorOverlayAgent::PageLayoutInvalidated(bool resized) {
 
 protocol::Response InspectorOverlayAgent::CompositingEnabled() {
   bool main_frame = frame_impl_->ViewImpl() && !frame_impl_->Parent();
-  if (!main_frame || !frame_impl_->ViewImpl()
-                          ->GetPage()
-                          ->GetSettings()
-                          .GetAcceleratedCompositingEnabled()) {
+  if (!main_frame || !frame_impl_->ViewImpl()->does_composite()) {
     return protocol::Response::ServerError("Compositing mode is not supported");
   }
   return protocol::Response::Success();
@@ -1893,7 +1892,13 @@ protocol::Response InspectorOverlayAgent::SetInspectTool(
     return protocol::Response::Success();
   }
 
+  // A tool that is not installed below must be disposed right away, just like
+  // an uninstalled tool in ClearInspectTool(). Otherwise, a rejected
+  // PausedInDebuggerTool keeps the V8 inspector session alive until the tool
+  // is garbage collected, which can be after the session was detached and the
+  // inspected frame was destroyed.
   if (!enabled_) {
+    inspect_tool->Dispose();
     return protocol::Response::InvalidRequest(
         "Overlay must be enabled before a tool can be shown");
   }
@@ -1901,6 +1906,7 @@ protocol::Response InspectorOverlayAgent::SetInspectTool(
   LocalFrameView* view = frame_impl_->GetFrameView();
   LocalFrame* frame = GetFrame();
   if (!view || !frame) {
+    inspect_tool->Dispose();
     return protocol::Response::InternalError();
   }
 

@@ -104,12 +104,6 @@ public final class ChromePreferenceKeys {
     public static final String BACKUP_RESTORE_STATUS = "android_restore_status";
     public static final String BACKUP_RESTORE_STATUS_RECORDED = "android_restore_status_recorded";
 
-    public static final String BOOKMARKS_LAST_USED_URL = "enhanced_bookmark_last_used_url";
-    public static final String BOOKMARKS_LAST_USED_PARENT =
-            "enhanced_bookmark_last_used_parent_folder";
-    public static final String BOOKMARKS_SORT_ORDER = "Chrome.Bookmarks.BookmarkRowSortOrder";
-    public static final String BOOKMARKS_VISUALS_PREF = "Chrome.Bookmarks.BookmarkRowDisplay";
-
     /**
      * Saved {@code BottomBarConfigUtils.DefaultPinState} for AndroidBottomBar experiment users
      * (both their saved default_user_enabled value and whether they saw the onboarding flow).
@@ -120,10 +114,6 @@ public final class ChromePreferenceKeys {
 
     /** Whether the bottom bar is enabled by the user. Default value is true. */
     public static final String BOTTOM_BAR_ENABLED = "Chrome.BottomBar.Enabled";
-
-    /** Whether the GLIC button is enabled by the user in the bottom bar. */
-    public static final String BOTTOM_BAR_GLIC_BUTTON_ENABLED =
-            "Chrome.BottomBar.GlicButtonEnabled";
 
     /** Whether Chrome is set as the default browser. Default value is false. */
     public static final String CHROME_DEFAULT_BROWSER = "applink.chrome_default_browser";
@@ -139,22 +129,6 @@ public final class ChromePreferenceKeys {
      * Cloud Management.
      */
     public static final String CLOUD_MANAGEMENT_DM_TOKEN = "Chrome.Policy.CloudManagementDMToken";
-
-    /**
-     * Save the timestamp of the last time that chrome-managed commerce subscriptions are
-     * initialized.
-     */
-    public static final String COMMERCE_SUBSCRIPTIONS_CHROME_MANAGED_TIMESTAMP =
-            "Chrome.CommerceSubscriptions.ChromeManagedTimestamp";
-
-    /** Marks that the content suggestions surface has been shown. Default value is false. */
-    public static final String CONTENT_SUGGESTIONS_SHOWN = "content_suggestions_shown";
-
-    public static final String CONTEXTUAL_SEARCH_TAP_TRIGGERED_PROMO_COUNT =
-            "contextual_search_tap_triggered_promo_count";
-
-    public static final String CONTEXT_MENU_SEARCH_TAB_WITH_GOOGLE_LENS_CLICKED =
-            "Chrome.ContextMenu.SearchTabWithGoogleLensClicked";
 
     public static final String NTP_CUSTOMIZATION_BACKGROUND_ENABLED =
             "Chrome.Policy.NtpCustomBackgroundEnabled";
@@ -206,17 +180,9 @@ public final class ChromePreferenceKeys {
     public static final String NTP_CUSTOMIZATION_SKIP_OS_THEME_COLOR =
             "Chrome.NtpCustomization.SkipOsThemeColor";
 
-    /** The timestamp of when the theme tip bottom sheet has been shown. */
-    public static final String NTP_CUSTOMIZATION_THEME_TIP_BOTTOM_SHEET_SHOWN_TIMESTAMP_MS =
-            "Chrome.NtpCustomization.ThemeTipBottomSheetShownTimestampMs";
-
     /** The file path of the customized NTP background image. */
     public static final String NTP_CUSTOMIZATION_BACKGROUND_IMAGE_FILE_PATH =
             "Chrome.NtpCustomization.BackgroundImageFilePath";
-
-    /** Whether the customized NTP theme snackbar has been shown. */
-    public static final String NTP_CUSTOMIZATION_THEME_IS_SNACKBAR_SHOWN =
-            "Chrome.NtpCustomization.ThemeIsSnackbarShown";
 
     /** The timestamp of when a customized theme is last applied. */
     public static final String NTP_CUSTOMIZATION_LAST_APPLY_THEME_TIMESTAMP_MS =
@@ -252,12 +218,6 @@ public final class ChromePreferenceKeys {
      */
     public static final String NTP_CUSTOMIZATION_BACKGROUND_INFO_FOR_DAILY_REFRESH =
             "Chrome.NtpCustomization.BackgroundInfoForDailyRefresh";
-
-    /**
-     * The position index of the NTP AI Mode tile. Holds 0 for slot 0 by default, N (> 0) after user
-     * reorder among custom shortcuts, or -1 when removed.
-     */
-    public static final String NTP_MVT_AI_MODE_TILE_INDEX = "Chrome.NtpAurora.AiModeTileIndex";
 
     public static final String CRASH_UPLOAD_FAILURE_BROWSER = "browser_crash_failure_upload";
     public static final String CRASH_UPLOAD_FAILURE_GPU = "gpu_crash_failure_upload";
@@ -366,10 +326,6 @@ public final class ChromePreferenceKeys {
     public static final KeyPrefix EXTENSIONS_CHROME_PAGE_URL_OVERRIDE_ENABLED =
             new KeyPrefix("Chrome.ExtensionsUrlOverrides.Page.*");
 
-    /** Indicates the previous widescreen state of the feed. */
-    public static final String FEED_PREVIOUS_WIDESCREEN_STATE =
-            "Chrome.Feed.PreviousWidescreenState";
-
     public static final String FIRST_RUN_FLOW_COMPLETE = "first_run_flow";
 
     /** Timestamp for when the user opened a ChromeTabbedActivity for the first time. */
@@ -396,9 +352,6 @@ public final class ChromePreferenceKeys {
     /** See CachedFeatureFlags.getLastCachedMinimalBrowserFlagsTimeMillis(). */
     public static final String FLAGS_LAST_CACHED_MINIMAL_BROWSER_FLAGS_TIME_MILLIS =
             "Chrome.Flags.LastCachedMinimalBrowserFlagsTimeMillis";
-
-    /** Whether the Glic button should be shown. */
-    public static final String GLIC_PROMO_ACCEPTED = "Chrome.Glic.PromoAccepted";
 
     /** Keys used to save settings related to homepage. */
     public static final String DEPRECATED_HOMEPAGE_CUSTOM_URI = "homepage_custom_uri";
@@ -433,27 +386,9 @@ public final class ChromePreferenceKeys {
     public static final String HOMEPAGE_SELECTION_POLICY_STATE =
             "Chrome.Policy.HomepageSelectionPolicyState";
 
-    /** Used for get image descriptions feature, track "Just once"/"Don't ask again" choice. */
-    public static final String IMAGE_DESCRIPTIONS_JUST_ONCE_COUNT =
-            "Chrome.ImageDescriptions.JustOnceCount";
-
-    public static final String IMAGE_DESCRIPTIONS_DONT_ASK_AGAIN =
-            "Chrome.ImageDescriptions.DontAskAgain";
-
     // DYNAMIC_SHORTCUTS_ADDED used to only track the incognito launcher shortcut, thus the
     // "incognito-" prefix. The string should NOT be changed without some sort of migration.
     public static final String DYNAMIC_SHORTCUTS_ADDED = "incognito-shortcut-added";
-
-    /** Indicates how many times the Incognito re-auth promo card was shown in the tab switcher. */
-    public static final String INCOGNITO_REAUTH_PROMO_SHOW_COUNT =
-            "Chrome.IncognitoReauth.PromoShowCount";
-
-    /**
-     * Indicates whether the re-auth promo card is enabled. This gets disabled if either the re-auth
-     * feature is disabled or the INCONGITO_REAUTH_PROMO_SHOW_COUNT exceeds the limit.
-     */
-    public static final String INCOGNITO_REAUTH_PROMO_CARD_ENABLED =
-            "Chrome.IncognitoReauth.PromoCardEnabled";
 
     /** Timestamp when the user last declined an in-app update download. */
     public static final String IN_APP_UPDATE_DISCOVERY_BACKOFF_TIMESTAMP =
@@ -645,21 +580,6 @@ public final class ChromePreferenceKeys {
      * The number at the end should be consistent with {@link
      * org.chromium.chrome.browser.magic_stack.ModuleDelegate.ModuleType}
      */
-    public static final KeyPrefix HOME_MODULES_FRESHNESS_COUNT =
-            new KeyPrefix("Chrome.HomeModules.FreshnessCount.*");
-
-    /**
-     * The timestamp of the last time when a freshness store was logged for the module type. The
-     * number at the end should be consistent with {@link
-     * org.chromium.chrome.browser.magic_stack.ModuleDelegate.ModuleType}
-     */
-    public static final KeyPrefix HOME_MODULES_FRESHNESS_TIMESTAMP_MS =
-            new KeyPrefix("Chrome.HomeModules.FreshnessScoreTimeStamp.*");
-
-    /**
-     * The number at the end should be consistent with {@link
-     * org.chromium.chrome.browser.magic_stack.ModuleDelegate.ModuleType}
-     */
     public static final KeyPrefix HOME_MODULES_IMPRESSION_COUNT_BEFORE_INTERACTION =
             new KeyPrefix("Chrome.HomeModules.ImpressionCountBeforeInteraction.*");
 
@@ -671,35 +591,6 @@ public final class ChromePreferenceKeys {
      */
     public static final String PRICE_TRACKING_ANNOTATIONS_ENABLED_METRICS_TIMESTAMP =
             "Chrome.PriceTracking.AnnotationsEnabledMetricsTimestamp";
-
-    /**
-     * Save the serialized timestamps of the previously shown chrome-managed price drop
-     * notifications.
-     */
-    public static final String PRICE_TRACKING_CHROME_MANAGED_NOTIFICATIONS_TIMESTAMPS =
-            "Chrome.PriceTracking.ChromeManagedNotificationsTimestamps";
-
-    /** Save the tab IDs of tabs that might have price drops now. */
-    public static final String PRICE_TRACKING_IDS_FOR_TABS_WITH_PRICE_DROP =
-            "Chrome.PriceTracking.IDsForTabsWithPriceDrop";
-
-    /** Whether the PriceWelcomeMessageCard is enabled. */
-    public static final String PRICE_TRACKING_PRICE_WELCOME_MESSAGE_CARD =
-            "Chrome.PriceTracking.PriceWelcome";
-
-    /** Indicates how many times the PriceWelcomeMessageCard has shown in the tab switcher. */
-    public static final String PRICE_TRACKING_PRICE_WELCOME_MESSAGE_CARD_SHOW_COUNT =
-            "Chrome.PriceTracking.PriceWelcomeShowCount";
-
-    /** Whether users turn on the feature track prices on tabs. */
-    public static final String PRICE_TRACKING_TRACK_PRICES_ON_TABS =
-            "Chrome.PriceTracking.TrackPricesOnTabs";
-
-    /**
-     * Save the serialized timestamps of the previously shown user-managed price drop notifications.
-     */
-    public static final String PRICE_TRACKING_USER_MANAGED_NOTIFICATIONS_TIMESTAMPS =
-            "Chrome.PriceTracking.UserManagedNotificationsTimestamps";
 
     /** Is this client in a metrics reporting group. */
     public static final String PRIVACY_IN_SAMPLE_FOR_METRICS = "in_metrics_sample";
@@ -808,19 +699,8 @@ public final class ChromePreferenceKeys {
     public static final String SETTINGS_DEVELOPER_TRACING_CATEGORIES = "tracing_categories";
     public static final String SETTINGS_DEVELOPER_TRACING_MODE = "tracing_mode";
 
-    public static final String SETTINGS_PRIVACY_OTHER_FORMS_OF_HISTORY_DIALOG_SHOWN =
-            "org.chromium.chrome.browser.settings.privacy."
-                    + "PREF_OTHER_FORMS_OF_HISTORY_DIALOG_SHOWN";
-
-    /** Stores the timestamp of the last performed Safety check. */
-    public static final String SETTINGS_SAFETY_CHECK_LAST_RUN_TIMESTAMP =
-            "Chrome.SafetyCheck.LastRunTimestamp";
-
     public static final String SETTINGS_WEBSITE_FAILED_BUILD_VERSION =
             "ManagedSpace.FailedBuildVersion";
-
-    public static final String SETTINGS_RECENT_SEARCH_ENTRIES =
-            "Chrome.Settings.RecentSearchEntries";
 
     /** Stores whether opened tabs can be shared with OS. */
     public static final String SHARING_TABS_WITH_OS = "Chrome.Tab.ShareTabsWithOs";
@@ -873,10 +753,6 @@ public final class ChromePreferenceKeys {
     public static final String SIGNIN_LEGACY_PRIMARY_ACCOUNT_EMAIL = "google.services.username";
 
     public static final String SNAPSHOT_DATABASE_REMOVED = "snapshot_database_removed";
-
-    // The UI used to be an infobar in the past.
-    public static final String SYNC_ERROR_MESSAGE_SHOWN_AT_TIME =
-            "sync_error_infobar_shown_shown_at_time";
 
     public static final String TABBED_ACTIVITY_LAST_BACKGROUNDED_TIME_MS_PREF =
             "ChromeTabbedActivity.BackgroundTimeMs";
@@ -1018,17 +894,26 @@ public final class ChromePreferenceKeys {
                 APPLICATION_OVERRIDE_LANGUAGE,
                 BACKGROUND_TAB_POOL_LAST_PROFILE_TOKEN,
                 BLUETOOTH_NOTIFICATION_IDS,
-                BOOKMARKS_SORT_ORDER,
-                BOOKMARKS_VISUALS_PREF,
+                // Migrated 12/2026 to bookmarks::prefs::kBookmarkBarDeviceVisibilityState.
+                "Chrome.BookmarkBar.BookmarkBarVisibilityState",
+                // Migrated 12/2026 to bookmarks::prefs::kBookmarkBarDeviceShowBookmarkBar.
+                "Chrome.BookmarkBar.ShowBookmarkBar",
+                // Migrated 12/2026 to bookmarks::prefs::kBookmarksRowSortOrder.
+                "Chrome.Bookmarks.BookmarkRowSortOrder",
+                // Migrated 12/2026 to bookmarks::prefs::kBookmarksRowDisplay.
+                "Chrome.Bookmarks.BookmarkRowDisplay",
                 BOTTOM_BAR_DEFAULT_PIN_STATE,
                 BOTTOM_BAR_ENABLED,
-                BOTTOM_BAR_GLIC_BUTTON_ENABLED,
+                // Migrated 12/2026 to prefs::kBottomBarGlicButtonEnabled.
+                "Chrome.BottomBar.GlicButtonEnabled",
                 CLIPBOARD_SHARED_URI,
                 CLIPBOARD_SHARED_URI_TIMESTAMP,
                 CLOUD_MANAGEMENT_CLIENT_ID,
                 CLOUD_MANAGEMENT_DM_TOKEN,
-                COMMERCE_SUBSCRIPTIONS_CHROME_MANAGED_TIMESTAMP,
-                CONTEXT_MENU_SEARCH_TAB_WITH_GOOGLE_LENS_CLICKED,
+                // Migrated 12/2026 to prefs::kCommerceSubscriptionsChromeManagedTimestamp.
+                "Chrome.CommerceSubscriptions.ChromeManagedTimestamp",
+                // Migrated 12/2026 to prefs::kContextMenuSearchTabWithGoogleLensClicked.
+                "Chrome.ContextMenu.SearchTabWithGoogleLensClicked",
                 // Migrated 12/2026 to prefs::kCrossDeviceImportFinishedNonNtpSettings.
                 "Chrome.CrossDeviceImport.FinishedBottomOmnibox",
                 // Migrated 12/2026 to prefs::kCrossDeviceImportFinishedNonNtpSettings.
@@ -1048,16 +933,20 @@ public final class ChromePreferenceKeys {
                 NTP_CUSTOMIZATION_BACKGROUND_INFO,
                 NTP_CUSTOMIZATION_CHROME_COLOR_DAILY_REFRESH_ENABLED,
                 NTP_CUSTOMIZATION_SKIP_OS_THEME_COLOR,
-                NTP_CUSTOMIZATION_THEME_TIP_BOTTOM_SHEET_SHOWN_TIMESTAMP_MS,
+                // Migrated 12/2026 to
+                // ntp_prefs::kNtpCustomizationThemeTipBottomSheetShownTimestamp.
+                "Chrome.NtpCustomization.ThemeTipBottomSheetShownTimestampMs",
                 NTP_CUSTOMIZATION_BACKGROUND_IMAGE_FILE_PATH,
-                NTP_CUSTOMIZATION_THEME_IS_SNACKBAR_SHOWN,
+                // Migrated 12/2026 to ntp_prefs::kNtpCustomizationThemeSnackbarShown.
+                "Chrome.NtpCustomization.ThemeIsSnackbarShown",
                 NTP_CUSTOMIZATION_LAST_APPLY_THEME_TIMESTAMP_MS,
                 NTP_CUSTOMIZATION_LAST_DAILY_REFRESH_TIMESTAMP,
                 NTP_CUSTOMIZATION_PRIMARY_COLOR_FOR_DAILY_REFRESH,
                 NTP_BACKGROUND_IMAGE_PORTRAIT_INFO_FOR_DAILY_REFRESH,
                 NTP_BACKGROUND_IMAGE_LANDSCAPE_INFO_FOR_DAILY_REFRESH,
                 NTP_CUSTOMIZATION_BACKGROUND_INFO_FOR_DAILY_REFRESH,
-                NTP_MVT_AI_MODE_TILE_INDEX,
+                // Migrated 12/2026 to ntp_prefs::kNtpMvtAiModeTileIndex.
+                "Chrome.NtpAurora.AiModeTileIndex",
                 CUSTOM_TABS_ALWAYS_OPEN_IN_BROWSER,
                 CUSTOM_TABS_LAST_CLIENT_PACKAGE,
                 CUSTOM_TABS_LAST_CLOSE_TAB_INTERACTION,
@@ -1080,29 +969,33 @@ public final class ChromePreferenceKeys {
                 EDUCATIONAL_TIP_LAST_DEFAULT_BROWSER_PROMO_TIMESTAMP,
                 EXPLORE_OFFLINE_CONTENT_AVAILABILITY_STATUS,
                 EXTENSIONS_CHROME_PAGE_URL_OVERRIDE_ENABLED.pattern(),
-                FEED_PREVIOUS_WIDESCREEN_STATE,
+                // Migrated 12/2026 to prefs::kFeedPreviousWidescreenState.
+                "Chrome.Feed.PreviousWidescreenState",
                 FIRST_RUN_RESUME_PAGE,
                 FIRST_RUN_RESUME_SAFETY_PROMO_ITEM_KEY,
                 FIRST_RUN_SKIPPED_BY_POLICY,
                 FIRST_CTA_START_TIMESTAMP,
                 FLAGS_LAST_CACHED_MINIMAL_BROWSER_FLAGS_TIME_MILLIS,
-                GLIC_PROMO_ACCEPTED,
+                // Migrated 12/2026 to prefs::kGlicPromoAccepted.
+                "Chrome.Glic.PromoAccepted",
                 // Migrated 12/2026 to prefs::kHistoryAppSpecificInfoSeen.
                 "Chrome.History.AppSpecificInfoSeen",
                 HOME_MODULE_CARDS_ENABLED,
                 HOME_MODULES_MODULE_TYPE.pattern(),
                 NTP_CUSTOMIZATION_SYNC_HISTORY_DATA.pattern(),
-                HOME_MODULES_FRESHNESS_COUNT.pattern(),
-                HOME_MODULES_FRESHNESS_TIMESTAMP_MS.pattern(),
                 HOMEPAGE_CUSTOM_GURL,
                 HOMEPAGE_LOCATION_POLICY_GURL,
                 HOMEPAGE_USE_CHROME_NTP,
                 HOMEPAGE_PARTNER_CUSTOMIZED_DEFAULT_GURL,
                 HOMEPAGE_SELECTION_POLICY_STATE,
-                IMAGE_DESCRIPTIONS_JUST_ONCE_COUNT,
-                IMAGE_DESCRIPTIONS_DONT_ASK_AGAIN,
-                INCOGNITO_REAUTH_PROMO_CARD_ENABLED,
-                INCOGNITO_REAUTH_PROMO_SHOW_COUNT,
+                // Migrated 12/2026 to prefs::kImageDescriptionsJustOnceCount.
+                "Chrome.ImageDescriptions.JustOnceCount",
+                // Migrated 12/2026 to prefs::kImageDescriptionsDontAskAgain.
+                "Chrome.ImageDescriptions.DontAskAgain",
+                // Migrated 12/2026 to prefs::kIncognitoReauthPromoCardEnabled.
+                "Chrome.IncognitoReauth.PromoCardEnabled",
+                // Migrated 12/2026 to prefs::kIncognitoReauthPromoShowCount.
+                "Chrome.IncognitoReauth.PromoShowCount",
                 IN_APP_UPDATE_DISCOVERY_BACKOFF_TIMESTAMP,
                 IN_APP_UPDATE_DOWNLOADED,
                 IN_APP_UPDATE_FAILURE_BACKOFF_TIMESTAMP,
@@ -1131,12 +1024,16 @@ public final class ChromePreferenceKeys {
                 PERSISTENT_OFFLINE_CONTENT_AVAILABILITY_STATUS,
                 POLICY_USER_FEEDBACK_ALLOWED,
                 PRICE_TRACKING_ANNOTATIONS_ENABLED_METRICS_TIMESTAMP,
-                PRICE_TRACKING_CHROME_MANAGED_NOTIFICATIONS_TIMESTAMPS,
-                PRICE_TRACKING_IDS_FOR_TABS_WITH_PRICE_DROP,
-                PRICE_TRACKING_PRICE_WELCOME_MESSAGE_CARD,
-                PRICE_TRACKING_PRICE_WELCOME_MESSAGE_CARD_SHOW_COUNT,
-                PRICE_TRACKING_TRACK_PRICES_ON_TABS,
-                PRICE_TRACKING_USER_MANAGED_NOTIFICATIONS_TIMESTAMPS,
+                // Migrated 12/2026 to prefs::kPriceTrackingChromeManagedNotificationsTimestamps.
+                "Chrome.PriceTracking.ChromeManagedNotificationsTimestamps",
+                // Migrated 12/2026 to prefs::kPriceTrackingPriceWelcomeMessageCardEnabled.
+                "Chrome.PriceTracking.PriceWelcome",
+                // Migrated 12/2026 to prefs::kPriceTrackingPriceWelcomeMessageCardShowCount.
+                "Chrome.PriceTracking.PriceWelcomeShowCount",
+                // Migrated 12/2026 to prefs::kPriceTrackingTrackPricesOnTabs.
+                "Chrome.PriceTracking.TrackPricesOnTabs",
+                // Migrated 12/2026 to prefs::kPriceTrackingUserManagedNotificationsTimestamps.
+                "Chrome.PriceTracking.UserManagedNotificationsTimestamps",
                 PRIVACY_IN_SAMPLE_FOR_CRASHES,
                 PRIVACY_METRICS_REPORTING_PERMITTED_BY_USER,
                 PRIVACY_METRICS_REPORTING_PERMITTED_BY_POLICY,
@@ -1161,8 +1058,10 @@ public final class ChromePreferenceKeys {
                 SEARCH_WIDGET_SEARCH_ENGINE_URL,
                 SERIAL_NOTIFICATION_IDS,
                 SETUP_LIST_COMPLETED_KEY_PREFIX.pattern(),
-                SETTINGS_RECENT_SEARCH_ENTRIES,
-                SETTINGS_SAFETY_CHECK_LAST_RUN_TIMESTAMP,
+                // Migrated 12/2026 to prefs::kSettingsSearchRecentEntries.
+                "Chrome.Settings.RecentSearchEntries",
+                // Migrated 12/2026 to safety_check::prefs::kSafetyCheckLastRunTimestamp.
+                "Chrome.SafetyCheck.LastRunTimestamp",
                 // Migrated 11/2026 to prefs::kSharingLastSharedComponentName.
                 "Chrome.Sharing.LastSharedComponentName",
                 SHARING_TABS_WITH_OS,
@@ -1225,11 +1124,15 @@ public final class ChromePreferenceKeys {
                 BACKUP_FIRST_BACKUP_DONE,
                 BACKUP_RESTORE_STATUS,
                 BACKUP_RESTORE_STATUS_RECORDED,
-                BOOKMARKS_LAST_USED_URL,
-                BOOKMARKS_LAST_USED_PARENT,
+                // Migrated 12/2026 to bookmarks::prefs::kBookmarksLastUsedUrl.
+                "enhanced_bookmark_last_used_url",
+                // Migrated 12/2026 to bookmarks::prefs::kBookmarksLastUsedParentFolder.
+                "enhanced_bookmark_last_used_parent_folder",
                 CHROME_DEFAULT_BROWSER,
-                CONTENT_SUGGESTIONS_SHOWN,
-                CONTEXTUAL_SEARCH_TAP_TRIGGERED_PROMO_COUNT,
+                // Migrated 12/2026 to ntp_prefs::kContentSuggestionsShown.
+                "content_suggestions_shown",
+                // Migrated 12/2026 to prefs::kContextualSearchTapTriggeredPromoCount.
+                "contextual_search_tap_triggered_promo_count",
                 CRASH_UPLOAD_FAILURE_BROWSER,
                 CRASH_UPLOAD_FAILURE_GPU,
                 CRASH_UPLOAD_FAILURE_OTHER,
@@ -1284,7 +1187,8 @@ public final class ChromePreferenceKeys {
                 SETTINGS_DEVELOPER_ENABLED,
                 SETTINGS_DEVELOPER_TRACING_CATEGORIES,
                 SETTINGS_DEVELOPER_TRACING_MODE,
-                SETTINGS_PRIVACY_OTHER_FORMS_OF_HISTORY_DIALOG_SHOWN,
+                // Migrated 12/2026 to prefs::kClearBrowsingDataOtherFormsOfHistoryDialogShown.
+                "org.chromium.chrome.browser.settings.privacy.PREF_OTHER_FORMS_OF_HISTORY_DIALOG_SHOWN",
                 SETTINGS_WEBSITE_FAILED_BUILD_VERSION,
                 SIGNIN_PROMO_LAST_SHOWN_ACCOUNT_NAMES,
                 SIGNIN_PROMO_LAST_SHOWN_MAJOR_VERSION,
@@ -1293,7 +1197,8 @@ public final class ChromePreferenceKeys {
                 SIGNIN_PROMO_BOOKMARKS_DECLINED,
                 SIGNIN_LEGACY_PRIMARY_ACCOUNT_EMAIL,
                 SNAPSHOT_DATABASE_REMOVED,
-                SYNC_ERROR_MESSAGE_SHOWN_AT_TIME,
+                // Migrated 12/2026 to prefs::kSyncErrorMessageShownAtTime.
+                "sync_error_infobar_shown_shown_at_time",
                 TABBED_ACTIVITY_LAST_BACKGROUNDED_TIME_MS_PREF,
                 TABMODEL_ACTIVE_TAB_ID,
                 TABMODEL_HAS_COMPUTED_MAX_ID,

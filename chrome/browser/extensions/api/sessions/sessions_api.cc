@@ -16,7 +16,6 @@
 #include "base/functional/callback.h"
 #include "base/i18n/rtl.h"
 #include "base/lazy_instance.h"
-#include "base/memory/raw_ptr.h"
 #include "base/notimplemented.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
@@ -103,6 +102,8 @@ const char kNoActiveTabError[] = "No active tab.";
 const char kRestoreForeignTabError[] = "Unable to restore the synced tab.";
 
 #if BUILDFLAG(IS_ANDROID)
+const char kRestoreSessionError[] = "Failed to restore session.";
+
 // Must match Java TabWindowManager.WINDOW_INVALID_ID.
 constexpr int kInvalidWindowId = -1;
 #endif  // BUILDFLAG(IS_ANDROID)
@@ -373,9 +374,19 @@ ExtensionFunction::ResponseAction SessionsGetRecentlyClosedFunction::Run() {
   for (const auto& entry : tab_restore_service->entries()) {
     // TODO(crbug.com/40757179): Support group entries in the Sessions API,
     // rather than sharding the group out into individual tabs.
+    // TODO(crbug.com/593159322): Support split entries in the Sessions API,
+    // rather than sharding the split out into individual tabs.
+    const std::vector<std::unique_ptr<sessions::tab_restore::Tab>>*
+        sharded_tabs = nullptr;
     if (entry->type == sessions::tab_restore::Type::GROUP) {
-      auto& group = static_cast<const sessions::tab_restore::Group&>(*entry);
-      for (const auto& tab : group.tabs) {
+      sharded_tabs =
+          &static_cast<const sessions::tab_restore::Group&>(*entry).tabs;
+    } else if (entry->type == sessions::tab_restore::Type::SPLIT) {
+      sharded_tabs =
+          &static_cast<const sessions::tab_restore::Split&>(*entry).tabs;
+    }
+    if (sharded_tabs) {
+      for (const auto& tab : *sharded_tabs) {
         if (result_.size() < max_results_) {
           result_.push_back(CreateSessionModel(*tab));
         } else {
@@ -400,7 +411,7 @@ ExtensionFunction::ResponseAction SessionsGetRecentlyClosedFunction::Run() {
   JNIEnv* env = base::android::AttachCurrentThread();
   // Don't filter by instance id.
   constexpr int instance_id = kInvalidWindowId;
-  base::OnceCallback<void(const base::android::JavaRef<jobject>&)> callback =
+  base::OnceCallback<void(base::android::JavaRef<jobject>)> callback =
       base::BindOnce(
           &SessionsGetRecentlyClosedFunction::OnGetRecentlyClosedWindow, this);
   Java_RecentlyClosedEntriesManager_getRecentlyClosedWindow(
@@ -422,7 +433,7 @@ ExtensionFunction::ResponseAction SessionsGetRecentlyClosedFunction::Run() {
 
 #if BUILDFLAG(IS_ANDROID)
 void SessionsGetRecentlyClosedFunction::OnGetRecentlyClosedWindow(
-    const base::android::JavaRef<jobject>& j_tab_model_and_timestamp) {
+    base::android::JavaRef<jobject> j_tab_model_and_timestamp) {
   if (j_tab_model_and_timestamp.is_null()) {
     // Error on the Java side, so no valid window to add.
     Respond(ArgumentList(GetRecentlyClosed::Results::Create(result_)));
@@ -663,8 +674,7 @@ ExtensionFunction::ResponseAction SessionsGetDevicesFunction::Run() {
 
   sync_sessions::OpenTabsUIDelegate* open_tabs =
       service->GetOpenTabsUIDelegate();
-  std::vector<raw_ptr<const sync_sessions::SyncedSession, DanglingUntriaged>>
-      sessions;
+  std::vector<const sync_sessions::SyncedSession*> sessions;
   // If the user has disabled tab sync, GetOpenTabsUIDelegate() returns null.
   if (!(open_tabs && open_tabs->GetAllForeignSessions(
                          &sessions, sync_sessions::OpenTabsUIDelegate::
@@ -776,7 +786,7 @@ SessionsRestoreFunction::QueryRecentlyClosedEntitiesManager(int instance_id) {
   JNIEnv* env = base::android::AttachCurrentThread();
   // Getting recently closed windows from Java is asynchronous. `this` is safe
   // because `SessionsRestoreFunction` is ref-counted.
-  base::OnceCallback<void(const base::android::JavaRef<jobject>&)> callback =
+  base::OnceCallback<void(base::android::JavaRef<jobject>)> callback =
       base::BindOnce(&SessionsRestoreFunction::OnGetRecentlyClosedWindow, this);
   Java_RecentlyClosedEntriesManager_getRecentlyClosedWindow(
       env, instance_id, std::move(callback));
@@ -790,7 +800,7 @@ SessionsRestoreFunction::QueryRecentlyClosedEntitiesManager(int instance_id) {
 }
 
 void SessionsRestoreFunction::OnGetRecentlyClosedWindow(
-    const base::android::JavaRef<jobject>& j_tab_model_and_timestamp) {
+    base::android::JavaRef<jobject> j_tab_model_and_timestamp) {
   if (j_tab_model_and_timestamp.is_null()) {
     // Error on the Java side, so no valid window to restore.
     Respond(Error(kNoRecentlyClosedSessionsError));
@@ -843,6 +853,10 @@ void SessionsRestoreFunction::OnGetRecentlyClosedWindow(
 
 void SessionsRestoreFunction::OnBrowserWindowCreated(
     BrowserWindowInterface* browser) {
+  if (!browser) {
+    Respond(Error(kRestoreSessionError));
+    return;
+  }
   TabListInterface* new_tab_list = TabListInterface::From(browser);
   CHECK(new_tab_list);
 

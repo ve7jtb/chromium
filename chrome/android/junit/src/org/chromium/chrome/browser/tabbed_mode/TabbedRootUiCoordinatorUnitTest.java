@@ -5,6 +5,7 @@
 package org.chromium.chrome.browser.tabbed_mode;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
@@ -52,8 +53,10 @@ import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowContextImpl;
 import org.robolectric.shadows.ShadowLooper;
 
+import org.chromium.base.BaseSwitches;
 import org.chromium.base.Callback;
 import org.chromium.base.CallbackUtils;
+import org.chromium.base.CommandLine;
 import org.chromium.base.DeviceInfo;
 import org.chromium.base.ResettersForTesting;
 import org.chromium.base.UnownedUserDataHost;
@@ -66,6 +69,7 @@ import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
+import org.chromium.base.test.util.UserActionTester;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.ActivityTabProvider;
@@ -93,12 +97,16 @@ import org.chromium.chrome.browser.messages.MessageContainerCoordinator;
 import org.chromium.chrome.browser.multiwindow.MultiWindowModeStateDispatcher;
 import org.chromium.chrome.browser.multiwindow.MultiWindowTestUtils;
 import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
+import org.chromium.chrome.browser.net.connectivitydetector.ConnectivityDetector;
+import org.chromium.chrome.browser.offlinepages.indicator.OfflineIndicatorControllerV2;
 import org.chromium.chrome.browser.omaha.UpdateMenuItemHelper;
 import org.chromium.chrome.browser.omaha.inline.InAppUpdateController;
 import org.chromium.chrome.browser.omaha.inline.InAppUpdateDiscoveryEvent;
 import org.chromium.chrome.browser.omaha.inline.InAppUpdateRestartScheduler;
+import org.chromium.chrome.browser.pdf.PdfPage;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.reader_mode.ReaderModeBottomSheetManager;
+import org.chromium.chrome.browser.status_indicator.StatusIndicatorCoordinator;
 import org.chromium.chrome.browser.tab.MockTab;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabAssociatedApp;
@@ -122,20 +130,27 @@ import org.chromium.chrome.browser.ui.bottombar.BottomBarConfigUtils;
 import org.chromium.chrome.browser.ui.bottombar.BottomBarHostManager;
 import org.chromium.chrome.browser.ui.edge_to_edge.TopInsetProvider;
 import org.chromium.chrome.browser.ui.system.StatusBarColorController.StatusBarColorProvider;
+import org.chromium.components.browser_ui.accessibility.PageZoomBarCoordinator;
 import org.chromium.components.browser_ui.adaptive_ui.AdaptiveUiController;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController.SheetState;
 import org.chromium.components.browser_ui.bottomsheet.ManagedBottomSheetController;
 import org.chromium.components.browser_ui.widget.MenuOrKeyboardActionController;
 import org.chromium.components.browser_ui.widget.loading.LoadingFullscreenCoordinator;
 import org.chromium.components.browser_ui.widget.scrim.ScrimManager;
+import org.chromium.components.feature_engagement.EventConstants;
 import org.chromium.components.feature_engagement.FeatureConstants;
 import org.chromium.components.feature_engagement.FeatureProperties;
 import org.chromium.components.feature_engagement.Tracker;
 import org.chromium.components.feature_engagement.UiFormat;
 import org.chromium.components.prefs.PrefService;
 import org.chromium.components.tab_group_sync.TabGroupSyncService;
+import org.chromium.components.ukm.UkmRecorder;
+import org.chromium.components.ukm.UkmRecorderJni;
 import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.components.user_prefs.UserPrefsJni;
+import org.chromium.content_public.browser.WebContents;
+import org.chromium.content_public.common.ContentSwitches;
+import org.chromium.net.NetworkChangeNotifier;
 import org.chromium.ui.base.ActivityKeyboardVisibilityDelegate;
 import org.chromium.ui.base.ActivityResultTracker;
 import org.chromium.ui.base.ActivityWindowAndroid;
@@ -195,6 +210,10 @@ public class TabbedRootUiCoordinatorUnitTest {
     @Mock private AppMenuCoordinator mAppMenuCoordinator;
     @Mock private AppMenuHandler mAppMenuHandler;
     @Mock private ActivityKeyboardVisibilityDelegate mKeyboardVisibilityDelegate;
+    @Mock private PdfPage mPdfPage;
+    @Mock private WebContents mWebContents;
+    @Mock private UkmRecorder.Natives mUkmRecorderJniMock;
+    @Mock private PageZoomBarCoordinator mPageZoomBarCoordinator;
 
     @Captor private ArgumentCaptor<Runnable> mRunnableCaptor;
     @Captor private ArgumentCaptor<Callback<Boolean>> mBooleanCallbackCaptor;
@@ -1006,6 +1025,68 @@ public class TabbedRootUiCoordinatorUnitTest {
     }
 
     @Test
+    public void testHandleMenuOrKeyboardAction_findInPage_pdfPage_recordsMetrics() {
+        UkmRecorderJni.setInstanceForTesting(mUkmRecorderJniMock);
+        setActiveTab();
+        when(mTab.getNativePage()).thenReturn(mPdfPage);
+        when(mPdfPage.isPdf()).thenReturn(true);
+
+        UserActionTester userActionTester = new UserActionTester();
+        try {
+            when(mPdfPage.findInPage()).thenReturn(false);
+            assertFalse(
+                    mCoordinator.handleMenuOrKeyboardAction(
+                            R.id.find_in_page_id, /* fromMenu= */ true));
+            assertEquals(0, userActionTester.getActionCount("MobileMenuFindInPage"));
+            verify(mUkmRecorderJniMock, never())
+                    .recordEventWithMultipleMetrics(any(), any(), any());
+
+            when(mPdfPage.findInPage()).thenReturn(true);
+            assertTrue(
+                    mCoordinator.handleMenuOrKeyboardAction(
+                            R.id.find_in_page_id, /* fromMenu= */ true));
+            assertEquals(1, userActionTester.getActionCount("MobileMenuFindInPage"));
+            verify(mUkmRecorderJniMock, never())
+                    .recordEventWithMultipleMetrics(any(), any(), any());
+
+            when(mTab.getWebContents()).thenReturn(mWebContents);
+            assertTrue(
+                    mCoordinator.handleMenuOrKeyboardAction(
+                            R.id.find_in_page_id, /* fromMenu= */ true));
+            assertEquals(2, userActionTester.getActionCount("MobileMenuFindInPage"));
+            verify(mUkmRecorderJniMock)
+                    .recordEventWithMultipleMetrics(
+                            eq(mWebContents), eq("MobileMenu.FindInPage"), any());
+
+            assertTrue(
+                    mCoordinator.handleMenuOrKeyboardAction(
+                            R.id.find_in_page_id, /* fromMenu= */ false));
+            assertEquals(1, userActionTester.getActionCount("MobileShortcutFindInPage"));
+        } finally {
+            userActionTester.tearDown();
+        }
+    }
+
+    @Test
+    public void testHandleMenuOrKeyboardAction_pageZoom_returnsTrue() {
+        setActiveTab();
+        when(mTab.getProfile()).thenReturn(mCurrentProfile);
+        when(mTab.getWebContents()).thenReturn(mWebContents);
+        mCoordinator.setPageZoomBarCoordinatorForTesting(mPageZoomBarCoordinator);
+
+        assertTrue(
+                mCoordinator.handleMenuOrKeyboardAction(R.id.page_zoom_id, /* fromMenu= */ true));
+        verify(mTracker).notifyEvent(EventConstants.PAGE_ZOOM_OPENED);
+        verify(mPageZoomBarCoordinator).show(mWebContents);
+    }
+
+    private void setActiveTab() {
+        when(mTab.getContext()).thenReturn(mActivity);
+        when(mTab.getUserDataHost()).thenReturn(new UserDataHost());
+        mActivityTabProvider.setForTesting(mTab);
+    }
+
+    @Test
     @EnableFeatures(ChromeFeatureList.CLANK_STARTUP_TAB_OPTIMIZATIONS)
     public void testApplicationLabel_usesCachedApplicationInfoWhenFlagEnabled() {
         setUpDistinctApplicationLabels("Cached Label", "Queried Label");
@@ -1130,6 +1211,61 @@ public class TabbedRootUiCoordinatorUnitTest {
 
         verify(mTracker, never()).wouldTriggerHelpUi(any(), any());
         verify(mockActivityManager, never()).getAppTasks();
+    }
+
+    @Test
+    public void testMaybeInitOfflineIndicatorController_respectsCommandLineSwitches() {
+        NetworkChangeNotifier.init();
+        ResettersForTesting.register(() -> NetworkChangeNotifier.resetInstanceForTests(null));
+        ConnectivityDetector.Delegate connectivityDelegate =
+                mock(ConnectivityDetector.Delegate.class);
+        when(connectivityDelegate.inferConnectionStateFromSystem())
+                .thenReturn(ConnectivityDetector.ConnectionState.VALIDATED);
+        ConnectivityDetector.setDelegateForTesting(connectivityDelegate);
+        StatusIndicatorCoordinator statusIndicatorCoordinator =
+                mock(StatusIndicatorCoordinator.class);
+
+        assertOfflineIndicatorSkippedWithSwitch(
+                statusIndicatorCoordinator,
+                ContentSwitches.FORCE_ONLINE_CONNECTION_STATE_FOR_INDICATOR,
+                null);
+        assertOfflineIndicatorSkippedWithSwitch(
+                statusIndicatorCoordinator, BaseSwitches.ENABLE_BENCHMARKING, null);
+        assertOfflineIndicatorSkippedWithSwitch(
+                statusIndicatorCoordinator,
+                BaseSwitches.ENABLE_BENCHMARKING,
+                "enable-field-trial-config");
+
+        mCoordinator.maybeInitOfflineIndicatorController(
+                statusIndicatorCoordinator, ObservableSuppliers.createNonNull(false));
+        OfflineIndicatorControllerV2 controller =
+                mCoordinator.getOfflineIndicatorControllerForTesting();
+        try {
+            assertNotNull(controller);
+        } finally {
+            if (controller != null) {
+                controller.destroy();
+            }
+        }
+    }
+
+    private void assertOfflineIndicatorSkippedWithSwitch(
+            StatusIndicatorCoordinator statusIndicatorCoordinator,
+            String switchName,
+            @Nullable String value) {
+        CommandLine commandLine = CommandLine.getInstance();
+        if (value == null) {
+            commandLine.appendSwitch(switchName);
+        } else {
+            commandLine.appendSwitchWithValue(switchName, value);
+        }
+        try {
+            mCoordinator.maybeInitOfflineIndicatorController(
+                    statusIndicatorCoordinator, ObservableSuppliers.createNonNull(false));
+            assertNull(mCoordinator.getOfflineIndicatorControllerForTesting());
+        } finally {
+            commandLine.removeSwitch(switchName);
+        }
     }
 
     private ActivityManager setUpMultiInstanceIphTest(int closedCount) {

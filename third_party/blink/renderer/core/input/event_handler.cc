@@ -31,6 +31,7 @@
 #include <memory>
 #include <utility>
 
+#include "base/auto_reset.h"
 #include "base/check.h"
 #include "base/debug/crash_logging.h"
 #include "base/debug/dump_without_crashing.h"
@@ -1334,6 +1335,8 @@ WebInputEventResult EventHandler::HandleMouseReleaseEvent(
                                                             *frame_)) {
     event_result = WebInputEventResult::kHandledSuppressed;
   } else {
+    base::AutoReset<bool> dispatching_release =
+        GetSelectionController().ScopedMouseReleaseEventDispatch();
     event_result = DispatchMousePointerEvent(
         WebInputEvent::Type::kPointerUp, mev.InnerPossiblyPseudoElement(),
         mev.Event(), Vector<WebMouseEvent>(), Vector<WebMouseEvent>(),
@@ -1658,7 +1661,7 @@ bool EventHandler::HasPointerCapture(PointerId pointer_id,
 }
 
 void EventHandler::ElementRemoved(Element* target) {
-  if (!target->GetDocument().StatePreservingAtomicMoveInProgress()) {
+  if (!target->IsInAtomicMoveSubtree()) {
     pointer_event_manager_->ElementRemoved(target);
   }
   if (target)
@@ -2460,8 +2463,20 @@ void EventHandler::SetResizingFrameSet(HTMLFrameSetElement* frame_set) {
   frame_set_being_resized_ = frame_set;
 }
 
-void EventHandler::ResizeScrollableAreaDestroyed() {
-  scroll_manager_->ClearResizeScrollableArea(true);
+void EventHandler::ResizeScrollableAreaDestroyed(
+    PaintLayerScrollableArea* scrollable_area) {
+  if (!RuntimeEnabledFeatures::TouchResizerDragScopedToPointerEnabled()) {
+    scroll_manager_->ClearResizeScrollableArea(true);
+    return;
+  }
+
+  scroll_manager_->ClearResizeScrollableAreaIfMatching(scrollable_area);
+  pointer_event_manager_->ClearResizerDragIfMatching(scrollable_area);
+  LocalFrame& local_root = frame_->LocalFrameRoot();
+  if (&local_root != frame_) {
+    local_root.GetEventHandler()
+        .pointer_event_manager_->ClearResizerDragIfMatching(scrollable_area);
+  }
 }
 
 void EventHandler::HoverTimerFired(TimerBase*) {

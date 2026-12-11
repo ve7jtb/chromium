@@ -28,6 +28,7 @@
 #include "base/metrics/field_trial_params.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
+#include "base/numerics/safe_conversions.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
@@ -45,6 +46,7 @@
 #include "chrome/browser/new_tab_page/microsoft_auth/microsoft_auth_service_factory.h"
 #include "chrome/browser/new_tab_page/modules/modules_constants.h"
 #include "chrome/browser/new_tab_page/modules/new_tab_page_modules.h"
+#include "chrome/browser/new_tab_page/modules/widget_platform/widget_platform_page_handler.h"
 #include "chrome/browser/new_tab_page/new_tab_page_util.h"
 #include "chrome/browser/new_tab_page/prefs/ntp_pref_names.h"
 #include "chrome/browser/optimization_guide/optimization_guide_keyed_service.h"
@@ -113,6 +115,7 @@
 #include "ui/gfx/color_utils.h"
 #include "ui/gfx/image/image_skia_rep_default.h"
 #include "ui/native_theme/native_theme.h"
+#include "url/url_constants.h"
 
 #if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
@@ -418,6 +421,10 @@ base::DictValue MakeModuleInteractionTriggerIdDictionary() {
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
 
+bool IsHttpsUrl(const GURL& url) {
+  return url.is_valid() && url.SchemeIs(url::kHttpsScheme);
+}
+
 }  // namespace
 
 // static
@@ -511,18 +518,20 @@ NewTabPageHandler::NewTabPageHandler(
   }
 
   pref_change_registrar_.Init(profile_->GetPrefs());
-  pref_change_registrar_.Add(
-      prefs::kNtpModulesVisible,
-      base::BindRepeating(&NewTabPageHandler::UpdateDisabledModules,
-                          base::Unretained(this)));
-  pref_change_registrar_.Add(
-      prefs::kNtpDisabledModules,
-      base::BindRepeating(&NewTabPageHandler::UpdateDisabledModules,
-                          base::Unretained(this)));
-  pref_change_registrar_.Add(
-      prefs::kNtpHiddenModules,
-      base::BindRepeating(&NewTabPageHandler::UpdateDisabledModules,
-                          base::Unretained(this)));
+  if (!ntp::IsWidgetPlatformEnabled(profile_->GetPrefs())) {
+    pref_change_registrar_.Add(
+        prefs::kNtpModulesVisible,
+        base::BindRepeating(&NewTabPageHandler::UpdateDisabledModules,
+                            base::Unretained(this)));
+    pref_change_registrar_.Add(
+        prefs::kNtpDisabledModules,
+        base::BindRepeating(&NewTabPageHandler::UpdateDisabledModules,
+                            base::Unretained(this)));
+    pref_change_registrar_.Add(
+        prefs::kNtpHiddenModules,
+        base::BindRepeating(&NewTabPageHandler::UpdateDisabledModules,
+                            base::Unretained(this)));
+  }
 
 #if !BUILDFLAG(IS_ANDROID)
   // `kSeedColorChangeCount` is registered by ThemeColorPickerHandler, which is
@@ -650,6 +659,10 @@ void NewTabPageHandler::OnDismissModule(const std::string& module_id) {
 }
 
 void NewTabPageHandler::SetModulesVisible(bool visible) {
+  if (ntp::IsWidgetPlatformEnabled(profile_->GetPrefs())) {
+    ntp::SetFocusModeEnabled(profile_->GetPrefs(), !visible);
+    return;
+  }
   DisableModuleAutoRemoval(profile_, ntp_modules::kAllModulesId);
   profile_->GetPrefs()->SetBoolean(prefs::kNtpModulesVisible, visible);
 }
@@ -662,19 +675,23 @@ void NewTabPageHandler::SetModulesDisabled(
     return;
   }
 
-  ScopedListPrefUpdate update(profile_->GetPrefs(), prefs::kNtpDisabledModules);
-  base::ListValue& list = update.Get();
-  for (const auto& module_id : module_ids) {
-    if (disabled) {
-      if (!list.contains(module_id)) {
-        list.Append(module_id);
+  if (ntp::IsWidgetPlatformEnabled(profile_->GetPrefs())) {
+    ntp::SetWidgetModulesDisabled(profile_->GetPrefs(), module_ids, disabled);
+  } else {
+    ScopedListPrefUpdate update(profile_->GetPrefs(),
+                                prefs::kNtpDisabledModules);
+    base::ListValue& list = update.Get();
+    for (const auto& module_id : module_ids) {
+      if (disabled) {
+        if (!list.contains(module_id)) {
+          list.Append(module_id);
+        }
+      } else {
+        list.EraseValue(base::Value(module_id));
       }
-    } else {
-      list.EraseValue(base::Value(module_id));
     }
+    DisableModuleListAutoRemoval(profile_, module_ids);
   }
-
-  DisableModuleListAutoRemoval(profile_, module_ids);
 
   // We're not recording a user interaction if the modules were disabled due to
   // feature optimization auto removal.
@@ -699,8 +716,13 @@ void NewTabPageHandler::UpdateDisabledModules() {
     }
   }
 
+  const bool modules_visible =
+      ntp::IsWidgetPlatformEnabled(profile_->GetPrefs())
+          ? true
+          : profile_->GetPrefs()->GetBoolean(prefs::kNtpModulesVisible);
+
   // Hidden modules should be respected as long as modules are visible.
-  if (profile_->GetPrefs()->GetBoolean(prefs::kNtpModulesVisible)) {
+  if (modules_visible) {
     const auto& hidden_module_ids_value =
         profile_->GetPrefs()->GetList(prefs::kNtpHiddenModules);
     for (const auto& id : hidden_module_ids_value) {
@@ -710,14 +732,14 @@ void NewTabPageHandler::UpdateDisabledModules() {
 
   std::vector<std::string> module_ids(module_ids_set.begin(),
                                       module_ids_set.end());
-  page_->SetDisabledModules(
-      !profile_->GetPrefs()->GetBoolean(prefs::kNtpModulesVisible),
-      std::move(module_ids));
+  page_->SetDisabledModules(!modules_visible, std::move(module_ids));
 }
 
 void NewTabPageHandler::OnModulesLoadedWithData(
     const std::vector<std::string>& module_ids) {
-  UpdateModulesStaleness(profile_, module_ids);
+  if (!ntp::IsWidgetPlatformEnabled(profile_->GetPrefs())) {
+    UpdateModulesStaleness(profile_, module_ids);
+  }
 
   for (const auto& module_id : module_ids) {
     IncrementDictPrefKeyCount(prefs::kNtpModulesLoadedCountDict, module_id);
@@ -791,10 +813,12 @@ void NewTabPageHandler::GetModulesEligibleForRemoval(
   callback = mojo::WrapCallbackWithDefaultInvokeIfNotRun(
       std::move(callback), std::vector<std::string>());
 
-  // (1) Skip modules removal if the feature flag is not enabled.
+  // (1) Skip modules removal if the feature flag is not enabled or when the
+  // widget platform is enabled (widgets are out of scope for auto-removal).
   std::vector<std::string> removal_eligible_module_ids;
   if (!base::FeatureList::IsEnabled(
-          ntp_features::kNtpFeatureOptimizationModuleRemoval)) {
+          ntp_features::kNtpFeatureOptimizationModuleRemoval) ||
+      ntp::IsWidgetPlatformEnabled(profile_->GetPrefs())) {
     return;
   }
 
@@ -1199,6 +1223,31 @@ void NewTabPageHandler::OnLogoAvailable(
       image_doodle->share_url = logo->metadata.short_link;
     }
     doodle->image = std::move(image_doodle);
+    // SanitizedImageSource rejects non-HTTPS URLs (including http://).
+    auto make_small_doodle =
+        [](const GURL& url, int width_px,
+           int height_px) -> new_tab_page::mojom::SmallImageDoodlePtr {
+      if (!IsHttpsUrl(url) || width_px <= 0 || height_px <= 0) {
+        return nullptr;
+      }
+      auto small_doodle = new_tab_page::mojom::SmallImageDoodle::New();
+      small_doodle->image_url = url;
+      small_doodle->width = base::checked_cast<uint32_t>(width_px);
+      small_doodle->height = base::checked_cast<uint32_t>(height_px);
+      return small_doodle;
+    };
+    if (IsHttpsUrl(logo->metadata.super_g_url)) {
+      doodle->super_g_url = logo->metadata.super_g_url;
+    }
+    if (IsHttpsUrl(logo->metadata.dark_super_g_url)) {
+      doodle->dark_super_g_url = logo->metadata.dark_super_g_url;
+    }
+    doodle->small_doodle = make_small_doodle(logo->metadata.small_url,
+                                             logo->metadata.small_width_px,
+                                             logo->metadata.small_height_px);
+    doodle->dark_small_doodle = make_small_doodle(
+        logo->metadata.dark_small_url, logo->metadata.dark_small_width_px,
+        logo->metadata.dark_small_height_px);
   } else {
     std::move(callback).Run(nullptr);
     return;
@@ -1379,7 +1428,9 @@ void NewTabPageHandler::MaybeShowWebstoreToast() {
 #endif  // !BUILDFLAG(IS_ANDROID)
 
 void NewTabPageHandler::RecordModuleInteraction(const std::string& module_id) {
-  DisableModuleAutoRemoval(profile_, module_id);
+  if (!ntp::IsWidgetPlatformEnabled(profile_->GetPrefs())) {
+    DisableModuleAutoRemoval(profile_, module_id);
+  }
   IncrementDictPrefKeyCount(prefs::kNtpModulesInteractedCountDict, module_id);
 }
 

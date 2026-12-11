@@ -647,7 +647,7 @@ void HTMLCanvasElement::configureHighDynamicRange(
 }
 
 bool HTMLCanvasElement::ShouldSkipPaintInvalidation() const {
-  if (IsInCanvasSubtree()) {
+  if (GetLayoutObject() && GetLayoutObject()->IsInCanvasSubtree()) {
     // Canvases in a canvas subtree must invalidate paint so that ancestor
     // canvases fire paint events when they change.
     return false;
@@ -772,12 +772,13 @@ void HTMLCanvasElement::OnAccelerationDisabled() {
 }
 
 void HTMLCanvasElement::SetNeedsCompositingUpdate() {
-  if (IsInCanvasSubtree() && IsContentDrawable()) {
+  if (GetLayoutObject() && GetLayoutObject()->IsInCanvasSubtree() &&
+      IsContentDrawable()) {
     // Nested content=drawable canvases cannot be composited and do not need
     // repainting when their resource provider or context updates.
     return;
   }
-  Element::SetNeedsCompositingUpdate();
+  HTMLElement::SetNeedsCompositingUpdate();
 }
 
 void HTMLCanvasElement::UpdateDrawnElementGeometry(
@@ -909,6 +910,7 @@ void HTMLCanvasElement::OnWidthOrHeightAssigned() {
     frame_dispatcher_->Reshape(new_size);
   }
 
+  const bool was_origin_clean = OriginClean();
   if (context_) {
     context_->Reshape(old_size, new_size);
   } else {
@@ -917,7 +919,9 @@ void HTMLCanvasElement::OnWidthOrHeightAssigned() {
 
   if (IsRenderingContext2D()) {
     origin_clean_ = true;
-    if (old_size == new_size) {
+    // When a tainted 2D canvas is reshaped to the same size, Reshape() drops
+    // the backing and CcLayer, so fall through to invalidate paint.
+    if (old_size == new_size && was_origin_clean) {
       return;
     }
   }
@@ -1162,9 +1166,9 @@ bool HTMLCanvasElement::PaintsIntoCanvasBuffer() const {
   DCHECK(context_);
   if (!context_->IsComposited())
     return true;
-  auto* settings = GetDocument().GetSettings();
-  if (settings && settings->GetAcceleratedCompositingEnabled())
+  if (auto* page = GetDocument().GetPage(); page && page->DoesComposite()) {
     return false;
+  }
 
   return true;
 }
@@ -1695,9 +1699,9 @@ bool HTMLCanvasElement::ShouldAccelerate() const {
   // The following is necessary for handling the special case of canvases in
   // the dev tools overlay, which run in a process that supports accelerated
   // 2d canvas but in a special compositing context that does not.
-  auto* settings = GetDocument().GetSettings();
-  if (settings && !settings->GetAcceleratedCompositingEnabled())
+  if (auto* page = GetDocument().GetPage(); page && !page->DoesComposite()) {
     return false;
+  }
 
   if (context_ &&
       context_->CreationAttributes().will_read_frequently ==
@@ -2112,11 +2116,10 @@ void HTMLCanvasElement::SetOffscreenCanvasResource(
   // into its ancestor canvas's drawable paint record, so each new frame must
   // invalidate paint, as DidDraw() does for other contexts, so that ancestor
   // canvases fire paint events.
-  if (IsInCanvasSubtree()) {
-    if (LayoutObject* layout_object = GetLayoutObject()) {
-      layout_object->SetShouldDoFullPaintInvalidationWithoutLayoutChange(
-          PaintInvalidationReason::kImage);
-    }
+  if (LayoutObject* layout_object = GetLayoutObject();
+      layout_object && layout_object->IsInCanvasSubtree()) {
+    layout_object->SetShouldDoFullPaintInvalidationWithoutLayoutChange(
+        PaintInvalidationReason::kImage);
   }
 
   if (accessibility_manager_) {
@@ -2264,6 +2267,12 @@ void HTMLCanvasElement::OnAxObjectIgnoredStateChanged(bool is_ignored) {
   accessibility_manager_ = MakeGarbageCollected<HTMLCanvasAccessibilityManager>(
       GetDocument().GetTaskRunner(TaskType::kInternalDefault), is_ignored,
       this);
+}
+
+void HTMLCanvasElement::UpdateAccessibilityHeuristicIfNeeded() {
+  if (accessibility_manager_) {
+    accessibility_manager_->OnUpdate();
+  }
 }
 
 // TODO(crbug.com/475512055): Remove this function once UKM collection is

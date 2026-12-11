@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "base/check.h"
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
 #include "base/no_destructor.h"
@@ -416,12 +417,12 @@ bool WebUIToolbarConfig::IsWebUIEnabled(
   return features::IsWebUIToolbarEnabled();
 }
 
-bool WebUIToolbarConfig::ShouldKeepVisibleUntilFirstVisuallyNonEmptyPaint() {
-  return features::kWebUIReloadButtonKeepVisibleUntilPaint.Get();
-}
-
 bool WebUIToolbarConfig::ShouldCrashOnJavascriptErrorInDevelopmentBuild()
     const {
+  return true;
+}
+
+bool WebUIToolbarConfig::IsInitialWebUI() const {
   return true;
 }
 
@@ -462,9 +463,9 @@ void WebUIToolbarUI::OnFocusRequested(
   }
 }
 
-void WebUIToolbarUI::ShowSplitTabsContextMenu() {
+void WebUIToolbarUI::ShowSplitTabsActionMenu() {
   if (toolbar_ui_service_) {
-    toolbar_ui_service_->ShowSplitTabsContextMenu();
+    toolbar_ui_service_->ShowSplitTabsActionMenu();
   }
 }
 

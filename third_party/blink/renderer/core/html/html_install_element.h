@@ -39,6 +39,9 @@ class CORE_EXPORT HTMLInstallElement : public HTMLCapabilityElementBase {
     return ElementType::kHTMLInstallElement;
   }
 
+  // Element:
+  bool ClearSensitiveStateForCanvas() override;
+
   // HTMLElement:
   bool IsHTMLInstallElement() const final { return true; }
 
@@ -49,6 +52,8 @@ class CORE_EXPORT HTMLInstallElement : public HTMLCapabilityElementBase {
   bool show_as_launch() const { return show_as_launch_; }
 
  private:
+  friend class HTMLInstallElementTestBase;
+
   FRIEND_TEST_ALL_PREFIXES(HTMLInstallElementTestBase,
                            LaunchIconScalesWithFontSize);
   FRIEND_TEST_ALL_PREFIXES(HTMLInstallElementTestBase,
@@ -58,18 +63,20 @@ class CORE_EXPORT HTMLInstallElement : public HTMLCapabilityElementBase {
 
   // HTMLElement:
   bool IsURLAttribute(const Attribute&) const override;
-  void DidChangeIsInCanvasSubtree(CanvasSubtreePropagation) override;
 
   // HTMLCapabilityElementBase:
+  void DidRecalcStyle(const StyleRecalcChange change) override;
   void UpdateAppearance() override;
   void UpdateIcon(mojom::blink::PermissionName permission) override;
   mojom::blink::EmbeddedPermissionRequestDescriptorPtr
   CreateEmbeddedPermissionRequestDescriptor() override;
+  bool HasBlockingPendingRequest() const override;
   void RunActivationBehavior(Event&, EventDispatchHandlingState*) override;
   void DefaultEventHandler(Event&) override;
 
   void OnIsInstalledResult(bool is_installed);
   void UpdateAppearanceTask(bool is_installed);
+  void ApplyAppearance(bool show_as_launch);
 
   // Returned remote is not guaranteed to be bound.
   HeapMojoRemote<mojom::blink::WebInstallService>& WebInstallService();
@@ -86,6 +93,8 @@ class CORE_EXPORT HTMLInstallElement : public HTMLCapabilityElementBase {
   HeapMojoRemote<mojom::blink::WebInstallService> service_;
   // Controls whether the element should render as a launch button.
   bool show_as_launch_ = false;
+  // Tracks whether an `ElementInstallFromManifest` Mojo request is in flight.
+  bool is_install_in_progress_ = false;
 };
 // The custom type casting is required for the InstallElement OT because the
 // generated helpers code can lead to a compilation error or an

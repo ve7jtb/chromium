@@ -4,6 +4,7 @@
 
 #include "chrome/browser/profiles/profile_activity_metrics_recorder.h"
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -19,6 +20,8 @@
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/global_features_test_support.h"
 #include "chrome/browser/metrics/desktop_session_duration/desktop_session_duration_tracker.h"
+#include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/signin/identity_test_environment_profile_adaptor.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/browser_window/test/fake_global_browser_collection.h"
 #include "chrome/browser/ui/browser_window/test/mock_browser_window_interface.h"
@@ -28,7 +31,11 @@
 #include "chrome/test/base/testing_browser_process.h"
 #include "chrome/test/base/testing_profile.h"
 #include "chrome/test/base/testing_profile_manager.h"
+#include "components/signin/public/base/consent_level.h"
+#include "components/signin/public/base/signin_prefs.h"
+#include "components/signin/public/identity_manager/identity_test_environment.h"
 #include "content/public/test/browser_task_environment.h"
+#include "google_apis/gaia/gaia_id.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -85,6 +92,8 @@ class ProfileActivityMetricsRecorderTest : public testing::Test {
     metrics::DesktopSessionDurationTracker::Get()
         ->SetInactivityTimeoutForTesting(kInactivityTimeout);
     ProfileActivityMetricsRecorder::Initialize();
+    ProfileActivityMetricsRecorder::ObserveProfileManager(
+        profile_manager_.profile_manager());
   }
 
   void TearDown() override {
@@ -94,6 +103,8 @@ class ProfileActivityMetricsRecorderTest : public testing::Test {
       GetFakeCollection()->SimulateBrowserClosed(browser.get());
     }
     mock_browsers_.clear();
+    mock_tab_strip_models_.clear();
+    mock_tab_strip_delegates_.clear();
 
     // Clean up the global state, so it can be correctly initialized for the
     // next test case.
@@ -340,6 +351,76 @@ TEST_F(ProfileActivityMetricsRecorderTest, SessionInactivityNotRecorded) {
                                       base::Minutes(2), /*count=*/1);
   histograms()->ExpectTimeBucketCount("Profile.SessionDuration.Profile1",
                                       base::Minutes(2), /*count=*/1);
+}
+
+TEST_F(ProfileActivityMetricsRecorderTest, AccountSwitchingTag) {
+  TestingProfile* profile = profile_manager()->CreateTestingProfile(
+      "Profile 1", IdentityTestEnvironmentProfileAdaptor::
+                       GetIdentityTestEnvironmentFactories());
+  IdentityTestEnvironmentProfileAdaptor adaptor(profile);
+  GaiaId gaia_id = adaptor.identity_test_env()
+                       ->MakePrimaryAccountAvailable(
+                           "target@gmail.com", signin::ConsentLevel::kSignin)
+                       .GetGaiaId();
+  SigninPrefs(*profile->GetPrefs())
+      .SetAccountSwitchingTag(gaia_id,
+                              SigninPrefs::AccountSwitchingTag::kSwitchedTo,
+                              base::Time::Now());
+
+  ActivateBrowser(profile);
+  histograms()->ExpectUniqueSample(
+      "Signin.AccountSwitching.DaysSinceSwitch.SwitchedTo", 0, 1);
+
+  // End the session after 2 minutes of activity.
+  task_environment()->FastForwardBy(base::Minutes(2));
+  SimulateUserEvent();
+  task_environment()->FastForwardBy(kInactivityTimeout * 2);
+  histograms()->ExpectUniqueTimeSample(
+      "Profile.SessionDuration.AccountSwitching.SwitchedTo", base::Minutes(2),
+      1);
+}
+
+TEST_F(ProfileActivityMetricsRecorderTest, AccountSwitchingTagDeleted) {
+  auto create_profile =
+      [&](const std::string& name, const std::string& email,
+          std::optional<SigninPrefs::AccountSwitchingTag> tag) {
+        TestingProfile* profile = profile_manager()->CreateTestingProfile(
+            name, IdentityTestEnvironmentProfileAdaptor::
+                      GetIdentityTestEnvironmentFactories());
+        IdentityTestEnvironmentProfileAdaptor adaptor(profile);
+        const GaiaId gaia_id = adaptor.identity_test_env()
+                                   ->MakePrimaryAccountAvailable(
+                                       email, signin::ConsentLevel::kSignin)
+                                   .GetGaiaId();
+        if (tag) {
+          SigninPrefs(*profile->GetPrefs())
+              .SetAccountSwitchingTag(gaia_id, *tag, base::Time::Now());
+        }
+        return profile;
+      };
+
+  TestingProfile* untagged_profile =
+      create_profile("Untagged", "untagged@gmail.com", std::nullopt);
+  TestingProfile* switched_from_profile =
+      create_profile("SwitchedFrom", "original@gmail.com",
+                     SigninPrefs::AccountSwitchingTag::kSwitchedFrom);
+  TestingProfile* switched_to_profile =
+      create_profile("SwitchedTo", "target@gmail.com",
+                     SigninPrefs::AccountSwitchingTag::kSwitchedTo);
+
+  ProfileManager* pm = profile_manager()->profile_manager();
+  pm->NotifyOnProfileMarkedForPermanentDeletion(untagged_profile);
+  histograms()->ExpectTotalCount("Signin.AccountSwitching.ProfileDeleted", 0);
+
+  pm->NotifyOnProfileMarkedForPermanentDeletion(switched_from_profile);
+  pm->NotifyOnProfileMarkedForPermanentDeletion(switched_to_profile);
+  histograms()->ExpectBucketCount(
+      "Signin.AccountSwitching.ProfileDeleted",
+      SigninPrefs::AccountSwitchingTag::kSwitchedFrom, 1);
+  histograms()->ExpectBucketCount("Signin.AccountSwitching.ProfileDeleted",
+                                  SigninPrefs::AccountSwitchingTag::kSwitchedTo,
+                                  1);
+  histograms()->ExpectTotalCount("Signin.AccountSwitching.ProfileDeleted", 2);
 }
 
 TEST_F(ProfileActivityMetricsRecorderTest, ProfileState) {

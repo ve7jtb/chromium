@@ -34,6 +34,7 @@
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/unguessable_token.h"
 #include "cc/animation/animation_host.h"
 #include "cc/animation/animation_timeline.h"
 #include "cc/base/features.h"
@@ -129,7 +130,6 @@ Page* CreatePage(ChromeClient& chrome_client, WebViewImpl& opener_web_view) {
       chrome_client,
       opener_web_view.GetPage()->GetPageScheduler()->GetAgentGroupScheduler(),
       &opener_web_view.GetPage()->GetColorProviderColorMaps());
-  page->GetSettings().SetAcceleratedCompositingEnabled(true);
   page->GetSettings().SetScriptEnabled(true);
   page->GetSettings().SetAllowScriptsToCloseWindows(true);
   page->GetSettings().SetMinimumFontSize(main_settings.GetMinimumFontSize());
@@ -197,6 +197,7 @@ class PagePopupChromeClient final : public EmptyChromeClient {
   }
 
   bool IsPopup() override { return true; }
+  bool DoesComposite() const override { return true; }
 
   Element* GetPopupClientOwnerElement() override {
     CHECK(popup_ && popup_->popup_client_);
@@ -495,6 +496,7 @@ bool WebPagePopupImpl::Initialize(
 
   // TODO(https://crbug.com/1355751) Initialize `storage_key`.
   frame->Init(/*opener=*/nullptr, DocumentToken(),
+              /*devtools_navigation_token=*/base::UnguessableToken::Create(),
               /*initiator_state_token=*/InitiatorStateToken(),
               /*policy_container=*/nullptr, StorageKey(),
               /*document_ukm_source_id=*/ukm::kInvalidSourceId,
@@ -562,8 +564,7 @@ void WebPagePopupImpl::InitializeCompositing(
   // much work here.
   widget_base_->InitializeCompositing(*page_->GetPageScheduler(), screen_infos,
                                       settings,
-                                      /*frame_widget_input_handler=*/nullptr,
-                                      /*previous_widget=*/nullptr);
+                                      /*frame_widget_input_handler=*/nullptr);
   cc::LayerTreeDebugState debug_state =
       widget_base_->LayerTreeHost()->GetDebugState();
   debug_state.TurnOffHudInfoDisplay();

@@ -1040,7 +1040,8 @@ public class LaunchIntentDispatcherTest {
                         task.getId(),
                         task.getTargetTabId(),
                         task.getGlicConversationId(),
-                        task.getState()))
+                        task.getState(),
+                        ActorForegroundServiceController.ActorRoutingSource.EXTERNAL_TRIGGER))
                 .thenReturn(bringToFront);
         return controller;
     }
@@ -1060,7 +1061,8 @@ public class LaunchIntentDispatcherTest {
                         task.getId(),
                         task.getTargetTabId(),
                         task.getGlicConversationId(),
-                        task.getState());
+                        task.getState(),
+                        ActorForegroundServiceController.ActorRoutingSource.EXTERNAL_TRIGGER);
         verify(mActorKeyedService, never()).addExternalTriggerPendingTask();
 
         Intent launchedIntent = shadowOf(mActivity).getNextStartedActivity();
@@ -1076,7 +1078,7 @@ public class LaunchIntentDispatcherTest {
                         launchedIntent, ActorNotificationFactory.EXTRA_SHOW_ACTOR_CONTROL, false));
         assertFalse(
                 "No window could be resolved, so none should be stamped.",
-                launchedIntent.hasExtra(IntentHandler.EXTRA_WINDOW_ID));
+                launchedIntent.hasExtra(BrowserIntentUtils.EXTRA_WINDOW_ID));
     }
 
     @Test
@@ -1168,7 +1170,7 @@ public class LaunchIntentDispatcherTest {
                 5,
                 IntentUtils.safeGetIntExtra(
                         launchedIntent,
-                        IntentHandler.EXTRA_WINDOW_ID,
+                        BrowserIntentUtils.EXTRA_WINDOW_ID,
                         TabWindowManager.INVALID_WINDOW_ID));
     }
 
@@ -1202,7 +1204,7 @@ public class LaunchIntentDispatcherTest {
         Intent launchedIntent = shadowOf(mActivity).getNextStartedActivity();
         assertFalse(
                 "A window with no live task should not be resurrected.",
-                launchedIntent.hasExtra(IntentHandler.EXTRA_WINDOW_ID));
+                launchedIntent.hasExtra(BrowserIntentUtils.EXTRA_WINDOW_ID));
     }
 
     @Test
@@ -1232,7 +1234,7 @@ public class LaunchIntentDispatcherTest {
                 3,
                 IntentUtils.safeGetIntExtra(
                         launchedIntent,
-                        IntentHandler.EXTRA_WINDOW_ID,
+                        BrowserIntentUtils.EXTRA_WINDOW_ID,
                         TabWindowManager.INVALID_WINDOW_ID));
         assertTrue((launchedIntent.getFlags() & Intent.FLAG_ACTIVITY_MULTIPLE_TASK) != 0);
     }
@@ -1254,7 +1256,7 @@ public class LaunchIntentDispatcherTest {
         Intent launchedIntent = shadowOf(mActivity).getNextStartedActivity();
         assertFalse(
                 "A closed window should not be resurrected.",
-                launchedIntent.hasExtra(IntentHandler.EXTRA_WINDOW_ID));
+                launchedIntent.hasExtra(BrowserIntentUtils.EXTRA_WINDOW_ID));
     }
 
     @Test
@@ -1279,7 +1281,7 @@ public class LaunchIntentDispatcherTest {
         Intent launchedIntent = shadowOf(mActivity).getNextStartedActivity();
         assertFalse(
                 "A window with no live task should not be resurrected.",
-                launchedIntent.hasExtra(IntentHandler.EXTRA_WINDOW_ID));
+                launchedIntent.hasExtra(BrowserIntentUtils.EXTRA_WINDOW_ID));
     }
 
     @Test
@@ -1307,7 +1309,7 @@ public class LaunchIntentDispatcherTest {
         assertNull(shadowOf(mActivity).getNextStartedActivity());
         ArgumentCaptor<Intent> intentCaptor = ArgumentCaptor.forClass(Intent.class);
         verify(appTask).startActivity(any(), intentCaptor.capture(), any());
-        assertFalse(intentCaptor.getValue().hasExtra(IntentHandler.EXTRA_WINDOW_ID));
+        assertFalse(intentCaptor.getValue().hasExtra(BrowserIntentUtils.EXTRA_WINDOW_ID));
         verify(appTask, never()).finishAndRemoveTask();
     }
 
@@ -1430,7 +1432,7 @@ public class LaunchIntentDispatcherTest {
 
         Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"));
         intent.putExtra(CustomTabsIntent.EXTRA_SESSION, (IBinder) null);
-        intent.putExtra(IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_TAB, true);
+        intent.putExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB, true);
         intent.putExtra(IntentHandler.EXTRA_CALLING_ACTIVITY_PACKAGE, "com.example");
 
         int result = LaunchIntentDispatcher.dispatchToCustomTabActivity(mActivity, intent);

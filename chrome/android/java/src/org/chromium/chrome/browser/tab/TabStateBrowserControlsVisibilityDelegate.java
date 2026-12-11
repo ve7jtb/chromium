@@ -16,12 +16,13 @@ import androidx.annotation.VisibleForTesting;
 import org.chromium.base.DeviceInfo;
 import org.chromium.base.MathUtils;
 import org.chromium.base.ResettersForTesting;
+import org.chromium.base.UserData;
+import org.chromium.base.UserDataHost;
 import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.cc.input.BrowserControlsState;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider;
-import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider.ControlsPosition;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProviderSupplier;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsUtils;
 import org.chromium.chrome.browser.device.DeviceClassManager;
@@ -45,11 +46,17 @@ import java.util.Set;
 /**
  * Determines the desired visibility of the browser controls based on the current state of a given
  * tab.
+ *
+ * <p>Scoped to a single instance per {@link Tab} via {@link UserData} ({@link #from(Tab)}).
+ * Delegate factories should compose this delegate rather than subclassing it so tab-scoped state is
+ * preserved across reparenting.
  */
 @NullMarked
-public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVisibilityDelegate
-        implements ImeEventObserver {
-    protected static final int MSG_ID_ENABLE_FULLSCREEN_AFTER_LOAD = 1;
+public final class TabStateBrowserControlsVisibilityDelegate
+        extends BrowserControlsVisibilityDelegate implements ImeEventObserver, UserData {
+    private static final Class<TabStateBrowserControlsVisibilityDelegate> USER_DATA_KEY =
+            TabStateBrowserControlsVisibilityDelegate.class;
+    private static final int MSG_ID_ENABLE_FULLSCREEN_AFTER_LOAD = 1;
     private static final int MSG_ID_SHOW_CONTROLS_ON_SLOW_LOAD = 2;
 
     /** The maximum amount of time to wait for a page to load before entering fullscreen. */
@@ -59,7 +66,8 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
 
     private static boolean sDisableLoadingCheck;
 
-    protected final TabImpl mTab;
+    private final Tab mTab;
+    private final TabObserver mTabObserver;
     private @Nullable WebContents mWebContents;
 
     private boolean mIsFullscreenWaitingForLoad;
@@ -90,13 +98,25 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
             };
 
     /**
-     * Basic constructor.
-     *
-     * @param tab The associated {@link Tab}.
+     * Returns the {@link TabStateBrowserControlsVisibilityDelegate} for {@code tab}, creating and
+     * attaching one to its {@link UserDataHost} if not already present.
      */
-    public TabStateBrowserControlsVisibilityDelegate(Tab tab) {
-        mTab = (TabImpl) tab;
-        mTab.addObserver(
+    public static TabStateBrowserControlsVisibilityDelegate from(Tab tab) {
+        assert !tab.isDestroyed();
+        UserDataHost host = tab.getUserDataHost();
+        TabStateBrowserControlsVisibilityDelegate delegate = host.getUserData(USER_DATA_KEY);
+        if (delegate == null) {
+            delegate =
+                    host.setUserData(
+                            USER_DATA_KEY, new TabStateBrowserControlsVisibilityDelegate(tab));
+        }
+        return delegate;
+    }
+
+    /** Use {@link #from(Tab)} to retrieve or create the delegate for a {@link Tab}. */
+    private TabStateBrowserControlsVisibilityDelegate(Tab tab) {
+        mTab = tab;
+        mTabObserver =
                 new TabObserver() {
                     @Override
                     public void onContentChanged(Tab tab) {
@@ -199,16 +219,32 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
 
                     @Override
                     public void onDestroyed(Tab tab) {
-                        // Remove pending handler actions to prevent memory leaks.
-                        mHandler.removeCallbacksAndMessages(null);
+                        destroy();
                     }
-                });
+                };
+        mTab.addObserver(mTabObserver);
         onWebContentsUpdated(mTab.getWebContents());
         updateVisibilityConstraints();
     }
 
+    @Override
+    public void destroy() {
+        mHandler.removeCallbacksAndMessages(null);
+        mTab.removeObserver(mTabObserver);
+        detachImeObserver();
+        mWebContents = null;
+    }
+
+    private void detachImeObserver() {
+        if (mWebContents != null && !mWebContents.isDestroyed()) {
+            ImeAdapter adapter = ImeAdapter.fromWebContents(mWebContents);
+            if (adapter != null) adapter.removeEventObserver(this);
+        }
+    }
+
     private void onWebContentsUpdated(@Nullable WebContents contents) {
         if (mWebContents == contents) return;
+        detachImeObserver();
         mWebContents = contents;
         lockKeptHiddenNavigations();
 
@@ -278,11 +314,10 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
      */
     private boolean shouldKeepControlsHiddenOnStart(
             NavigationHandle navigation, int fallbackShowAfterMs) {
-        if (fallbackShowAfterMs <= 0) return false;
+        if (fallbackShowAfterMs <= 0 || !canKeepOmniboxHiddenInTab(mTab)) return false;
         BrowserControlsStateProvider provider = getBrowserControlsStateProvider();
         return provider != null
-                && canKeepOmniboxHiddenInTab(mTab, provider)
-                && BrowserControlsUtils.isTopToolbarScrolledOffScreen(provider)
+                && BrowserControlsUtils.isToolbarScrolledOffScreen(provider)
                 && canHideBrowserControls()
                 && isSameOriginHttpOrHttpsNavigation(navigation)
                 && isEligibleNavigationType(navigation);
@@ -323,10 +358,8 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
      * hidden across same-origin navigations.
      *
      * @param tab The tab to evaluate.
-     * @param provider The active {@link BrowserControlsStateProvider} for {@code tab}.
      */
-    public static boolean canKeepOmniboxHiddenInTab(
-            Tab tab, BrowserControlsStateProvider provider) {
+    public static boolean canKeepOmniboxHiddenInTab(Tab tab) {
         // A hidden tab reads the controls offset of the foreground tab, and a detached tab retains
         // its previous WindowAndroid without setting isHidden(). Keep the load lock for both.
         if (!tab.isTabInBrowser() || tab.isHidden() || tab.isDetachedFromActivity()) {
@@ -335,9 +368,7 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
         if (DeviceInfo.isAutomotive() || DeviceInfo.isTV() || DeviceInfo.isXr()) {
             return false;
         }
-        // Only the top toolbar stays hidden across same-origin navigations; a bottom toolbar keeps
-        // the load lock.
-        return provider.getControlsPosition() == ControlsPosition.TOP;
+        return true;
     }
 
     /** Returns whether the initiator origin of a navigation is the origin of its URL. */
@@ -383,8 +414,8 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
         //   updateWaitingForLoad(true) transitions constraints to SHOWN and sends
         //   (SHOWN, BOTH, true).
         // - SHOWN (another lock already active while controls are not fully visible): the helper
-        //   sends (SHOWN, BOTH, true) to start a slide-in on the new renderer, so cc ignores this
-        //   snap while keeping the lock.
+        //   animates top controls in with (SHOWN, BOTH, true) (so cc ignores this snap), or snaps
+        //   bottom controls directly with (SHOWN, SHOWN, false).
         // - HIDDEN (e.g. composed fullscreen): TabBrowserControlsConstraintsHelper#update drops
         //   this SHOWN snap, while updateWaitingForLoad(true) still records the load lock here.
         if (!mTab.isFrozen() && mTab.getWebContents() != null) {
@@ -408,13 +439,13 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
      * keep the browser controls hidden.
      */
     private boolean canKeepControlsHiddenOnCommit(NavigationHandle navigation) {
-        // Re-check tab and window eligibility in case the tab moved windows or changed controls
-        // position while the navigation was in flight.
+        // Re-check in case tab state changed while the navigation was in flight.
+        if (!canKeepOmniboxHiddenInTab(mTab)) return false;
+        // Re-check in case the tab moved windows, switched toolbar position, or scrolled mid-load.
         BrowserControlsStateProvider provider = getBrowserControlsStateProvider();
-        if (provider == null || !canKeepOmniboxHiddenInTab(mTab, provider)) return false;
-        // If the user scrolled to partially reveal the controls mid-load, finish showing and lock
-        // them rather than leaving them partially visible on the new document.
-        if (!BrowserControlsUtils.isTopToolbarScrolledOffScreen(provider)) return false;
+        if (provider == null || !BrowserControlsUtils.isToolbarScrolledOffScreen(provider)) {
+            return false;
+        }
         // Error pages must always display the Omnibox even when NavigationHandle#isSameOrigin() is
         // true.
         if (navigation.isErrorPage()) return false;
@@ -425,14 +456,17 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
     }
 
     /** Returns the constraints that determine the visibility of the browser controls. */
-    protected @BrowserControlsState int calculateVisibilityConstraints() {
+    @VisibleForTesting
+    @BrowserControlsState
+    int calculateVisibilityConstraints() {
         return enableHidingBrowserControls()
                 ? BrowserControlsState.BOTH
                 : BrowserControlsState.SHOWN;
     }
 
     /** Updates the browser controls visibility constraints based on the current configuration. */
-    protected void updateVisibilityConstraints() {
+    @VisibleForTesting
+    void updateVisibilityConstraints() {
         set(calculateVisibilityConstraints());
     }
 

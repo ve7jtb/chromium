@@ -29,6 +29,7 @@ class Layer;
 
 namespace gfx {
 class Point;
+class PointF;
 class Size;
 }
 
@@ -53,7 +54,7 @@ struct FrameInfo {
 
   // Content offset from the top. Used to translate snapshots to
   // the correct part of the view. In dip.
-  float content_offset;
+  float content_offset = 0.f;
 };
 
 // A simple container for a UI layer.
@@ -118,9 +119,10 @@ class UI_ANDROID_EXPORT ViewAndroid {
   // content_offset is in dip.
   float content_offset() const { return frame_info_.content_offset; }
   float content_offset_x() const { return content_offset_x_; }
-  void set_content_offset_x(float content_offset_x) {
-    content_offset_x_ = content_offset_x;
-  }
+  // Returns the accumulated horizontal content offset in device pixels from
+  // this view and all of its ancestors.
+  float GetTotalContentOffsetX() const;
+  void set_content_offset_x(float content_offset_x);
   gfx::SizeF viewport_size() const { return frame_info_.viewport_size; }
 
   // Returns the window at the root of this hierarchy, or |null|
@@ -211,6 +213,13 @@ class UI_ANDROID_EXPORT ViewAndroid {
   ScopedAnchorView AcquireAnchorView();
   void SetAnchorRect(const base::android::JavaRef<jobject>& anchor,
                      const gfx::RectF& bounds);
+
+  // Returns where `point_dip` is in the container view (see
+  // GetContainerView()), in physical pixels. `point_dip` is in DIPs from the
+  // top left of the viewport. The container view also covers the top controls
+  // and any UI on the left side, so the viewport is offset in it: vertically
+  // by content_offset() and horizontally by GetTotalContentOffsetX().
+  gfx::PointF ViewportDipToContainerPx(const gfx::PointF& point_dip);
 
   // This may return null.
   base::android::ScopedJavaLocalRef<jobject> GetContainerView();
@@ -309,6 +318,7 @@ class UI_ANDROID_EXPORT ViewAndroid {
 
   void OnAttachedToWindow();
   void OnDetachedFromWindow();
+  void NotifyContentOffsetXChanged();
 
   template <typename E>
   using EventHandlerCallback =

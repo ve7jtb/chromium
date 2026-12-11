@@ -414,7 +414,11 @@ void PasswordAccessoryControllerImpl::OnOptionSelected(
                 WebAuthnCredentialsDelegate* credentials_delegate =
                     password_client_->GetWebAuthnCredentialsDelegateForDriver(
                         driver)) {
-          CHECK(credentials_delegate->IsSecurityKeyOrHybridFlowAvailable());
+          // The option was built for the frame focused at that time. The frame
+          // that is focused now may not offer the flow.
+          if (!credentials_delegate->IsSecurityKeyOrHybridFlowAvailable()) {
+            return;
+          }
           credentials_delegate->LaunchSecurityKeyOrHybridFlow();
         }
       }
@@ -711,12 +715,13 @@ void PasswordAccessoryControllerImpl::ShowAllPasswords() {
     return;
   }
 
-  // AllPasswordsBottomSheetController assumes that the focused frame has a live
-  // RenderFrame so that it can use the password manager driver.
+  // `AllPasswordsBottomSheetController` `CHECK`s that the focused frame is live
+  // and has a `ContentPasswordManagerDriver`, which is absent in PDF processes.
   // TODO(crbug.com/40815830): Investigate if focused frame really needs
   // to return RenderFrameHosts with non-live RenderFrames.
   content::RenderFrameHost* focused_frame = GetWebContents().GetFocusedFrame();
-  if (!focused_frame || !focused_frame->IsRenderFrameLive()) {
+  if (!focused_frame || !focused_frame->IsRenderFrameLive() ||
+      !driver_supplier_.Run(&GetWebContents())) {
     return;
   }
 

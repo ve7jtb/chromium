@@ -27,7 +27,7 @@ import type {Token} from 'chrome://resources/mojo/mojo/public/mojom/base/token.m
 
 import type {SelectableLazyListElement} from './selectable_lazy_list.js';
 import {NO_SELECTION, selectorNavigationKeys} from './selectable_lazy_list.js';
-import {ariaLabel, getDisplayHostnameForUrl, getHostname, getTabGroupTitle, getTitle, normalizeURL, SplitViewData, TabData, TabGroupData, TabItemType, tokenEquals, tokenToString} from './tab_data.js';
+import {ariaLabel, getDisplayHostnameForUrl, getHostname, getTabGroupTitle, getTitle, SplitViewData, TabData, TabGroupData, TabItemType, tokenEquals, tokenToString} from './tab_data.js';
 import type {ItemData} from './tab_data.js';
 import type {BrowserProxy, ProfileData, RecentlyClosedTab, Tab, TabGroup, TabsRemovedInfo, TabUpdateInfo} from './tab_search.mojom-webui.js';
 import {browserProxyFactory} from './tab_search.mojom-webui.js';
@@ -330,9 +330,10 @@ export class TabSearchPageElement extends TabSearchSearchFieldBase {
 
     this.apiProxy_.handler.getProfileData().then(({profileData}) => {
       this.metricsReporter.measure('TabListDataReceived')
-          .then(
-              e => this.metricsReporter.umaReportTime(
-                  'Tabs.TabSearch.WebUI.TabListDataReceived2', e))
+          .then(e => {
+            this.metricsReporter.umaReportTime(
+                'Tabs.TabSearch.WebUI.TabListDataReceived2', e);
+          })
           .then(() => this.metricsReporter.clearMark('TabListDataReceived'))
           // Ignore silently if mark 'TabListDataReceived' is missing.
           .catch(() => {});
@@ -417,9 +418,10 @@ export class TabSearchPageElement extends TabSearchSearchFieldBase {
     }
 
     this.metricsReporter.measure('TabUpdated')
-        .then(
-            e => this.metricsReporter.umaReportTime(
-                'Tabs.TabSearch.Mojo.TabUpdated', e))
+        .then(e => {
+          this.metricsReporter.umaReportTime(
+              'Tabs.TabSearch.Mojo.TabUpdated', e);
+        })
         .then(() => this.metricsReporter.clearMark('TabUpdated'))
         // Ignore silently if mark 'TabUpdated' is missing.
         .catch(() => {});
@@ -735,9 +737,10 @@ export class TabSearchPageElement extends TabSearchSearchFieldBase {
         profileData.recentlyClosedTabs.filter(tab => !tab.splitId);
 
     this.recentlyClosedTabs_ = [
-      ...recentlyClosedTabsFiltered.map(
-          tab => this.tabData_(
-              tab, false, TabItemType.RECENTLY_CLOSED_TAB, this.tabGroupsMap_)),
+      ...recentlyClosedTabsFiltered.map(tab => {
+        return this.tabData_(
+            tab, false, TabItemType.RECENTLY_CLOSED_TAB, this.tabGroupsMap_);
+      }),
       ...recentlyClosedSplitViews,
     ];
 
@@ -867,11 +870,11 @@ export class TabSearchPageElement extends TabSearchSearchFieldBase {
       e.preventDefault();
 
     } else if (e.key === 'Enter') {
-      if (this.$.tabsList.selectedItem) {
-        const itemData = (this.$.tabsList.selectedItem as TabSearchItemElement |
-                          TabSearchGroupItemElement)
-                             .data;
-        this.tabItemAction_(itemData, this.getSelectedTabIndex());
+      const selectedItem =
+          this.$.tabsList.selectedItem as TabSearchItemElement |
+          TabSearchGroupItemElement | TabSearchSplitItemElement | null;
+      if (selectedItem?.data) {
+        this.tabItemAction_(selectedItem.data, this.getSelectedTabIndex());
       }
       e.stopPropagation();
     }
@@ -888,8 +891,7 @@ export class TabSearchPageElement extends TabSearchSearchFieldBase {
   private tabData_(
       tab: Tab|RecentlyClosedTab, inActiveWindow: boolean, type: TabItemType,
       tabGroupsMap: Map<string, TabGroup>): TabData {
-    const tabData = new TabData(
-        tab, type, getDisplayHostnameForUrl(new URL(normalizeURL(tab.url))));
+    const tabData = new TabData(tab, type, getDisplayHostnameForUrl(tab.url));
 
     if (tab.groupId) {
       tabData.tabGroup = tabGroupsMap.get(tokenToString(tab.groupId));
@@ -995,6 +997,8 @@ export class TabSearchPageElement extends TabSearchSearchFieldBase {
           (isMedia || filteredMediaTabs.length === 0) ?
           1 :
           filteredMediaTabs.length + 2;
+    } else {
+      this.initiallySelectedIndex_ = 1;
     }
 
     if (this.searchText_.length === 0) {

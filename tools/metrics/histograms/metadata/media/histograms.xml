@@ -1178,7 +1178,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Media.Audio.Android.AAudioFramesPerBurstChanged.{Direction}{AudioLatencyTag}"
-    enum="Boolean" expires_after="2027-04-04">
+    enum="Boolean" expires_after="2027-06-06">
   <owner>tguilbert@chromium.org</owner>
   <owner>media-dev-uma@chromium.org</owner>
   <summary>
@@ -1390,7 +1390,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.Audio.Autoplay" enum="AutoplaySource"
-    expires_after="2027-04-07">
+    expires_after="2027-06-06">
   <owner>evliu@google.com</owner>
   <owner>dalecurtis@chromium.org</owner>
   <owner>media-dev-uma@chromium.org</owner>
@@ -2097,7 +2097,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.Audio.InputStartupSuccessMac{MacAudioInputVariants}"
-    enum="BooleanSuccess" expires_after="2027-04-04">
+    enum="BooleanSuccess" expires_after="2027-06-06">
   <owner>henrika@chromium.org</owner>
   <owner>webrtc-audio-uma@google.com</owner>
   <summary>
@@ -2311,18 +2311,21 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.Audio.MakeAudioInputStreamStatus"
-    enum="MakeAudioStreamStatus" expires_after="2026-08-30">
+    enum="MakeAudioStreamStatus" expires_after="2027-12-08">
   <owner>yuhsuan@chromium.org</owner>
   <owner>media-dev-uma@chromium.org</owner>
   <owner>webrtc-audio-uma@google.com</owner>
   <summary>
     Logged at each call to AudioManagerBase::MakeAudioInputStream to indicate
     any errors.
+
+    Warning: this histogram was expired from 2026-08-30 to 2026-12-09; data may
+    be missing.
   </summary>
 </histogram>
 
 <histogram name="Media.Audio.MakeAudioOutputStreamStatus"
-    enum="MakeAudioStreamStatus" expires_after="2027-03-07">
+    enum="MakeAudioStreamStatus" expires_after="2027-06-06">
   <owner>yuhsuan@chromium.org</owner>
   <owner>media-dev-uma@chromium.org</owner>
   <owner>webrtc-audio-uma@google.com</owner>
@@ -2676,7 +2679,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.Audio.Render.OutputDeviceAuthorizationTimedOut"
-    enum="BooleanTimedOut" expires_after="2027-04-04">
+    enum="BooleanTimedOut" expires_after="2027-06-06">
   <owner>guidou@chromium.org</owner>
   <owner>olka@chromium.org</owner>
   <owner>webrtc-audio-uma@google.com</owner>
@@ -3036,7 +3039,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.AudioCapturerAudioGlitches" enum="AudioGlitchResult"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>olka@chromium.org</owner>
   <owner>gustaf@chromium.org</owner>
   <owner>webrtc-audio-uma@google.com</owner>
@@ -3160,7 +3163,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.AudioInputController{MediaAudioInputControllerTime}"
-    units="ms" expires_after="2027-04-01">
+    units="ms" expires_after="2027-06-06">
   <owner>dalecurtis@chromium.org</owner>
   <owner>olka@chromium.org</owner>
   <owner>henrika@chromium.org</owner>
@@ -3179,7 +3182,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.AudioInputDevice.AudioServiceDelay" units="ms"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>fhernqvist@google.com</owner>
   <owner>olka@chromium.org</owner>
   <owner>webrtc-audio-uma@google.com</owner>
@@ -3204,7 +3207,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.AudioInputDevice.AudioServiceGlitchDuration{Duration}"
-    units="permille" expires_after="2027-04-04">
+    units="permille" expires_after="2027-06-06">
   <owner>fhernqvist@google.com</owner>
   <owner>olka@chromium.org</owner>
   <owner>webrtc-audio-uma@google.com</owner>
@@ -3218,7 +3221,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.AudioOutputController.CallbackError" enum="BooleanError"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>olka@chromium.org</owner>
   <owner>guidou@chromium.org</owner>
   <owner>webrtc-audio-uma@google.com</owner>
@@ -3326,7 +3329,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.AudioOutputDevice.AudioServiceDelay{LatencyTag}"
-    units="ms" expires_after="2027-04-04">
+    units="ms" expires_after="2027-06-06">
   <owner>fhernqvist@google.com</owner>
   <owner>olka@chromium.org</owner>
   <owner>dalecurtis@chromium.org</owner>
@@ -3359,7 +3362,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Media.AudioOutputDevice.AudioServiceGlitchDuration{Duration}{LatencyTag}"
-    units="permille" expires_after="2027-04-04">
+    units="permille" expires_after="2027-06-06">
   <owner>fhernqvist@google.com</owner>
   <owner>olka@chromium.org</owner>
   <owner>dalecurtis@chromium.org</owner>
@@ -3377,7 +3380,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram name="Media.AudioOutputResampler.OpenLowLatencyStream2"
     enum="AudioOutputResamplerLowLatencyOpenStreamResult"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>olka@chromium.org</owner>
   <owner>armax@chromium.org</owner>
   <owner>guidou@chromium.org</owner>
@@ -3405,7 +3408,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.AudioRendererAudioGlitches2{LatencyTag}"
-    enum="AudioGlitchResult" expires_after="2027-04-04">
+    enum="AudioGlitchResult" expires_after="2027-06-06">
   <owner>dalecurtis@chromium.org</owner>
   <owner>olka@chromium.org</owner>
   <owner>tguilbert@chromium.org</owner>
@@ -6009,7 +6012,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.MeanTimeBetweenRebuffers{MediaRebufferingCategories}"
-    units="ms" expires_after="2027-04-04">
+    units="ms" expires_after="2027-06-06">
   <owner>dalecurtis@chromium.org</owner>
   <summary>
     The total watch time (see Media.WatchTime) of a given playback divided by
@@ -6684,7 +6687,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.MediaPlaybackWhileNotVisible.InterruptionType"
-    enum="MediaPlaybackInterruptionType" expires_after="2027-04-07">
+    enum="MediaPlaybackInterruptionType" expires_after="2027-06-06">
   <owner>dalecurtis@chromium.org</owner>
   <owner>gabrielbrito@microsoft.com</owner>
   <owner>media-dev-uma@chromium.org</owner>
@@ -7028,16 +7031,6 @@ chromium-metrics-reviews@google.com.
     Delay between a DecodeBuffer (and encoded chunk) input and a decoded
     VideoFrame being produced by the remote MojoVideoDecoder. Output once per
     successful decode.
-  </summary>
-</histogram>
-
-<histogram name="Media.MojoVideoEncodeAccelerator.InputStorageType"
-    enum="VideoFrameStorageType" expires_after="2024-05-26">
-  <owner>hiroh@chromium.org</owner>
-  <owner>chromeos-gfx-video@chromium.org</owner>
-  <summary>
-    The storage type of media::VideoFrame passed to MojoVideoEncodeAccelerator
-    for encoding. The histogram is recorded every frame encode request.
   </summary>
 </histogram>
 
@@ -8145,7 +8138,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.Session.EnterPictureInPictureV2"
-    enum="MediaSessionEnterPictureInPictureType" expires_after="2027-04-04">
+    enum="MediaSessionEnterPictureInPictureType" expires_after="2027-06-06">
   <owner>steimel@chromium.org</owner>
   <owner>media-dev-uma@chromium.org</owner>
   <summary>
@@ -8910,6 +8903,50 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="Media.VideoCapture.FrameSink.CaptureMode"
+    enum="FrameSinkCaptureMode" expires_after="2027-12-01">
+  <owner>jophba@chromium.org</owner>
+  <owner>openscreen-eng@google.com</owner>
+  <summary>
+    Records the compositing backend (GPU, software compositing, or SwiftShader)
+    and selected video pixel format for a FrameSink capture session (such as tab
+    or Aura/Mac Views window capture). Recorded once per capture session start
+    in FrameSinkVideoCaptureDevice::AllocateAndStartWithReceiverInternal().
+  </summary>
+</histogram>
+
+<histogram name="Media.VideoCapture.FrameSink.DeliveryLatency"
+    units="microseconds" expires_after="2027-12-01">
+  <owner>jophba@chromium.org</owner>
+  <owner>openscreen-eng@google.com</owner>
+  <summary>
+    Measures the time from when Viz finished capturing a frame
+    (capture_end_time) until VideoCaptureImpl::OnVideoFrameReady() finishes
+    wrapping or binding the frame and is ready to deliver it to tracks in the
+    renderer. Captures cross-process IPC, buffer handle duplication/mapping, and
+    renderer-side SharedImage binding latency. Recorded on every delivered frame
+    whose metadata includes capture_end_time (FrameSink-based tab and window
+    capture).
+
+    Warning: This metric does not include reports from clients with
+    low-resolution clocks.
+  </summary>
+</histogram>
+
+<histogram name="Media.VideoCapture.FrameSink.TotalCaptureLatency" units="ms"
+    expires_after="2027-12-01">
+  <owner>jophba@chromium.org</owner>
+  <owner>openscreen-eng@google.com</owner>
+  <summary>
+    Measures the end-to-end latency from when Viz started capturing a frame
+    (capture_begin_time) until VideoCaptureImpl::OnVideoFrameReady() is ready to
+    deliver it to tracks in the renderer. Format-agnostic across I420 and NV12.
+    Recorded on every delivered frame whose metadata includes both
+    capture_begin_time and capture_end_time (FrameSink-based tab and window
+    capture).
+  </summary>
+</histogram>
+
 <histogram name="Media.VideoCapture.Height" units="pixels"
     expires_after="2027-08-01">
   <owner>hiroh@chromium.org</owner>
@@ -9560,7 +9597,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.WatchTime.AudioVideo.Muted.{Category}" units="ms"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>dalecurtis@chromium.org</owner>
   <owner>media-dev-uma@chromium.org</owner>
   <summary>
@@ -9604,7 +9641,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.WatchTime.{TrackType}.Background.{Category}" units="ms"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>dalecurtis@chromium.org</owner>
   <owner>media-dev-uma@chromium.org</owner>
   <summary>
@@ -9645,7 +9682,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.WatchTime.{TrackType}.Discarded.{Category}" units="ms"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>dalecurtis@chromium.org</owner>
   <owner>media-dev-uma@chromium.org</owner>
   <summary>
@@ -9674,7 +9711,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Media.WatchTime{MediaWatchTimeCategories}" units="ms"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>dalecurtis@chromium.org</owner>
   <owner>media-dev-uma@chromium.org</owner>
   <summary>

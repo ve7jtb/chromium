@@ -138,7 +138,6 @@ Kitu atveju tai bus užblokuota pagal jūsų privatumo nustatymus. Taip turinys,
 <translation id="1227224963052638717">Nežinoma politika.</translation>
 <translation id="1227677022489889280">Nurodykite perkėlimo priežastį (būtina)</translation>
 <translation id="1228893227497259893">Netinkamas subjekto identifikatorius</translation>
-<translation id="122989279399348496">Kai esate prisijungę, <ph name="DOMAIN" /> gali patvirtinti <ph name="EMAIL" /> palaikomose svetainėse, kad jums nereikėtų tikrinti gautųjų</translation>
 <translation id="1230244617745022071"><ph name="SOURCE" /> (aptikta automatiškai)</translation>
 <translation id="1232569758102978740">Be pavadinimo</translation>
 <translation id="1234539281285007945">Laukas „<ph name="FIELD_1" />“ yra būtinas</translation>
@@ -204,7 +203,6 @@ Kitu atveju tai bus užblokuota pagal jūsų privatumo nustatymus. Taip turinys,
           <ph name="LIST_ITEM" />interneto paslaugų teikėjas.
         <ph name="END_LIST" /></translation>
 <translation id="133753543318803399">Dokumentą išdavusi valstybė</translation>
-<translation id="1337692097987160377">Bendrinti šį skirtuką</translation>
 <translation id="1339601241726513588">Registracijos domenas:</translation>
 <translation id="1340482604681802745">Paėmimo adresas</translation>
 <translation id="1343830902827845050">Prisijungimas prie „Chrome“</translation>
@@ -547,7 +545,6 @@ Kitu atveju tai bus užblokuota pagal jūsų privatumo nustatymus. Taip turinys,
 <translation id="1919367280705858090">Gaukite pagalbos dėl konkretaus klaidos pranešimo</translation>
 <translation id="1919526244108283799">400 x 600 mm</translation>
 <translation id="192020519938775529">{COUNT,plural, =0{Nėra}=1{1 svetainė}one{# svetainė}few{# svetainės}many{# svetainės}other{# svetainių}}</translation>
-<translation id="192095259937375524">Mygtukas „Bendrinti šį skirtuką“; suaktyvinkite, jei norite bendrinti šį skirtuką bendrindami nuorodą, sukurdami QR kodą, perduodami turinį ir kt.</translation>
 <translation id="1924727005275031552">Naujas</translation>
 <translation id="1927930548546198515">„Chrome“ registruoja, kaip naudojate šią funkciją, pvz., užklausas ir elgseną, kai priimate ar ignoruojate pasiūlymus</translation>
 <translation id="1932098463447129402">Nuo</translation>
@@ -2915,6 +2912,7 @@ Jei norite paslėpti mokėjimo vėliau parinktis, eikite į <ph name="BEGIN_LINK
 <translation id="5841007907672481419">Iš <ph name="TYPE_1" /></translation>
 <translation id="5843987376989109187">Ši kalba dar nepalaikoma.
     <ph name="BEGIN_LINK" />Sužinokite daugiau<ph name="END_LINK" /></translation>
+<translation id="5847430652732393677">Jūsų organizacija stebi tinklo srautą</translation>
 <translation id="5848445080378515710">Peržiūrėjus užsakymą reikia prisijungti prie „<ph name="BNPL_ISSUER_NAME" />“ paskyros arba ją sukurti. Ši paskyra bus automatiškai susieta su „Google Wallet“.</translation>
 <translation id="5848916806551637625">„Pix“ paskyra bus susieta su <ph name="ACCOUNT_EMAIL" />. Jei norite išjungti „Pix“ kodo aptikimą, eikite į <ph name="BEGIN_LINK1" />„Chrome“ nustatymų skiltį<ph name="END_LINK1" />.</translation>
 <translation id="5851548754964597211">Skirtukų sąrašas</translation>
@@ -3343,6 +3341,7 @@ Jei norite paslėpti mokėjimo vėliau parinktis, eikite į <ph name="BEGIN_LINK
 <translation id="654687379535971584"><ph name="ORIGIN" />–<ph name="DESTINATION" /></translation>
 <translation id="6547208576736763147">Dvi skylės kairėje</translation>
 <translation id="6550245281449521513">Pelės užraktas neleidžiamas</translation>
+<translation id="6550289909915742225">Pasiūlymai ir premijos</translation>
 <translation id="6551737294564628267"><ph name="ATTRIBUTE_NAME" />, nauja</translation>
 <translation id="6552244083450538912">Jūsų veikla gali būti matoma: svetainėms, kuriose lankotės, jūsų darbdaviui ar mokslo įstaigai, jūsų interneto paslaugų teikėjui</translation>
 <translation id="6552566579578780089">Mokėjimai</translation>
@@ -3831,7 +3830,6 @@ Papildoma išsami informacija:
 <translation id="7399616692258236448">Vietovės užklausos automatiškai blokuojamos visose svetainėse, išskyrus svetaines, kuriose leidote tai daryti</translation>
 <translation id="7400418766976504921">URL adresas</translation>
 <translation id="7402375256128852434">Pridėkite naujausių skirtukų</translation>
-<translation id="7403392780200267761">Bendrinkite šį skirtuką bendrindami nuorodą, sukurdami QR kodą, perduodami ir kt.</translation>
 <translation id="7403591733719184120">Jūsų „<ph name="DEVICE_NAME" />“ tvarkomas</translation>
 <translation id="7404785524901232736">{NUM_SOURCES,plural, =1{Pasiūlymas pašalintas. Pradinis šaltinis nebus ištrintas.}one{Pasiūlymas pašalintas. Pradiniai šaltiniai nebus ištrinti.}few{Pasiūlymas pašalintas. Pradiniai šaltiniai nebus ištrinti.}many{Pasiūlymas pašalintas. Pradiniai šaltiniai nebus ištrinti.}other{Pasiūlymas pašalintas. Pradiniai šaltiniai nebus ištrinti.}}</translation>
 <translation id="7405878640835614059"><ph name="ENROLLMENT_DOMAIN" /> įdiegė papildomų funkcijų programų. Naudojant programas galima pasiekti kai kuriuos jūsų duomenis.</translation>
@@ -4635,6 +4633,7 @@ Papildoma išsami informacija:
 <translation id="8755125092386286553">A4x9</translation>
 <translation id="875657606603537618">įterptas turinys</translation>
 <translation id="8757526089434340176">Pasiekiamas „Google Pay“ pasiūlymas</translation>
+<translation id="8757610766390556726">Užpildyti pasiūlymų ir premijų duomenis</translation>
 <translation id="8758529215314160755">Galite redaguoti vardą <ph name="BEGIN_LINK" />„Google“ paskyroje<ph name="END_LINK" /> <ph name="ACCOUNT" />.</translation>
 <translation id="8759274551635299824">Ši kortelė nebegalioja</translation>
 <translation id="87601671197631245">Šioje svetainėje naudojama pasenusi saugos konfigūracija, todėl gali būti atskleista į šią svetainę siunčiama informacija (pvz., slaptažodžiai, pranešimai ar kredito kortelių duomenys).</translation>
@@ -4785,7 +4784,6 @@ Papildoma išsami informacija:
 <translation id="901834265349196618">El. paštas</translation>
 <translation id="90196294733273307">Buvo rodomas dialogo langas su išsamia kredito kortelės informacija</translation>
 <translation id="9020742383383852663">A8</translation>
-<translation id="9021429684248523859"><ph name="SHARE_THIS_PAGE_FOCUSED_FRIENDLY_MATCH_TEXT" />; jei norite bendrinti šį skirtuką bendrindami nuorodą, sukurdami QR kodą, perduodami ir kt., paspauskite tabuliavimo klavišą, tada – klavišą „Enter“</translation>
 <translation id="902590795160480390">Įkeliamas PDF</translation>
 <translation id="9026253329950610248">„Google“ svetainės</translation>
 <translation id="9027020981272345766">Išbandykite „Chrome Enterprise Core“</translation>

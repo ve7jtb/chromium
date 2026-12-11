@@ -6,6 +6,7 @@
 #define CONTENT_CHILD_FONT_DATA_FONT_DATA_MANAGER_H_
 
 #include <atomic>
+#include <cstdint>
 #include <list>
 #include <memory>
 #include <string>
@@ -25,7 +26,6 @@
 #include "mojo/public/cpp/bindings/remote.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
 #include "third_party/blink/public/platform/web_font_prewarmer.h"
-#include "third_party/freetype_buildflags.h"
 #include "third_party/skia/include/core/SkFontMgr.h"
 #include "third_party/skia/include/core/SkFontStyle.h"
 #include "third_party/skia/include/core/SkStream.h"
@@ -186,6 +186,14 @@ class CONTENT_EXPORT FontDataManager : public SkFontMgr,
                                 MatchFamilyRequestEqual>
       typeface_cache_ GUARDED_BY(typeface_cache_lock_);
 
+  // Post-IPC cache keyed by `MatchFamilyNameResult::typeface_id` (the
+  // browser-side `SkTypefaceID`). Unlike `typeface_cache_` (which keys by
+  // requested family/style before IPC to skip Mojo calls), this deduplicates
+  // `SkTypeface` instances when different requests (such as character fallback
+  // or aliased family names) resolve to the same font.
+  mutable base::HashingLRUCache<uint32_t, sk_sp<SkTypeface>>
+      resolved_typeface_cache_ GUARDED_BY(typeface_cache_lock_);
+
   // Family names the font service has no font for, see
   // IsKnownUnmatchedFamily().
   mutable base::HashingLRUCacheSet<std::string> unmatched_families_
@@ -219,12 +227,6 @@ class CONTENT_EXPORT FontDataManager : public SkFontMgr,
   // onCountFamilies or onGetFamilyName.
   mutable std::vector<std::string> family_names_ GUARDED_BY(family_names_lock_);
 
-  // FreeType font manager used on non-Windows platforms (e.g. Linux/ChromeOS)
-  // when the FreeType backend is selected. Windows exclusively uses DirectWrite
-  // typefaces (via DWriteFontTypeface).
-#if !BUILDFLAG(IS_WIN) && BUILDFLAG(ENABLE_FREETYPE)
-  sk_sp<SkFontMgr> custom_fnt_mgr_;
-#endif
   scoped_refptr<base::SingleThreadTaskRunner> main_task_runner_;
   scoped_refptr<base::SequencedTaskRunner> prewarm_task_runner_;
   mutable base::SequenceLocalStorageSlot<

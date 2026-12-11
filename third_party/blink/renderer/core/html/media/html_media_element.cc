@@ -68,6 +68,7 @@
 #include "third_party/blink/renderer/core/dom/events/event.h"
 #include "third_party/blink/renderer/core/dom/events/event_queue.h"
 #include "third_party/blink/renderer/core/dom/shadow_root.h"
+#include "third_party/blink/renderer/core/dom/slot_assignment_recalc_forbidden_scope.h"
 #include "third_party/blink/renderer/core/execution_context/agent.h"
 #include "third_party/blink/renderer/core/fileapi/url_file_api.h"
 #include "third_party/blink/renderer/core/frame/csp/content_security_policy.h"
@@ -990,6 +991,7 @@ void HTMLMediaElement::RemovedFrom(ContainerNode& insertion_point) {
     if (RuntimeEnabledFeatures::ContentVisibilityMediaPlaybackEnabled()) {
       if (auto* view = insertion_point.GetDocument().View()) {
         view->UnregisterFromLifecycleNotifications(this);
+        view->CancelOneShotPostLifecycleNotification(this);
       }
     }
   }
@@ -2176,7 +2178,8 @@ void HTMLMediaElement::NoneSupported(const String& input_message) {
   current_source_node_ = nullptr;
 
   String empty_string;
-  const String& message = MediaShouldBeOpaque() ? empty_string : input_message;
+  const String& message =
+      ErrorMessageShouldBeOpaque() ? empty_string : input_message;
 
   // 4.8.12.5
   // The dedicated media source failure steps are the following steps:
@@ -2260,8 +2263,9 @@ void HTMLMediaElement::MediaLoadingFailed(WebMediaPlayer::NetworkState error,
   bool should_be_opaque = MediaShouldBeOpaque();
   if (should_be_opaque)
     error = WebMediaPlayer::kNetworkStateNetworkError;
+  bool hide_error_message = should_be_opaque || ErrorMessageShouldBeOpaque();
   String empty_string;
-  const String& message = should_be_opaque ? empty_string : input_message;
+  const String& message = hide_error_message ? empty_string : input_message;
 
   StopPeriodicTimers();
 
@@ -3623,11 +3627,21 @@ void HTMLMediaElement::UpdateContentVisibilityState() {
 
   bool should_mute = false;
   if (isConnected()) {
-    // DOM mutation notifications (InsertedInto, RemovedFrom) run under
-    // SlotAssignmentRecalcForbiddenScope, where the flat-tree traversal below
-    // is not allowed. DidFinishPostLifecycleSteps recomputes the state once
-    // the tree is stable again.
-    if (GetDocument().IsSlotAssignmentRecalcForbidden()) {
+    // DOM mutation notifications (InsertedInto, RemovedFrom) and
+    // DisplayLockedStateChanged (during an ancestor frame's
+    // RunPostLifecycleSteps) run under SlotAssignmentRecalcForbiddenScope,
+    // where the flat-tree traversal below is not allowed.
+    // DidFinishPostLifecycleSteps recomputes the state once the tree is stable
+    // again; if this frame can be render-throttled (e.g. display-locked), the
+    // regular observer is suppressed, so request a one-shot kFireWhenThrottled
+    // notification.
+    if (SlotAssignmentRecalcForbiddenScope::IsForbidden()) {
+      if (LocalFrameView* frame_view = GetDocument().View();
+          frame_view && frame_view->CanThrottleRendering()) {
+        frame_view->RequestOneShotPostLifecycleNotification(
+            this, LocalFrameView::PostLifecycleNotificationBehavior::
+                      kFireWhenThrottled);
+      }
       return;
     }
     // A Picture-in-Picture video is presented in its own window, so a skipped
@@ -4234,6 +4248,15 @@ void HTMLMediaElement::TimeChanged() {
       //  abort these steps.
       Seek(EarliestPossiblePosition());
     } else {
+      // The current playback position has changed to the end of the media
+      // resource, so run the "time marches on" steps. Otherwise cues ending at
+      // the end are never deactivated, as the cue event timer is cancelled
+      // below when playback is paused. This is done before queueing the
+      // timeupdate, pause and ended events so the cue events come first.
+      if (!IsShowPosterFlagSet()) {
+        GetCueTimeline().InvokeTimeMarchesOn();
+      }
+
       // Queue a task to fire a simple event named timeupdate at the media
       // element.
       ScheduleTimeupdateEvent(false);
@@ -4452,7 +4475,7 @@ void HTMLMediaElement::UpdatePlayState(
            << ") - shouldBePlaying = " << base::ToString(should_be_playing)
            << ", isPlaying = " << base::ToString(is_playing);
 
-  if (should_be_playing && !muted()) {
+  if (should_be_playing && EffectiveMediaVolume()) {
     was_always_muted_ = false;
   }
 
@@ -4544,6 +4567,7 @@ void HTMLMediaElement::
     media_player_observer_remote_set_->Value().Clear();
   }
 
+  is_encrypted_media_ = false;
   OnWebMediaPlayerCleared();
 }
 
@@ -5423,6 +5447,7 @@ void HTMLMediaElement::DidMediaMetadataChange(
   if (is_encrypted_media_changed) {
     UpdateVideoFrameAvailability();
   }
+  UpdateHardwareSecureVideoState();
 
   OnRemotePlaybackMetadataChange();
 }
@@ -5640,6 +5665,14 @@ void HTMLMediaElement::RequestSaveVideoFrame() {}
 bool HTMLMediaElement::MediaShouldBeOpaque() const {
   return !IsMediaDataCorsSameOrigin() && ready_state_ < kHaveMetadata &&
          network_state_maximum_ >= NetworkState::kNetworkLoading;
+}
+
+bool HTMLMediaElement::ErrorMessageShouldBeOpaque() const {
+  if (ready_state_ < kHaveMetadata) {
+    return MediaShouldBeOpaque();
+  }
+  return web_media_player_ && !media_source_attachment_ &&
+         web_media_player_->WouldTaintOrigin();
 }
 
 void HTMLMediaElement::SetError(MediaError* error) {

@@ -18,12 +18,17 @@ namespace browser_actuator {
 BASE_DECLARE_FEATURE(kBrowserActuator);
 BASE_DECLARE_FEATURE(kBrowserActuatorInternals);
 #if BUILDFLAG(IS_MAC)
+BASE_DECLARE_FEATURE(kBrowserActuatorColocationProof);
 BASE_DECLARE_FEATURE(kBrowserActuatorProfileRegistry);
+BASE_DECLARE_FEATURE(kBrowserActuatorLocalActuationService);
 #endif  // BUILDFLAG(IS_MAC)
 BASE_DECLARE_FEATURE(kEnableBrowserActuatorForGlicExperimentalTriggering);
 
 // Enables Chrome-initiated task ingress sessions.
 BASE_DECLARE_FEATURE(kBrowserActuatorTaskIngress);
+
+// Enables recording and uploading actuation flow logs.
+BASE_DECLARE_FEATURE(kBrowserActuatorFlowLogging);
 
 // The OAuth2 scope used by the Browser Actuator for authentication with
 // Google APIs. This is configurable via Finch to support testing.

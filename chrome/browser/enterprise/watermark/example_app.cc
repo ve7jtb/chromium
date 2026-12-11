@@ -6,6 +6,7 @@
 #include "base/command_line.h"
 #include "base/test/test_timeouts.h"
 #include "chrome/browser/enterprise/watermark/watermark_example.h"
+#include "ui/views/examples/example_descriptor.h"
 #include "ui/views/examples/examples_main_proc.h"
 #include "ui/views/examples/examples_window.h"
 
@@ -17,8 +18,9 @@ int main(int argc, char** argv) {
 
   base::AtExitManager at_exit;
 
-  views::examples::ExampleVector examples;
-  examples.push_back(std::make_unique<WatermarkExample>());
+  views::examples::ExampleDescriptorVector examples;
+  examples.push_back(
+      views::examples::MakeExampleDescriptor<WatermarkExample>("Watermark"));
   return static_cast<int>(
       views::examples::ExamplesMainProc(false, std::move(examples)));
 }

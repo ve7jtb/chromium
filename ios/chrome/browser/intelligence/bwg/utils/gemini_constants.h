@@ -8,6 +8,8 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 
+#import "url/gurl.h"
+
 namespace gemini {
 
 // The different entrypoints from which Gemini was opened.
@@ -48,6 +50,8 @@ enum class EntryPoint {
   ContextualCueInfobar = 16,
   // Gemini was opened via "Edit prompt" in the contextual cue settings sheet.
   ContextualCueEditPrompt = 17,
+  // Gemini was opened from the Magic Stack tip.
+  MagicStackTip = 18,
   // The entry point is unknown.
   Unknown = 100,
   kMaxValue = Unknown,
@@ -154,10 +158,7 @@ enum class GenAiDefaultSettingsPolicy {
 enum class FirstRunState {
   // Initial state, when the flow was never started by the user.
   kPending = 0,
-  // The First Run flow was shown to the user but they did not proceed til the
-  // end and
-  // give their explicit consent to Gemini usage.
-  kStarted = 1,
+  // kStarted = 1, // Deprecated, no longer used.
   // The user completed the First Run flow and gave their consent to Gemini
   // usage.
   kCompleted = 2,
@@ -272,6 +273,10 @@ enum class GeminiFirstRunType {
 // account.
 @property(nonatomic, assign) BOOL isMismatchedAccount;
 
+// An optional HTTPS target URL to open in a new tab once account eligibility
+// passes. Empty by default so existing entry points act on the active tab.
+@property(nonatomic, assign) GURL targetURL;
+
 // Initializes with the given entry point.
 - (instancetype)initWithEntryPoint:(gemini::EntryPoint)entryPoint;
 
@@ -336,6 +341,10 @@ extern NSString* const kGeminiLivePrivacyNoticeLinkAction;
 extern NSString* const kGeminiLiveLearnMoreLinkAction;
 extern NSString* const kGeminiLivePrivacyPolicyLinkAction;
 extern NSString* const kGeminiLivePrivacyHubManagedLinkAction;
+
+// Action identifiers for links in the Gemini Actor First Run consent rows.
+extern NSString* const kGeminiActorSafelyLinkAction;
+extern NSString* const kGeminiActorUnexpectedResultsLinkAction;
 
 // Action identifier for links in the Gemini consent footnote.
 extern NSString* const kGeminiFirstFootnoteLinkAction;

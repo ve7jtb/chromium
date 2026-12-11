@@ -17,7 +17,9 @@ enum class VerticalTabStripEntryPoint {
   kTabContextMenu = 3,
   kMacViewMenu = 4,
   kWhatsNew = 5,
-  kMaxValue = kWhatsNew,
+  kIph = 6,
+  kUndoInfoBar = 7,
+  kMaxValue = kUndoInfoBar,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/tab/enums.xml:VerticalTabStripEntryPoint)
 

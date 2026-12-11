@@ -138,7 +138,6 @@ To će u suprotnom biti onemogućeno na temelju vaših postavki privatnosti. To 
 <translation id="1227224963052638717">Nepoznato pravilo.</translation>
 <translation id="1227677022489889280">Navedite razlog za premještanje (obavezno)</translation>
 <translation id="1228893227497259893">Pogrešan identifikator entiteta</translation>
-<translation id="122989279399348496">Dok ste prijavljeni, <ph name="DOMAIN" /> može potvrditi e-adresu <ph name="EMAIL" /> na podržanim web-lokacijama kako ne biste morali provjeravati pristiglu poštu</translation>
 <translation id="1230244617745022071"><ph name="SOURCE" /> (automatski otkriveno)</translation>
 <translation id="1232569758102978740">Neimenovano</translation>
 <translation id="1234539281285007945"><ph name="FIELD_1" /> je obavezno polje</translation>
@@ -204,7 +203,6 @@ To će u suprotnom biti onemogućeno na temelju vaših postavki privatnosti. To 
           <ph name="LIST_ITEM" />vašem davatelju internetskih usluga.
         <ph name="END_LIST" /></translation>
 <translation id="133753543318803399">Država izdavanja</translation>
-<translation id="1337692097987160377">Dijeli ovu karticu</translation>
 <translation id="1339601241726513588">Domena upisa:</translation>
 <translation id="1340482604681802745">Adresa preuzimanja</translation>
 <translation id="1343830902827845050">Prijava u Chrome</translation>
@@ -547,7 +545,6 @@ To će u suprotnom biti onemogućeno na temelju vaših postavki privatnosti. To 
 <translation id="1919367280705858090">Pomoć za konkretne poruke pogreške</translation>
 <translation id="1919526244108283799">400 x 600 mm</translation>
 <translation id="192020519938775529">{COUNT,plural, =0{Nijedna}=1{1 web-lokacija}one{# web-lokacija}few{# web-lokacije}other{# web-lokacija}}</translation>
-<translation id="192095259937375524">Gumb Dijeli ovu karticu, aktivirajte ga da biste podijelili ovu karticu dijeljenjem veze, izradom QR koda, emitiranjem i na druge načine</translation>
 <translation id="1924727005275031552">Novo</translation>
 <translation id="1927930548546198515">Chrome bilježi kako upotrebljavate značajku, na primjer vaše zahtjeve i ponašanje kad prihvatite ili zanemarite prijedloge</translation>
 <translation id="1932098463447129402">Ne prije</translation>
@@ -2913,6 +2910,7 @@ Da biste sakrili opcije plaćanja kasnije, otvorite <ph name="BEGIN_LINK" />post
 <translation id="5841007907672481419">Izvor: <ph name="TYPE_1" /></translation>
 <translation id="5843987376989109187">Taj jezik još nije podržan.
     <ph name="BEGIN_LINK" />Saznajte više<ph name="END_LINK" /></translation>
+<translation id="5847430652732393677">Vaša organizacija nadzire mrežni promet</translation>
 <translation id="5848445080378515710">Nakon što pregledate narudžbu, morate se prijaviti na <ph name="BNPL_ISSUER_NAME" /> račun ili ga izraditi. Taj će se račun automatski povezati u Google Walletu.</translation>
 <translation id="5848916806551637625">Pix račun povezat će se s računom <ph name="ACCOUNT_EMAIL" />. Da biste isključili otkrivanje Pix koda, otvorite <ph name="BEGIN_LINK1" />postavke Chromea<ph name="END_LINK1" />.</translation>
 <translation id="5851548754964597211">Popis kartica</translation>
@@ -3341,6 +3339,7 @@ Da biste sakrili opcije plaćanja kasnije, otvorite <ph name="BEGIN_LINK" />post
 <translation id="654687379535971584"><ph name="ORIGIN" /> – <ph name="DESTINATION" /></translation>
 <translation id="6547208576736763147">Dvostruko bušenje s lijeve strane</translation>
 <translation id="6550245281449521513">Zaključavanje miša nije dopušteno</translation>
+<translation id="6550289909915742225">Ponude i nagrade</translation>
 <translation id="6551737294564628267"><ph name="ATTRIBUTE_NAME" />, novo</translation>
 <translation id="6552244083450538912">Vaša aktivnost može biti vidljiva: web-lokacijama koje posjećujete, vašem poslodavcu ili školi, vašem davatelju internetskih usluga</translation>
 <translation id="6552566579578780089">Plaćanja</translation>
@@ -3829,7 +3828,6 @@ Dodatne pojedinosti:
 <translation id="7399616692258236448">Zahtjevi za lokacije automatski se blokiraju za sve web-lokacije osim onih koje dopustite</translation>
 <translation id="7400418766976504921">URL</translation>
 <translation id="7402375256128852434">Dodajte nedavne kartice</translation>
-<translation id="7403392780200267761">Podijelite ovu karticu dijeljenjem veze, izradom QR koda, emitiranjem i na druge načine</translation>
 <translation id="7403591733719184120">Uređaj <ph name="DEVICE_NAME" /> upravljani je uređaj</translation>
 <translation id="7404785524901232736">{NUM_SOURCES,plural, =1{Prijedlog je uklonjen. Vaš se izvorni unos neće izbrisati.}one{Prijedlog je uklonjen. Vaši se izvorni unosi neće izbrisati.}few{Prijedlog je uklonjen. Vaši se izvorni unosi neće izbrisati.}other{Prijedlog je uklonjen. Vaši se izvorni unosi neće izbrisati.}}</translation>
 <translation id="7405878640835614059">Domena <ph name="ENROLLMENT_DOMAIN" /> instalirala je aplikacije za dodatne funkcije. Aplikacije imaju pristup nekim vašim podacima.</translation>
@@ -4633,6 +4631,7 @@ Dodatne pojedinosti:
 <translation id="8755125092386286553">A4x9</translation>
 <translation id="875657606603537618">ugrađeni sadržaj</translation>
 <translation id="8757526089434340176">Dostupna je ponuda Google Paya</translation>
+<translation id="8757610766390556726">Umetni ponude i nagrade</translation>
 <translation id="8758529215314160755">Ime možete urediti na svojem <ph name="BEGIN_LINK" />Google računu<ph name="END_LINK" /> <ph name="ACCOUNT" /></translation>
 <translation id="8759274551635299824">Ta je kartica istekla</translation>
 <translation id="87601671197631245">Ova web-lokacija upotrebljava zastarjelu sigurnosnu konfiguraciju, pa bi vaši podaci (na primjer zaporke, poruke ili brojevi kreditnih kartica) mogli biti otkriveni kad se šalju na nju.</translation>
@@ -4783,7 +4782,6 @@ Dodatne pojedinosti:
 <translation id="901834265349196618">e-pošta</translation>
 <translation id="90196294733273307">Prikazao se dijaloški okvir s pojedinostima o kreditnoj kartici</translation>
 <translation id="9020742383383852663">A8</translation>
-<translation id="9021429684248523859"><ph name="SHARE_THIS_PAGE_FOCUSED_FRIENDLY_MATCH_TEXT" />, pritisnite Tab, a zatim Enter da biste podijelili ovu karticu dijeljenjem veze, izradom QR koda, emitiranjem i na druge načine</translation>
 <translation id="902590795160480390">Učitavanje PDF-a</translation>
 <translation id="9026253329950610248">Google web-lokacije</translation>
 <translation id="9027020981272345766">Isprobajte Chrome Enterprise Core</translation>

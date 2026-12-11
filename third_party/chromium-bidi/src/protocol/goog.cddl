@@ -36,7 +36,8 @@ GoogCommand = (
   goog_cdp.GetSession //
   goog_cdp.ResolveRealm //
   goog_cdp.SendCommand //
-  goog_session.SetAcl
+  goog_session.RequestAccess //
+  goog_session.RevokeAccess
 )
 
 GoogResult = (
@@ -44,7 +45,7 @@ GoogResult = (
   goog_cdp.GetSessionResult /
   goog_cdp.ResolveRealmResult /
   goog_cdp.SendCommandResult /
-  goog_session.SetAclResult
+  goog_session.RequestAccessResult
 )
 
 GoogEvent = (
@@ -157,50 +158,79 @@ goog_cdp.EventParameters = {
 
 ; `goog:session` module: restricted sessions with an access control list (ACL).
 
-; Commands allowed, and events delivered, for a navigable or for the whole
-; session. Unsupported commands and events grant nothing.
-goog_session.AclEntry = {
-  ? commands: [* text],
-  ? events: [* text],
+; Unique identifier for an access grant within a restricted session.
+goog_session.GrantId = text
+
+; Party that added an access grant.
+goog_session.GrantSource = "agent" / "user" / "userAgent"
+
+; An access grant in a restricted session.
+; * `grant` is a session-unique grant ID.
+; * `source` identifies who added the grant; clients can only revoke `"agent"`
+;   grants.
+; * `reason` is the `reason` text of the `goog:session.requestAccess` call that
+;   requested the grant, or `null`.
+; * `context: null` scopes the grant to commands and events that do not target
+;   a navigable; a navigable ID scopes it to that top-level navigable.
+; * `active` is `true` while the grant gives access, or `false` if suspended.
+goog_session.AccessGrant = {
+  grant: goog_session.GrantId,
+  source: goog_session.GrantSource,
+  reason: text / null,
+  commands: [* text],
+  events: [* text],
+  context: browsingContext.BrowsingContext / null,
+  active: bool,
 }
 
-; Session-wide default entry and entries per top-level navigable. Unknown or
-; non-top-level navigables grant nothing.
-goog_session.Acl = {
-  ? default: goog_session.AclEntry,
-  ? perNavigable: { * browsingContext.BrowsingContext => goog_session.AclEntry },
+; Single access grant entry requested by `goog:session.requestAccess`.
+; * At least one of `commands` or `events` must be non-empty.
+; * When `context` is absent or `null`, only non-navigable commands and events
+;   are valid; when `context` is a navigable ID, only navigable commands and
+;   events and a known top-level navigable are valid.
+; * `browsingContext.getTree` is valid in both: without `context` for the tab
+;   overview, or with `context` for `root` in that navigable.
+goog_session.AccessGrantRequest = {
+  commands: [* text],
+  events: [* text],
+  ? context: browsingContext.BrowsingContext / null,
 }
 
-; Requests or retracts access. `acl` is the full desired ACL, not a diff,
-; so the call is idempotent. `reason` tells the user why the access is
-; needed and should be sent when requesting it; it is untrusted client text.
-; The result has the ACL now in effect and, if the browser refused part of the
-; request, the refused entries in `denied`, with an optional `reason` from the
-; browser.
-; * `goog:session.setAcl` requests are processed one at a time, in order. Other
-;   commands don't wait for them and are checked against the ACL in effect.
-; * A malformed `acl` fails with `invalid argument` and changes nothing.
+; Requests one or more independent access grants for a restricted session.
+; * `grants` must be non-empty and is approved or rejected all-or-nothing.
+; * The result has one new grant per item in `grants`, in the same order.
+; * `reason` tells the user why the access is needed; it is untrusted client
+;   text.
 ; * Always allowed in restricted sessions without an ACL grant.
-goog_session.SetAcl = (
-  method: "goog:session.setAcl",
-  params: goog_session.SetAclParameters
+goog_session.RequestAccess = (
+  method: "goog:session.requestAccess",
+  params: goog_session.RequestAccessParameters
 )
 
-goog_session.SetAclParameters = {
-  acl: goog_session.Acl,
+goog_session.RequestAccessParameters = {
+  grants: [+ goog_session.AccessGrantRequest],
   ? reason: text,
 }
 
-goog_session.SetAclResult = {
-  acl: goog_session.Acl,
-  ? denied: {
-    acl: goog_session.Acl,
-    ? reason: text,
-  },
+goog_session.RequestAccessResult = {
+  grants: [+ goog_session.AccessGrant],
 }
 
-; Emitted whenever the browser updates a restricted session's ACL (e.g. when
-; the user revokes permissions).
+; Retracts `"agent"` grants by ID. Unknown, already-revoked, and non-`"agent"`
+; grant IDs are ignored. Returns `EmptyResult`.
+; * Always allowed in restricted sessions without an ACL grant.
+goog_session.RevokeAccess = (
+  method: "goog:session.revokeAccess",
+  params: goog_session.RevokeAccessParameters
+)
+
+goog_session.RevokeAccessParameters = {
+  grants: [+ goog_session.GrantId],
+}
+
+; Emitted whenever the browser changes the access grants of a restricted
+; session (e.g. when the user revokes access).
+; * `grants` is the full list of the session's grants, active and suspended.
 ; * Always delivered to restricted sessions without `session.subscribe` and
 ;   not controlled by the ACL.
 goog_session.Changed = (
@@ -209,6 +239,6 @@ goog_session.Changed = (
 )
 
 goog_session.ChangedParameters = {
-  acl: goog_session.Acl,
+  grants: [* goog_session.AccessGrant],
   ? reason: text,
 }

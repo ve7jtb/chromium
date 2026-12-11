@@ -110,6 +110,7 @@
 #include "extensions/browser/lazy_context_id.h"
 #include "extensions/browser/permissions/active_tab_permission_granter.h"
 #include "extensions/browser/permissions/scripting_permissions_modifier.h"
+#include "extensions/browser/permissions_manager.h"
 #include "extensions/browser/process_manager.h"
 #include "extensions/browser/service_worker/service_worker_task_queue.h"
 #include "extensions/browser/service_worker/service_worker_test_utils.h"
@@ -120,6 +121,7 @@
 #include "extensions/common/mojom/event_router.mojom-test-utils.h"
 #include "extensions/common/switches.h"
 #include "extensions/test/extension_test_message_listener.h"
+#include "extensions/test/permissions_manager_waiter.h"
 #include "extensions/test/result_catcher.h"
 #include "extensions/test/test_extension_dir.h"
 #include "google_apis/gaia/gaia_switches.h"
@@ -2407,6 +2409,78 @@ IN_PROC_BROWSER_TEST_P(ExtensionWebRequestApiTestWithContextType,
 
   EXPECT_TRUE(HasSeenWebRequestInBackgroundScript(extension, profile(),
                                                   kCrossSiteHost));
+}
+
+// Tests that an extension with withheld host permissions does not observe
+// webRequest events for requests initiated by the extension itself to withheld
+// hosts, while still observing them for granted hosts.
+IN_PROC_BROWSER_TEST_F(ExtensionWebRequestApiTest,
+                       WebRequestWithheldPermissionsExtensionInitiated) {
+  ASSERT_TRUE(StartEmbeddedTestServer());
+
+  TestExtensionDir test_dir;
+  test_dir.WriteManifest(R"({
+    "name": "Web Request Withheld Extension Initiated",
+    "manifest_version": 3,
+    "version": "1.0",
+    "permissions": ["webRequest"],
+    "host_permissions": ["<all_urls>"],
+    "background": {"service_worker": "sw.js"}
+  })");
+  test_dir.WriteFile(FILE_PATH_LITERAL("sw.js"), R"(
+    const seenHosts = [];
+    let resolveBarrier = null;
+    chrome.webRequest.onBeforeSendHeaders.addListener(
+        (details) => {
+          const host = new URL(details.url).hostname;
+          seenHosts.push(host);
+          if (host === 'allowed.com' && resolveBarrier) {
+            resolveBarrier();
+          }
+        },
+        {urls: ['<all_urls>']},
+        ['requestHeaders', 'extraHeaders']);
+    self.runFetches = async (withheldUrl, allowedUrl) => {
+      const barrier = new Promise((resolve) => { resolveBarrier = resolve; });
+      await fetch(withheldUrl, {mode: 'no-cors', cache: 'no-store'});
+      await fetch(allowedUrl, {cache: 'no-store'});
+      await barrier;
+      return seenHosts;
+    };
+    chrome.test.sendMessage('ready');
+  )");
+
+  ExtensionTestMessageListener ready_listener("ready");
+  const Extension* extension = LoadExtension(test_dir.UnpackedPath());
+  ASSERT_TRUE(extension);
+  ASSERT_TRUE(ready_listener.WaitUntilSatisfied());
+
+  ScriptingPermissionsModifier modifier(profile(),
+                                        base::WrapRefCounted(extension));
+  {
+    PermissionsManagerWaiter waiter(PermissionsManager::Get(profile()));
+    modifier.SetWithholdHostPermissions(true);
+    waiter.WaitForExtensionPermissionsUpdate();
+  }
+  {
+    PermissionsManagerWaiter waiter(PermissionsManager::Get(profile()));
+    modifier.GrantHostPermission(GURL("http://allowed.com/"));
+    waiter.WaitForExtensionPermissionsUpdate();
+  }
+
+  const GURL withheld_url =
+      embedded_test_server()->GetURL("example.com", "/empty.html");
+  const GURL allowed_url =
+      embedded_test_server()->GetURL("allowed.com", "/empty.html");
+  base::Value result = ExecuteScriptAndReturnValue(
+      extension->id(), profile(),
+      content::JsReplace(
+          "self.runFetches($1, $2).then("
+          "    hosts => chrome.test.sendScriptResult(hosts),"
+          "    err => chrome.test.sendScriptResult(String(err)));",
+          withheld_url, allowed_url));
+  ASSERT_TRUE(result.is_list()) << result;
+  EXPECT_EQ(base::ListValue().Append("allowed.com"), result.GetList());
 }
 
 // Tests behavior when an extension has withheld access to a request's URL, but
@@ -6224,6 +6298,57 @@ IN_PROC_BROWSER_TEST_P(RedirectInfoWebRequestApiTest,
       errors[1]->message());
 }
 
+// Tests that a blocking response that fails validation is dropped as a whole,
+// including its valid fields.
+IN_PROC_BROWSER_TEST_F(ExtensionWebRequestApiTest, InvalidResponseIsDropped) {
+  ASSERT_TRUE(StartEmbeddedTestServer());
+  const GURL url =
+      embedded_test_server()->GetURL("example.com", "/simple.html");
+  const GURL redirect_url =
+      embedded_test_server()->GetURL("redirect.test", "/simple.html");
+
+  TestExtensionDir test_dir;
+  test_dir.WriteManifest(R"({
+        "name": "Invalid response",
+        "manifest_version": 2,
+        "version": "0.1",
+        "background": {"scripts": ["background.js"], "persistent": true},
+        "permissions": ["<all_urls>", "webRequest", "webRequestBlocking"]
+      })");
+  // The redirect URL is valid, but the response isn't: it can't have both
+  // request and response headers.
+  test_dir.WriteFile(FILE_PATH_LITERAL("background.js"),
+                     content::JsReplace(R"(
+        chrome.webRequest.onBeforeRequest.addListener(() => {
+          return {redirectUrl: $1, requestHeaders: [], responseHeaders: []};
+        }, {urls: ['*://example.com/*'], types: ['main_frame']}, ['blocking']);
+        chrome.test.sendMessage('ready');
+      )",
+                                        redirect_url));
+
+  ErrorConsoleTestObserver error_observer(2u, profile());
+  error_observer.EnableErrorCollection();
+
+  ExtensionTestMessageListener listener("ready");
+  const Extension* extension = LoadExtension(test_dir.UnpackedPath());
+  ASSERT_TRUE(extension);
+  ASSERT_TRUE(listener.WaitUntilSatisfied());
+
+  content::WebContents* web_contents = GetActiveWebContents();
+  ASSERT_TRUE(NavigateToURL(web_contents, url));
+  // The navigation is not redirected.
+  EXPECT_EQ(url, web_contents->GetLastCommittedURL());
+
+  error_observer.WaitForErrors();
+  const ErrorList& errors =
+      ErrorConsole::Get(profile())->GetErrorsForExtension(extension->id());
+  ASSERT_EQ(2u, errors.size());
+  EXPECT_EQ(
+      u"Unchecked runtime.lastError: requestHeaders and responseHeaders "
+      u"cannot both be present.",
+      errors[1]->message());
+}
+
 #if BUILDFLAG(ENABLE_EXTENSIONS)
 // Depends on LoginHandler, which doesn't work on android.
 class ProxyCORSWebRequestApiTest
@@ -7366,7 +7491,7 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
   // A single webRequest listener should be registered.
   EXPECT_EQ(1u, web_request_router()->GetListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
-  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
 
   // Stop the service worker.
@@ -7379,7 +7504,7 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
   // inactive listener.
   EXPECT_EQ(0u, web_request_router()->GetListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
-  EXPECT_EQ(1u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(1u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
 
   // Navigate to block.example. The request should be blocked by the extension.
@@ -7452,9 +7577,9 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
                     profile(), "webRequest.onBeforeRequest"));
   EXPECT_EQ(1u, web_request_router()->GetListenerCountForTesting(
                     profile(), "webRequest.onHeadersReceived"));
-  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
-  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onHeadersReceived"));
 
   // Navigate to block.example. The worker will start, and register the
@@ -7479,9 +7604,9 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
                     profile(), "webRequest.onBeforeRequest"));
   EXPECT_EQ(0u, web_request_router()->GetListenerCountForTesting(
                     profile(), "webRequest.onHeadersReceived"));
-  EXPECT_EQ(1u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(1u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
-  EXPECT_EQ(1u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(1u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onHeadersReceived"));
 
   // Navigate to block.example. The worker will start, but NOT register the
@@ -7688,7 +7813,7 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
   // A single listener should be registered.
   EXPECT_EQ(1u, web_request_router()->GetListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
-  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
 
   // Navigate to a URL. The request should be seen by the extension.
@@ -7715,7 +7840,7 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
   // inactive listener.
   EXPECT_EQ(0u, web_request_router()->GetListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
-  EXPECT_EQ(1u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(1u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
 
   {
@@ -7735,7 +7860,7 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
   // The inactive listener should have been reactivated...
   EXPECT_EQ(1u, web_request_router()->GetListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
-  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
 
   // ... and the extension should have seen the request.
@@ -7848,7 +7973,7 @@ IN_PROC_BROWSER_TEST_F(
 
   EXPECT_EQ(1u, web_request_router()->GetListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
-  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
 
   // An extension with a non-blocking listener that registers the first
@@ -7888,7 +8013,7 @@ IN_PROC_BROWSER_TEST_F(
 
   EXPECT_EQ(2u, web_request_router()->GetListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
-  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
 
   // Stop the non-blocking extension's service worker, making its listener
@@ -7902,7 +8027,7 @@ IN_PROC_BROWSER_TEST_F(
   // listener (non-blocking).
   EXPECT_EQ(1u, web_request_router()->GetListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
-  EXPECT_EQ(1u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(1u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
 
   // Stop the blocking extension's service worker too.
@@ -8047,7 +8172,7 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
 
   EXPECT_EQ(1u, web_request_router()->GetListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
-  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
 
   std::optional<WorkerId> worker_id = GetWorkerIdForExtension(extension->id());
@@ -8062,13 +8187,13 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
   ASSERT_TRUE(base::test::RunUntil([&]() {
     return web_request_router()->GetListenerCountForTesting(
                profile(), "webRequest.onBeforeRequest") == 0u &&
-           web_request_router()->GetInactiveListenerCount(
+           web_request_router()->GetInactiveListenerCountForTesting(
                profile(), "webRequest.onBeforeRequest") == 1u;
   }));
 
   EXPECT_EQ(0u, web_request_router()->GetListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
-  EXPECT_EQ(1u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(1u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
 
   // Simulate a stale inactive listener, e.g. one left over from an earlier run
@@ -8086,13 +8211,12 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
   ASSERT_TRUE(stale_filter.InitFromValue(stale_filter_value, &error)) << error;
   ASSERT_TRUE(web_request_router()->AddEventListener(
       profile(), extension->id(), extension->name(),
-      "webRequest.onBeforeRequest", "webRequest.onBeforeRequest",
-      std::move(stale_filter),
+      "webRequest.onBeforeRequest", std::move(stale_filter),
       extension_web_request_api_helpers::ExtraInfoSpec::BLOCKING,
       -1 /* render_process_id */, 0 /* web_view_instance_id */,
       -1 /* worker_thread_id */, blink::mojom::kInvalidServiceWorkerVersionId,
       true /* is_lazy */));
-  EXPECT_EQ(2u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(2u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
 
   // Navigating to the stale filter should wake the worker. The worker then
@@ -8115,7 +8239,7 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
   EXPECT_EQ(url, web_contents->GetLastCommittedURL());
   EXPECT_EQ(1u, web_request_router()->GetListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
-  EXPECT_EQ(1u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(1u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
 }
 
@@ -8150,7 +8274,7 @@ IN_PROC_BROWSER_TEST_F(
 
   EXPECT_EQ(1u, web_request_router()->GetListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
-  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
 
   browsertest_util::StopServiceWorkerForExtensionGlobalScope(profile(),
@@ -8160,7 +8284,7 @@ IN_PROC_BROWSER_TEST_F(
 
   EXPECT_EQ(0u, web_request_router()->GetListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
-  EXPECT_EQ(1u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(1u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
 
   DisableExtension(extension->id());
@@ -8168,7 +8292,7 @@ IN_PROC_BROWSER_TEST_F(
 
   EXPECT_EQ(0u, web_request_router()->GetListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
-  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
 }
 
@@ -8211,7 +8335,7 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
   // registrations share a single browser-side record.
   EXPECT_EQ(1u, web_request_router()->GetListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
-  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
 
   // Remove one of the listeners. The shared browser-side record remains, and
@@ -8228,7 +8352,7 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
 
   EXPECT_EQ(1u, web_request_router()->GetListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
-  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
 
   // Navigate to a page and verify that only the second listener fires.
@@ -8318,7 +8442,7 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest,
   base::RunLoop().RunUntilIdle();
   EXPECT_EQ(1u, web_request_router()->GetListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
-  EXPECT_EQ(1u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(1u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
 
   {
@@ -8429,7 +8553,7 @@ IN_PROC_BROWSER_TEST_F(
 
   EXPECT_EQ(1u, web_request_router()->GetListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
-  EXPECT_EQ(1u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(1u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
 
   {
@@ -9008,7 +9132,7 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest, AsyncListenerRegistration) {
   // A single webRequest listener should be registered.
   EXPECT_EQ(1u, web_request_router()->GetListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
-  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(0u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
 
   const GURL url =
@@ -9032,7 +9156,7 @@ IN_PROC_BROWSER_TEST_F(ManifestV3WebRequestApiTest, AsyncListenerRegistration) {
   // inactive listener.
   EXPECT_EQ(0u, web_request_router()->GetListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
-  EXPECT_EQ(1u, web_request_router()->GetInactiveListenerCount(
+  EXPECT_EQ(1u, web_request_router()->GetInactiveListenerCountForTesting(
                     profile(), "webRequest.onBeforeRequest"));
 
   // Reset the "will register" listener. However, we'll never reply this time,

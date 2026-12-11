@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 
-#include "base/hash/sha1.h"
+#include "base/i18n/language_tag.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/test/simple_test_clock.h"
@@ -34,7 +34,8 @@ namespace consent_auditor {
 namespace {
 
 // Fake product locate for testing.
-constexpr char kCurrentAppLocale[] = "en-US";
+constexpr base::i18n::LanguageTag kCurrentAppLocale =
+    base::i18n::GetKnownLanguageTag("en-US");
 
 // Fake Gaia ID for testing.
 constexpr GaiaId::Literal kGaiaId("testing_gaia_id");
@@ -129,7 +130,7 @@ TEST_F(ConsentAuditorImplTest, RecordGaiaConsentAsUserConsent) {
   EXPECT_EQ(now.since_origin().InMicroseconds(),
             consent.client_consent_time_usec());
   EXPECT_EQ(kGaiaId.ToString(), consent.obfuscated_gaia_id());
-  EXPECT_EQ(kCurrentAppLocale, consent.locale());
+  EXPECT_EQ(kCurrentAppLocale.tag_string(), consent.locale());
 
   EXPECT_TRUE(consent.has_sync_consent());
   const SyncConsent& actual_sync_consent = consent.sync_consent();
@@ -158,7 +159,7 @@ TEST_F(ConsentAuditorImplTest, RecordArcPlayConsentRevocation) {
   const UserConsentSpecifics& consent = consents[0];
 
   EXPECT_EQ(kGaiaId.ToString(), consent.obfuscated_gaia_id());
-  EXPECT_EQ(kCurrentAppLocale, consent.locale());
+  EXPECT_EQ(kCurrentAppLocale.tag_string(), consent.locale());
 
   EXPECT_TRUE(consent.has_arc_play_terms_of_service_consent());
   const ArcPlayTermsOfServiceConsent& actual_play_consent =
@@ -186,7 +187,7 @@ TEST_F(ConsentAuditorImplTest, RecordArcPlayConsent) {
                                    0xfc, 0xed, 0x84, 0x9e, 0xe1, 0xbb, 0x76,
                                    0xe7, 0x39, 0x1b, 0x93, 0xeb, 0x12};
   play_consent.set_play_terms_of_service_hash(std::string(
-      reinterpret_cast<const char*>(play_tos_hash), base::kSHA1Length));
+      reinterpret_cast<const char*>(play_tos_hash), std::size(play_tos_hash)));
   play_consent.set_play_terms_of_service_text_length(7);
 
   consent_auditor()->RecordArcPlayConsent(kGaiaId, play_consent);
@@ -197,7 +198,7 @@ TEST_F(ConsentAuditorImplTest, RecordArcPlayConsent) {
   const UserConsentSpecifics& consent = consents[0];
 
   EXPECT_EQ(kGaiaId.ToString(), consent.obfuscated_gaia_id());
-  EXPECT_EQ(kCurrentAppLocale, consent.locale());
+  EXPECT_EQ(kCurrentAppLocale.tag_string(), consent.locale());
 
   EXPECT_TRUE(consent.has_arc_play_terms_of_service_consent());
   const ArcPlayTermsOfServiceConsent& actual_play_consent =
@@ -205,7 +206,7 @@ TEST_F(ConsentAuditorImplTest, RecordArcPlayConsent) {
 
   EXPECT_EQ(7, actual_play_consent.play_terms_of_service_text_length());
   EXPECT_EQ(std::string(reinterpret_cast<const char*>(play_tos_hash),
-                        base::kSHA1Length),
+                        std::size(play_tos_hash)),
             actual_play_consent.play_terms_of_service_hash());
 
   EXPECT_EQ(kConfirmationMessageId, actual_play_consent.confirmation_grd_id());

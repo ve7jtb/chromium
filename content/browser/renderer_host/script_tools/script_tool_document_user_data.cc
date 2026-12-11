@@ -5,19 +5,18 @@
 #include "content/browser/renderer_host/script_tools/script_tool_document_user_data.h"
 
 #include <algorithm>
+#include <iterator>
 #include <optional>
 #include <utility>
 
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "content/browser/bad_message.h"
-#include "content/browser/renderer_host/frame_tree_node.h"
 #include "content/browser/renderer_host/render_frame_host_delegate.h"
 #include "content/browser/renderer_host/render_frame_host_impl.h"
-#include "content/browser/renderer_host/render_frame_host_manager.h"
 #include "content/browser/renderer_host/script_tools/script_tool_continuation_manager.h"
 #include "content/browser/renderer_host/script_tools/script_tool_page_user_data.h"
-#include "content/browser/site_instance_impl.h"
+#include "content/browser/renderer_host/script_tools/utils.h"
 #include "mojo/public/cpp/bindings/message.h"
 #include "services/network/public/cpp/is_potentially_trustworthy.h"
 #include "third_party/blink/public/common/features.h"
@@ -28,16 +27,6 @@
 namespace content {
 
 namespace {
-
-bool IsScriptToolExposedToOrigin(
-    const url::Origin& tool_owner_origin,
-    const std::vector<url::Origin>& exposed_origins,
-    const url::Origin& accessing_origin) {
-  if (accessing_origin.IsSameOriginWith(tool_owner_origin)) {
-    return true;
-  }
-  return std::ranges::contains(exposed_origins, accessing_origin);
-}
 
 bool IsScriptToolOwnerRequestedByOrigin(
     const url::Origin& tool_owner_origin,
@@ -64,6 +53,11 @@ blink::mojom::ExecuteRemoteScriptToolError ToExecuteRemoteScriptToolError(
   }
 }
 
+bool IsActiveOrPrerendering(RenderFrameHost& rfh) {
+  return rfh.IsActive() ||
+         rfh.IsInLifecycleState(RenderFrameHost::LifecycleState::kPrerendering);
+}
+
 }  // namespace
 
 DOCUMENT_USER_DATA_KEY_IMPL(ScriptToolDocumentUserData);
@@ -78,10 +72,10 @@ ScriptToolDocumentUserData::ScriptToolDocumentUserData(RenderFrameHost* rfh)
     : DocumentUserData<ScriptToolDocumentUserData>(rfh) {}
 
 // TODO(https://crbug.com/508285989): In the destructor, implement the implicit
-// unregistering of all `script_tools_` and invoking `NotifyToolChange()` on any
-// relevant documents. Right now, the destructor only supports the cancelling of
-// pending tool execution in the calling renderer process, when the tool host's
-// document is destroyed.
+// unregistering of all `script_tools_` and invoking
+// `LegacyNotifyToolChangeToFrameTree()` on any relevant documents. Right now,
+// the destructor only supports the cancelling of pending tool execution in the
+// calling renderer process, when the tool host's document is destroyed.
 ScriptToolDocumentUserData::~ScriptToolDocumentUserData() {
   auto& rfh_impl = static_cast<RenderFrameHostImpl&>(render_frame_host());
   if (auto* continuation_manager =
@@ -190,7 +184,7 @@ void ScriptToolDocumentUserData::RegisterScriptTool(
 
   std::vector<url::Origin> exposed_origins = tool->exposed_origins;
   script_tools_.push_back(std::move(tool));
-  NotifyToolChange(exposed_origins);
+  LegacyNotifyToolChangeToFrameTree(exposed_origins);
   std::move(callback).Run();
 }
 
@@ -219,7 +213,7 @@ void ScriptToolDocumentUserData::UnregisterScriptTool(
 
   script_tools_.erase(it);
 
-  NotifyToolChange(exposed_origins);
+  LegacyNotifyToolChangeToFrameTree(exposed_origins);
 }
 
 void ScriptToolDocumentUserData::GetScriptTools(
@@ -233,16 +227,23 @@ void ScriptToolDocumentUserData::GetScriptTools(
     return;
   }
 
+  // Only active and prerendering documents are current in their FrameTreeNode.
+  // Back-forward cached or pending-deletion callers (e.g. `getTools()` invoked
+  // during `pagehide` or an in-flight IPC racing with navigation commit) cannot
+  // query `FrameTreeNode::render_manager()`, which now points to the new
+  // document.
+  if (!IsActiveOrPrerendering(render_frame_host())) {
+    std::move(callback).Run({});
+    return;
+  }
+
   const url::Origin& caller_origin =
       render_frame_host().GetLastCommittedOrigin();
 
   std::vector<blink::mojom::ExposedScriptToolPtr> all_tools;
   RenderFrameHost* main_frame = render_frame_host().GetMainFrame();
-  SiteInstanceGroup* site_instance_group =
-      static_cast<SiteInstanceImpl*>(render_frame_host().GetSiteInstance())
-          ->group();
   main_frame->ForEachRenderFrameHostWithAction([&](RenderFrameHost* rfh) {
-    if (rfh->GetMainFrame() != main_frame) {
+    if (rfh->GetMainFrame() != main_frame || !IsActiveOrPrerendering(*rfh)) {
       return RenderFrameHost::FrameIterationAction::kSkipChildren;
     }
 
@@ -257,36 +258,9 @@ void ScriptToolDocumentUserData::GetScriptTools(
       return RenderFrameHost::FrameIterationAction::kContinue;
     }
 
-    auto* data = ScriptToolDocumentUserData::GetForCurrentDocument(rfh);
-    if (!data) {
-      return RenderFrameHost::FrameIterationAction::kContinue;
-    }
-
-    const auto& local_tools = data->script_tools();
-    for (const auto& t : local_tools) {
-      if (!IsScriptToolExposedToOrigin(tool_owner_origin, t->exposed_origins,
-                                       /*accessing_origin=*/caller_origin)) {
-        continue;
-      }
-
-      blink::mojom::ScriptToolPtr exposed_tool = t.Clone();
-      // Find the frame (it could be local or remote) that the caller can use
-      // to reference the `Window` hosting the tool.
-      //
-      // `token` will never be `nullopt`.
-      blink::FrameToken token =
-          *static_cast<RenderFrameHostImpl*>(rfh)
-               ->frame_tree_node()
-               ->render_manager()
-               ->GetFrameTokenForSiteInstanceGroup(site_instance_group);
-
-      // Clear `exposed_origins` to prevent leaking the full list of
-      // authorized origins to the calling renderer process.
-      exposed_tool->exposed_origins.clear();
-
-      all_tools.push_back(blink::mojom::ExposedScriptTool::New(
-          std::move(exposed_tool), token, tool_owner_origin));
-    }
+    std::ranges::move(
+        script_tools_utils::GetToolsAccessibleTo(*rfh, render_frame_host()),
+        std::back_inserter(all_tools));
     return RenderFrameHost::FrameIterationAction::kContinue;
   });
 
@@ -428,7 +402,7 @@ void ScriptToolDocumentUserData::ExecuteRemoteScriptTool(
   // Don't kill the renderer here, since legitimate script can target a tool in
   // another document that it might have been told about, but technically cannot
   // access.
-  if (!IsScriptToolExposedToOrigin(
+  if (!script_tools_utils::IsScriptToolExposedToOrigin(
           /*tool_owner_origin=*/target_rfh->GetLastCommittedOrigin(),
           (*it)->exposed_origins,
           /*accessing_origin=*/render_frame_host().GetLastCommittedOrigin())) {
@@ -543,7 +517,7 @@ void ScriptToolDocumentUserData::RedeemContinuationToken(
                                                 std::move(callback));
 }
 
-void ScriptToolDocumentUserData::NotifyToolChange(
+void ScriptToolDocumentUserData::LegacyNotifyToolChangeToFrameTree(
     const std::vector<url::Origin>& exposed_origins) {
   RenderFrameHost& rfh = render_frame_host();
   url::Origin tool_owner_origin = rfh.GetLastCommittedOrigin();
@@ -559,7 +533,7 @@ void ScriptToolDocumentUserData::NotifyToolChange(
       return RenderFrameHost::FrameIterationAction::kContinue;
     }
 
-    if (IsScriptToolExposedToOrigin(
+    if (script_tools_utils::IsScriptToolExposedToOrigin(
             tool_owner_origin, exposed_origins,
             /*accessing_origin=*/frame->GetLastCommittedOrigin())) {
       auto* data = ScriptToolDocumentUserData::GetForCurrentDocument(frame);

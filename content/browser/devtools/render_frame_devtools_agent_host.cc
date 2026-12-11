@@ -364,7 +364,6 @@ RenderFrameDevToolsAgentHost::RenderFrameDevToolsAgentHost(
     : DevToolsAgentHostImpl(frame_host->devtools_frame_token().ToString()),
       auto_attacher_(std::make_unique<FrameAutoAttacher>(GetRendererChannel())),
       frame_tree_node_(nullptr) {
-  g_was_ever_attached_to_any_frame = true;
   AddRef();  // Balanced in DestroyOnRenderFrameGone.
   auto* wc = WebContentsImpl::FromRenderFrameHostImpl(frame_host);
   CHECK(!wc->IsBeingDestroyed());
@@ -413,6 +412,7 @@ bool RenderFrameDevToolsAgentHost::AttachSession(DevToolsSession* session) {
   if (!ShouldAllowSession(frame_host_, session)) {
     return false;
   }
+  g_was_ever_attached_to_any_frame = true;
 
   const bool is_main_frame = !frame_tree_node_ || !frame_tree_node_->parent();
 
@@ -513,7 +513,7 @@ bool RenderFrameDevToolsAgentHost::AttachSession(DevToolsSession* session) {
   if (sessions().empty()) {
     UpdateRawHeadersAccess(frame_host_, this);
 #if BUILDFLAG(IS_ANDROID)
-    GetWakeLock()->RequestWakeLock();
+    RequestWakeLock();
 #endif
   }
   return true;
@@ -524,7 +524,9 @@ void RenderFrameDevToolsAgentHost::DetachSession(DevToolsSession* session) {
   if (sessions().empty()) {
     UpdateRawHeadersAccess(frame_host_, nullptr);
 #if BUILDFLAG(IS_ANDROID)
-    GetWakeLock()->CancelWakeLock();
+    if (wake_lock_) {
+      wake_lock_->CancelWakeLock();
+    }
 #endif
   }
 }
@@ -773,6 +775,9 @@ void RenderFrameDevToolsAgentHost::DestroyOnRenderFrameGone() {
     retain_this = ForceDetachAllSessionsImpl();
     UpdateRawHeadersAccess(frame_host_, nullptr);
   }
+#if BUILDFLAG(IS_ANDROID)
+  wake_lock_.reset();
+#endif
   WebContentsObserver::Observe(nullptr);
   ChangeFrameHostAndObservedProcess(nullptr);
   UpdateRendererChannel(IsAttached());
@@ -781,21 +786,19 @@ void RenderFrameDevToolsAgentHost::DestroyOnRenderFrameGone() {
 }
 
 #if BUILDFLAG(IS_ANDROID)
-device::mojom::WakeLock* RenderFrameDevToolsAgentHost::GetWakeLock() {
-  // Here is a lazy binding, and will not reconnect after connection error.
+void RenderFrameDevToolsAgentHost::RequestWakeLock() {
   if (!wake_lock_) {
-    mojo::PendingReceiver<device::mojom::WakeLock> receiver =
-        wake_lock_.BindNewPipeAndPassReceiver();
-    device::mojom::WakeLockContext* wake_lock_context =
-        web_contents()->GetWakeLockContext();
-    if (wake_lock_context) {
-      wake_lock_context->GetWakeLock(
-          device::mojom::WakeLockType::kPreventDisplaySleep,
-          device::mojom::WakeLockReason::kOther, "DevTools",
-          std::move(receiver));
+    // The agent host can outlive its WebContents or be between connections.
+    auto* context =
+        web_contents() ? web_contents()->GetWakeLockContext() : nullptr;
+    if (!context) {
+      return;
     }
+    context->GetWakeLock(device::mojom::WakeLockType::kPreventDisplaySleep,
+                         device::mojom::WakeLockReason::kOther, "DevTools",
+                         wake_lock_.BindNewPipeAndPassReceiver());
   }
-  return wake_lock_.get();
+  wake_lock_->RequestWakeLock();
 }
 #endif
 
@@ -857,12 +860,13 @@ void RenderFrameDevToolsAgentHost::RenderProcessExited(
 void RenderFrameDevToolsAgentHost::OnVisibilityChanged(
     content::Visibility visibility) {
 #if BUILDFLAG(IS_ANDROID)
-  if (!sessions().empty()) {
-    if (visibility == content::Visibility::HIDDEN) {
-      GetWakeLock()->CancelWakeLock();
-    } else {
-      GetWakeLock()->RequestWakeLock();
-    }
+  if (!IsAttached()) {
+    return;
+  }
+  if (visibility != Visibility::HIDDEN) {
+    RequestWakeLock();
+  } else if (wake_lock_) {
+    wake_lock_->CancelWakeLock();
   }
 #endif
 }
@@ -883,6 +887,9 @@ void RenderFrameDevToolsAgentHost::OnNavigationRequestWillBeSent(
 }
 
 void RenderFrameDevToolsAgentHost::DisconnectWebContents() {
+#if BUILDFLAG(IS_ANDROID)
+  wake_lock_.reset();
+#endif
   WebContentsObserver::Observe(nullptr);
   navigation_requests_.clear();
   SetFrameTreeNode(nullptr);
@@ -899,8 +906,15 @@ void RenderFrameDevToolsAgentHost::ConnectWebContents(WebContents* wc) {
   CHECK(host, base::NotFatalUntil::M159);
   WebContentsObserver::Observe(wc);
   SetFrameTreeNode(host->frame_tree_node());
+  // UpdateFrameHost can detach sessions and release this host.
+  scoped_refptr<RenderFrameDevToolsAgentHost> protect(this);
   UpdateFrameHost(host);
-  // UpdateFrameHost may destruct |this|.
+#if BUILDFLAG(IS_ANDROID)
+  if (IsAttached() && web_contents() &&
+      web_contents()->GetVisibility() != Visibility::HIDDEN) {
+    RequestWakeLock();
+  }
+#endif
 }
 
 std::string RenderFrameDevToolsAgentHost::GetParentId() {

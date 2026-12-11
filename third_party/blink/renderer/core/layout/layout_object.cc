@@ -1662,6 +1662,15 @@ bool HasPropagatedLayoutObjects(const LayoutObject* object) {
   return false;
 }
 
+// Returns true if |object| is display-locked and clean itself, so layout
+// invalidation from its subtree should stop here without scheduling layout or
+// marking ancestors.
+bool ShouldBlockLayoutInvalidation(const LayoutObject* object) {
+  return !object->SelfNeedsFullLayout() &&
+         object->ChildLayoutBlockedByDisplayLock() &&
+         !HasPropagatedLayoutObjects(object);
+}
+
 }  // namespace
 
 void LayoutObject::MarkContainerChainForLayout(bool schedule_relayout) {
@@ -1682,6 +1691,9 @@ void LayoutObject::MarkContainerChainForLayout(bool schedule_relayout) {
 
   LayoutObject* object = Container();
   LayoutObject* last = this;
+  if (ShouldBlockLayoutInvalidation(last)) {
+    return;
+  }
 
   bool simplified_normal_flow_layout = NeedsSimplifiedLayoutOnly();
   while (object) {
@@ -1689,25 +1701,7 @@ void LayoutObject::MarkContainerChainForLayout(bool schedule_relayout) {
       return;
     }
 
-    // Note that if the last element we processed was blocked by a display lock,
-    // and the reason we're propagating a change is that a subtree needed layout
-    // (ie |last| doesn't need either self layout or positioned movement
-    // layout), then we can return and stop the dirty bit propagation. Note that
-    // it's not enough to check |object|, since the element that is actually
-    // locked needs its child bits set properly, we need to go one more
-    // iteration after that.
-    if (!last->SelfNeedsFullLayout() &&
-        last->ChildLayoutBlockedByDisplayLock() &&
-        !HasPropagatedLayoutObjects(last)) {
-      return;
-    }
-
-    // Don't mark the outermost object of an unrooted subtree. That object will
-    // be marked when the subtree is added to the document.
     LayoutObject* container = object->Container();
-    if (!container && !IsA<LayoutView>(object))
-      return;
-
     if (!last->IsTextOrSVGChild() && last->Style().HasOutOfFlowPosition()) {
       object = last->ContainingBox();
       container = object->Container();
@@ -1744,6 +1738,9 @@ void LayoutObject::MarkContainerChainForLayout(bool schedule_relayout) {
     object->MarkSelfPaintingLayerForVisualOverflowRecalc();
 
     last = object;
+    if (ShouldBlockLayoutInvalidation(last)) {
+      return;
+    }
     if (allow_subtree_layout_root && ObjectIsRelayoutBoundary(last)) {
       GetFrameView()->ScheduleRelayoutOfSubtree(*last);
       return;
@@ -1877,24 +1874,16 @@ static inline bool ShouldInvalidateBeyond(LayoutObject* o) {
 
 inline void LayoutObject::InvalidateContainerIntrinsicLogicalWidths() {
   NOT_DESTROYED();
-
-  LayoutObject* o = Container();
-  while (o &&
-         (!o->IntrinsicLogicalWidthsDirty() || ShouldInvalidateBeyond(o))) {
-    LayoutObject* container = o->Container();
-
-    // Don't invalidate the outermost object of an unrooted subtree. That object
-    // will be invalidated when the subtree is added to the document.
-    if (!container && !IsA<LayoutView>(o))
-      break;
-
-    o->intrinsic_logical_widths_dirty_ = true;
+  LayoutObject* object = Container();
+  while (object && (!object->IntrinsicLogicalWidthsDirty() ||
+                    ShouldInvalidateBeyond(object))) {
+    object->intrinsic_logical_widths_dirty_ = true;
     // A positioned object has no effect on the min/max width of its containing
     // block ever. We can optimize this case and not go up any further.
-    if (o->Style().HasOutOfFlowPosition()) {
+    if (object->Style().HasOutOfFlowPosition()) {
       break;
     }
-    o = container;
+    object = object->Container();
   }
 }
 
@@ -2043,9 +2032,12 @@ bool LayoutObject::ComputeIsFixedContainer(const ComputedStyle& style) const {
     return true;
   }
   // https://github.com/WICG/html-in-canvas
-  const auto* element = DynamicTo<Element>(GetNode());
-  if (element && element->CanvasForDrawing()) {
-    return true;
+  if (style.IsInCanvasSubtree()) {
+    if (const auto* element = DynamicTo<Element>(GetNode())) {
+      if (element->CanvasForDrawing()) {
+        return true;
+      }
+    }
   }
   // Direct children of `<canvas content=drawable>` also contain fixed/absolute
   // positioned descendants so they cannot escape the canvas subtree.
@@ -4056,7 +4048,7 @@ gfx::QuadF LayoutObject::AncestorToLocalQuad(
 LayoutHTMLCanvas* LayoutObject::CanvasForDrawingLayoutObject() const {
   NOT_DESTROYED();
   // TODO(crbug.com/532229486): Support element canvas transform for SVG.
-  if (!IsBoxModelObject() || IsSVGChild()) {
+  if (!IsBoxModelObject() || IsSVGChild() || !Style().IsInCanvasSubtree()) {
     return nullptr;
   }
   if (const auto* element = DynamicTo<Element>(GetNode())) {
@@ -5829,14 +5821,6 @@ void LayoutObject::SetNeedsPrePaintSubtreeWalk(
   DCHECK(!GetDocument().InvalidationDisallowed());
   CHECK(!reasons.empty());
   pre_paint_subtree_walk_reasons_ |= reasons.ToEnumBitmask();
-  // If we're locked, mark our descendants as needing pre-paint subtree walk.
-  // This is used a signal to ensure we mark the element as needing pre-paint
-  // subtree walk when the element becomes unlocked.
-  if (ChildPrePaintBlockedByDisplayLock()) {
-    descendant_pre_paint_subtree_walk_reasons_ |= reasons.ToEnumBitmask();
-    return;
-  }
-
   if (Parent()) {
     Parent()->SetDescendantNeedsPrePaintSubtreeWalk(reasons);
   }
@@ -6100,26 +6084,6 @@ bool LayoutObject::IsBackdropForOverscrollAreaParent() const {
           kPseudoIdOverscrollAreaParent);
   return parent && overscroll_parent &&
          overscroll_parent->GetLayoutObject() == parent;
-}
-
-bool LayoutObject::IsCanvasOrInCanvasSubtree() const {
-  if (auto* element = DynamicTo<Element>(GetNode())) {
-    return element->IsCanvasOrInCanvasSubtree();
-  }
-  return IsInCanvasSubtree();
-}
-
-bool LayoutObject::IsInCanvasSubtree() const {
-  if (auto* node = GetNode()) {
-    if (auto* element = DynamicTo<Element>(node)) {
-      return element->IsInCanvasSubtree();
-    }
-    if (auto* document = DynamicTo<Document>(node)) {
-      auto* owner = document->LocalOwner();
-      return owner && owner->IsInCanvasSubtree();
-    }
-  }
-  return Parent() && Parent()->IsCanvasOrInCanvasSubtree();
 }
 
 }  // namespace blink

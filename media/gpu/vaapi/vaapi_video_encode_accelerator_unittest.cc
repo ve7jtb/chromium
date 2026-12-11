@@ -394,6 +394,13 @@ class VaapiVideoEncodeAcceleratorTest
         .WillByDefault(Return(svc_resolutions));
   }
 
+  void SetSupportedProfilesForTesting(
+      VideoEncodeAccelerator::SupportedProfiles profiles) {
+    auto* vaapi_encoder =
+        reinterpret_cast<VaapiVideoEncodeAccelerator*>(encoder_.get());
+    vaapi_encoder->supported_profiles_for_testing_ = std::move(profiles);
+  }
+
   bool InitializeVideoEncodeAccelerator(
       const VideoEncodeAccelerator::Config& config) {
     VideoEncodeAccelerator::SupportedProfile profile(config.output_profile,
@@ -621,11 +628,16 @@ class VaapiVideoEncodeAcceleratorTest
         std::to_array<VASurfaceID>({458, 459, 460});
     for (size_t i = 0; i < num_spatial_layers; i++) {
       // For reconstructed surface.
+      const gfx::Size aligned_layer_size(
+          base::bits::AlignUp(static_cast<uint32_t>(svc_resolutions[i].width()),
+                              16u),
+          base::bits::AlignUp(
+              static_cast<uint32_t>(svc_resolutions[i].height()), 16u));
       if (va_encode_surface_ids_[i].empty()) {
         EXPECT_CALL(
             *mock_vaapi_wrapper_,
             CreateScopedVASurfaces(
-                VA_RT_FORMAT_YUV420, svc_resolutions[i],
+                VA_RT_FORMAT_YUV420, aligned_layer_size,
                 std::vector<VaapiWrapper::SurfaceUsageHint>{
                     VaapiWrapper::SurfaceUsageHint::kVideoEncoder},
                 _, std::optional<gfx::Size>(), std::optional<uint32_t>()))
@@ -658,27 +670,32 @@ class VaapiVideoEncodeAcceleratorTest
 
     // Create Surfaces.
     for (size_t i = 0; i < num_spatial_layers - 1; ++i) {
-        if (va_vpp_dest_surface_ids_[i] == VA_INVALID_ID) {
-          EXPECT_CALL(
-              *mock_vpp_vaapi_wrapper_,
-              CreateScopedVASurfaces(
-                  VA_RT_FORMAT_YUV420, svc_resolutions[i],
-                  std::vector<VaapiWrapper::SurfaceUsageHint>{
-                      VaapiWrapper::SurfaceUsageHint::kVideoProcessWrite,
-                      VaapiWrapper::SurfaceUsageHint::kVideoEncoder},
-                  1, std::optional<gfx::Size>(), std::optional<uint32_t>()))
-              .WillOnce(WithArgs<0, 1>(
-                  [&surface_id = this->va_vpp_dest_surface_ids_[i],
-                   &vaapi_wrapper = this->mock_vpp_vaapi_wrapper_,
-                   vpp_dest_surface_id = kVppDestSurfaceIds[i]](
-                      unsigned int format, const gfx::Size& size) {
-                    surface_id = vpp_dest_surface_id;
-                    std::vector<std::unique_ptr<ScopedVASurface>> va_surfaces;
-                    va_surfaces.push_back(std::make_unique<ScopedVASurface>(
-                        vaapi_wrapper, vpp_dest_surface_id, size, format));
-                    return va_surfaces;
-                  }));
-        }
+      const gfx::Size aligned_layer_size(
+          base::bits::AlignUp(static_cast<uint32_t>(svc_resolutions[i].width()),
+                              16u),
+          base::bits::AlignUp(
+              static_cast<uint32_t>(svc_resolutions[i].height()), 16u));
+      if (va_vpp_dest_surface_ids_[i] == VA_INVALID_ID) {
+        EXPECT_CALL(
+            *mock_vpp_vaapi_wrapper_,
+            CreateScopedVASurfaces(
+                VA_RT_FORMAT_YUV420, aligned_layer_size,
+                std::vector<VaapiWrapper::SurfaceUsageHint>{
+                    VaapiWrapper::SurfaceUsageHint::kVideoProcessWrite,
+                    VaapiWrapper::SurfaceUsageHint::kVideoEncoder},
+                1, std::optional<gfx::Size>(), std::optional<uint32_t>()))
+            .WillOnce(
+                WithArgs<0, 1>([&surface_id = this->va_vpp_dest_surface_ids_[i],
+                                &vaapi_wrapper = this->mock_vpp_vaapi_wrapper_,
+                                vpp_dest_surface_id = kVppDestSurfaceIds[i]](
+                                   unsigned int format, const gfx::Size& size) {
+                  surface_id = vpp_dest_surface_id;
+                  std::vector<std::unique_ptr<ScopedVASurface>> va_surfaces;
+                  va_surfaces.push_back(std::make_unique<ScopedVASurface>(
+                      vaapi_wrapper, vpp_dest_surface_id, size, format));
+                  return va_surfaces;
+                }));
+      }
         std::optional<gfx::Rect> default_rect = gfx::Rect(kDefaultEncodeSize);
         std::optional<gfx::Rect> layer_rect = gfx::Rect(svc_resolutions[i]);
         EXPECT_CALL(*mock_vpp_vaapi_wrapper_,
@@ -944,6 +961,39 @@ TEST_F(VaapiVideoEncodeAcceleratorTest, InitializeWithUnsupportedConfig) {
     ResetEncoder();
     EXPECT_FALSE(InitializeVideoEncodeAccelerator(config));
   }
+}
+
+TEST_F(VaapiVideoEncodeAcceleratorTest,
+       InitializeChecksAllResolutionTiersForProfile) {
+  auto configure_multi_tier_profiles = [&]() {
+    ResetEncoder();
+    SetSupportedProfilesForTesting({
+        VideoEncodeAccelerator::SupportedProfile(
+            H264PROFILE_MAIN, gfx::Size(1920, 1080),
+            /*max_framerate_numerator=*/120, /*max_framerate_denominator=*/1),
+        VideoEncodeAccelerator::SupportedProfile(
+            H264PROFILE_MAIN, gfx::Size(3840, 2160),
+            /*max_framerate_numerator=*/60, /*max_framerate_denominator=*/1),
+    });
+  };
+
+  configure_multi_tier_profiles();
+  Config config_4k(PIXEL_FORMAT_NV12, gfx::Size(3840, 2160), H264PROFILE_MAIN,
+                   kDefaultBitrate, kDefaultFramerate,
+                   Config::StorageType::kShmem, Config::ContentType::kCamera);
+  EXPECT_TRUE(
+      encoder_
+          ->Initialize(config_4k, &client_, std::make_unique<NullMediaLog>())
+          .is_ok());
+
+  configure_multi_tier_profiles();
+  Config config_8k(PIXEL_FORMAT_NV12, gfx::Size(7680, 4320), H264PROFILE_MAIN,
+                   kDefaultBitrate, kDefaultFramerate,
+                   Config::StorageType::kShmem, Config::ContentType::kCamera);
+  EXPECT_FALSE(
+      encoder_
+          ->Initialize(config_8k, &client_, std::make_unique<NullMediaLog>())
+          .is_ok());
 }
 
 // This test verifies RequestEncodingParametersChange() succeeds.

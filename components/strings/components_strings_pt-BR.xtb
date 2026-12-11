@@ -138,7 +138,6 @@ Se não fizer isso, a permissão será bloqueada pelas configurações de privac
 <translation id="1227224963052638717">Política desconhecida.</translation>
 <translation id="1227677022489889280">Explique o motivo da mudança (obrigatório)</translation>
 <translation id="1228893227497259893">Identificador de entidade incorreto</translation>
-<translation id="122989279399348496">Enquanto o login estiver feito, o domínio <ph name="DOMAIN" /> pode confirmar o e-mail <ph name="EMAIL" /> em sites compatíveis para que você não precise verificar sua caixa de entrada</translation>
 <translation id="1230244617745022071"><ph name="SOURCE" /> (detectado automaticamente)</translation>
 <translation id="1232569758102978740">Sem título</translation>
 <translation id="1234539281285007945">O campo <ph name="FIELD_1" /> é obrigatório</translation>
@@ -204,7 +203,6 @@ Se não fizer isso, a permissão será bloqueada pelas configurações de privac
           <ph name="LIST_ITEM" />Seu provedor de acesso à internet
         <ph name="END_LIST" /></translation>
 <translation id="133753543318803399">País emissor</translation>
-<translation id="1337692097987160377">Compartilhar esta guia</translation>
 <translation id="1339601241726513588">Domínio de inscrição:</translation>
 <translation id="1340482604681802745">Endereço de retirada</translation>
 <translation id="1343830902827845050">Faça login no Chrome</translation>
@@ -547,7 +545,6 @@ Se não fizer isso, a permissão será bloqueada pelas configurações de privac
 <translation id="1919367280705858090">Receber ajuda com uma mensagem de erro específica</translation>
 <translation id="1919526244108283799">400 x 600 mm</translation>
 <translation id="192020519938775529">{COUNT,plural, =0{Nenhuma}=1{1 site}one{# site}other{# sites}}</translation>
-<translation id="192095259937375524">Botão "Compartilhar esta guia". Ative para compartilhar esta guia com um link, um QR code, uma transmissão, entre outras opções</translation>
 <translation id="1924727005275031552">Novo</translation>
 <translation id="1927930548546198515">O Chrome registra seu uso do recurso, como suas solicitações e seu comportamento ao aceitar ou ignorar sugestões</translation>
 <translation id="1932098463447129402">Não antes</translation>
@@ -2914,6 +2911,7 @@ Se quiser ocultar as opções para pagar depois, acesse as <ph name="BEGIN_LINK"
 <translation id="5841007907672481419">De <ph name="TYPE_1" /></translation>
 <translation id="5843987376989109187">Ainda não há suporte a este idioma.
     <ph name="BEGIN_LINK" />Saiba mais<ph name="END_LINK" /></translation>
+<translation id="5847430652732393677">Sua organização monitora o tráfego de rede</translation>
 <translation id="5848445080378515710">Depois de analisar o pedido, faça login ou crie uma conta do <ph name="BNPL_ISSUER_NAME" />. A conta será vinculada automaticamente à Carteira do Google.</translation>
 <translation id="5848916806551637625">A conta Pix será vinculada a <ph name="ACCOUNT_EMAIL" />. Para desativar a detecção de código Pix, acesse as <ph name="BEGIN_LINK1" />configurações do Chrome<ph name="END_LINK1" />.</translation>
 <translation id="5851548754964597211">Lista de guias</translation>
@@ -3342,6 +3340,7 @@ Se quiser ocultar as opções para pagar depois, acesse as <ph name="BEGIN_LINK"
 <translation id="654687379535971584"><ph name="ORIGIN" /> – <ph name="DESTINATION" /></translation>
 <translation id="6547208576736763147">Perfuração dupla no lado esquerdo</translation>
 <translation id="6550245281449521513">Bloqueio do mouse não permitido</translation>
+<translation id="6550289909915742225">Ofertas e recompensas</translation>
 <translation id="6551737294564628267"><ph name="ATTRIBUTE_NAME" />, novidade</translation>
 <translation id="6552244083450538912">Sua atividade pode ficar visível para: sites que você visita, seu empregador ou sua escola, seu provedor de acesso à internet</translation>
 <translation id="6552566579578780089">Pagamentos</translation>
@@ -3830,7 +3829,6 @@ Mais detalhes:
 <translation id="7399616692258236448">Os pedidos de acesso ao local são bloqueados automaticamente para todos os sites, exceto aqueles que você permitir</translation>
 <translation id="7400418766976504921">URL</translation>
 <translation id="7402375256128852434">Adicione guias recentes</translation>
-<translation id="7403392780200267761">Compartilhar esta guia com um link, um QR code, uma transmissão, entre outras opções</translation>
 <translation id="7403591733719184120">Seu <ph name="DEVICE_NAME" /> é gerenciado</translation>
 <translation id="7404785524901232736">{NUM_SOURCES,plural, =1{Sugestão removida. A fonte original não será excluída.}one{Sugestão removida. As fontes originais não serão excluídas.}other{Sugestões removidas. As fontes originais não serão excluídas.}}</translation>
 <translation id="7405878640835614059"><ph name="ENROLLMENT_DOMAIN" /> instalou aplicativos para funções adicionais. Os aplicativos têm acesso a alguns dos seus dados.</translation>
@@ -4634,6 +4632,7 @@ Mais detalhes:
 <translation id="8755125092386286553">A4x9</translation>
 <translation id="875657606603537618">conteúdo incorporado</translation>
 <translation id="8757526089434340176">Oferta do Google Pay disponível</translation>
+<translation id="8757610766390556726">Preencher ofertas e recompensas</translation>
 <translation id="8758529215314160755">Para editar seu nome, acesse a sua <ph name="BEGIN_LINK" />Conta do Google<ph name="END_LINK" /> <ph name="ACCOUNT" />.</translation>
 <translation id="8759274551635299824">Este cartão expirou</translation>
 <translation id="87601671197631245">Este site usa uma configuração de segurança desatualizada que pode expor suas informações (como senhas, mensagens ou números de cartão de crédito) quando elas forem enviadas para o site.</translation>
@@ -4784,7 +4783,6 @@ Mais detalhes:
 <translation id="901834265349196618">e-mail</translation>
 <translation id="90196294733273307">Uma caixa de diálogo com os detalhes do cartão de crédito apareceu</translation>
 <translation id="9020742383383852663">A8</translation>
-<translation id="9021429684248523859"><ph name="SHARE_THIS_PAGE_FOCUSED_FRIENDLY_MATCH_TEXT" />. Pressione Tab e depois Enter para compartilhar esta guia com um link, um QR code, uma transmissão, entre outras opções</translation>
 <translation id="902590795160480390">Carregando PDF</translation>
 <translation id="9026253329950610248">Google Sites</translation>
 <translation id="9027020981272345766">Testar o Chrome Enterprise Core</translation>

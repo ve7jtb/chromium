@@ -429,6 +429,7 @@ export class AllSitesElement extends AllSitesElementBase {
   protected onConfirmRemoveSiteClick_(e: Event) {
     const {index, actionScope, origin, isPartitioned} = this.actionMenuModel_!;
     const siteGroupToUpdate = this.filteredList_[index];
+    assert(siteGroupToUpdate);
 
     const updatedSiteGroup: SiteGroup = {
       ...siteGroupToUpdate,
@@ -458,9 +459,9 @@ export class AllSitesElement extends AllSitesElementBase {
           updatedSiteGroup.origins.some(o => o.isInstalled);
       updatedSiteGroup.numCookies -=
           siteGroupToUpdate.origins
-              .find(
-                  o => o.isPartitioned === isPartitioned &&
-                      o.origin === origin)!.numCookies;
+              .find(o => {
+                return o.isPartitioned === isPartitioned && o.origin === origin;
+              })!.numCookies;
       if (updatedSiteGroup.origins.length === 0 &&
           updatedSiteGroup.numCookies > 0) {
         const originPlaceHolder = this.generatePlaceholderOrigin_(
@@ -585,7 +586,9 @@ export class AllSitesElement extends AllSitesElementBase {
     if (originScoped) {
       displayOrigin = this.actionMenuModel_.origin;
     } else if (singleOriginSite) {
-      displayOrigin = this.actionMenuModel_.item.origins[0].origin;
+      const firstOrigin = this.actionMenuModel_.item.origins[0];
+      assert(firstOrigin);
+      displayOrigin = firstOrigin.origin;
     } else {
       displayOrigin = this.actionMenuModel_.item.displayName;
     }
@@ -616,9 +619,10 @@ export class AllSitesElement extends AllSitesElementBase {
     // If the selected item if a site group, search all child origins for
     // permissions. If it is not, only look at the relevant origin.
     return this.actionMenuModel_.item.origins
-        .filter(
-            o => this.actionMenuModel_!.actionScope !== 'origin' ||
-                this.actionMenuModel_!.origin === o.origin)
+        .filter(o => {
+          return this.actionMenuModel_!.actionScope !== 'origin' ||
+              this.actionMenuModel_!.origin === o.origin;
+        })
         .some(o => o.hasPermissionSettings);
   }
 
@@ -688,6 +692,7 @@ export class AllSitesElement extends AllSitesElementBase {
    */
   private clearDataForSiteGroupIndex_(index: number) {
     const siteGroupToUpdate = this.filteredList_[index];
+    assert(siteGroupToUpdate);
     const updatedSiteGroup: SiteGroup = {
       ...siteGroupToUpdate,
       numCookies: 0,
@@ -697,8 +702,8 @@ export class AllSitesElement extends AllSitesElementBase {
     this.browserProxy.clearSiteGroupDataAndCookies(
         siteGroupToUpdate.groupingKey);
 
-    for (let i = 0; i < siteGroupToUpdate.origins.length; ++i) {
-      const updatedOrigin = {...siteGroupToUpdate.origins[i]};
+    for (const origin of siteGroupToUpdate.origins) {
+      const updatedOrigin = {...origin};
       if (updatedOrigin.hasPermissionSettings) {
         updatedOrigin.numCookies = 0;
         updatedOrigin.usage = 0;

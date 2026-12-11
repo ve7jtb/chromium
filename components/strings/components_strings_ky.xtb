@@ -138,7 +138,6 @@
 <translation id="1227224963052638717">Белгисиз саясат.</translation>
 <translation id="1227677022489889280">Жылдыруунун себебин көрсөтүңүз (милдеттүү)</translation>
 <translation id="1228893227497259893">Туура эмес объект аныктагыч</translation>
-<translation id="122989279399348496">Аккаунтуңузга кирип турганда <ph name="DOMAIN" /> колдоого алынган сайттарда <ph name="EMAIL" /> дарегин ырастай алат. Андыктан келген каттар кутусун текшерип отурбайсыз</translation>
 <translation id="1230244617745022071"><ph name="SOURCE" /> (автоматтык түрдө аныкталды)</translation>
 <translation id="1232569758102978740">Аты жок</translation>
 <translation id="1234539281285007945"><ph name="FIELD_1" /> талап кылынат</translation>
@@ -204,7 +203,6 @@
           <ph name="LIST_ITEM" />Интернет провайдериңизге.
         <ph name="END_LIST" /></translation>
 <translation id="133753543318803399">ID картаны берген өлкө</translation>
-<translation id="1337692097987160377">Бул өтмөктү бөлүшүү</translation>
 <translation id="1339601241726513588">Каттоо домени:</translation>
 <translation id="1340482604681802745">Алып кете турган жердин дарегин тандоо</translation>
 <translation id="1343830902827845050">Chrome'го кириңиз</translation>
@@ -547,7 +545,6 @@
 <translation id="1919367280705858090">Белгилүү бир каталар боюнча жардам алуу</translation>
 <translation id="1919526244108283799">400 x 600 мм.</translation>
 <translation id="192020519938775529">{COUNT,plural, =0{Бирөө да жок}=1{1 сайт}other{# сайт}}</translation>
-<translation id="192095259937375524">"Бул өтмөктү бөлүшүү" баскычы. Бул өтмөктү шилтеме аркылуу бөлүшүү, QR кодун түзүү, тышкы экранга чыгаруу жана башка аракеттерди аткаруу үчүн иштетиңиз</translation>
 <translation id="1924727005275031552">Жаңы</translation>
 <translation id="1927930548546198515">Chrome функцияны кантип колдонгонуңузду, мисалы, сурамдарыңызды жана сунуштарды кабыл алганыңызда же четке какканыңызда кандай аракеттерди жасаганыңызды каттап турат</translation>
 <translation id="1932098463447129402">Чейин эмес</translation>
@@ -2913,6 +2910,7 @@
 <translation id="5841007907672481419"><ph name="TYPE_1" /> баштап</translation>
 <translation id="5843987376989109187">Бул тил азырынча колдоого алынбайт.
     <ph name="BEGIN_LINK" />Кеңири маалымат<ph name="END_LINK" /></translation>
+<translation id="5847430652732393677">Уюмуңуз тармак трафигин көзөмөлдөйт</translation>
 <translation id="5848445080378515710">Буйрутмаңызды карап чыккандан кийин, <ph name="BNPL_ISSUER_NAME" /> аккаунтуна кирип же түзүшүңүз керек. Бул аккаунт Google Капчык менен автоматтык түрдө байланыштырылат.</translation>
 <translation id="5848916806551637625">Pix аккаунту <ph name="ACCOUNT_EMAIL" /> менен байланыштырылат. Pix кодун аныктоону өчүрүү үчүн <ph name="BEGIN_LINK1" />Chrome параметрлерине<ph name="END_LINK1" /> өтүңүз.</translation>
 <translation id="5851548754964597211">Өтмөк тизмеси</translation>
@@ -3341,6 +3339,7 @@
 <translation id="654687379535971584"><ph name="ORIGIN" /> - <ph name="DESTINATION" /></translation>
 <translation id="6547208576736763147">Муштум менен сол жакка эки жолу уруу</translation>
 <translation id="6550245281449521513">Чычкан кулпусуна уруксат берилбейт</translation>
+<translation id="6550289909915742225">Арзандатылган баалар жана бонустар</translation>
 <translation id="6551737294564628267"><ph name="ATTRIBUTE_NAME" />, жаңы</translation>
 <translation id="6552244083450538912">Аракеттериңиз төмөнкүлөргө көрүнүшү мүмкүн: сиз кирген вебсайттар, жумуш берүүчүңүз же мектебиңиз, Интернет провайдериңиз</translation>
 <translation id="6552566579578780089">Төлөмдөр</translation>
@@ -3828,7 +3827,6 @@
 <translation id="7399616692258236448">Жайгашкан жер боюнча сурамдар өзүңүз уруксат бергенден башка сайттар үчүн автоматтык түрдө бөгөттөлөт</translation>
 <translation id="7400418766976504921">URL</translation>
 <translation id="7402375256128852434">Акыркы өтмөктөрдү кошуу</translation>
-<translation id="7403392780200267761">Бул өтмөктү шилтемени бөлүшүү, QR кодду түзүү, тышкы экранга чыгаруу жана башка жолдор менен бөлүшүү</translation>
 <translation id="7403591733719184120"><ph name="DEVICE_NAME" /> түзмөгүңүз башкарылып жатат</translation>
 <translation id="7404785524901232736">{NUM_SOURCES,plural, =1{Сунуш өчүрүлдү. Түпнуска булагыңыз өчүрүлбөйт.}other{Сунуш өчүрүлдү. Түпнуска булактарыңыз өчүрүлбөйт.}}</translation>
 <translation id="7405878640835614059"><ph name="ENROLLMENT_DOMAIN" /> кошумча функцияларды иштетүү үчүн колдонмолорду орнотту. Алар айрым нерселериңизге кире алат.</translation>
@@ -4631,6 +4629,7 @@
 <translation id="8755125092386286553">A4x9</translation>
 <translation id="875657606603537618">жалгаштырылган контент</translation>
 <translation id="8757526089434340176">Google Pay сунушу жеткиликтүү</translation>
+<translation id="8757610766390556726">Арзандатылган баалар жана бонустук карталарды автоматтык түрдө толтуруу</translation>
 <translation id="8758529215314160755">Аты-жөнүңүздү <ph name="BEGIN_LINK" />Google аккаунтуңузда<ph name="END_LINK" /> (<ph name="ACCOUNT" />) түзөтө аласыз</translation>
 <translation id="8759274551635299824">Бул карточканын мөөнөтү бүткөн</translation>
 <translation id="87601671197631245">Бул сайт эскирген коопсуздук конфигурациясын колдонуп жатат. Маалыматыңыз (мисалы, сырсөздөр, билдирүүлөр же насыя карталары) ушул сайтка жөнөтүлгөндө ачык көрүнүп калышы мүмкүн.</translation>
@@ -4781,7 +4780,6 @@
 <translation id="901834265349196618">электрондук почта</translation>
 <translation id="90196294733273307">Насыя картасынын чоо-жайы менен диалог көрсөтүлдү</translation>
 <translation id="9020742383383852663">A8</translation>
-<translation id="9021429684248523859"><ph name="SHARE_THIS_PAGE_FOCUSED_FRIENDLY_MATCH_TEXT" />, Бул өтмөктү шилтеме аркылуу бөлүшүү, QR кодду түзүү, тышкы экранга чыгаруу жана башка аракеттерди аткаруу үчүн Tab, андан соң Enter баскычын басыңыз</translation>
 <translation id="902590795160480390">PDF жүктөлүүдө</translation>
 <translation id="9026253329950610248">Google Сайттар</translation>
 <translation id="9027020981272345766">Chrome Enterprise Core'ду колдонуп көрүү</translation>

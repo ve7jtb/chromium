@@ -35,28 +35,30 @@ bool UpdateSVGLayoutIfNeeded(LayoutObject* child,
   return child->HasViewportDependence();
 }
 
-gfx::RectF ComputeVisualOverflowRectIncludingFilters(
-    const LayoutObject& object) {
+gfx::RectF ComputeVisualOverflowRect(
+    const LayoutObject& object,
+    SVGContentContainer::OverflowRectOption option) {
   gfx::RectF bounds;
   if (auto* container = DynamicTo<LayoutSVGContainer>(&object)) {
-    bounds = container->ComputeContentVisualOverflowRectIncludingFilters();
+    bounds = container->ComputeContentVisualOverflowRect(option);
   } else {
     bounds = object.DecoratedBoundingBox();
     for (LayoutObject* child = object.SlowFirstChild(); child;
          child = child->NextSibling()) {
       if (child->IsSVGInline()) {
-        gfx::RectF child_bounds =
-            ComputeVisualOverflowRectIncludingFilters(*child);
+        gfx::RectF child_bounds = ComputeVisualOverflowRect(*child, option);
         bounds.Union(child_bounds);
       }
     }
   }
-  return SVGLayoutSupport::ApplyFiltersToRect(object, bounds);
+  return option == SVGContentContainer::OverflowRectOption::kIncludeFilters
+             ? svg_layout_support::ApplyFiltersToRect(object, bounds)
+             : bounds;
 }
 
 bool LayoutMarkerResourcesIfNeeded(LayoutObject& layout_object,
                                    const SVGLayoutInfo& layout_info) {
-  SVGElementResourceClient* client = SVGResources::GetClient(layout_object);
+  auto* client = SVGElementResourceClient::From(layout_object);
   if (!client)
     return false;
   bool has_viewport_dependence = false;
@@ -209,7 +211,7 @@ bool SVGContentContainer::UpdateBoundingBoxes() {
     if (!HasValidBoundingBoxForContainer(*current))
       continue;
     const gfx::Transform transform =
-        TransformHelper::LocalToSVGParentTransform3D(*current);
+        transform_helper::LocalToSVGParentTransform3D(*current);
     UpdateObjectBoundingBox(
         object_bounding_box, object_bounding_box_valid_,
         transform.MapRect(ObjectBoundsForPropagation(*current)));
@@ -225,8 +227,8 @@ bool SVGContentContainer::UpdateBoundingBoxes() {
   return changed;
 }
 
-gfx::RectF SVGContentContainer::ComputeVisualOverflowRectIncludingFilters()
-    const {
+gfx::RectF SVGContentContainer::ComputeVisualOverflowRect(
+    OverflowRectOption option) const {
   gfx::RectF visual_overflow;
   for (LayoutObject* current = children_.FirstChild(); current;
        current = current->NextSibling()) {
@@ -234,9 +236,9 @@ gfx::RectF SVGContentContainer::ComputeVisualOverflowRectIncludingFilters()
       continue;
     }
     const gfx::Transform transform =
-        TransformHelper::LocalToSVGParentTransform3D(*current);
+        transform_helper::LocalToSVGParentTransform3D(*current);
     gfx::RectF child_bounds =
-        ::blink::ComputeVisualOverflowRectIncludingFilters(*current);
+        ::blink::ComputeVisualOverflowRect(*current, option);
     visual_overflow.Union(transform.MapRect(child_bounds));
   }
   return visual_overflow;
@@ -249,8 +251,9 @@ bool SVGContentContainer::ComputeHasNonIsolatedBlendingDescendants() const {
       return true;
     }
     if (child->HasNonIsolatedBlendingDescendants() &&
-        !SVGLayoutSupport::WillIsolateBlendingDescendantsForObject(child))
+        !svg_layout_support::WillIsolateBlendingDescendantsForObject(*child)) {
       return true;
+    }
   }
   return false;
 }
@@ -264,7 +267,7 @@ gfx::RectF SVGContentContainer::ComputeStrokeBoundingBox() const {
       continue;
     }
     const gfx::Transform transform =
-        TransformHelper::LocalToSVGParentTransform3D(*child);
+        transform_helper::LocalToSVGParentTransform3D(*child);
     stroke_bbox.Union(transform.MapRect(child->StrokeBoundingBox()));
   }
   return stroke_bbox;

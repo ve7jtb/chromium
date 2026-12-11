@@ -8,7 +8,6 @@ import static org.chromium.build.NullUtil.assumeNonNull;
 
 import android.content.Context;
 
-import org.chromium.base.Token;
 import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
@@ -22,6 +21,7 @@ import org.chromium.chrome.browser.tabmodel.undo.UndoClosureSnapshot.ClosedTab;
 import org.chromium.chrome.browser.ui.messages.snackbar.Snackbar;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager.SnackbarManageable;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.ui.util.TokenHolder;
 
 import java.util.ArrayList;
@@ -46,7 +46,7 @@ public abstract class UndoBarController
         implements SnackbarManager.SnackbarController, UndoBarThrottle {
     /** Tracking state of an undo bar held by the {@link SnackbarManager}. */
     private static final class UndoBarEntry {
-        /** The immutable record of the closure this bar was shown for. */
+        /** The record of the closure this bar was shown for. */
         final UndoClosureSnapshot mSnapshot;
 
         /**
@@ -56,7 +56,7 @@ public abstract class UndoBarController
         final Set<@TabId Integer> mRemainingTabIds;
 
         /** The groups of the snapshot that were restored outside of the bar. */
-        final Set<Token> mRestoredGroupIds = new HashSet<>();
+        final Set<TabGroupId> mRestoredGroupIds = new HashSet<>();
 
         /** Whether any of the bar's tabs was undone outside of the bar. */
         boolean mAnyUndoneExternally;
@@ -151,6 +151,7 @@ public abstract class UndoBarController
         if (shownBar == null) return;
         RecordHistogram.recordSparseHistogram("Tab.CloseUndoBar.Dismissed", barContent.umaType);
         handleDismissNoAction(shownBar.mSnapshot, shownBar.mRemainingTabIds);
+        shownBar.mSnapshot.cleanup();
     }
 
     /**
@@ -190,16 +191,17 @@ public abstract class UndoBarController
     /**
      * Queues an undo bar to be shown for the given snapshot.
      *
-     * @param snapshot The immutable snapshot of the closed tabs and groups.
+     * @param snapshot The snapshot of the closed tabs and groups.
      */
     protected void queueUndoBar(UndoClosureSnapshot snapshot) {
         mEventQueue.add(new UndoBarEntry(snapshot));
         maybeProcessEvents();
     }
 
-    /** Discards all queued snapshots. */
-    protected void clearEventQueue() {
-        mEventQueue.clear();
+    /** Discards all queued snapshots, runs any deferred cleanup on them, and dismisses bars. */
+    protected void clearAndDismissUndoBars() {
+        clearEventQueue();
+        mSnackbarManageable.getSnackbarManager().dismissSnackbars(this);
     }
 
     /**
@@ -207,7 +209,7 @@ public abstract class UndoBarController
      *
      * @param gid The identifier of the restored group.
      */
-    protected void onTabGroupRestored(Token gid) {
+    protected void onTabGroupRestored(TabGroupId gid) {
         for (UndoBarEntry entry : mEventQueue) {
             entry.mRestoredGroupIds.add(gid);
         }
@@ -257,6 +259,14 @@ public abstract class UndoBarController
         }
     }
 
+    /** Discards all queued snapshots and runs any deferred cleanup on them. */
+    private void clearEventQueue() {
+        for (UndoBarEntry entry : mEventQueue) {
+            entry.mSnapshot.cleanup();
+        }
+        mEventQueue.clear();
+    }
+
     /**
      * Drops the specified tabs from any queued snapshots. Snapshots that become empty are removed.
      *
@@ -269,6 +279,7 @@ public abstract class UndoBarController
             entry.mRemainingTabIds.removeAll(tabIds);
             if (entry.mRemainingTabIds.isEmpty()
                     && entry.mSnapshot.savedTabGroupSyncIds.isEmpty()) {
+                entry.mSnapshot.cleanup();
                 iterator.remove();
             }
         }
@@ -295,31 +306,28 @@ public abstract class UndoBarController
      */
     private void showUndoBar(UndoBarEntry entry) {
         if (entry.mRemainingTabIds.isEmpty() && entry.mSnapshot.savedTabGroupSyncIds.isEmpty()) {
+            entry.mSnapshot.cleanup();
+            return;
+        }
+        SnackbarManager snackbarManager = mSnackbarManageable.getSnackbarManager();
+        // showSnackbar() silently drops the bar when it cannot be shown.
+        if (!snackbarManager.canShowSnackbar()) {
+            entry.mSnapshot.cleanup();
             return;
         }
 
         UndoBarContent barContent =
                 UndoBarContentFactory.create(
                         mContext, entry.mSnapshot, entry.mRemainingTabIds, entry.mRestoredGroupIds);
-
-        // showSnackbar() silently drops the bar when it cannot be shown; only track shown bars.
-        if (mSnackbarManageable.getSnackbarManager().canShowSnackbar()) {
-            mShownBars.put(barContent, entry);
-        }
-        mSnackbarManageable
-                .getSnackbarManager()
-                .showSnackbar(
-                        Snackbar.make(
-                                        barContent.content,
-                                        this,
-                                        Snackbar.TYPE_ACTION,
-                                        barContent.umaType)
-                                .setDuration(
-                                        entry.mSnapshot.isAllTabs
-                                                ? SnackbarManager.DEFAULT_SNACKBAR_DURATION_LONG_MS
-                                                : SnackbarManager.DEFAULT_SNACKBAR_DURATION_MS)
-                                .setTemplateText(barContent.template)
-                                .setAction(mContext.getString(R.string.undo), barContent));
+        mShownBars.put(barContent, entry);
+        snackbarManager.showSnackbar(
+                Snackbar.make(barContent.content, this, Snackbar.TYPE_ACTION, barContent.umaType)
+                        .setDuration(
+                                entry.mSnapshot.isAllTabs
+                                        ? SnackbarManager.DEFAULT_SNACKBAR_DURATION_LONG_MS
+                                        : SnackbarManager.DEFAULT_SNACKBAR_DURATION_MS)
+                        .setTemplateText(barContent.template)
+                        .setAction(mContext.getString(R.string.undo), barContent));
     }
 
     private void cancelTabClosure(@TabId int tabId) {

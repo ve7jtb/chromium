@@ -10,6 +10,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -32,9 +33,12 @@ import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.Robolectric;
 
+import org.chromium.base.IntentUtils;
+import org.chromium.base.ServiceLoaderUtil;
 import org.chromium.base.test.BaseRobolectricTestRunner;
-import org.chromium.chrome.browser.IntentHandler;
+import org.chromium.chrome.browser.intents.BrowserIntentUtils;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceManager;
+import org.chromium.chrome.browser.multiwindow.MultiWindowIntentDelegate;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabLaunchType;
@@ -57,6 +61,7 @@ public class BookmarkOpenerImplUnitTest {
     @Mock private BookmarkBridge.Natives mBookmarkBridgeNatives;
     @Mock private BookmarkModel mBookmarkModel;
     @Mock private MultiInstanceManager mMultiInstanceManager;
+    @Mock private MultiWindowIntentDelegate mMultiWindowIntentDelegate;
     @Mock private Profile mProfile;
     @Mock private Profile mOtrProfile;
     @Mock private Tab mTab;
@@ -170,13 +175,16 @@ public class BookmarkOpenerImplUnitTest {
         when(mProfile.getOriginalProfile()).thenReturn(mProfile);
         BookmarkModel.setInstanceForTesting(mBookmarkModel);
         mCurrentTab = mTab;
-        mOpener =
-                new BookmarkOpenerImpl(
-                        () -> mProfile,
-                        mActivity,
-                        new ComponentName(mActivity, "TestActivity"),
-                        mMultiInstanceManager,
-                        () -> mCurrentTab);
+        mOpener = createOpener();
+    }
+
+    private BookmarkOpenerImpl createOpener() {
+        return new BookmarkOpenerImpl(
+                () -> mProfile,
+                mActivity,
+                new ComponentName(mActivity, "TestActivity"),
+                mMultiInstanceManager,
+                () -> mCurrentTab);
     }
 
     @Test
@@ -210,11 +218,13 @@ public class BookmarkOpenerImplUnitTest {
         assertNotNull(startedIntent);
         assertEquals(
                 (Integer) TabLaunchType.FROM_BOOKMARK_BAR_BACKGROUND,
-                IntentHandler.getTabLaunchType(startedIntent));
+                IntentUtils.safeGetSerializableExtra(
+                        startedIntent, BrowserIntentUtils.EXTRA_TAB_LAUNCH_TYPE));
         assertTrue(
                 startedIntent.getBooleanExtra(
-                        IntentHandler.EXTRA_OPEN_ADDITIONAL_URLS_IN_TAB_GROUP, false));
-        assertEquals(testTitle, startedIntent.getStringExtra(IntentHandler.EXTRA_TAB_GROUP_TITLE));
+                        BrowserIntentUtils.EXTRA_OPEN_ADDITIONAL_URLS_IN_TAB_GROUP, false));
+        assertEquals(
+                testTitle, startedIntent.getStringExtra(BrowserIntentUtils.EXTRA_TAB_GROUP_TITLE));
     }
 
     @Test
@@ -229,18 +239,19 @@ public class BookmarkOpenerImplUnitTest {
         assertNotNull(startedIntent);
         assertEquals(
                 (Integer) TabLaunchType.FROM_BOOKMARK_BAR_BACKGROUND,
-                IntentHandler.getTabLaunchType(startedIntent));
+                IntentUtils.safeGetSerializableExtra(
+                        startedIntent, BrowserIntentUtils.EXTRA_TAB_LAUNCH_TYPE));
         assertTrue(
                 startedIntent.getBooleanExtra(
-                        IntentHandler.EXTRA_OPEN_ADDITIONAL_URLS_IN_TAB_GROUP, false));
-        assertTrue(!startedIntent.hasExtra(IntentHandler.EXTRA_TAB_GROUP_TITLE));
+                        BrowserIntentUtils.EXTRA_OPEN_ADDITIONAL_URLS_IN_TAB_GROUP, false));
+        assertTrue(!startedIntent.hasExtra(BrowserIntentUtils.EXTRA_TAB_GROUP_TITLE));
     }
 
     @Test
     public void testOpenBookmarksInNewTabs_WithTitleButNonGroupLaunchType() {
         String testTitle = "Custom Folder Title";
         Bundle extras = new Bundle();
-        extras.putString(IntentHandler.EXTRA_TAB_GROUP_TITLE, testTitle);
+        extras.putString(BrowserIntentUtils.EXTRA_TAB_GROUP_TITLE, testTitle);
         assertTrue(
                 mOpener.openBookmarksInNewTabs(
                         Collections.singletonList(mBookmarkId1),
@@ -251,11 +262,14 @@ public class BookmarkOpenerImplUnitTest {
         Intent startedIntent = shadowOf(mActivity).getNextStartedActivity();
         assertNotNull(startedIntent);
         assertEquals(
-                (Integer) TabLaunchType.FROM_LINK, IntentHandler.getTabLaunchType(startedIntent));
+                (Integer) TabLaunchType.FROM_LINK,
+                IntentUtils.safeGetSerializableExtra(
+                        startedIntent, BrowserIntentUtils.EXTRA_TAB_LAUNCH_TYPE));
         assertFalse(
                 startedIntent.getBooleanExtra(
-                        IntentHandler.EXTRA_OPEN_ADDITIONAL_URLS_IN_TAB_GROUP, false));
-        assertEquals(testTitle, startedIntent.getStringExtra(IntentHandler.EXTRA_TAB_GROUP_TITLE));
+                        BrowserIntentUtils.EXTRA_OPEN_ADDITIONAL_URLS_IN_TAB_GROUP, false));
+        assertEquals(
+                testTitle, startedIntent.getStringExtra(BrowserIntentUtils.EXTRA_TAB_GROUP_TITLE));
     }
 
     @Test
@@ -268,9 +282,11 @@ public class BookmarkOpenerImplUnitTest {
         assertNotNull(startedIntent);
         assertTrue(startedIntent.getBooleanExtra(Browser.EXTRA_CREATE_NEW_TAB, false));
         assertFalse(
-                startedIntent.getBooleanExtra(IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_WINDOW, true));
+                startedIntent.getBooleanExtra(
+                        BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_WINDOW, true));
         assertFalse(
-                startedIntent.getBooleanExtra(IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_TAB, true));
+                startedIntent.getBooleanExtra(
+                        BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB, true));
 
         assertTrue(
                 mOpener.openBookmarksInNewWindow(
@@ -281,9 +297,10 @@ public class BookmarkOpenerImplUnitTest {
         assertTrue(startedIntent.getBooleanExtra(Browser.EXTRA_CREATE_NEW_TAB, false));
         assertTrue(
                 startedIntent.getBooleanExtra(
-                        IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_WINDOW, false));
+                        BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_WINDOW, false));
         assertTrue(
-                startedIntent.getBooleanExtra(IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_TAB, false));
+                startedIntent.getBooleanExtra(
+                        BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB, false));
     }
 
     @Test
@@ -298,12 +315,12 @@ public class BookmarkOpenerImplUnitTest {
         assertNotNull(startedIntent);
         assertTrue(
                 startedIntent.getBooleanExtra(
-                        IntentHandler.EXTRA_DISABLE_INITIALIZE_RENDERER, false));
+                        BrowserIntentUtils.EXTRA_DISABLE_INITIALIZE_RENDERER, false));
 
         // Folder has [A, B, C]. Forward launch -> [A, B, C].
         assertEquals(mBookmarkItem1.getUrl().getSpec(), startedIntent.getDataString());
         List<String> additionalUrls =
-                startedIntent.getStringArrayListExtra(IntentHandler.EXTRA_ADDITIONAL_URLS);
+                startedIntent.getStringArrayListExtra(BrowserIntentUtils.EXTRA_ADDITIONAL_URLS);
         assertNotNull(additionalUrls);
         assertEquals(2, additionalUrls.size());
         assertEquals(mBookmarkItem2.getUrl().getSpec(), additionalUrls.get(0));
@@ -321,7 +338,7 @@ public class BookmarkOpenerImplUnitTest {
         assertNotNull(startedIntent);
         assertEquals(mBookmarkItem1.getUrl().getSpec(), startedIntent.getDataString());
         List<String> additionalUrls =
-                startedIntent.getStringArrayListExtra(IntentHandler.EXTRA_ADDITIONAL_URLS);
+                startedIntent.getStringArrayListExtra(BrowserIntentUtils.EXTRA_ADDITIONAL_URLS);
         assertNotNull(additionalUrls);
         assertEquals(2, additionalUrls.size());
         assertEquals(mBookmarkItem2.getUrl().getSpec(), additionalUrls.get(0));
@@ -338,16 +355,17 @@ public class BookmarkOpenerImplUnitTest {
         assertNotNull(startedIntent);
         assertEquals(mBookmarkItem1.getUrl().getSpec(), startedIntent.getDataString());
         List<String> additionalUrls =
-                startedIntent.getStringArrayListExtra(IntentHandler.EXTRA_ADDITIONAL_URLS);
+                startedIntent.getStringArrayListExtra(BrowserIntentUtils.EXTRA_ADDITIONAL_URLS);
         assertNotNull(additionalUrls);
         assertEquals(2, additionalUrls.size());
         assertEquals(mBookmarkItem2.getUrl().getSpec(), additionalUrls.get(0));
         assertEquals(mBookmarkItem3.getUrl().getSpec(), additionalUrls.get(1));
         assertTrue(
                 startedIntent.getBooleanExtra(
-                        IntentHandler.EXTRA_OPEN_ADDITIONAL_URLS_IN_TAB_GROUP, false));
+                        BrowserIntentUtils.EXTRA_OPEN_ADDITIONAL_URLS_IN_TAB_GROUP, false));
         assertEquals(
-                "Test Group", startedIntent.getStringExtra(IntentHandler.EXTRA_TAB_GROUP_TITLE));
+                "Test Group",
+                startedIntent.getStringExtra(BrowserIntentUtils.EXTRA_TAB_GROUP_TITLE));
     }
 
     @Test
@@ -361,7 +379,7 @@ public class BookmarkOpenerImplUnitTest {
         assertNotNull(startedIntent);
         assertEquals(mBookmarkItem1.getUrl().getSpec(), startedIntent.getDataString());
         List<String> additionalUrls =
-                startedIntent.getStringArrayListExtra(IntentHandler.EXTRA_ADDITIONAL_URLS);
+                startedIntent.getStringArrayListExtra(BrowserIntentUtils.EXTRA_ADDITIONAL_URLS);
         assertNotNull(additionalUrls);
         assertEquals(2, additionalUrls.size());
         assertEquals(mBookmarkItem2.getUrl().getSpec(), additionalUrls.get(0));
@@ -376,7 +394,7 @@ public class BookmarkOpenerImplUnitTest {
         assertNotNull(startedIntent);
         assertEquals(mBookmarkItem1.getUrl().getSpec(), startedIntent.getDataString());
         List<String> additionalUrls =
-                startedIntent.getStringArrayListExtra(IntentHandler.EXTRA_ADDITIONAL_URLS);
+                startedIntent.getStringArrayListExtra(BrowserIntentUtils.EXTRA_ADDITIONAL_URLS);
         assertNotNull(additionalUrls);
         assertEquals(2, additionalUrls.size());
         assertEquals(mBookmarkItem2.getUrl().getSpec(), additionalUrls.get(0));
@@ -445,7 +463,7 @@ public class BookmarkOpenerImplUnitTest {
         assertNotNull(startedIntent);
         assertEquals(mBookmarkItem1.getUrl().getSpec(), startedIntent.getDataString());
         List<String> additionalUrls =
-                startedIntent.getStringArrayListExtra(IntentHandler.EXTRA_ADDITIONAL_URLS);
+                startedIntent.getStringArrayListExtra(BrowserIntentUtils.EXTRA_ADDITIONAL_URLS);
         assertEquals(Collections.singletonList(mBookmarkItem2.getUrl().getSpec()), additionalUrls);
     }
 
@@ -468,5 +486,79 @@ public class BookmarkOpenerImplUnitTest {
         verify(mBookmarkBridgeNatives).nativeGetForProfile(mProfile);
         verify(mBookmarkBridgeNatives, never()).nativeGetForProfile(mOtrProfile);
         assertNotNull(shadowOf(mActivity).getNextStartedActivity());
+    }
+
+    @Test
+    public void testOpenBookmarkInCurrentTab_nullComponentName_targetsLauncherAlias() {
+        BookmarkOpenerImpl opener =
+                new BookmarkOpenerImpl(
+                        () -> mProfile,
+                        mActivity,
+                        /* componentName= */ null,
+                        mMultiInstanceManager,
+                        () -> mCurrentTab);
+
+        assertTrue(opener.openBookmarkInCurrentTab(mBookmarkId1, /* incognito= */ false));
+
+        Intent startedIntent = shadowOf(mActivity).getNextStartedActivity();
+        assertNotNull(startedIntent);
+        assertNotNull(startedIntent.getComponent());
+        assertEquals(
+                BrowserIntentUtils.CHROME_LAUNCHER_ACTIVITY_CLASS_NAME,
+                startedIntent.getComponent().getClassName());
+    }
+
+    @Test
+    public void testOpenBookmarkInCurrentTab_delegatesToMultiWindowIntentDelegate() {
+        ServiceLoaderUtil.setInstanceForTesting(
+                MultiWindowIntentDelegate.class, mMultiWindowIntentDelegate);
+        when(mMultiInstanceManager.getCurrentInstanceId()).thenReturn(2);
+        when(mMultiWindowIntentDelegate.launchIntentInInstance(any(), eq(2))).thenReturn(true);
+
+        assertTrue(mOpener.openBookmarkInCurrentTab(mBookmarkId1, /* incognito= */ false));
+
+        ArgumentCaptor<Intent> intentCaptor = ArgumentCaptor.forClass(Intent.class);
+        verify(mMultiWindowIntentDelegate).launchIntentInInstance(intentCaptor.capture(), eq(2));
+        assertEquals(
+                2,
+                intentCaptor
+                        .getValue()
+                        .getIntExtra(
+                                BrowserIntentUtils.EXTRA_WINDOW_ID,
+                                MultiInstanceManager.INVALID_WINDOW_ID));
+        assertNull(shadowOf(mActivity).getNextStartedActivity());
+
+        when(mMultiWindowIntentDelegate.launchIntentInInstance(any(), eq(2))).thenReturn(false);
+        assertTrue(mOpener.openBookmarkInCurrentTab(mBookmarkId1, /* incognito= */ false));
+        assertNotNull(shadowOf(mActivity).getNextStartedActivity());
+    }
+
+    @Test
+    public void testOpenBookmarksInNewWindow_delegatesPrepareNewWindowIntent() {
+        ServiceLoaderUtil.setInstanceForTesting(
+                MultiWindowIntentDelegate.class, mMultiWindowIntentDelegate);
+
+        assertTrue(
+                mOpener.openBookmarksInNewWindow(
+                        Collections.singletonList(mBookmarkId1), /* incognito= */ false));
+
+        ArgumentCaptor<Intent> intentCaptor = ArgumentCaptor.forClass(Intent.class);
+        verify(mMultiWindowIntentDelegate)
+                .prepareNewWindowIntent(intentCaptor.capture(), eq(mActivity));
+        Intent startedIntent = shadowOf(mActivity).getNextStartedActivity();
+        assertNotNull(startedIntent);
+        assertTrue(intentCaptor.getValue().filterEquals(startedIntent));
+    }
+
+    @Test
+    public void testIsOpenInNewWindowSupported_delegatesToMultiWindowIntentDelegate() {
+        ServiceLoaderUtil.setInstanceForTesting(
+                MultiWindowIntentDelegate.class, mMultiWindowIntentDelegate);
+
+        when(mMultiWindowIntentDelegate.isOpenInNewWindowSupported(mActivity)).thenReturn(true);
+        assertTrue(mOpener.isOpenInNewWindowSupported());
+
+        when(mMultiWindowIntentDelegate.isOpenInNewWindowSupported(mActivity)).thenReturn(false);
+        assertFalse(mOpener.isOpenInNewWindowSupported());
     }
 }

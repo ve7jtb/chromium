@@ -67,6 +67,7 @@ class ActorUiStateManagerInterface;
 class UiEventDispatcher;
 }  // namespace ui
 
+class ActorEnterprisePolicyChecker;
 class ActorKeyedService;
 class ActorKeyedServiceFactory;
 class ActorSurfaceRegistry;
@@ -270,11 +271,6 @@ class ActorKeyedService : public KeyedService,
   // in the given `tab`.
   bool IsActiveOnTab(const tabs::TabInterface& tab) const;
 
-  // Deprecated: Use GetTaskFromActorSurface() instead. Returns an ActorTask
-  // which has the given tab in its set. Returns null if no task has `tab`.
-  // Note: a returned task may be paused.
-  ActorTask* GetTaskFromTab(const tabs::TabInterface& tab) const;
-
   // Returns an ActorTask which has the given surface in its set. Returns null
   // if no task has `actor_surface_handle`. Note: a returned task may be paused.
   ActorTask* GetTaskFromActorSurface(
@@ -284,15 +280,6 @@ class ActorKeyedService : public KeyedService,
 
   using TabObservationResult =
       page_content_annotations::FetchPageContextResultCallbackArg;
-  // Request a TabObservation be generated from the given tab.
-  void RequestTabObservation(
-      tabs::TabInterface& tab,
-      TaskId task_id,
-      std::optional<page_content_annotations::ScreenshotOptions::
-                        ScreenshotCollectionOptions>
-          screenshot_collection_options,
-      base::OnceCallback<void(TabObservationResult)> callback);
-
   // Request a TabObservation be generated from the given surface.
   void RequestActorSurfaceObservation(
       ActorSurfaceHandle actor_surface_handle,
@@ -450,6 +437,8 @@ class ActorKeyedService : public KeyedService,
   base::WeakPtr<ActorKeyedService> GetWeakPtr();
 
  private:
+  friend class ActorKeyedServiceWithGlicTest;
+
   // Placeholder key for the external trigger pending task, which has no
   // triggering context ID until the FCM message arrives.
   struct ExternalTriggerToken {
@@ -480,6 +469,19 @@ class ActorKeyedService : public KeyedService,
   void OnActionsFinished(PerformActionsCallback callback,
                          std::vector<ToolResultWithLatencyInfo> action_results,
                          TabObservationStrategy observation_strategy);
+
+  // Returns the policy checker to evaluate for `task_id`, falling back to a
+  // profile-level checker when `task_id` is null or no matching task exists.
+  // Returns `nullptr` only if the service has shut down.
+  const EnterprisePolicyChecker* GetPolicyCheckerForObservation(TaskId task_id);
+
+  static bool ValidateFetchedTabObservation(
+      ActorKeyedService* service,
+      TaskId task_id,
+      ActorSurfaceHandle actor_surface_handle,
+      const page_content_annotations::FetchPageContextResultCallbackArg& result,
+      AggregatedJournal::PendingAsyncEntry& pending_journal_entry,
+      base::OnceCallback<void(TabObservationResult)>& callback);
 
   // The jounrnal should be last in destruction order since other things like
   // ActorTask might be using a SafeRef to this object.
@@ -567,6 +569,12 @@ class ActorKeyedService : public KeyedService,
   // Expiry for the `ExternalTriggerToken` entry only. The state itself lives
   // in `pending_tasks_`.
   base::OneShotTimer external_trigger_expiry_;
+
+  // Lazily created profile-level policy checker used for observations without
+  // an active task (null or ended/missing `TaskId`) when `GlicKeyedService`
+  // does not own one. Destroyed in `Shutdown()`.
+  std::unique_ptr<ActorEnterprisePolicyChecker> fallback_policy_checker_;
+  bool shut_down_ = false;
 
   // Owns this.
   raw_ptr<Profile> profile_;

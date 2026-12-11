@@ -141,7 +141,7 @@ void Scheduler::NotifyReadyToActivate() {
   ProcessScheduledActions();
 }
 
-bool Scheduler::IsReadyToActivate() {
+bool Scheduler::IsReadyToActivate() const {
   return state_machine_->IsReadyToActivate();
 }
 
@@ -348,11 +348,7 @@ void Scheduler::DidSubmitCompositorFrame(SubmitInfo& submit_info) {
 }
 
 void Scheduler::DidReceiveCompositorFrameAck() {
-  if (base::FeatureList::IsEnabled(features::kNoCompositorFrameAcks)) {
-    NOTREACHED();
-  } else {
-    DCHECK_GT(state_machine_->pending_submit_frames(), 0);
-  }
+  DCHECK_GT(state_machine_->pending_submit_frames(), 0);
   state_machine_->DidReceiveCompositorFrameAck();
   ProcessScheduledActions();
 }
@@ -435,15 +431,15 @@ base::TimeTicks Scheduler::LastBeginImplFrameTime() {
   return begin_impl_frame_tracker_.Current().frame_time;
 }
 
-void Scheduler::StartOrStopBeginFrames() {
+bool Scheduler::StartOrStopBeginFrames() {
   if (state_machine_->begin_impl_frame_state() !=
       SchedulerStateMachine::BeginImplFrameState::IDLE) {
-    return;
+    return false;
   }
 
   bool needs_begin_frames = state_machine_->ShouldSubscribeToBeginFrames();
   if (needs_begin_frames == observing_begin_frame_source_) {
-    return;
+    return false;
   }
 
   if (needs_begin_frames) {
@@ -466,6 +462,7 @@ void Scheduler::StartOrStopBeginFrames() {
                                                      false);
     client_->WillNotReceiveBeginFrame();
   }
+  return true;
 }
 
 void Scheduler::CancelPendingBeginFrameTask() {
@@ -603,11 +600,19 @@ void Scheduler::SetVideoNeedsBeginFrames(bool video_needs_begin_frames) {
 }
 
 void Scheduler::SetIsScrolling(bool is_scrolling) {
+  const bool was_waiting = state_machine_->ShouldWaitForScrollEvent();
   state_machine_->set_is_scrolling(is_scrolling);
+  if (was_waiting != state_machine_->ShouldWaitForScrollEvent()) {
+    ProcessScheduledActions();
+  }
 }
 
 void Scheduler::SetWaitingForScrollEvent(bool waiting_for_scroll_event) {
+  const bool was_waiting = state_machine_->ShouldWaitForScrollEvent();
   state_machine_->set_waiting_for_scroll_event(waiting_for_scroll_event);
+  if (was_waiting != state_machine_->ShouldWaitForScrollEvent()) {
+    ProcessScheduledActions();
+  }
 }
 
 void Scheduler::OnDrawForLayerTreeFrameSink(bool resourceless_software_draw,
@@ -1064,7 +1069,9 @@ void Scheduler::ProcessScheduledActions() {
   base::AutoReset<bool> mark_inside(&inside_process_scheduled_actions_, true);
 
   SchedulerStateMachine::Action action;
+  bool reprocess = false;
   do {
+    reprocess = false;
     action = state_machine_->NextAction();
     TRACE_EVENT(TRACE_DISABLED_BY_DEFAULT("cc.debug.scheduler"),
                 "SchedulerStateMachine", [this](perfetto::EventContext ctx) {
@@ -1140,14 +1147,32 @@ void Scheduler::ProcessScheduledActions() {
             state_machine_->RedrawPending());
         break;
     }
-  } while (action != SchedulerStateMachine::Action::NONE);
+
+    // Subscribe/unsubscribe before issuing a snapshot-save manual BeginFrame or
+    // posting a pending BeginFrame task. `AddObserver()` can synchronously
+    // deliver `OnBeginFrameSourcePausedChanged()` (which may trigger actions
+    // such as `ACTIVATE_SYNC_TREE` / `DRAW_ABORT`) or replay a `MISSED`
+    // BeginFrame into `pending_begin_frame_args_`.
+    //
+    // Re-running terminates because `AddObserver()` only updates paused state
+    // or replays a single `MISSED` BeginFrame (which may drain actions and
+    // lead to at most one unsubscribe), and `RemoveObserver()` does not
+    // re-enable begin frames.
+    if (action == SchedulerStateMachine::Action::NONE) {
+      if (StartOrStopBeginFrames()) {
+        reprocess = state_machine_->NextAction() !=
+                        SchedulerStateMachine::Action::NONE ||
+                    state_machine_->ShouldSubscribeToBeginFrames() !=
+                        observing_begin_frame_source_;
+      }
+    }
+  } while (action != SchedulerStateMachine::Action::NONE || reprocess);
 
   MaybeIssueBeginFrameForSnapshotSave();
 
   ScheduleBeginImplFrameDeadline();
 
   PostPendingBeginFrameTask();
-  StartOrStopBeginFrames();
 }
 
 // If the cross-document ViewTransition `kSave` tree activates after the
@@ -1251,7 +1276,12 @@ void Scheduler::ClearHistory() {
 
 void Scheduler::SetRequestHighFramerate(bool flag) {
   TRACE_EVENT("blink", __PRETTY_FUNCTION__);
+  const base::TimeDelta old_interval =
+      state_machine_->MainFrameThrottledInterval();
   state_machine_->SetRequestHighFramerate(flag);
+  if (old_interval != state_machine_->MainFrameThrottledInterval()) {
+    ProcessScheduledActions();
+  }
 }
 
 void Scheduler::SetViewTransitionSnapshotCapturing(bool capturing) {

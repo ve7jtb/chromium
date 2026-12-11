@@ -5,11 +5,14 @@
 #ifndef CHROME_BROWSER_LAUNCHPAD_LAUNCHPAD_TASK_H_
 #define CHROME_BROWSER_LAUNCHPAD_LAUNCHPAD_TASK_H_
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <variant>
 #include <vector>
 
+#include "base/containers/span.h"
+#include "base/functional/function_ref.h"
 #include "base/time/time.h"
 #include "url/gurl.h"
 
@@ -59,6 +62,38 @@ struct LaunchpadAction {
   Payload payload;
 };
 
+// Timezone-independent calendar date (YYYY-MM-DD) for a task deadline.
+struct DeadlineDate {
+  int32_t year = 0;
+  int32_t month = 0;
+  int32_t day = 0;
+
+  bool operator==(const DeadlineDate&) const = default;
+};
+
+// Returns true if `date` is a valid proleptic Gregorian calendar date in
+// 0001-01-01..9999-12-31.
+bool IsValidDeadlineDate(const DeadlineDate& date);
+
+// Returns true if `time` is a valid non-null, non-max timestamp after the
+// Windows epoch.
+bool IsValidTimestamp(base::Time time);
+
+// Deadline after which a `LaunchpadTask` is past due or no longer relevant.
+using TaskDeadline = std::variant<DeadlineDate, base::Time>;
+
+// Returns true if `deadline` has expired as of `now` (in the local timezone for
+// `DeadlineDate`, or UTC comparison for `base::Time`). Returns false for
+// invalid deadlines.
+bool IsTaskDeadlineExpired(const TaskDeadline& deadline,
+                           base::Time now = base::Time::Now());
+
+// Returns the next `base::Time` at which `deadline` expires after `now`, or
+// `std::nullopt` if already expired or invalid.
+std::optional<base::Time> GetTaskExpirationTime(
+    const TaskDeadline& deadline,
+    base::Time now = base::Time::Now());
+
 // Structure representing a Launchpad task stored in `TasksStore`.
 struct LaunchpadTask {
   enum class Status {
@@ -85,6 +120,14 @@ struct LaunchpadTask {
 
   // Structured next-step actions for completing or continuing this task.
   std::vector<LaunchpadAction> actions;
+
+  // Optional deadline after which this task is past due or no longer relevant.
+  std::optional<TaskDeadline> deadline;
+
+  // Localized deadline label populated by the UI layer (`LaunchpadPageHandler`)
+  // before serving to WebUI (e.g., "Due today", "Due in 2 hours"), or empty
+  // when unset or expired.
+  std::string deadline_label;
 };
 
 // Generation state and status metadata tracked by `LaunchpadService`.
@@ -94,6 +137,24 @@ struct TasksGenerationMetadata {
   // generated, or `std::nullopt` if unavailable.
   std::optional<base::Time> last_generation_time;
   bool has_error = false;
+};
+
+// Removes active tasks whose deadline has expired as of `now` from `tasks`.
+void FilterExpiredTasks(std::vector<LaunchpadTask>& tasks,
+                        base::Time now = base::Time::Now());
+
+// Returns the earliest timestamp strictly after `now` computed by `get_time`
+// across active `tasks` that have a deadline, or `std::nullopt` if none.
+std::optional<base::Time> GetEarliestActiveDeadlineTime(
+    base::span<const LaunchpadTask> tasks,
+    base::FunctionRef<std::optional<base::Time>(const TaskDeadline&,
+                                                base::Time)> get_time,
+    base::Time now = base::Time::Now());
+
+// User feedback on a `LaunchpadTask`.
+struct TaskFeedback {
+  std::string task_id;
+  bool liked = false;
 };
 
 }  // namespace launchpad

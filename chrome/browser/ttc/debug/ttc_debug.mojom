@@ -6,6 +6,27 @@
 // debug record of the current (or last) TTC session.
 module ttc_debug.mojom;
 
+import "mojo/public/mojom/base/big_buffer.mojom";
+
+// Health of a pipeline stage. An enum because it is a small fixed set that the
+// page maps to styles; the JSON export uses its lower-case names.
+enum Health {
+  kIdle,
+  kOk,
+  kWarning,
+  kError,
+};
+
+struct Stage {
+  // "Mic", "Encode", "Send", "Server", "Receive" or "Speaker". Set by the
+  // browser, never from outside text.
+  string name;
+  Health health;
+  // Built by the browser, but can include the last error (see
+  // Snapshot.last_error), so the page shows it only as text.
+  string detail;
+};
+
 struct Snapshot {
   // Whether there is a recorded TTC session, the current one or the last one.
   // False only if none has run since startup.
@@ -16,6 +37,34 @@ struct Snapshot {
   bool ended;
   bool transport_connected;
   string server_session_id;
+  int64 chunks_sent;
+  int64 bytes_sent;
+  int64 frames_dropped;
+  int64 server_frames;
+  int64 audio_chunks_received;
+  int64 audio_chunks_played;
+  bool speaking;
+  bool no_response_suspected;
+  // Built by the browser. The page shows it as text.
+  string no_response_detail;
+  // The last error the session reported, which may be text from the server.
+  // The page shows it only as text.
+  string last_error;
+  uint64 audio_bytes;
+  uint64 audio_cap_bytes;
+  bool audio_cap_reached;
+  array<Stage> stages;
+  // Unresolved issues, by severity.
+  int32 open_errors;
+  int32 open_warnings;
+  // Tool calls, issues and turns that weren't recorded, or were recorded
+  // without all their text, because the session reached its limits.
+  int64 dropped_items;
+  // Whether events were left out because the session reached its event
+  // limits: the frequent ones (mic and output levels, chunks sent, playback)
+  // and the others separately. The events list has no gap where they were.
+  bool frequent_events_truncated;
+  bool events_truncated;
 };
 
 struct TimelineEvent {
@@ -33,10 +82,72 @@ struct TimelineEvent {
   string label;
 };
 
+// How severe an Issue is, from least to most severe.
+enum IssueSeverity {
+  kInfo,
+  kWarning,
+  kError,
+};
+
+// The part of a TTC session that an Issue is about.
+enum IssueCategory {
+  kTool,
+  kServer,
+  kTransport,
+  kAudio,
+  kPageContext,
+  kModel,
+  kActor,
+};
+
+struct EvidenceItem {
+  string key;
+  string value;
+};
+
+// A problem detected in real time.
+struct Issue {
+  // Local id, stable for the session.
+  int32 id;
+  // Identifies repeated occurrences of the same problem.
+  string key;
+  IssueSeverity severity;
+  IssueCategory category;
+  string title;
+  string detail;
+  array<EvidenceItem> evidence;
+  double first_ms;
+  double last_ms;
+  int32 count;
+  int32? turn_index;
+  int32? tool_call_id;
+  // When the issue was resolved; not set while it is open. Condition-based
+  // issues resolve once the condition clears.
+  double? resolved_ms;
+  // Whether the detail and evidence were left out because the session's issue
+  // text budget was spent.
+  bool text_dropped;
+};
+
 // Full state of a session.
 struct State {
   Snapshot snapshot;
   array<TimelineEvent> events;
+  array<Issue> issues;
+};
+
+enum AudioStream {
+  // Exactly what was sent to the server (16 kHz mono PCM16).
+  kInput,
+  // Exactly what the server sent back (24 kHz mono PCM16).
+  kOutput,
+};
+
+// A range [start_ms, end_ms) of a recorded audio stream, in milliseconds since
+// the session started.
+struct AudioSegment {
+  double start_ms;
+  double end_ms;
 };
 
 // Implemented by the page.
@@ -53,8 +164,10 @@ interface Page {
   // Events are append-only; `first_event_index` is the index of
   // `new_events[0]` in the session's event list, so that the page can skip
   // events it already has (e.g. from OnState()) and detect gaps.
+  // `changed_issues` are the issues that are new or changed since the last
+  // update; each one replaces the page's copy with the same id.
   OnUpdate(Snapshot snapshot, uint64 first_event_index,
-           array<TimelineEvent> new_events);
+           array<TimelineEvent> new_events, array<Issue> changed_issues);
 };
 
 // Implemented by the browser, one per chrome://ttc-internals page. Serves the
@@ -63,6 +176,20 @@ interface PageHandler {
   // Asks for the full state of the current (or last) session, so a page opened
   // mid-session can catch up. Answered with Page.OnState().
   RequestState();
+  // Little-endian PCM16 samples of `stream` covering `range`, with
+  // silence where nothing was recorded. The range is trimmed to 15 minutes and
+  // to the end of the recorded audio; an empty or reversed range returns no
+  // samples. Times are milliseconds since the session started: a negative or
+  // non-finite one is a bad message.
+  GetAudio(AudioStream stream, AudioSegment range)
+      => (mojo_base.mojom.BigBuffer pcm16, int32 sample_rate);
+  // The parts of `stream` that hold recorded audio, in milliseconds since the
+  // session started; none without a session. The page fetches them with
+  // GetAudio() to export the stream.
+  GetAudioSegments(AudioStream stream) => (array<AudioSegment> segments);
+  // JSON with everything except audio, including the transcripts of what the
+  // user and the model said, for attaching to bugs.
+  ExportSession() => (string json);
 };
 
 // Implemented by the browser's chrome://ttc-internals WebUI controller.

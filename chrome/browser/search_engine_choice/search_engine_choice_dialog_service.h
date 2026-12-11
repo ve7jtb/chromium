@@ -7,6 +7,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "base/containers/flat_map.h"
 #include "base/functional/callback_forward.h"
@@ -17,8 +18,8 @@
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "components/keyed_service/core/keyed_service.h"
 #include "components/prefs/pref_registry_simple.h"
+#include "components/search_engines/search_engine_choice/choice_completion_metadata_store.h"
 #include "components/search_engines/search_engine_choice/search_engine_choice_service.h"
-#include "components/search_engines/search_engine_choice/search_engine_choice_utils.h"
 #include "components/search_engines/template_url.h"
 #include "components/search_engines/template_url_data.h"
 
@@ -34,11 +35,11 @@ namespace search_engines {
 class ChoiceScreenData;
 
 // Profile specific data related to the search engine choice.
-// `metadata` is the optional choice completion metadata (timestamp, Chrome
-// version, and regional program) if a choice screen was completed.
-// `default_search_engine` is the profile's default search engine.
+// `completion_records` holds the persisted choice completion metadata records
+// (timestamp, Chrome version, and regional program) for completed choice
+// screens. `default_search_engine` is the profile's default search engine.
 struct ChoiceData {
-  std::optional<ChoiceCompletionMetadata> metadata;
+  std::vector<ChoiceCompletionMetadata> completion_records;
   TemplateURLData default_search_engine;
 };
 

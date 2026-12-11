@@ -113,6 +113,7 @@
 #include "ui/display/screen.h"
 #include "ui/gfx/geometry/skia_conversions.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 #if BUILDFLAG(ENABLE_PRINTING)
 #include "chrome/browser/printing/printing_init.h"
@@ -268,8 +269,10 @@ bool MaybeHandleGlicWindowCreation(
     content::RenderFrameHost* opener,
     const GURL& target_url,
     ui::mojom::WindowOpenDisposition disposition,
-    const blink::mojom::WindowFeatures& window_features) {
-  if (!opener) {
+    const blink::mojom::WindowFeatures& window_features,
+    bool user_gesture,
+    const url::Origin& initiator_origin) {
+  if (!opener || !user_gesture) {
     return false;
   }
   content::WebContents* web_contents =
@@ -282,6 +285,19 @@ bool MaybeHandleGlicWindowCreation(
   }
   Profile* profile =
       Profile::FromBrowserContext(web_contents->GetBrowserContext());
+
+  std::unique_ptr<NavigateParams> params = std::make_unique<NavigateParams>(
+      profile, target_url, ui::PAGE_TRANSITION_LINK);
+  params->is_renderer_initiated = true;
+  params->initiator_origin = initiator_origin;
+  if (initiator_origin == opener->GetLastCommittedOrigin()) {
+    params->initiator_frame_token = opener->GetFrameToken();
+    params->initiator_process_id = opener->GetProcess()->GetDeprecatedID();
+    params->initiator_navigation_state =
+        opener->GetCurrentInitiatorNavigationState();
+  }
+  params->user_gesture = user_gesture;
+  params->original_user_gesture = user_gesture;
 
   bool is_popup =
       (disposition == ui::mojom::WindowOpenDisposition::kNewPopup) ||
@@ -309,8 +325,6 @@ bool MaybeHandleGlicWindowCreation(
       y = work_area.y() + (work_area.height() - popup_height) / 2;
     }
 
-    std::unique_ptr<NavigateParams> params = std::make_unique<NavigateParams>(
-        profile, target_url, ui::PAGE_TRANSITION_LINK);
     params->disposition = ui::mojom::WindowOpenDisposition::kNewPopup;
     params->opened_by_another_window = true;
     params->window_features.bounds = gfx::Rect(x, y, popup_width, popup_height);
@@ -319,8 +333,6 @@ bool MaybeHandleGlicWindowCreation(
   }
 
   // TODO(b/568778823): Make non-popups use createTab.
-  std::unique_ptr<NavigateParams> params = std::make_unique<NavigateParams>(
-      profile, target_url, ui::PAGE_TRANSITION_LINK);
   params->disposition =
       (disposition == ui::mojom::WindowOpenDisposition::kNewBackgroundTab)
           ? ui::mojom::WindowOpenDisposition::kNewBackgroundTab
@@ -716,6 +728,7 @@ bool IsFrameAllowedGlicApi(content::RenderFrameHost& frame_host) {
                                 frame_host.GetBrowserContext());
 }
 
+// LINT.IfChange(GeminiWebOrigins)
 bool IsGeminiOrigin(const url::Origin& origin) {
   static const base::NoDestructor<std::array<url::Origin, 5>> kGeminiOrigins({
       url::Origin::Create(GURL("https://gemini.google.com")),
@@ -728,6 +741,7 @@ bool IsGeminiOrigin(const url::Origin& origin) {
     return origin.IsSameOriginWith(gemini);
   });
 }
+// LINT.ThenChange(//chrome/browser/resources/glic/extension/gemini_origins.ts:GeminiWebOrigins)
 
 void BindGlicWebClientHandler(
     content::RenderFrameHost* rfh,
@@ -828,17 +842,6 @@ bool IsAnyGlicWebContents(const content::WebContents* web_contents) {
 bool IsProcessHostForGlic(content::RenderProcessHost* process_host) {
   return process_host &&
          GlicProcessUserData::FromProcessHost(process_host) != nullptr;
-}
-
-content::WebContents* GetGlicGuestWebContents(
-    content::WebContents* web_contents) {
-  if (!web_contents) {
-    return nullptr;
-  }
-  if (IsGlicGuest(web_contents)) {
-    return web_contents;
-  }
-  return nullptr;
 }
 
 #if BUILDFLAG(IS_ANDROID)
@@ -1000,10 +1003,6 @@ void PopulateGlobalClientInitialState(mojom::WebClientInitialState* state,
 
   if (base::FeatureList::IsEnabled(features::kGlicWebDragAndDropFileUpload)) {
     state->host_capabilities.push_back(mojom::HostCapability::kImgWebDragDrop);
-  }
-
-  if (GlicEnabling::IsAutoOpenForPdfEnabled(profile)) {
-    state->host_capabilities.push_back(mojom::HostCapability::kPdfZeroState);
   }
 
   if (base::FeatureList::IsEnabled(features::kGlicInvoke)) {

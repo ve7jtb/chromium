@@ -63,7 +63,8 @@ class ScriptContext {
                 std::optional<int> blink_isolated_world_id,
                 mojom::ContextType context_type,
                 const Extension* effective_extension,
-                mojom::ContextType effective_context_type);
+                mojom::ContextType effective_context_type,
+                bool is_main_world = false);
 
   ScriptContext(const ScriptContext&) = delete;
   ScriptContext& operator=(const ScriptContext&) = delete;
@@ -92,6 +93,7 @@ class ScriptContext {
   bool is_valid() const { return is_valid_; }
 
   v8::Local<v8::Context> v8_context() const {
+    DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
     return v8::Local<v8::Context>::New(isolate_, v8_context_);
   }
 
@@ -259,6 +261,16 @@ class ScriptContext {
     content_capabilities_ = std::move(capabilities);
   }
 
+  // Updates non-extension context classification and URL when Blink reuses an
+  // initial empty `about:blank` LocalDOMWindow and its main-world v8::Context
+  // for a Controlled Frame-capable `isolated-app://` commit. Preserves
+  // SafeBuiltins captured before author script could run.
+  void UpdateForReusedWindow(const mojom::HostID& host_id,
+                             mojom::ContextType context_type,
+                             mojom::ContextType effective_context_type);
+
+  bool is_main_world() const { return is_main_world_; }
+
   // Indicates if this context has an effective API permission either by being
   // a context for an extension which has that permission, or by being a web
   // context which has been granted the corresponding capability by an
@@ -278,9 +290,6 @@ class ScriptContext {
 
   // Gets the current stack trace in a structured form instead of a string.
   std::optional<StackTrace> GetStackTrace(int frame_limit);
-
-  // Generate a unique integer value. This is only unique within this instance.
-  int32_t GetNextIdFromCounter() { return id_counter++; }
 
   // Runs `code`, labelling the script that gets created as `name` (the name is
   // used in the devtools and stack traces). `exception_handler` will be called
@@ -306,7 +315,7 @@ class ScriptContext {
   // The HostID associated with this context. For extensions, the HostID
   // HostType should match kExtensions and the ID should match
   // |extension()->id()|.
-  const mojom::HostID host_id_;
+  mojom::HostID host_id_;
 
   // The extension associated with this context, or NULL if there is none. This
   // might be a hosted app in the case that this context is hosting a web URL.
@@ -339,6 +348,10 @@ class ScriptContext {
   // during initialization (via `ScriptContext::isolate()`).
   raw_ptr<v8::Isolate> isolate_;
 
+  // Must be declared before `safe_builtins_` because `safe_builtins_` calls
+  // `ScriptContext::v8_context()` during initialization.
+  THREAD_CHECKER(thread_checker_);
+
   // Contains safe copies of builtin objects like Function.prototype.
   SafeBuiltins safe_builtins_;
 
@@ -355,10 +368,11 @@ class ScriptContext {
 
   int64_t service_worker_version_id_;
 
-  // A counter to generate unique IDs. IDs must start at 1.
-  int32_t id_counter = 1;
-
-  base::ThreadChecker thread_checker_;
+  // Whether this context belongs to the frame's main DOM world. Cannot be
+  // inferred from `!blink_isolated_world_id_.has_value()`, since non-extension
+  // isolated worlds (e.g. DevTools, Translate, DOM Distiller) also leave
+  // `blink_isolated_world_id_` unset.
+  const bool is_main_world_;
 };
 
 }  // namespace extensions

@@ -1098,32 +1098,22 @@ bool Element::IsFocusableStyle(UpdateBehavior update_behavior) const {
   // If a canvas represents embedded content, its descendants are not rendered.
   // But they are still allowed to be focusable as long as their style allows
   // focus, their canvas is rendered, and its style allows focus.
-  if (IsCanvasOrInCanvasSubtree()) {
-    const ComputedStyle* style = GetComputedStyle();
-    if (!style || !style->IsFocusable()) {
-      return false;
-    }
+  const ComputedStyle* style = GetComputedStyle();
+  if (!style || !style->IsInCanvasSubtree() || !style->IsFocusable()) {
+    return false;
+  }
 
-    const HTMLCanvasElement* canvas = nullptr;
-    for (const Element* element = this; element;) {
-      canvas = DynamicTo<HTMLCanvasElement>(element);
-      if (canvas) {
-        break;
-      }
-      if (const Element* parent = FlatTreeTraversal::ParentElement(*element)) {
-        element = parent;
-      } else if (element->isConnected()) {
-        element = element->GetDocument().LocalOwner();
-      } else {
-        break;
-      }
-    }
-    DCHECK(canvas);
-    if (LayoutObject* layout_object = canvas->GetLayoutObject()) {
-      return layout_object->IsCanvas() && layout_object->Style().IsFocusable();
+  for (const Element* element = this; element;
+       element = FlatTreeTraversal::ParentElement(*element)) {
+    if (const auto* canvas = DynamicTo<HTMLCanvasElement>(element)) {
+      LayoutObject* layout_object = canvas->GetLayoutObject();
+      return layout_object && layout_object->IsCanvas() &&
+             layout_object->Style().IsFocusable();
     }
   }
 
+  // No enclosing <canvas> in this document: IsInCanvasSubtree() was either
+  // inherited from a rendered ancestor frame or left stale without an update.
   return false;
 }
 
@@ -1367,6 +1357,15 @@ Element& Element::CloneWithoutChildren(NodeCloningData& data,
   clone.CloneAttributesFrom(*this);
   clone.CloneNonAttributePropertiesFrom(*this, data);
   return clone;
+}
+
+void Element::CloneNonAttributePropertiesFrom(const Element& source,
+                                              NodeCloningData&) {
+  // The CSS password latch is sticky and applies to any element, so a clone
+  // must stay tracked even though the style that set it is not copied.
+  if (source.HasBeenHeuristicCustomPasswordCSS()) {
+    SetHasBeenHeuristicCustomPasswordCSS();
+  }
 }
 
 Element& Element::CloneWithoutAttributesAndChildren(
@@ -4037,7 +4036,7 @@ void Element::AttributeChanged(const AttributeModificationParams& params) {
         layout_object->SetNeedsPaintPropertyUpdate();
         layout_object->SetSubtreeShouldDoFullPaintInvalidation();
       }
-      if (params.new_value.IsNull() && IsInCanvasSubtree()) {
+      if (params.new_value.IsNull()) {
         RequestCanvasPaintOnDrawableRemoved();
       }
     }
@@ -4393,31 +4392,11 @@ Node::InsertionNotificationRequest Element::InsertedInto(
   ContainerNode::InsertedInto(insertion_point);
   UpdateSubtreeBloomFilterAfterInsert();
 
+  const bool is_in_atomic_move_subtree = IsInAtomicMoveSubtree();
   DCHECK(!RareData() || !RareData()->HasPseudoElements() ||
-         GetDocument().StatePreservingAtomicMoveInProgress());
+         is_in_atomic_move_subtree);
 
   RecomputeDirectionFromParent();
-
-  auto* parent = ParentOrShadowHostElement();
-  if (!IsPseudoElement() && IsChildOfShadowHost()) {
-    if (auto* slot = AssignedSlotWithoutRecalc();
-        slot && slot->OwnerShadowHost() == parent &&
-        slot->IsInCanvasSubtree()) {
-      SetIsInCanvasSubtree(true);
-    }
-  } else if (parent && parent->IsCanvasOrInCanvasSubtree()) {
-    const auto* slot = ToHTMLSlotElementIfSupportsAssignmentOrNull(*parent);
-    const bool is_inactive_fallback_content =
-        slot && !slot->AssignedNodesNoRecalc().empty();
-    if (IsPseudoElement() || !is_inactive_fallback_content) {
-      SetIsInCanvasSubtree(true);
-    }
-  } else if (!parent && insertion_point.IsDocumentNode()) {
-    auto* owner = GetDocument().LocalOwner();
-    if (owner && owner->IsCanvasOrInCanvasSubtree()) {
-      SetIsInCanvasSubtree(true);
-    }
-  }
 
   if (!insertion_point.IsInTreeScope()) {
     return kInsertionDone;
@@ -4453,7 +4432,7 @@ Node::InsertionNotificationRequest Element::InsertedInto(
     EnqueueAutofocus(*this);
 
     if (GetCustomElementState() == CustomElementState::kCustom) {
-      if (GetDocument().StatePreservingAtomicMoveInProgress()) {
+      if (is_in_atomic_move_subtree) {
         CustomElement::EnqueueConnectedMoveCallback(*this);
       } else {
         CustomElement::EnqueueConnectedCallback(*this);
@@ -4503,8 +4482,7 @@ Node::InsertionNotificationRequest Element::InsertedInto(
     edit_context->SetExecutionContext(context);
   }
 
-  if (GetDocument().StatePreservingAtomicMoveInProgress() &&
-      Fullscreen::IsFullscreenElement(*this)) {
+  if (is_in_atomic_move_subtree && Fullscreen::IsFullscreenElement(*this)) {
     // We don't actually need to cross frame boundaries, but we do need to mark
     // all our ancestors as containing a full screen element.
     SetContainsFullScreenElementOnAncestorsCrossingFrameBoundaries(true);
@@ -4563,7 +4541,7 @@ void UpdateSubframeThrottlingAfterMove(Node& root) {
 }  // namespace
 
 void Element::MovedFrom(ContainerNode& old_parent) {
-  Node::MovedFrom(old_parent);
+  ContainerNode::MovedFrom(old_parent);
 
   DCHECK(!GetDocument().StatePreservingAtomicMoveInProgress());
 
@@ -4597,141 +4575,6 @@ void Element::UpdateFocusWithinAfterMove(Element* old_focus_within_parent) {
   }
 }
 
-#if DCHECK_IS_ON()
-void Element::VerifySubtreeIsInCanvas(bool value) {
-  DCHECK(IsInCanvasSubtree() == value);
-  if (IsA<HTMLCanvasElement>(this)) {
-    DCHECK(IsCanvasOrInCanvasSubtree());
-    // When the verifier starts with an element outside the tree that should
-    // have value false, but then reaches a canvas within the subtree (e.g.
-    // in an iframe or nested), we should set the expected value back to true.
-    value = true;
-  }
-  // Traverse flat-tree children:
-  // 1. If this element is a shadow host, traverse its shadow root (slotted
-  //    light DOM children will be reached via <slot>).
-  // 2. If this element is a slot with assigned nodes, traverse its assigned
-  //    nodes (skipping inactive fallback content).
-  // 3. Otherwise, traverse DOM children (for a slot with no assigned nodes,
-  //    this visits active fallback content).
-  if (ShadowRoot* shadow_root = GetShadowRoot()) {
-    for (Element& child : ElementTraversal::ChildrenOf(*shadow_root)) {
-      child.VerifySubtreeIsInCanvas(value);
-    }
-  } else if (auto* slot = ToHTMLSlotElementIfSupportsAssignmentOrNull(*this);
-             slot && !slot->AssignedNodesNoRecalc().empty()) {
-    for (Node* node : slot->AssignedNodesNoRecalc()) {
-      if (auto* child = DynamicTo<Element>(node);
-          child && child->AssignedSlotWithoutRecalc() == slot) {
-        child->VerifySubtreeIsInCanvas(value);
-      }
-    }
-  } else {
-    for (Element& child : ElementTraversal::ChildrenOf(*this)) {
-      child.VerifySubtreeIsInCanvas(value);
-    }
-  }
-  if (const auto* frame_owner = DynamicTo<HTMLFrameOwnerElement>(this)) {
-    if (Document* inner_document = frame_owner->contentDocument()) {
-      if (Element* root = inner_document->documentElement()) {
-        root->VerifySubtreeIsInCanvas(value);
-      }
-    }
-  }
-  if (const NodeRareData* rare_data = RareData()) {
-    for (PseudoElement* pseudo_element : rare_data->GetPseudoElements()) {
-      pseudo_element->VerifySubtreeIsInCanvas(value);
-    }
-  }
-}
-#endif
-
-void Element::SetIsInCanvasSubtree(
-    bool value,
-    CanvasSubtreePropagation propagation_behavior) {
-  if (propagation_behavior == CanvasSubtreePropagation::kOnlyIfChanged &&
-      value == IsInCanvasSubtree()) {
-#if DCHECK_IS_ON()
-    if (!GetDocument().IsSlotAssignmentRecalcForbidden() &&
-        !SlotAssignmentRecalcInProgressScope::IsActive()) {
-      VerifySubtreeIsInCanvas(value);
-    }
-#endif
-    return;
-  }
-
-  SetElementFlag(ElementFlags::kIsInCanvasSubtree, value);
-  // Note that this call leads to HTMLFrameOwnerElement updating iframes.
-  DidChangeIsInCanvasSubtree(propagation_behavior);
-  if (!value && IsA<HTMLCanvasElement>(*this)) {
-    // Nested canvas element must reset the value to true.
-    value = true;
-  }
-
-  // Traverse flat-tree children:
-  // 1. If this element is a shadow host, traverse its shadow root (slotted
-  //    light DOM children will be reached via <slot>).
-  // 2. If this element is a slot with assigned nodes, traverse its assigned
-  //    nodes (skipping inactive fallback content).
-  // 3. Otherwise, traverse DOM children (for a slot with no assigned nodes,
-  //    this visits active fallback content).
-  if (ShadowRoot* shadow_root = GetShadowRoot()) {
-    for (Element& child : ElementTraversal::ChildrenOf(*shadow_root)) {
-      child.SetIsInCanvasSubtree(value, propagation_behavior);
-    }
-  } else if (auto* slot = ToHTMLSlotElementIfSupportsAssignmentOrNull(*this)) {
-    const HeapVector<Member<Node>> assigned_nodes =
-        slot->AssignedNodesNoRecalc();
-    for (Node* node : assigned_nodes) {
-      if (auto* child = DynamicTo<Element>(node);
-          child && child->AssignedSlotWithoutRecalc() == slot) {
-        child->SetIsInCanvasSubtree(value, propagation_behavior);
-      }
-    }
-    // Fallback content
-    for (Element& child : ElementTraversal::ChildrenOf(*this)) {
-      child.SetIsInCanvasSubtree(value && slot->AssignedNodesNoRecalc().empty(),
-                                 propagation_behavior);
-    }
-  } else {
-    for (Element& child : ElementTraversal::ChildrenOf(*this)) {
-      child.SetIsInCanvasSubtree(value, propagation_behavior);
-    }
-  }
-  if (const NodeRareData* rare_data = RareData()) {
-    for (PseudoElement* pseudo_element : rare_data->GetPseudoElements()) {
-      pseudo_element->SetIsInCanvasSubtree(value, propagation_behavior);
-    }
-  }
-}
-
-bool Element::IsCanvasOrInCanvasSubtree() const {
-  if (IsInCanvasSubtree()) {
-    return true;
-  }
-  if (IsA<HTMLCanvasElement>(*this)) {
-    return true;
-  }
-  return false;
-}
-
-void Element::DidChangeIsInCanvasSubtree(CanvasSubtreePropagation) {
-  if (IsLink() && GetComputedStyle()) {
-    SetNeedsStyleRecalc(kLocalStyleChange,
-                        StyleChangeReasonForTracing::Create(
-                            style_change_reason::kFlatTreeChange));
-  }
-  if (auto* layout_object = GetLayoutObject()) {
-    layout_object->SetNeedsPaintPropertyUpdate();
-    layout_object->SetSubtreeShouldDoFullPaintInvalidation();
-    if (layout_object->HasLayer()) {
-      PaintLayer* layer = To<LayoutBoxModelObject>(layout_object)->Layer();
-      layer->SetFilterOnEffectNodeDirty();
-      layer->SetBackdropFilterOnEffectNodeDirty();
-    }
-  }
-}
-
 const gfx::Transform* Element::GetCanvasTransform() const {
   if (const NodeRareData* data = RareData()) {
     return data->GetCanvasTransform();
@@ -4740,7 +4583,8 @@ const gfx::Transform* Element::GetCanvasTransform() const {
 }
 
 const gfx::Transform* Element::GetUsedCanvasTransform() const {
-  return CanvasForDrawing() ? GetCanvasTransform() : nullptr;
+  const gfx::Transform* transform = GetCanvasTransform();
+  return transform && CanvasForDrawing() ? transform : nullptr;
 }
 
 void Element::SetCanvasTransform(const gfx::Transform& transform) {
@@ -4770,7 +4614,8 @@ FloatClipRect Element::GetCanvasClip() const {
 }
 
 FloatClipRect Element::GetUsedCanvasClip() const {
-  return CanvasForDrawing() ? GetCanvasClip() : FloatClipRect();
+  FloatClipRect clip = GetCanvasClip();
+  return !clip.IsInfinite() && CanvasForDrawing() ? clip : FloatClipRect();
 }
 
 void Element::SetCanvasClip(const FloatClipRect& clip) {
@@ -4797,7 +4642,9 @@ void Element::RemovedFrom(ContainerNode& insertion_point) {
     parent->UpdateSubtreeBloomFilterAfterChildRemoval();
   }
 
-  if (!GetDocument().StatePreservingAtomicMoveInProgress()) {
+  Document& document = GetDocument();
+  const bool is_in_atomic_move_subtree = IsInAtomicMoveSubtree();
+  if (!is_in_atomic_move_subtree) {
     SetComputedStyle(nullptr);
   }
 
@@ -4810,7 +4657,6 @@ void Element::RemovedFrom(ContainerNode& insertion_point) {
               false);
     }
   }
-  Document& document = GetDocument();
   Page* page = document.GetPage();
   if (page) {
     page->GetPointerLockController().ElementRemoved(this);
@@ -4870,7 +4716,7 @@ void Element::RemovedFrom(ContainerNode& insertion_point) {
 
   if (was_in_document &&
       GetCustomElementState() == CustomElementState::kCustom &&
-      !GetDocument().StatePreservingAtomicMoveInProgress()) {
+      !is_in_atomic_move_subtree) {
     CustomElement::EnqueueDisconnectedCallback(*this);
   }
 
@@ -4878,18 +4724,16 @@ void Element::RemovedFrom(ContainerNode& insertion_point) {
 
   document.GetRootScrollerController().ElementRemoved(*this);
 
-  if (IsInTopLayer() && !document.StatePreservingAtomicMoveInProgress()) {
+  if (IsInTopLayer() && !is_in_atomic_move_subtree) {
     Fullscreen::ElementRemoved(*this);
     document.RemoveFromTopLayerImmediately(this);
   }
-
-  SetIsInCanvasSubtree(false);
 
   if (NodeRareData* data = RareData()) {
     data->ClearFocusgroupData();
     data->ClearRestyleFlags();
 
-    if (!GetDocument().StatePreservingAtomicMoveInProgress()) {
+    if (!is_in_atomic_move_subtree) {
       if (ElementAnimations* element_animations =
               data->GetElementAnimations()) {
         element_animations->CssAnimations().Cancel(document);
@@ -4901,8 +4745,7 @@ void Element::RemovedFrom(ContainerNode& insertion_point) {
       }
     }
 
-    DCHECK(!data->HasPseudoElements() ||
-           GetDocument().StatePreservingAtomicMoveInProgress());
+    DCHECK(!data->HasPseudoElements() || is_in_atomic_move_subtree);
   }
 
   // Make sure the element's custom element registry is explicitly set
@@ -4955,10 +4798,10 @@ void Element::AttachColumnPseudoElements(AttachContext& context) {
   }
 }
 
-void Element::DetachColumnPseudoElements(bool performing_reattach) {
+void Element::DetachColumnPseudoElements(DetachReason reason) {
   if (const ColumnPseudoElementsVector* columns = GetColumnPseudoElements()) {
     for (ColumnPseudoElement* column : *columns) {
-      column->DetachLayoutTree(performing_reattach);
+      column->DetachLayoutTree(reason);
     }
   }
 }
@@ -5016,38 +4859,38 @@ void Element::AttachSucceedingPseudoElements(AttachContext& context) {
   }
 }
 
-void Element::DetachPrecedingPseudoElements(bool performing_reattach) {
+void Element::DetachPrecedingPseudoElements(DetachReason reason) {
   // Both the pseudo-elements and the overscroll area tracker live in rare data.
   if (!RareData()) {
     return;
   }
   if (HasPseudoElements()) {
-    DetachPseudoElement(kPseudoIdScrollMarker, performing_reattach);
-    DetachPseudoElement(kPseudoIdScrollMarkerGroupBefore, performing_reattach);
-    DetachPseudoElement(kPseudoIdMarker, performing_reattach);
-    DetachPseudoElement(kPseudoIdCheckMark, performing_reattach);
-    DetachPseudoElement(kPseudoIdBefore, performing_reattach);
+    DetachPseudoElement(kPseudoIdScrollMarker, reason);
+    DetachPseudoElement(kPseudoIdScrollMarkerGroupBefore, reason);
+    DetachPseudoElement(kPseudoIdMarker, reason);
+    DetachPseudoElement(kPseudoIdCheckMark, reason);
+    DetachPseudoElement(kPseudoIdBefore, reason);
   }
   // The overscroll area parents belong to other elements (see
   // AttachPrecedingPseudoElements()), so detach them regardless.
-  DetachOverscrollPseudoElements(performing_reattach);
+  DetachOverscrollPseudoElements(reason);
 }
 
-void Element::DetachSucceedingPseudoElements(bool performing_reattach) {
+void Element::DetachSucceedingPseudoElements(DetachReason reason) {
   if (!HasPseudoElements()) {
     return;
   }
-  DetachPseudoElement(kPseudoIdAfter, performing_reattach);
-  DetachPseudoElement(kPseudoIdExpandIcon, performing_reattach);
-  DetachPseudoElement(kPseudoIdPickerIcon, performing_reattach);
-  DetachPseudoElement(kPseudoIdInterestButton, performing_reattach);
-  DetachPseudoElement(kPseudoIdScrollButtonBlockStart, performing_reattach);
-  DetachPseudoElement(kPseudoIdScrollButtonInlineStart, performing_reattach);
-  DetachPseudoElement(kPseudoIdScrollButtonInlineEnd, performing_reattach);
-  DetachPseudoElement(kPseudoIdScrollButtonBlockEnd, performing_reattach);
-  DetachPseudoElement(kPseudoIdScrollMarkerGroupAfter, performing_reattach);
-  DetachPseudoElement(kPseudoIdBackdrop, performing_reattach);
-  DetachPseudoElement(kPseudoIdFirstLetter, performing_reattach);
+  DetachPseudoElement(kPseudoIdAfter, reason);
+  DetachPseudoElement(kPseudoIdExpandIcon, reason);
+  DetachPseudoElement(kPseudoIdPickerIcon, reason);
+  DetachPseudoElement(kPseudoIdInterestButton, reason);
+  DetachPseudoElement(kPseudoIdScrollButtonBlockStart, reason);
+  DetachPseudoElement(kPseudoIdScrollButtonInlineStart, reason);
+  DetachPseudoElement(kPseudoIdScrollButtonInlineEnd, reason);
+  DetachPseudoElement(kPseudoIdScrollButtonBlockEnd, reason);
+  DetachPseudoElement(kPseudoIdScrollMarkerGroupAfter, reason);
+  DetachPseudoElement(kPseudoIdBackdrop, reason);
+  DetachPseudoElement(kPseudoIdFirstLetter, reason);
 }
 
 void Element::AttachLayoutTree(AttachContext& context) {
@@ -5082,7 +4925,7 @@ void Element::AttachLayoutTree(AttachContext& context) {
         // elements to be position:absolute, as an attempt to create an
         // out-of-flow positioned box, that won't work if it's a BR element, for
         // instance.
-        DetachLayoutTree(/*performing_reattach=*/false);
+        DetachLayoutTree(DetachReason::kRemove);
       }
       return;
     }
@@ -5244,13 +5087,14 @@ void Element::AttachLayoutTree(AttachContext& context) {
   }
 }
 
-void Element::DetachLayoutTree(bool performing_reattach) {
+void Element::DetachLayoutTree(DetachReason reason) {
+  const bool is_removing = reason == DetachReason::kRemove;
   // Pseudo-elements that may have child pseudo-elements (such as ::column) must
   // be cleared before clearing the rare data vector below.
   ClearColumnPseudoElements();
 
   if (NodeRareData* data = RareData()) {
-    if (!performing_reattach) {
+    if (is_removing) {
       DetachOverscroll();
       data->ClearPseudoElements();
       if (ContainerQueryData* cq_data = data->GetContainerQueryData()) {
@@ -5273,7 +5117,7 @@ void Element::DetachLayoutTree(bool performing_reattach) {
     }
 
     if (ElementAnimations* element_animations = data->GetElementAnimations()) {
-      if (!performing_reattach) {
+      if (is_removing) {
         DocumentLifecycle::DetachScope will_detach(GetDocument().Lifecycle());
         element_animations->CssAnimations().Cancel(GetDocument());
         element_animations->CssImageAnimations().Clear();
@@ -5286,8 +5130,8 @@ void Element::DetachLayoutTree(bool performing_reattach) {
   }
 
   ContainerQueryListController::InvalidateSelectorCacheFor(*this);
-  DetachColumnPseudoElements(performing_reattach);
-  DetachPrecedingPseudoElements(performing_reattach);
+  DetachColumnPseudoElements(reason);
+  DetachPrecedingPseudoElements(reason);
 
   auto* context = GetDisplayLockContext();
 
@@ -5300,27 +5144,27 @@ void Element::DetachLayoutTree(bool performing_reattach) {
   // https://crbug.com/967548
   // https://crbug.com/939769
   if (ChildNeedsReattachLayoutTree() || GetComputedStyle() ||
-      (!performing_reattach && IsUserActionElement())) {
+      (is_removing && IsUserActionElement())) {
     if (ShadowRoot* shadow_root = GetShadowRoot()) {
-      shadow_root->DetachLayoutTree(performing_reattach);
-      Node::DetachLayoutTree(performing_reattach);
+      shadow_root->DetachLayoutTree(reason);
+      Node::DetachLayoutTree(reason);
     } else {
-      ContainerNode::DetachLayoutTree(performing_reattach);
+      ContainerNode::DetachLayoutTree(reason);
     }
   } else {
-    Node::DetachLayoutTree(performing_reattach);
+    Node::DetachLayoutTree(reason);
   }
 
-  DetachSucceedingPseudoElements(performing_reattach);
-  DetachTransitionPseudoElements(performing_reattach);
+  DetachSucceedingPseudoElements(reason);
+  DetachTransitionPseudoElements(reason);
 
-  if (!performing_reattach) {
+  if (is_removing) {
     UpdateCallbackSelectors(GetComputedStyle(), nullptr);
     NotifyIfMatchedDocumentRulesSelectorsChanged(GetComputedStyle(), nullptr);
     SetComputedStyle(nullptr);
   }
 
-  if (!performing_reattach && IsUserActionElement()) {
+  if (is_removing && IsUserActionElement()) {
     if (IsHovered()) {
       GetDocument().HoveredElementDetached(*this);
     }
@@ -5370,28 +5214,26 @@ void Element::ReattachLayoutTreeChildren(base::PassKey<StyleEngine>) {
   DCHECK(ChildNeedsReattachLayoutTree());
   DCHECK(GetLayoutObject());
 
-  constexpr bool performing_reattach = true;
-
-  DetachPrecedingPseudoElements(performing_reattach);
+  DetachPrecedingPseudoElements(DetachReason::kReattach);
 
   ShadowRoot* shadow_root = GetShadowRoot();
 
   if (shadow_root) {
-    shadow_root->DetachLayoutTree(performing_reattach);
+    shadow_root->DetachLayoutTree(DetachReason::kReattach);
   } else {
     // Can not use ContainerNode::DetachLayoutTree() because that would also
     // call Node::DetachLayoutTree for this element.
     for (Node* child = firstChild(); child; child = child->nextSibling()) {
-      child->DetachLayoutTree(performing_reattach);
+      child->DetachLayoutTree(DetachReason::kReattach);
     }
   }
 
-  DetachSucceedingPseudoElements(performing_reattach);
+  DetachSucceedingPseudoElements(DetachReason::kReattach);
 
   LayoutObject* layout_object = GetLayoutObject();
   AttachContext context;
   context.parent = layout_object;
-  context.performing_reattach = performing_reattach;
+  context.performing_reattach = true;
   context.use_previous_in_flow = true;
   context.next_sibling_valid = true;
 
@@ -5484,7 +5326,7 @@ const ComputedStyle* Element::StyleForLayoutObject(
     if (!context) {
       context = &EnsureDisplayLockContext();
     }
-    context->SetRequestedState(style->ContentVisibility());
+    context->UpdateStateForStyle(*style);
     // Do not toggle scroll-marker-group lock state on the out-of-flow root
     // itself during interleaved OOF fallback evaluation (consistent with
     // skipping TakeBlockedStyleRecalcChange() in RecalcOwnStyle()). Descendants
@@ -6513,6 +6355,7 @@ StyleRecalcChange Element::RecalcOwnStyle(
     const bool needs_reinsert =
         ComputedStyle::NeedsReinsertLayoutTree(*old_style, *layout_style);
     if (needs_reinsert) {
+      CHECK_EQ(apply_changes, LayoutObject::ApplyStyleChanges::kYes);
       layout_object->Remove();
     }
     layout_object->SetStyle(*layout_style, apply_changes);
@@ -6734,7 +6577,7 @@ void Element::RebuildOverscrollAreaLayoutTree(
   // Iterates DOMSortedElements() directly; callers must forbid slot assignment
   // recalc and script execution so overscroll_members_ cannot be mutated across
   // the loop.
-  DCHECK(GetDocument().IsSlotAssignmentRecalcForbidden());
+  DCHECK(SlotAssignmentRecalcForbiddenScope::IsForbidden());
   DCHECK(ScriptForbiddenScope::IsScriptForbidden());
   for (Element* overscroll_area :
        overscroll_area_tracker->DOMSortedElements()) {
@@ -6755,7 +6598,7 @@ void Element::AttachOverscrollPseudoElements(AttachContext& context) {
     return;
   }
 
-  DCHECK(GetDocument().IsSlotAssignmentRecalcForbidden());
+  DCHECK(SlotAssignmentRecalcForbiddenScope::IsForbidden());
   DCHECK(ScriptForbiddenScope::IsScriptForbidden());
   for (Element* overscroll_area :
        overscroll_area_tracker->DOMSortedElements()) {
@@ -6767,7 +6610,7 @@ void Element::AttachOverscrollPseudoElements(AttachContext& context) {
   }
 }
 
-void Element::DetachOverscrollPseudoElements(bool performing_reattach) {
+void Element::DetachOverscrollPseudoElements(DetachReason reason) {
   OverscrollAreaTracker* overscroll_area_tracker = GetOverscrollAreaTracker();
   if (!overscroll_area_tracker) {
     return;
@@ -6776,14 +6619,14 @@ void Element::DetachOverscrollPseudoElements(bool performing_reattach) {
   // DetachLayoutTree() can run outside style/layout or DOM removal (e.g.
   // display-lock teardown) while slot assignment is dirty; forbid
   // recalculation and script across DOMSortedElements() iteration.
-  SlotAssignmentRecalcForbiddenScope forbid_slot_recalc(GetDocument());
+  SlotAssignmentRecalcForbiddenScope forbid_slot_recalc;
   ScriptForbiddenScope forbid_script;
   for (Element* overscroll_area :
        overscroll_area_tracker->DOMSortedElements()) {
     PseudoElement* pseudo_element =
         overscroll_area->GetPseudoElement(kPseudoIdOverscrollAreaParent);
     if (pseudo_element) {
-      pseudo_element->DetachLayoutTree(performing_reattach);
+      pseudo_element->DetachLayoutTree(reason);
     }
   }
 }
@@ -6811,12 +6654,12 @@ void Element::AttachTransitionPseudoElements(AttachContext& context) {
       *this, attach_pseudo, ViewTransitionUtils::Filter::kDirectChildren);
 }
 
-void Element::DetachTransitionPseudoElements(bool performing_reattach) {
+void Element::DetachTransitionPseudoElements(DetachReason reason) {
   if (!HasPseudoElements()) {
     return;
   }
   auto detach_pseudo = [&](PseudoElement* pseudo_element) {
-    pseudo_element->DetachLayoutTree(performing_reattach);
+    pseudo_element->DetachLayoutTree(reason);
   };
   ViewTransitionUtils::ForEachTransitionPseudo(
       *this, detach_pseudo, ViewTransitionUtils::Filter::kDirectChildren);
@@ -7246,7 +7089,7 @@ void Element::UpdateAncestorWithDirAuto(UpdateAncestorTraversal traversal) {
 
 ShadowRoot& Element::CreateAndAttachShadowRoot(ShadowRootMode type,
                                                SlotAssignmentMode mode) {
-  SlotAssignmentRecalcForbiddenScope forbid_slot_recalc(GetDocument());
+  SlotAssignmentRecalcForbiddenScope forbid_slot_recalc;
   EventDispatchForbiddenScope assert_no_event_dispatch;
   ScriptForbiddenScope forbid_script;
 
@@ -7255,15 +7098,23 @@ ShadowRoot& Element::CreateAndAttachShadowRoot(ShadowRootMode type,
   auto* shadow_root =
       MakeGarbageCollected<ShadowRoot>(GetDocument(), type, mode);
 
-  if (InActiveDocument()) {
-    // We need to call child.RemovedFromFlatTree() before setting a shadow
-    // root to the element because detach must use the original flat tree
-    // structure before attachShadow happens. We cannot use
-    // ParentSlotChanged() because we don't know at this point whether a
-    // slot will be added and the child assigned to a slot on the next slot
-    // assignment update.
+  // Call `child.RemovedFromFlatTree()` before setting a shadow root on this
+  // element because detach must use the original flat tree structure before
+  // attachShadow happens (we cannot use `ParentSlotChanged()` because no slots
+  // exist yet). Normally this is only needed when `InActiveDocument()` is true,
+  // since disconnected nodes have no layout/style. During an atomic move,
+  // however, a UA shadow root can be attached while `kIsConnectedFlag` is
+  // transiently cleared (e.g., from `RemovedFrom()`), so also detach any child
+  // that still has a `LayoutObject` or `ComputedStyle`.
+  const bool in_active_document = InActiveDocument();
+  if (in_active_document ||
+      GetDocument().StatePreservingAtomicMoveInProgress()) {
     for (Node& child : NodeTraversal::ChildrenOf(*this)) {
-      child.RemovedFromFlatTree();
+      auto* child_element = DynamicTo<Element>(child);
+      if (in_active_document || child.GetLayoutObject() ||
+          (child_element && child_element->GetComputedStyle())) {
+        child.RemovedFromFlatTree();
+      }
     }
   }
   EnsureRareData().SetShadowRoot(*shadow_root).RefreshNode(*this);
@@ -9195,7 +9046,7 @@ void Element::SetDragged(bool new_value) {
     return;
   }
 
-  Node::SetDragged(new_value);
+  ContainerNode::SetDragged(new_value);
 
   // If :-webkit-drag sets display: none we lose our dragging but still need
   // to recalc our style.
@@ -10473,7 +10324,7 @@ void Element::HideNonce() {
   if (nonce_value.empty()) {
     return;
   }
-  if (GetDocument().StatePreservingAtomicMoveInProgress()) {
+  if (IsInAtomicMoveSubtree()) {
     return;
   }
   if (!InActiveDocument()) {
@@ -11174,12 +11025,17 @@ bool Element::ShouldStoreComputedStyle(const ComputedStyle& style) const {
   return style.Display() == EDisplay::kContents;
 }
 
+bool Element::HasInCanvasSubtreeStyle() const {
+  const ComputedStyle* style = GetComputedStyle();
+  return style && style->IsInCanvasSubtree();
+}
+
 HTMLCanvasElement* Element::CanvasForDrawing() const {
   if (!RuntimeEnabledFeatures::CanvasDrawElementEnabled(
           GetDocument().GetExecutionContext())) {
     return nullptr;
   }
-  if (!isConnected() || !IsInCanvasSubtree() || IsPseudoElement()) {
+  if (!isConnected() || IsPseudoElement()) {
     return nullptr;
   }
 
@@ -11661,10 +11517,9 @@ void Element::AttachPseudoElement(PseudoId pseudo_id, AttachContext& context) {
   }
 }
 
-void Element::DetachPseudoElement(PseudoId pseudo_id,
-                                  bool performing_reattach) {
+void Element::DetachPseudoElement(PseudoId pseudo_id, DetachReason reason) {
   if (PseudoElement* pseudo_element = GetPseudoElement(pseudo_id)) {
-    pseudo_element->DetachLayoutTree(performing_reattach);
+    pseudo_element->DetachLayoutTree(reason);
   }
 }
 
@@ -12400,16 +12255,6 @@ void Element::SetContainsPersistentVideo(bool value) {
 void Element::SetIsInTopLayer(bool in_top_layer) {
   if (IsInTopLayer() == in_top_layer) {
     return;
-  }
-
-  if (IsInCanvasSubtree()) {
-    // A popover inside a canvas subtree does not render with privacy
-    // protections when in the top layer. So treat transitioning between top
-    // layer states as equivalent to moving in or out of the canvas subtree.
-    // Moving into or out of the top layer does not by itself imply a change in
-    // IsInCanvasSubtree state, so kAlways is used to force invalidation.
-    SetIsInCanvasSubtree(IsInCanvasSubtree(),
-                         CanvasSubtreePropagation::kAlways);
   }
 
   bool user_action_stops_at_top_layer =

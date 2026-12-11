@@ -20,7 +20,6 @@
 
 #include "base/check.h"
 #include "base/check_op.h"
-#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/i18n/icu4c_tag_converter.h"
@@ -58,7 +57,6 @@
 #include "chrome/browser/webauthn/gpm_enclave_transaction.h"
 #include "chrome/browser/webauthn/passkey_model_factory.h"
 #include "chrome/browser/webauthn/password_credential_fetcher.h"
-#include "chrome/browser/webauthn/webauthn_metrics_util.h"
 #include "chrome/browser/webauthn/webauthn_pref_names.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/device_event_log/device_event_log.h"
@@ -72,6 +70,7 @@
 #include "components/webauthn/core/browser/gpm_user_verification_policy.h"
 #include "components/webauthn/core/browser/passkey_model.h"
 #include "components/webauthn/core/browser/passkey_model_change.h"
+#include "components/webauthn/core/browser/webauthn_metrics_util.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
@@ -83,7 +82,6 @@
 #include "device/fido/fido_authenticator.h"
 #include "device/fido/fido_request_handler_base.h"
 #include "device/fido/pin.h"
-#include "device/fido/public/features.h"
 #include "device/fido/public/fido_constants.h"
 #include "device/fido/public/fido_transport_protocol.h"
 #include "device/fido/public/fido_types.h"
@@ -359,12 +357,7 @@ const gfx::VectorIcon& GetMechanismIcon(
       absl::Overload{
           [ui_presentation](const Mechanism::Credential& credential)
               -> const gfx::VectorIcon& {
-            const bool show_modal_provider_icons =
-                ui_presentation == UIPresentation::kModalImmediate ||
-                (ui_presentation == UIPresentation::kModal &&
-                 base::FeatureList::IsEnabled(
-                     device::kWebAuthnModalProviderIcons));
-            if (show_modal_provider_icons) {
+            if (IsModalRequest(ui_presentation)) {
               if (const gfx::VectorIcon* provider_icon =
                       webauthn_ui_helpers::GetProviderIcon(
                           credential.value())) {
@@ -1870,7 +1863,7 @@ void AuthenticatorRequestDialogController::StartAutofillRequest() {
           base::UTF8ToUTF16(*credential.provider_name)));
     }
   }
-  ReportConditionalUiPasskeyCount(credentials.size());
+  webauthn::metrics::RecordConditionalUiPasskeyCount(credentials.size());
 
   if (ui_presentation() == UIPresentation::kAmbient) {
     auto* controller =
@@ -2373,7 +2366,8 @@ void AuthenticatorRequestDialogController::StartPasskeyUpgradeRequest() {
   SetCurrentStep(Step::kPasskeyUpgrade);
 
   if (!passkey_upgrade_request_controller_) {
-    RecordPasskeyUpgradeResultHistogram(PasskeyUpgradeResult::kGpmDisabled);
+    webauthn::metrics::RecordPasskeyUpgradeResultHistogram(
+        webauthn::metrics::PasskeyUpgradeResult::kGpmDisabled);
     FIDO_LOG(ERROR)
         << "Passkey upgrade request failed because GPM is disabled by policy.";
     PasskeyUpgradeFailed();

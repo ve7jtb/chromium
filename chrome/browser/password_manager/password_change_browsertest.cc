@@ -233,8 +233,7 @@ class PasswordChangeBrowserTest : public base::test::WithFeatureOverride,
     form.username_value = username;
     form.password_value = password_manager::PasswordString(std::move(password));
     if (!change_pwd_path.empty()) {
-      form.change_password_url =
-          embedded_test_server()->GetURL(url.host(), change_pwd_path);
+      form.change_password_url = url.Resolve(change_pwd_path);
     } else {
       form.change_password_url = url.Resolve("/change-password");
     }
@@ -295,15 +294,18 @@ class PasswordChangeBrowserTest : public base::test::WithFeatureOverride,
   }
 
   void SetPrivacyNoticeAcceptedPref() {
-    browser()->GetProfile()->GetPrefs()->SetBoolean(
-        password_manager::prefs::
-            kPasswordChangeWithPrivateInferenceNoticeAgreement,
-        true);
-    ON_CALL(*mock_optimization_guide_keyed_service(),
-            ShouldFeatureBeCurrentlyEnabledForUser(
-                optimization_guide::UserVisibleFeatureKey::
-                    kPasswordChangeSubmission))
-        .WillByDefault(Return(true));
+    if (IsPrivateInferenceLoginCheckEnabled()) {
+      browser()->GetProfile()->GetPrefs()->SetBoolean(
+          password_manager::prefs::
+              kPasswordChangeWithPrivateInferenceNoticeAgreement,
+          true);
+    } else {
+      ON_CALL(*mock_optimization_guide_keyed_service(),
+              ShouldFeatureBeCurrentlyEnabledForUser(
+                  optimization_guide::UserVisibleFeatureKey::
+                      kPasswordChangeSubmission))
+          .WillByDefault(Return(true));
+    }
   }
 
   TestModelQualityLogsUploaderService& logs_uploader() {
@@ -1010,7 +1012,7 @@ IN_PROC_BROWSER_TEST_P(PasswordChangeBrowserTest,
   SetPrivacyNoticeAcceptedPref();
 
   const GURL previous_url =
-      embedded_test_server()->GetURL(kDifferentHost, "/password/done.html");
+      https_test_server().GetURL(kDifferentHost, "/password/done.html");
   ASSERT_TRUE(content::NavigateToURL(WebContents(), previous_url));
   content::RenderFrameHostWrapper previous_rfh(
       WebContents()->GetPrimaryMainFrame());
@@ -1019,8 +1021,8 @@ IN_PROC_BROWSER_TEST_P(PasswordChangeBrowserTest,
   ASSERT_TRUE(previous_manager);
 
   // Navigate cross-site so `previous_rfh` enters the back-forward cache.
-  const GURL current_url = embedded_test_server()->GetURL(
-      kMainHost, "/password/simple_password.html");
+  const GURL current_url =
+      https_test_server().GetURL(kMainHost, "/password/simple_password.html");
   ASSERT_TRUE(content::NavigateToURL(WebContents(), current_url));
   ASSERT_FALSE(previous_rfh.IsDestroyed());
   ASSERT_EQ(previous_rfh->GetLifecycleState(),

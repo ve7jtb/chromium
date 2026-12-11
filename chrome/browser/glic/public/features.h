@@ -29,7 +29,7 @@ namespace features {
 BASE_DECLARE_FEATURE(kGlicAndroidSidePanel);
 BASE_DECLARE_FEATURE(kGlicDragAndDropFileUploadAndroid);
 
-// Enables attaching the Glic WebUI WebContents to the offscreen rendering
+// Enables attaching the Glic WebContents to the offscreen rendering
 // manager on Android, so it keeps executing JavaScript, servicing Mojo IPC and
 // scheduling frames while Chrome is not in the foreground.
 BASE_DECLARE_FEATURE(kGlicAndroidOffscreenRendering);
@@ -55,6 +55,7 @@ BASE_DECLARE_FEATURE(kGlicSelectionSmallChip);
 extern const base::FeatureParam<bool> kGlicSelectionSmallChipOnTop;
 
 BASE_DECLARE_FEATURE(kGlicSuggestionContextMenu);
+BASE_DECLARE_FEATURE(kSmartSelectionInlineCue);
 BASE_DECLARE_FEATURE(kGlicSmartSelectionToolbarButton);
 
 BASE_DECLARE_FEATURE(kGlicCreateTabAdjacent);
@@ -73,6 +74,9 @@ const base::flat_set<int32_t>& GetGlicTieredRolloutV2EligibleTiers();
 
 // Exempts the user from ActorPolicyChecker.
 BASE_DECLARE_FEATURE(kGlicActorPolicyControlExemption);
+
+// Exempts managed profiles from the experimental triggering policy check.
+BASE_DECLARE_FEATURE(kExperimentalTriggeringPolicyControlExemption);
 
 // When enabled, Glic and Autobrowse (web actuation) entitlement is determined
 // by the synced subscription benefits priority pref
@@ -138,6 +142,7 @@ extern const base::FeatureParam<int> kGlicMaxLoadingTimeMs;
 
 BASE_DECLARE_FEATURE(kGlicContextualCuesHandleEdu);
 BASE_DECLARE_FEATURE(kGlicContextualCuesHandleShopping);
+BASE_DECLARE_FEATURE(kGlicContextualCuesHandleTravel);
 BASE_DECLARE_FEATURE(kGlicContextualCueV2ActiveUserBackoff);
 extern const base::FeatureParam<int> kMinDaysSinceLastInvocation;
 
@@ -174,6 +179,11 @@ extern const base::FeatureParam<std::string> kGeicGuestURL;
 // (`[{"id":"...","label":"...","url":"..."}]`) for switching between Finch
 // guest URLs.
 extern const base::FeatureParam<std::string> kGeicSelectableStages;
+// Allows switching between Gemini Enterprise and consumer Gemini (in settings
+// and via the in-panel assistant switcher) regardless of how GEiC was
+// configured (e.g. for internal dogfood rollouts targeted via Finch
+// `google_groups`).
+BASE_DECLARE_FEATURE(kGeicAllowAssistantSwitch);
 // Enables the Gemini Enterprise in Chrome (GEiC) first-run experience (FRE).
 // When enabled for a GEiC profile, Chrome stores FRE completion per GE instance
 // in `geic.completed_fre`, exposes it to the GE web app, and gates GEiC
@@ -211,6 +221,14 @@ BASE_DECLARE_FEATURE(kGeicProviderSwitchNotice);
 // returning policy is treated as new. Requires `kGeic`.
 BASE_DECLARE_FEATURE(kGeicResetAssistantSelectionOnPolicyRemoval);
 
+// Lets a personal profile on a browser where the admin set a machine-level
+// `GeminiEnterpriseUrl` policy choose in the Glic side panel whether to switch
+// to Gemini Enterprise (Settings already lets them switch). Until the user
+// chooses, the profile stays on Gemini and the side panel asks them. Requires
+// `kGeic`, and `kGeicProviderChangePrompt` for the relaunch prompt after the
+// user switches.
+BASE_DECLARE_FEATURE(kGeicSidePanelAssistantChoice);
+
 // Keeps the Gemini Enterprise (GEiC) entry point visible, in an error state,
 // for profiles that completed the GEiC FRE (`geic.completed_fre`) but fail a
 // Glic requirement. GEiC counterpart of
@@ -225,7 +243,6 @@ BASE_DECLARE_FEATURE(kGlicWebPasteEligibilityCheck);
 BASE_DECLARE_FEATURE(kGlicCrossProfileTransfer);
 
 BASE_DECLARE_FEATURE(kGlicTabGroups);
-BASE_DECLARE_FEATURE(kGlicSparkSettingsAccessibleLabels);
 
 BASE_DECLARE_FEATURE(kGlicStructuredYieldMetadata);
 
@@ -336,6 +353,9 @@ extern const base::FeatureParam<base::TimeDelta>
 // Highlights the Ask Gemini button when users who started from a secondary
 // entry point close the Glic panel.
 BASE_DECLARE_FEATURE(kGlicAskGeminiWayfinding);
+// Whether the Ask Gemini Wayfinding cue is shown. When false, cues are still
+// decided and counted against the caps, but nothing is shown.
+BASE_DECLARE_FEATURE_PARAM(bool, kGlicAskGeminiWayfindingShowUi);
 
 // Keeps a GlicInstance alive across side-panel embedder unbinds and blank
 // instance cleanup while an experimental triggering actuation session is
@@ -368,6 +388,10 @@ BASE_DECLARE_FEATURE(kGlicApiBundleResource);
 // guest origin.
 BASE_DECLARE_FEATURE(kGlicCic);
 extern const base::FeatureParam<std::string> kGlicCicUrl;
+
+// Surfaces WebMCP script tool rejections reported by the Glic web client as
+// DevTools inspector issues.
+BASE_DECLARE_FEATURE(kGlicReportScriptToolRejections);
 }  // namespace features
 
 #endif  // CHROME_BROWSER_GLIC_PUBLIC_FEATURES_H_

@@ -65,7 +65,8 @@ class CORE_EXPORT DedicatedWorkerMessagingProxy
       const KURL& script_url,
       const FetchClientSettingsObjectSnapshot& outside_settings_object,
       const v8_inspector::V8StackTraceId&,
-      const blink::DedicatedWorkerToken& token,
+      // The DevTools token that the browser process sent for the worker.
+      const DevToolsWorkerToken& devtools_worker_token,
       mojo::PendingRemote<mojom::blink::DedicatedWorkerHost>
           dedicated_worker_host,
       mojo::PendingRemote<mojom::blink::BackForwardCacheControllerHost>

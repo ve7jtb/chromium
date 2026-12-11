@@ -197,54 +197,147 @@ describe('GoogBrowsingContext', () => {
 });
 
 describe('GoogSession', () => {
-  describe('parseSetAclRequest', () => {
-    it('should parse an ACL with a reason', () => {
+  describe('parseRequestAccessRequest', () => {
+    it('should parse a batched request with navigable and non-navigable grants', () => {
       const params = {
-        acl: {
-          default: {commands: ['browsingContext.getTree']},
-          perNavigable: {
-            'context-1': {commands: ['browsingContext.navigate']},
+        grants: [
+          {
+            commands: ['browsingContext.navigate'],
+            events: ['browsingContext.navigationCommitted'],
+            context: 'context-1',
           },
-        },
+          {
+            commands: ['browsingContext.getTree'],
+            events: [],
+            context: null,
+          },
+        ],
         reason: 'Fill in the checkout form.',
       };
 
-      const result: unknown = GoogSession.parseSetAclRequest(params);
+      const result: unknown = GoogSession.parseRequestAccessRequest(params);
+      // Both scopes, and an empty `events` list, round-trip unchanged.
       assert.deepEqual(result, {...params, 'goog:params': {}});
     });
 
-    it('should parse an empty ACL without a reason', () => {
-      const result: unknown = GoogSession.parseSetAclRequest({acl: {}});
-      assert.deepEqual(result, {acl: {}, 'goog:params': {}});
+    it('should parse a grant entry without context', () => {
+      const params = {
+        grants: [{commands: ['browsingContext.create'], events: []}],
+      };
+
+      const result: unknown = GoogSession.parseRequestAccessRequest(params);
+      // `context` is optional; an absent one scopes the grant like `null`.
+      assert.deepEqual(result, {...params, 'goog:params': {}});
     });
 
-    it('should throw if the ACL is missing', () => {
+    it('should throw if a grant entry omits commands or events', () => {
+      // Requested grants need both lists, even when one of them is empty.
+      for (const grant of [{}, {commands: []}, {events: []}]) {
+        assert.throws(
+          () => GoogSession.parseRequestAccessRequest({grants: [grant]}),
+          InvalidArgumentException,
+        );
+      }
+    });
+
+    it('should throw if grants is missing', () => {
+      // `grants` is required in `RequestAccessParameters`.
       assert.throws(
-        () => GoogSession.parseSetAclRequest({}),
+        () => GoogSession.parseRequestAccessRequest({}),
         InvalidArgumentException,
       );
     });
 
-    it('should throw if the ACL is null', () => {
+    it('should throw if grants is an empty array', () => {
+      // CDDL requires `[+ goog_session.AccessGrantRequest]`, so `[]` fails.
       assert.throws(
-        () => GoogSession.parseSetAclRequest({acl: null}),
+        () => GoogSession.parseRequestAccessRequest({grants: []}),
         InvalidArgumentException,
       );
     });
 
-    it('should throw if the commands are not an array', () => {
+    it('should throw if commands or events are not string arrays', () => {
+      // `commands` and `events` must be `[* text]`.
+      for (const grant of [
+        {commands: 'browsingContext.getTree', events: []},
+        {commands: [123], events: []},
+        {commands: [], events: 'log.entryAdded'},
+        {commands: [], events: [123]},
+      ]) {
+        assert.throws(
+          () => GoogSession.parseRequestAccessRequest({grants: [grant]}),
+          InvalidArgumentException,
+        );
+      }
+    });
+
+    it('should throw if a grants element is not an object', () => {
+      // Reject non-object entries in `grants` before ACL logic runs.
+      assert.throws(
+        () => GoogSession.parseRequestAccessRequest({grants: [null]}),
+        InvalidArgumentException,
+      );
+    });
+
+    it('should throw if context is neither a string nor null', () => {
+      // `context` is one navigable ID or `null`, never a list.
       assert.throws(
         () =>
-          GoogSession.parseSetAclRequest({
-            acl: {default: {commands: 'browsingContext.getTree'}},
+          GoogSession.parseRequestAccessRequest({
+            grants: [
+              {
+                commands: ['browsingContext.getTree'],
+                events: [],
+                context: ['context-1'],
+              },
+            ],
           }),
         InvalidArgumentException,
       );
     });
 
-    it('should throw if the reason is not a string', () => {
+    it('should throw if reason is not a string', () => {
+      // Reject non-string `reason` at the protocol schema boundary.
       assert.throws(
-        () => GoogSession.parseSetAclRequest({acl: {}, reason: 1}),
+        () =>
+          GoogSession.parseRequestAccessRequest({
+            grants: [{commands: ['browsingContext.getTree'], events: []}],
+            reason: 1,
+          }),
+        InvalidArgumentException,
+      );
+    });
+  });
+
+  describe('parseRevokeAccessRequest', () => {
+    it('should parse a list of grant IDs', () => {
+      const params = {grants: ['grant-1']};
+
+      const result: unknown = GoogSession.parseRevokeAccessRequest(params);
+      // Valid grant list should round-trip with empty `goog:params`.
+      assert.deepEqual(result, {...params, 'goog:params': {}});
+    });
+
+    it('should throw if grants is an empty array', () => {
+      // CDDL requires `[+goog:session.GrantId]` so empty revoke lists fail parsing.
+      assert.throws(
+        () => GoogSession.parseRevokeAccessRequest({grants: []}),
+        InvalidArgumentException,
+      );
+    });
+
+    it('should throw if grants is missing', () => {
+      // `grants` is required in `RevokeAccessParameters`.
+      assert.throws(
+        () => GoogSession.parseRevokeAccessRequest({}),
+        InvalidArgumentException,
+      );
+    });
+
+    it('should throw if grants contains a non-string', () => {
+      // Reject non-string grant IDs at the protocol schema boundary.
+      assert.throws(
+        () => GoogSession.parseRevokeAccessRequest({grants: [123]}),
         InvalidArgumentException,
       );
     });

@@ -64,12 +64,14 @@ class WebuiOmniboxHandler : public ContextualSearchboxHandler,
   // - When the WebUI Omnibox full popup is enabled:
   //   - If targeting the active tab (or if `tab_id` is nullopt), triggers
   //     autocomplete and syncs the active native view text/caret.
-  //   - If targeting a background tab (e.g., an in-flight IPC arriving after a
-  //     tab switch), updates that background tab's saved draft state via
-  //     `SetUserTextForTab` without running autocomplete or mutating the active
-  //     view.
-  // - When the full popup is disabled, requires `!tab_id.has_value()` and
-  //   forwards directly to `SearchboxHandler::QueryAutocomplete`.
+  //   - If targeting a background tab in the same profile and attached browser
+  //     window (e.g., an in-flight IPC arriving after a tab switch), updates
+  //     that background tab's saved draft state via `SetUserTextForTab` without
+  //     running autocomplete or mutating the active view. Other or detached
+  //     `tab_id` values are ignored.
+  // - When the full popup is disabled, ignores requests carrying an explicit
+  //   `tab_id` and otherwise forwards directly to
+  //   `SearchboxHandler::QueryAutocomplete`.
   void QueryAutocomplete(int32_t query_id,
                          std::optional<int32_t> tab_id,
                          const std::u16string& input,
@@ -93,6 +95,12 @@ class WebuiOmniboxHandler : public ContextualSearchboxHandler,
   // Observes `omnibox_controller`, the omnibox of the browser window that now
   // embeds the popup, and sends its current results to the page.
   void AttachToOmniboxController(OmniboxController* omnibox_controller);
+
+  // Sends the omnibox's autocomplete input, results and selection to the page
+  // if it has results. For a page that starts to use this handler right after
+  // it is created while the popup opens, e.g. after a move to another browser
+  // window.
+  void SendAutocompleteStateToNewPage();
 
   // SearchboxHandler:
   ui::mojom::WindowOpenDisposition ComputeWindowOpenDisposition(
@@ -154,6 +162,10 @@ class WebuiOmniboxHandler : public ContextualSearchboxHandler,
   void OnAimPopupEligibilityChanged();
   void OnAiModeButtonConfigChanged(const AiModeButtonUiConfig* config);
   void OnNavigationFinished(content::NavigationHandle* navigation_handle);
+
+  // Sends the omnibox's autocomplete input and selection to the page if the
+  // omnibox has results, and those results if `include_results`.
+  void SendAutocompleteStateToPage(bool include_results);
 
   WebContentsObserver web_contents_observer_;
 

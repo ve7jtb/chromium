@@ -25,6 +25,7 @@
 #include "chrome/browser/glic/service/glic_instance_impl.h"
 #include "chrome/browser/glic/service/glic_ui_types.h"
 #include "chrome/browser/profiles/profile.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/actor/core/task_id.h"
 #include "components/actor/core/task_source_info.h"
 #include "components/tabs/public/tab_interface.h"
@@ -39,7 +40,8 @@ tabs::TabInterface* ResolveLiveTabForTask(
     const actor::ActorTask& task,
     const base::flat_set<tabs::TabHandle>* excluded_tabs = nullptr) {
   const auto is_live_controlled_tab = [&](tabs::TabHandle handle) {
-    if (handle == tabs::TabHandle::Null() || !task.HasTab(handle)) {
+    if (handle == tabs::TabHandle::Null() ||
+        !task.HasActorSurface(actor::ActorSurfaceHandle::From(handle))) {
       return false;
     }
     if (excluded_tabs && excluded_tabs->contains(handle)) {
@@ -48,13 +50,16 @@ tabs::TabInterface* ResolveLiveTabForTask(
     return handle.Get() != nullptr;
   };
 
-  const tabs::TabHandle last_handle = task.GetLastActuatedTabHandle();
+  const tabs::TabHandle last_handle =
+      task.GetLastActuatedActorSurface().GetTabHandle();
   if (is_live_controlled_tab(last_handle)) {
     return last_handle.Get();
   }
 
   tabs::TabHandle fallback_handle = tabs::TabHandle::Null();
-  for (const tabs::TabHandle handle : task.GetTabs()) {
+  for (const actor::ActorSurfaceHandle actor_surface_handle :
+       task.GetActorSurfaces()) {
+    const tabs::TabHandle handle = actor_surface_handle.GetTabHandle();
     if (is_live_controlled_tab(handle) &&
         (fallback_handle == tabs::TabHandle::Null() ||
          handle.raw_value() > fallback_handle.raw_value())) {
@@ -104,12 +109,20 @@ ActiveTaskMap GetActiveTasksForProfile(Profile* profile) {
 
 std::optional<std::string> GetGeminiConversationId(
     const actor::TaskSourceInfo& source_info) {
-  // TODO(crbug.com/585137698): Also match `kBrowserActuator` tasks whose
-  // `TaskSourceInfo` carries a Gemini conversation source once
-  // `ConversationContext` lands on `TaskSourceInfo`.
-  if (source_info.type == actor::TaskSourceInfo::Client::kGlic &&
-      source_info.id.has_value() && !source_info.id->empty()) {
-    return *source_info.id;
+  if (!source_info.conversation.has_value()) {
+    // TODO(crbug.com/589839707): Remove once tasks are created via the
+    // actuation transport and set `conversation` instead.
+    if (source_info.type == actor::TaskSourceInfo::Client::kGlic &&
+        source_info.id.has_value() && !source_info.id->empty()) {
+      return *source_info.id;
+    }
+    return std::nullopt;
+  }
+
+  if (source_info.conversation->provider ==
+          actor::TaskSourceInfo::Conversation::Provider::kGemini &&
+      !source_info.conversation->id.empty()) {
+    return source_info.conversation->id;
   }
   return std::nullopt;
 }

@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "base/feature_list.h"
+#include "base/files/file_path.h"
 #include "base/functional/callback_helpers.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
@@ -16,6 +17,7 @@
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/search_engines/template_url_service_factory.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
@@ -83,7 +85,8 @@ OmniboxEverywhereService::OmniboxEverywhereService(Profile* profile)
     : profile_(profile),
       fre_controller_(
           std::make_unique<omnibox_everywhere::OmniboxEverywhereFreController>(
-              profile_->GetPrefs())) {
+              profile_->GetPrefs(),
+              TemplateURLServiceFactory::GetForProfile(profile_))) {
   feature_engagement::Tracker* const tracker_service =
       feature_engagement::TrackerFactory::GetForBrowserContext(profile_);
   UserEducationService* const user_education_service =
@@ -203,6 +206,27 @@ void OmniboxEverywhereService::OnLensSearchClicked() {
 void OmniboxEverywhereService::ShowProfilePicker() {
   if (controller()) {
     controller()->ShowProfilePicker();
+  }
+}
+
+bool OmniboxEverywhereService::IsProfileEligible(Profile* profile) const {
+  return controller() && controller()->IsProfileEligible(profile);
+}
+
+void OmniboxEverywhereService::SwitchToProfile(
+    const base::FilePath& profile_path,
+    gfx::NativeWindow context) {
+  // Fall back to the native Profile Picker if the target profile no longer
+  // resolves or became ineligible between menu open and click, avoiding a
+  // silent no-op (including when an unloaded profile finishes loading and is
+  // found ineligible).
+  if (controller() &&
+      !controller()->InvokeForProfilePath(
+          profile_path, omnibox_everywhere::InvocationSource::kProfilePicker,
+          context,
+          base::BindOnce(&OmniboxEverywhereService::ShowProfilePicker,
+                         weak_factory_.GetWeakPtr()))) {
+    ShowProfilePicker();
   }
 }
 

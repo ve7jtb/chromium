@@ -65,6 +65,7 @@ using intelligence::actor::kSpacingSmall;
         _cardView.title = data.title;
         _cardView.subtitle = data.subtitle;
         _cardView.buttonTitle = data.actions.firstObject.title;
+        _cardView.buttonIcon = data.actions.firstObject.icon;
         _cardView.hidden = NO;
         break;
       case ActuationInterventionType::kRow:
@@ -91,6 +92,10 @@ using intelligence::actor::kSpacingSmall;
     // TODO(crbug.com/578069792): Also resign when the minimized worklog hides
     // this view.
     [_inputPlateView resignFirstResponder];
+  } else {
+    // The plate is revealed by a user tap, which expects to start typing. No-op
+    // while this view is not in a window.
+    [_inputPlateView becomeFirstResponder];
   }
 }
 
@@ -155,7 +160,8 @@ using intelligence::actor::kSpacingSmall;
 }
 
 // Shows a button per action in `_buttonStack`, laid out along `axis`. A lone
-// action is primary, multiple actions are tertiary.
+// action is primary, with its icon if any; multiple actions are tertiary,
+// without icons.
 - (void)showButtonsForActions:(NSArray<ActuationInterventionAction*>*)actions
                          axis:(UILayoutConstraintAxis)axis {
   _buttonStack.axis = axis;
@@ -165,6 +171,13 @@ using intelligence::actor::kSpacingSmall;
   for (NSUInteger index = 0; index < actions.count; ++index) {
     ChromeButton* button = [[ChromeButton alloc] initWithStyle:style];
     button.title = actions[index].title;
+    UIImage* icon = actions[index].icon;
+    if (icon && style == ChromeButtonStylePrimary) {
+      UIButtonConfiguration* configuration = button.configuration;
+      configuration.image = icon;
+      button.configuration = configuration;
+      button.primaryButtonImage = PrimaryButtonImageCustom;
+    }
     button.tag = static_cast<NSInteger>(index);
     button.accessibilityIdentifier =
         ActuationInterventionActionButtonAccessibilityIdentifier(index);

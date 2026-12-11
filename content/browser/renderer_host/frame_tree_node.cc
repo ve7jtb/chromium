@@ -35,6 +35,7 @@
 #include "content/public/browser/site_isolation_policy.h"
 #include "content/public/common/content_client.h"
 #include "content/public/common/content_features.h"
+#include "net/base/is_potentially_trustworthy.h"
 #include "services/network/public/cpp/web_sandbox_flags.h"
 #include "services/network/public/mojom/web_sandbox_flags.mojom-shared.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
@@ -386,6 +387,9 @@ FrameType FrameTreeNode::GetFrameType() const {
 void FrameTreeNode::SetOpener(FrameTreeNode* opener) {
   TRACE_EVENT("navigation", "FrameTreeNode::SetOpener",
               ChromeTrackEvent::kFrameTreeNodeInfo, opener);
+  if (opener) {
+    render_manager_.DiscardPrewarmedSpeculativeRFH();
+  }
   if (opener_) {
     opener_->RemoveObserver(opener_observer_.get());
     opener_observer_.reset();
@@ -444,6 +448,11 @@ void FrameTreeNode::SetFrameTree(FrameTree& frame_tree) {
       render_manager_.speculative_frame_host();
   if (speculative_frame_host)
     speculative_frame_host->SetFrameTree(frame_tree);
+  RenderFrameHostImpl* prewarmed_speculative_frame_host =
+      render_manager_.prewarmed_speculative_frame_host();
+  if (prewarmed_speculative_frame_host) {
+    prewarmed_speculative_frame_host->SetFrameTree(frame_tree);
+  }
 }
 
 void FrameTreeNode::SetPendingFramePolicy(blink::FramePolicy frame_policy) {
@@ -760,8 +769,11 @@ void FrameTreeNode::BeforeUnloadCanceled() {
   // the observers have not been notified about its creation.
   // We also reset navigation request only when this navigation request was
   // responsible for this dialog, as a new navigation request might cancel
-  // existing unrelated dialog.
-  if (navigation_request_ && navigation_request_->IsWaitingForBeforeUnload()) {
+  // existing unrelated dialog. A NOT_STARTED request hasn't dispatched
+  // beforeunload yet and may still be being set up by TakeNavigationRequest().
+  if (navigation_request_ && navigation_request_->IsWaitingForBeforeUnload() &&
+      navigation_request_->state() ==
+          NavigationRequest::WAITING_FOR_RENDERER_RESPONSE) {
     ResetNavigationRequest(NavigationDiscardReason::kExplicitCancellation);
   }
 }
@@ -845,16 +857,24 @@ bool FrameTreeNode::NotifyUserActivation(
 
 bool FrameTreeNode::AreAncestorsSecure() {
   RenderFrameHostImpl* frame = parent();
+  const bool unified_trustworthiness = base::FeatureList::IsEnabled(
+      blink::features::kUnifiedOpaqueOriginTrustworthiness);
   while (frame) {
-    if (!network::IsOriginPotentiallyTrustworthy(
-            frame->GetLastCommittedOrigin())) {
+    const bool is_secure =
+        unified_trustworthiness
+            ? frame->IsLastCommittedOriginPotentiallyTrustworthy()
+            : net::IsOriginPotentiallyTrustworthy(
+                  frame->GetLastCommittedOrigin());
+    if (!is_secure) {
       return false;
     }
     // Stop walking at an embedder-identified secure-context root; see
-    // `ContentBrowserClient::IsSecureContextRoot()`.
-    if (GetContentClient()->browser()->IsSecureContextRoot(
-            frame->GetParent(), frame->GetFrameTreeNodeId(),
-            frame->GetLastCommittedURL())) {
+    // `ContentBrowserClient::IsSecureContextRoot()`. Consult the commit-time
+    // replicated bit so this stays aligned with Blink and
+    // `NavigationPolicyContainerBuilder` across same-document navigations.
+    if (frame->browsing_context_state()
+            ->current_replication_state()
+            .is_secure_context_root) {
       return true;
     }
     frame = frame->GetParent();

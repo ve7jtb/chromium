@@ -298,9 +298,10 @@ export class SettingsAutofillAiAddOrEditDialogElement extends
       assert(this.entityInstance);
       const existingAttributeInstance =
           this.entityInstance.attributeInstances.find(
-              existingAttributeInstance =>
-                  existingAttributeInstance.type.typeName ===
-                  attributeType.typeName);
+              existingAttributeInstance => {
+                return existingAttributeInstance.type.typeName ===
+                    attributeType.typeName;
+              });
       this.convertCountryAttributeInstance_(existingAttributeInstance);
 
       return {
@@ -338,10 +339,11 @@ export class SettingsAutofillAiAddOrEditDialogElement extends
       // the <hr> TODO below is solved.
       // The find operation will always find a match. Currently, the only entry
       // that doesn't have a name or a country code is the separator.
-      attributeInstance.value = this.countryList_
-                                    .find(
-                                        country => attributeInstance.value ===
-                                            country.name)!.countryCode!;
+      attributeInstance.value =
+          this.countryList_
+              .find(country => {
+                return attributeInstance.value === country.name;
+              })!.countryCode!;
     }
   }
 
@@ -410,7 +412,9 @@ export class SettingsAutofillAiAddOrEditDialogElement extends
   protected onCountrySelectChange_(e: Event): void {
     const target = e.currentTarget as HTMLSelectElement;
     const index = Number(target.dataset['index']);
-    this.completeAttributeInstanceList_[index].value = target.value;
+    const item = this.completeAttributeInstanceList_[index];
+    assert(item);
+    item.value = target.value;
     this.requestUpdate();
     this.onAttributeInstanceFieldInput_(e);
   }
@@ -418,8 +422,9 @@ export class SettingsAutofillAiAddOrEditDialogElement extends
   protected onMonthSelectChange_(e: Event): void {
     const target = e.currentTarget as HTMLSelectElement;
     const index = Number(target.dataset['index']);
-    (this.completeAttributeInstanceList_[index].value as DateValue).month =
-        target.value;
+    const item = this.completeAttributeInstanceList_[index];
+    assert(item);
+    (item.value as DateValue).month = target.value;
     this.requestUpdate();
     this.onAttributeInstanceFieldInput_(e);
   }
@@ -427,8 +432,9 @@ export class SettingsAutofillAiAddOrEditDialogElement extends
   protected onDaySelectChange_(e: Event): void {
     const target = e.currentTarget as HTMLSelectElement;
     const index = Number(target.dataset['index']);
-    (this.completeAttributeInstanceList_[index].value as DateValue).day =
-        target.value;
+    const item = this.completeAttributeInstanceList_[index];
+    assert(item);
+    (item.value as DateValue).day = target.value;
     this.requestUpdate();
     this.onAttributeInstanceFieldInput_(e);
   }
@@ -436,8 +442,9 @@ export class SettingsAutofillAiAddOrEditDialogElement extends
   protected onYearSelectChange_(e: Event): void {
     const target = e.currentTarget as HTMLSelectElement;
     const index = Number(target.dataset['index']);
-    (this.completeAttributeInstanceList_[index].value as DateValue).year =
-        target.value;
+    const item = this.completeAttributeInstanceList_[index];
+    assert(item);
+    (item.value as DateValue).year = target.value;
     this.requestUpdate();
     this.onAttributeInstanceFieldInput_(e);
   }
@@ -446,7 +453,9 @@ export class SettingsAutofillAiAddOrEditDialogElement extends
       e: CustomEvent<{value: string}>): void {
     const target = e.currentTarget as HTMLElement;
     const index = Number(target.dataset['index']);
-    this.completeAttributeInstanceList_[index].value = e.detail.value;
+    const item = this.completeAttributeInstanceList_[index];
+    assert(item);
+    item.value = e.detail.value;
     this.requestUpdate();
   }
 
@@ -633,8 +642,7 @@ export class SettingsAutofillAiAddOrEditDialogElement extends
   private formatLegalMessageLines_(
       lines: chrome.autofillPrivate.LegalMessageLine[]): string {
     let html = '';
-    for (let i = 0; i < lines.length; ++i) {
-      const line = lines[i];
+    for (const [i, line] of lines.entries()) {
       let lineHtml = '';
       let lastIndex = 0;
       const sortedLinks = [...line.links].sort((a, b) => a.start - b.start);

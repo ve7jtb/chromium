@@ -10,6 +10,7 @@
 #include <string_view>
 #include <utility>
 
+#include "base/functional/bind.h"
 #include "base/scoped_observation.h"
 #include "base/test/gmock_expected_support.h"
 #include "base/test/metrics/histogram_tester.h"
@@ -19,14 +20,17 @@
 #include "base/test/test_future.h"
 #include "base/time/time.h"
 #include "base/values.h"
+#include "chrome/browser/glic/gemini_enterprise/geic_sign_in_controller.h"
 #include "chrome/browser/glic/glic_enums.h"
 #include "chrome/browser/glic/glic_pref_names.h"
+#include "chrome/browser/glic/host/client_load_error.h"
 #include "chrome/browser/glic/host/glic.mojom.h"
 #include "chrome/browser/glic/host/glic_assistant_switcher.h"
-#include "chrome/browser/glic/host/glic_no_webview_contents_manager.h"
 #include "chrome/browser/glic/host/glic_overlay.mojom.h"
 #include "chrome/browser/glic/host/glic_web_client_manager.h"
+#include "chrome/browser/glic/host/glic_web_contents_manager_impl.h"
 #include "chrome/browser/glic/host/glic_web_contents_warming_pool.h"
+#include "chrome/browser/glic/host/guest_util.h"
 #include "chrome/browser/glic/host/host.h"
 #include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
@@ -51,10 +55,14 @@
 #include "components/policy/policy_constants.h"
 #include "components/prefs/pref_service.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
+#include "content/public/test/browser_test_utils.h"
+#include "content/public/test/url_loader_interceptor.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 #include "url/url_constants.h"
 
 #if BUILDFLAG(STRUCTURED_METRICS_ENABLED)
@@ -76,7 +84,7 @@ class ClientLoadErrorCounter : public Host::Observer {
  public:
   explicit ClientLoadErrorCounter(Host& host) { observation_.Observe(&host); }
 
-  void ClientLoadErrorOccurred(ClientLoadErrorReason reason) override {
+  void ClientLoadErrorOccurred(const ClientLoadError& error) override {
     ++count_;
   }
 
@@ -138,8 +146,8 @@ class GlicProviderChangeBrowserTestBase : public GlicBrowserTest {
     return GlicEnabling::GetProfileReadyState(profile());
   }
 
-  GlicNoWebviewContentsManager* GetContentsManager(GlicInstanceImpl* instance) {
-    return static_cast<GlicNoWebviewContentsManager*>(
+  GlicWebContentsManagerImpl* GetContentsManager(GlicInstanceImpl* instance) {
+    return static_cast<GlicWebContentsManagerImpl*>(
         instance->host().contents_manager());
   }
 
@@ -241,7 +249,7 @@ IN_PROC_BROWSER_TEST_F(GlicProviderChangeFromGeminiBrowserTest,
   ASSERT_OK_AND_ASSIGN(GlicInstanceImpl * instance, OpenGlicForActiveTab());
   ASSERT_OK(WaitForGlicClient(instance));
   PreventDeletionOnClose(instance);
-  GlicNoWebviewContentsManager* manager = GetContentsManager(instance);
+  GlicWebContentsManagerImpl* manager = GetContentsManager(instance);
   ASSERT_TRUE(manager);
 
   UpdateGeminiEnterpriseUrlPolicy(kPolicyUrl);
@@ -296,7 +304,7 @@ IN_PROC_BROWSER_TEST_F(GlicProviderChangeFromGeminiBrowserTest,
 
   UpdateGeminiEnterpriseUrlPolicy(kPolicyUrl);
   EXPECT_EQ(std::nullopt,
-            static_cast<GlicNoWebviewContentsManager*>(warmed)->error_type());
+            static_cast<GlicWebContentsManagerImpl*>(warmed)->error_type());
 
   // A new instance on another tab adopts the warmed contents.
   ASSERT_TRUE(CreateUserInitiatedTab(GURL(url::kAboutBlankURL)));
@@ -399,6 +407,36 @@ IN_PROC_BROWSER_TEST_F(GlicProviderChangeFromGeminiBrowserTest,
   EXPECT_OK(WaitForOverlayErrorPanel(
       mojom::ErrorPanelType::kPendingProviderChangeGeminiToGeicPriorUser,
       instance));
+}
+
+// A guest load that fails after the relaunch panel is shown (e.g. on warmed
+// contents) doesn't replace it.
+IN_PROC_BROWSER_TEST_F(GlicProviderChangeFromGeminiBrowserTest,
+                       RelaunchPanelTakesPriorityOverGuestErrors) {
+  UpdateGeminiEnterpriseUrlPolicy(kPolicyUrl);
+  ASSERT_OK_AND_ASSIGN(GlicInstanceImpl * instance, OpenGlicForActiveTab());
+  ASSERT_OK(WaitForOverlayErrorPanel(
+      mojom::ErrorPanelType::kPendingProviderChangeGeminiToGeicPriorUser,
+      instance));
+  ClientLoadErrorCounter errors(instance->host());
+  GlicWebContentsManagerImpl* manager = GetContentsManager(instance);
+
+  manager->OnGuestNavigated({
+      .url = GURL("https://example.com/"),
+      .is_api_allowed = true,
+      .page_type = mojom::GuestPageType::kSignInRequired,
+  });
+  EXPECT_EQ(mojom::ErrorPanelType::kPendingProviderChangeGeminiToGeicPriorUser,
+            manager->error_type());
+
+  manager->OnGuestNavigated({
+      .url = GURL("https://example.com/"),
+      .is_api_allowed = true,
+      .page_type = mojom::GuestPageType::kDisabledByAdmin,
+  });
+  EXPECT_EQ(mojom::ErrorPanelType::kPendingProviderChangeGeminiToGeicPriorUser,
+            manager->error_type());
+  EXPECT_EQ(0, errors.count());
 }
 
 IN_PROC_BROWSER_TEST_F(GlicProviderChangeFromGeicBrowserTest,
@@ -662,5 +700,54 @@ IN_PROC_BROWSER_TEST_F(
   EXPECT_EQ(prompt_error_future.Get(), GlicInvokeError::kClientLoadError);
   EXPECT_FALSE(prompt_success_future.IsReady());
 }
+
+// Completing GEiC sign-in in another instance does not clear a relaunch panel
+// even when the guest has not loaded the updated guest URL.
+IN_PROC_BROWSER_TEST_F(GlicProviderChangeFromGeicBrowserTest,
+                       RelaunchPanelPersistsAcrossGeicSignInCompletion) {
+  UpdateGeminiEnterpriseUrlPolicy(std::nullopt);
+  ASSERT_OK_AND_ASSIGN(GlicInstanceImpl * instance, OpenGlicForActiveTab());
+  ASSERT_OK(WaitForOverlayErrorPanel(
+      mojom::ErrorPanelType::kPendingProviderChangeGeicToGemini, instance));
+  ClientLoadErrorCounter errors(instance->host());
+  GlicWebContentsManagerImpl* manager = GetContentsManager(instance);
+  ASSERT_EQ(GlicWebContentsManagerImpl::GuestState::kLoading,
+            manager->guest_state().get());
+  const GURL guest_url_before_sign_in =
+      manager->guest_contents()->GetVisibleURL();
+
+  content::URLLoaderInterceptor interceptor(base::BindRepeating(
+      [](content::URLLoaderInterceptor::RequestParams* params) {
+        if (params->url_request.url.host() == "business.gemini.google") {
+          content::URLLoaderInterceptor::WriteResponse(
+              "HTTP/1.1 200 OK\nContent-type: text/html\n\n", "<html></html>",
+              params->client.get());
+          return true;
+        }
+        return false;
+      }));
+  ASSERT_TRUE(CreateUserInitiatedTab(GURL(url::kAboutBlankURL)));
+  content::WebContents* signin_contents =
+      GetTabListInterface()->GetActiveTab()->GetContents();
+  base::test::TestFuture<void> signin_completed;
+  GeicSignInController::GetForProfile(profile())
+      ->ObserveSignInContentsForTesting(signin_contents,
+                                        url::Origin::Create(GURL(kPolicyUrl)),
+                                        signin_completed.GetCallback());
+  ASSERT_TRUE(content::NavigateToURL(
+      signin_contents,
+      GURL("https://business.gemini.google/side-panel?csesidx=7")));
+  ASSERT_TRUE(signin_completed.Wait());
+  // Sign-in updates the guest URL, so without the fix the callback would see a
+  // stale guest and reload it, clearing the relaunch panel.
+  ASSERT_NE(guest_url_before_sign_in, ::glic::GetGuestURL(profile()));
+
+  EXPECT_EQ(mojom::ErrorPanelType::kPendingProviderChangeGeicToGemini,
+            manager->error_type());
+  EXPECT_EQ(guest_url_before_sign_in,
+            manager->guest_contents()->GetVisibleURL());
+  EXPECT_EQ(0, errors.count());
+}
+
 }  // namespace
 }  // namespace glic

@@ -51,7 +51,6 @@
 #include "third_party/blink/renderer/core/inspector/console_message.h"
 #include "third_party/blink/renderer/core/layout/layout_object.h"
 #include "third_party/blink/renderer/core/layout/svg/layout_svg_resource_container.h"
-#include "third_party/blink/renderer/core/layout/svg/svg_resources.h"
 #include "third_party/blink/renderer/core/layout/svg/transform_helper.h"
 #include "third_party/blink/renderer/core/svg/animation/element_smil_animations.h"
 #include "third_party/blink/renderer/core/svg/properties/svg_animated_property.h"
@@ -95,8 +94,8 @@ SVGAnimatedString& SVGElement::EnsureClassName() const {
   return *class_name_;
 }
 
-void SVGElement::DetachLayoutTree(bool performing_reattach) {
-  Element::DetachLayoutTree(performing_reattach);
+void SVGElement::DetachLayoutTree(DetachReason reason) {
+  Element::DetachLayoutTree(reason);
   // To avoid a noncollectable Blink GC reference cycle, we must clear the
   // ComputedStyle here. See http://crbug.com/878032#c11
   if (HasSVGRareData())
@@ -276,8 +275,8 @@ AffineTransform SVGElement::CalculateTransform(
   AffineTransform matrix;
   if (layout_object && layout_object->HasTransform()) {
     const gfx::RectF reference_box =
-        TransformHelper::ComputeReferenceBox(*layout_object);
-    matrix = TransformHelper::ComputeTransform(
+        transform_helper::ComputeReferenceBox(*layout_object);
+    matrix = transform_helper::ComputeTransform(
         GetDocument(), layout_object->Style(), reference_box,
         ComputedStyle::kIncludeTransformOrigin);
   }
@@ -323,16 +322,6 @@ void SVGElement::ChildrenChanged(const ChildrenChange& change) {
 
   // Invalidate all instances associated with us.
   InvalidateInstances();
-}
-
-void SVGElement::DidChangeIsInCanvasSubtree(
-    CanvasSubtreePropagation propagation_behavior) {
-  // Reachable from slot assignment recalc; see "Recalc hooks" in
-  // slot_assignment.h.
-  Element::DidChangeIsInCanvasSubtree(propagation_behavior);
-  if (SVGElementResourceClient* client = GetSVGResourceClient()) {
-    client->InvalidateFilterData();
-  }
 }
 
 CSSPropertyID SVGElement::CssPropertyIdForSVGAttributeName(
@@ -636,7 +625,7 @@ void SVGElement::AddedEventListener(
     const AtomicString& event_type,
     RegisteredEventListener& registered_listener) {
   // Add event listener to regular DOM element
-  Node::AddedEventListener(event_type, registered_listener);
+  Element::AddedEventListener(event_type, registered_listener);
 
   if (ContainingShadowRoot()) {
     return;
@@ -660,7 +649,7 @@ void SVGElement::AddedEventListener(
 void SVGElement::RemovedEventListener(
     const AtomicString& event_type,
     const RegisteredEventListener& registered_listener) {
-  Node::RemovedEventListener(event_type, registered_listener);
+  Element::RemovedEventListener(event_type, registered_listener);
 
   if (ContainingShadowRoot()) {
     return;

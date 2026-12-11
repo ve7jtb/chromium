@@ -15,8 +15,11 @@
 #include "base/containers/lru_cache.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/metrics/histogram_samples.h"
+#include "base/notreached.h"
+#include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/test/metrics/histogram_tester.h"
@@ -37,6 +40,8 @@
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
+#include "chrome/browser/ui/autofill/bubble_controller_base.h"
+#include "chrome/browser/ui/autofill/bubble_manager.h"
 #include "chrome/browser/ui/browser_actions.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -94,6 +99,7 @@
 #include "content/public/browser/render_view_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
+#include "content/public/test/browser_test_utils.h"
 #include "content/public/test/focus_changed_observer.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -105,6 +111,8 @@
 #include "ui/base/page_transition_types.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/events/base_event_utils.h"
+#include "ui/gfx/geometry/size.h"
+#include "ui/menus/simple_menu_model.h"
 #include "ui/views/controls/button/md_text_button.h"
 #include "ui/views/controls/editable_combobox/editable_combobox.h"
 #include "ui/views/controls/label.h"
@@ -120,6 +128,10 @@
 #include "ui/views/widget/widget_delegate.h"
 #include "ui/views/window/dialog_client_view.h"
 #include "ui/views/window/dialog_delegate.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "ui/base/test/scoped_fake_nswindow_fullscreen.h"
+#endif
 
 using base::Bucket;
 using net::test_server::BasicHttpResponse;
@@ -208,21 +220,21 @@ enum PasswordBubbleTestFeature : uint32_t {
   kDropdownMenuExperiment = 2,
 };
 
+std::string_view GetPasswordBubbleTestFeatureName(
+    PasswordBubbleTestFeature feature) {
+  switch (feature) {
+    case kNone:
+      return "Default";
+    case kThreeButtonSaveDialog:
+      return "ThreeButtonSaveDialog";
+    case kDropdownMenuExperiment:
+      return "DropdownMenuExperiment";
+  }
+}
+
 std::string GetPasswordBubbleSaveUiInteractiveUiTestName(
     const testing::TestParamInfo<PasswordBubbleTestFeature>& info) {
-  std::string name;
-  switch (info.param) {
-    case kNone:
-      name += "Default";
-      break;
-    case kThreeButtonSaveDialog:
-      name += "ThreeButtonSaveDialog";
-      break;
-    case kDropdownMenuExperiment:
-      name += "DropdownMenuExperiment";
-      break;
-  }
-  return name;
+  return std::string(GetPasswordBubbleTestFeatureName(info.param));
 }
 
 }  // namespace
@@ -1398,8 +1410,8 @@ IN_PROC_BROWSER_TEST_F(PasswordBubbleInteractiveUiTest,
       Do(setup_passwords), PressButton(kPasswordsOmniboxKeyIconElementId),
       WaitForShow(ManagePasswordsView::kTopView),
       EnsurePresent(ManagePasswordsListView::kTopView),
-      NameChildViewByType<RichHoverButton>(ManagePasswordsListView::kTopView,
-                                           kFirstCredentialsRow),
+      NameDescendantViewByType<RichHoverButton>(
+          ManagePasswordsListView::kTopView, kFirstCredentialsRow),
       PressButton(kFirstCredentialsRow),
       WaitForShow(ManagePasswordsDetailsView::kTopView),
       EnsureNotPresent(ManagePasswordsListView::kTopView),
@@ -1448,8 +1460,8 @@ IN_PROC_BROWSER_TEST_F(
       Do(setup_passwords), PressButton(kPasswordsOmniboxKeyIconElementId),
       WaitForShow(ManagePasswordsView::kTopView),
       EnsurePresent(ManagePasswordsListView::kTopView),
-      NameChildViewByType<RichHoverButton>(ManagePasswordsListView::kTopView,
-                                           kFirstCredentialsRow),
+      NameDescendantViewByType<RichHoverButton>(
+          ManagePasswordsListView::kTopView, kFirstCredentialsRow),
       PressButton(kFirstCredentialsRow),
       WaitForShow(ManagePasswordsDetailsView::kTopView),
       EnsureNotPresent(ManagePasswordsListView::kTopView),
@@ -1496,6 +1508,124 @@ IN_PROC_BROWSER_TEST_F(PasswordBubbleInteractiveUiTest,
   histogram_tester.ExpectUniqueSample(
       "PasswordManager.UIDismissalReason",
       password_manager::metrics_util::CLICKED_MANAGE_PASSWORD, 1);
+}
+
+class PasswordBubbleFullscreenInteractiveUiTest
+    : public PasswordBubbleInteractiveUiTest {
+ protected:
+  void SetUpOnMainThread() override {
+    PasswordBubbleInteractiveUiTest::SetUpOnMainThread();
+    ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+  }
+
+  testing::AssertionResult EnterTabFullscreen() {
+    return SetTabFullscreen(/*enter=*/true);
+  }
+
+  testing::AssertionResult ExitTabFullscreen() {
+    return SetTabFullscreen(/*enter=*/false);
+  }
+
+ private:
+  testing::AssertionResult SetTabFullscreen(bool enter) {
+    ui_test_utils::FullscreenWaiter waiter(browser(),
+                                           {.tab_fullscreen = enter});
+    testing::AssertionResult result =
+        content::ExecJs(browser()->GetTabStripModel()->GetActiveWebContents(),
+                        enter ? "document.documentElement.requestFullscreen()"
+                              : "document.exitFullscreen()");
+    if (!result) {
+      return result;
+    }
+    waiter.Wait();
+    return result;
+  }
+
+#if BUILDFLAG(IS_MAC)
+  ui::test::ScopedFakeNSWindowFullscreen fake_fullscreen_;
+#endif
+};
+
+IN_PROC_BROWSER_TEST_F(PasswordBubbleFullscreenInteractiveUiTest,
+                       SuppressesInContentFullscreen) {
+  // Entering HTML content fullscreen closes an already-open password bubble.
+  SetupPendingPassword();
+  ASSERT_TRUE(IsBubbleShowing());
+  views::test::WidgetDestroyedWaiter closed_waiter(
+      PasswordBubbleViewBase::manage_password_bubble()->GetWidget());
+  ASSERT_TRUE(EnterTabFullscreen());
+  closed_waiter.Wait();
+  EXPECT_FALSE(IsBubbleShowing());
+
+  // Both automatic and manual prompts are suppressed while in content
+  // fullscreen, while preserving the pending password state.
+  SetupPendingPassword();
+  ExecuteManagePasswordsCommand();
+  EXPECT_FALSE(IsBubbleShowing());
+  EXPECT_EQ(password_manager::ui::PENDING_PASSWORD_STATE,
+            GetController()->GetState());
+
+  // Exiting content fullscreen allows opening the bubble again.
+  ASSERT_TRUE(ExitTabFullscreen());
+  ExecuteManagePasswordsCommand();
+  EXPECT_TRUE(IsBubbleShowing());
+}
+
+IN_PROC_BROWSER_TEST_F(PasswordBubbleFullscreenInteractiveUiTest,
+                       SuppressesVisibleSiblingTabOnly) {
+  ASSERT_GT(browser()->GetTabStripModel()->count(), 1);
+  content::WebContents* active_tab =
+      browser()->GetTabStripModel()->GetActiveWebContents();
+  content::WebContents* background_tab =
+      browser()->GetTabStripModel()->GetWebContentsAt(1);
+  ASSERT_NE(background_tab, active_tab);
+  ASSERT_TRUE(content::NavigateToURL(
+      background_tab, embedded_test_server()->GetURL("/empty.html")));
+
+  ASSERT_TRUE(EnterTabFullscreen());
+
+  ManagePasswordsUIController* background_controller =
+      ManagePasswordsUIController::FromWebContents(background_tab);
+  autofill::BubbleManager* background_bubble_manager =
+      autofill::BubbleManager::GetForWebContents(background_tab);
+  ASSERT_TRUE(background_controller);
+  ASSERT_TRUE(background_bubble_manager);
+
+  // A visible sibling tab (e.g. split view) is suppressed.
+  background_tab->WasShown();
+  background_controller->OnPasswordSubmitted(CreateFormManager());
+  EXPECT_FALSE(background_bubble_manager->HasPendingBubbleOfSameType(
+      autofill::BubbleType::kPassword));
+
+  // A hidden background tab can still queue its bubble for later activation.
+  background_tab->WasHidden();
+  background_controller->OnPasswordSubmitted(CreateFormManager());
+  EXPECT_TRUE(background_bubble_manager->HasPendingBubbleOfSameType(
+      autofill::BubbleType::kPassword));
+}
+
+IN_PROC_BROWSER_TEST_F(PasswordBubbleFullscreenInteractiveUiTest,
+                       AllowsBubbleInBrowserFullscreen) {
+  ui_test_utils::ToggleFullscreenModeAndWait(browser());
+  SetupPendingPassword();
+  EXPECT_TRUE(IsBubbleShowing());
+}
+
+IN_PROC_BROWSER_TEST_F(PasswordBubbleFullscreenInteractiveUiTest,
+                       AllowsBubbleInTabCaptureFullscreen) {
+  content::WebContents* tab =
+      browser()->GetTabStripModel()->GetActiveWebContents();
+  base::ScopedClosureRunner capturer_handle = tab->IncrementCapturerCount(
+      gfx::Size(800, 600), /*stay_hidden=*/false, /*stay_awake=*/false,
+      /*is_activity=*/true);
+  ASSERT_TRUE(
+      content::ExecJs(tab, "document.documentElement.requestFullscreen()"));
+  ASSERT_TRUE(tab->IsFullscreen());
+
+  SetupPendingPassword();
+  EXPECT_TRUE(IsBubbleShowing());
+
+  ASSERT_TRUE(content::ExecJs(tab, "document.exitFullscreen()"));
 }
 
 class SharedPasswordsNotificationBubbleInteractiveUiTest
@@ -1828,6 +1958,15 @@ constexpr char16_t kSyncPassphrase16[] = u"correct-passphrase";
 constexpr char kBubbleOkButtonName[] = "PasswordBubbleOkButton";
 constexpr char kPassphraseTextfieldName[] = "SyncPassphraseTextfield";
 
+struct ErrorBlockedSaveNeverTestParam {
+  const char* test_name;
+  password_manager::ActionableError triggering_error;
+  base::test::FeatureRef feature_to_enable;
+  base::test::FeatureRef feature_to_disable;
+  const char* expected_error_histogram;
+  const char* unexpected_error_histogram;
+};
+
 }  // namespace
 
 // Interactive UI test fixture covering in-context custom passphrase error
@@ -1849,6 +1988,12 @@ class PasswordBubblePassphraseErrorRecoveryInteractiveUiTest
   ~PasswordBubblePassphraseErrorRecoveryInteractiveUiTest() override = default;
 
  protected:
+  PasswordBubblePassphraseErrorRecoveryInteractiveUiTest(
+      std::vector<base::test::FeatureRefAndParams> enabled_features,
+      std::vector<base::test::FeatureRef> disabled_features) {
+    InitializeFeatures(std::move(enabled_features),
+                       std::move(disabled_features));
+  }
   syncer::TestSyncService* GetSyncService() {
     return static_cast<syncer::TestSyncService*>(
         SyncServiceFactory::GetForProfile(browser()->GetProfile()));
@@ -2161,3 +2306,209 @@ IN_PROC_BROWSER_TEST_F(PasswordBubblePassphraseErrorRecoveryInteractiveUiTest,
   }
   EXPECT_EQ(GetController()->GetState(), password_manager::ui::MANAGE_STATE);
 }
+
+// Interactive UI test fixture verifying that clicking "Never" on an
+// error-blocked save bubble records `CLICKED_NEVER` to the error-specific
+// dismissal histogram across both error types and all save-bubble button
+// variants.
+class PasswordBubbleErrorBlockedSaveNeverInteractiveUiTest
+    : public PasswordBubblePassphraseErrorRecoveryInteractiveUiTest,
+      public testing::WithParamInterface<
+          std::tuple<ErrorBlockedSaveNeverTestParam,
+                     PasswordBubbleTestFeature>> {
+ public:
+  PasswordBubbleErrorBlockedSaveNeverInteractiveUiTest()
+      : PasswordBubblePassphraseErrorRecoveryInteractiveUiTest(
+            BuildEnabledFeatures(GetParam()),
+            BuildDisabledFeatures(GetParam())) {}
+
+  ~PasswordBubbleErrorBlockedSaveNeverInteractiveUiTest() override = default;
+
+ protected:
+  const ErrorBlockedSaveNeverTestParam& error_param() const {
+    return std::get<0>(GetParam());
+  }
+
+  PasswordBubbleTestFeature ui_variant() const {
+    return std::get<1>(GetParam());
+  }
+
+  void SetUpBlockingErrorState() {
+    ConfigurePasswordSync(SyncConfiguration::kAccountStorageOnly);
+    switch (error_param().triggering_error) {
+      case password_manager::ActionableError::kNeedsPassphrase:
+        GetSyncService()->GetUserSettings()->SetPassphraseRequired(
+            kSyncPassphrase);
+        break;
+      case password_manager::ActionableError::kTrustedVaultKeyNeeded:
+        GetSyncService()->GetUserSettings()->SetTrustedVaultKeyRequired(true);
+        break;
+      case password_manager::ActionableError::kNoError:
+      case password_manager::ActionableError::kInactionable:
+      case password_manager::ActionableError::kInactionableTemporaryError:
+      case password_manager::ActionableError::kSignInNeeded:
+      case password_manager::ActionableError::kKeychainError:
+        NOTREACHED();
+    }
+    GetProfilePasswordStore()->SetError(error_param().triggering_error);
+    GetAccountPasswordStore()->SetError(error_param().triggering_error);
+    GetProfilePasswordStore()->NotifyAboutError();
+    GetAccountPasswordStore()->NotifyAboutError();
+    PasswordManagerBrowserTestBase::WaitForPasswordStore(browser());
+  }
+
+  MultiStep ClickNeverButton() {
+    switch (ui_variant()) {
+      case kNone:
+        return Steps(
+            PressButton(views::DialogClientView::kCancelButtonElementId),
+            WaitForHide(PasswordSaveUpdateView::kPasswordBubbleElementId));
+      case kThreeButtonSaveDialog:
+        return Steps(
+            PressButton(PasswordSaveUpdateView::kExtraButtonElementId),
+            WaitForHide(PasswordSaveUpdateView::kPasswordBubbleElementId));
+      case kDropdownMenuExperiment:
+        return Steps(
+            PressButton(PasswordSaveUpdateView::kCaretButtonElementId),
+            WaitForShow(PasswordSaveUpdateView::kNeverMenuItemElementId),
+            Do([]() {
+              // `SelectMenuItem()` does not work reliably on macOS, matching
+              // `PasswordBubbleSaveUiInteractiveUiTest.ClickNever`.
+              PasswordBubbleViewBase* bubble =
+                  PasswordBubbleViewBase::manage_password_bubble();
+              auto* save_update_view =
+                  views::AsViewClass<PasswordSaveUpdateView>(bubble);
+              ASSERT_TRUE(save_update_view);
+              ui::SimpleMenuModel* model =
+                  save_update_view->MenuModelForTesting();
+              ASSERT_TRUE(model && model->GetItemCount() > 0);
+              model->ActivatedAt(0);
+            }),
+            WaitForHide(PasswordSaveUpdateView::kPasswordBubbleElementId));
+    }
+  }
+
+ private:
+  static std::vector<base::test::FeatureRefAndParams> BuildEnabledFeatures(
+      const std::tuple<ErrorBlockedSaveNeverTestParam,
+                       PasswordBubbleTestFeature>& param) {
+    std::vector<base::test::FeatureRefAndParams> enabled_features = {
+        {*std::get<0>(param).feature_to_enable, {}},
+    };
+    switch (std::get<1>(param)) {
+      case kNone:
+        break;
+      case kThreeButtonSaveDialog:
+        enabled_features.push_back(
+            {features::kThreeButtonPasswordSaveDialog, {}});
+        break;
+      case kDropdownMenuExperiment:
+        enabled_features.push_back(
+            {features::kPasswordSaveUpdateDropdownMenuExperiment, {}});
+        break;
+    }
+    return enabled_features;
+  }
+
+  static std::vector<base::test::FeatureRef> BuildDisabledFeatures(
+      const std::tuple<ErrorBlockedSaveNeverTestParam,
+                       PasswordBubbleTestFeature>& param) {
+    std::vector<base::test::FeatureRef> disabled_features = {
+        std::get<0>(param).feature_to_disable,
+    };
+    switch (std::get<1>(param)) {
+      case kNone:
+        disabled_features.push_back(features::kThreeButtonPasswordSaveDialog);
+        disabled_features.push_back(
+            features::kPasswordSaveUpdateDropdownMenuExperiment);
+        break;
+      case kThreeButtonSaveDialog:
+        disabled_features.push_back(
+            features::kPasswordSaveUpdateDropdownMenuExperiment);
+        break;
+      case kDropdownMenuExperiment:
+        disabled_features.push_back(features::kThreeButtonPasswordSaveDialog);
+        break;
+    }
+    return disabled_features;
+  }
+};
+
+IN_PROC_BROWSER_TEST_P(PasswordBubbleErrorBlockedSaveNeverInteractiveUiTest,
+                       ClickNeverRecordsDismissalReasonAndBlocklistsSite) {
+  SetUpBlockingErrorState();
+  GetController()->OnPasswordSubmitted(CreateFormManagerWithTabClient(
+      /*existing_matches=*/{}, u"new_password"));
+
+  RunTestSequence(WaitForShow(PasswordSaveUpdateView::kPasswordBubbleElementId),
+                  CheckResult([this]() { return GetController()->GetState(); },
+                              password_manager::ui::PENDING_PASSWORD_STATE),
+                  VerifyPassphraseErrorBubbleUi(), ClickNeverButton(),
+                  CheckHistogramUniqueSample(
+                      error_param().expected_error_histogram,
+                      password_manager::metrics_util::CLICKED_NEVER, 1),
+                  CheckHistogramUniqueSample(
+                      "PasswordManager.SaveUIDismissalReason",
+                      password_manager::metrics_util::CLICKED_NEVER, 1),
+                  CheckResult([this]() { return GetController()->GetState(); },
+                              password_manager::ui::INACTIVE_STATE));
+
+  EXPECT_EQ(GetSamples(error_param().unexpected_error_histogram)->TotalCount(),
+            0);
+
+  PasswordManagerBrowserTestBase::WaitForPasswordStore(browser());
+  EXPECT_TRUE(
+      password_manager::GetAllLoginsSync(GetAccountPasswordStore()).empty());
+  const password_manager::TestPasswordStore::PasswordMap profile_logins =
+      password_manager::GetAllLoginsSync(GetProfilePasswordStore());
+  const auto realm_it = profile_logins.find(test_form()->signon_realm);
+  ASSERT_NE(realm_it, profile_logins.end());
+  ASSERT_EQ(realm_it->second.size(), 1u);
+  EXPECT_TRUE(realm_it->second[0].blocked_by_user);
+  EXPECT_TRUE(realm_it->second[0].username_value.empty());
+  EXPECT_TRUE(realm_it->second[0].password_value.value().empty());
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    PasswordBubbleErrorBlockedSaveNeverInteractiveUiTest,
+    testing::Combine(
+        testing::Values(
+            ErrorBlockedSaveNeverTestParam{
+                .test_name = "PassphraseRequiredError",
+                .triggering_error =
+                    password_manager::ActionableError::kNeedsPassphrase,
+                .feature_to_enable = password_manager::features::
+                    kPasswordSaveInContextPassphraseErrorResolution,
+                .feature_to_disable = password_manager::features::
+                    kPasswordSaveInContextErrorResolution,
+                .expected_error_histogram =
+                    "PasswordManager.SaveUIDismissalReason."
+                    "PassphraseRequiredError",
+                .unexpected_error_histogram =
+                    "PasswordManager.SaveUIDismissalReason.TrustedVaultError",
+            },
+            ErrorBlockedSaveNeverTestParam{
+                .test_name = "TrustedVaultError",
+                .triggering_error =
+                    password_manager::ActionableError::kTrustedVaultKeyNeeded,
+                .feature_to_enable = password_manager::features::
+                    kPasswordSaveInContextErrorResolution,
+                .feature_to_disable = password_manager::features::
+                    kPasswordSaveInContextPassphraseErrorResolution,
+                .expected_error_histogram =
+                    "PasswordManager.SaveUIDismissalReason.TrustedVaultError",
+                .unexpected_error_histogram =
+                    "PasswordManager.SaveUIDismissalReason."
+                    "PassphraseRequiredError",
+            }),
+        testing::Values(kNone,
+                        kThreeButtonSaveDialog,
+                        kDropdownMenuExperiment)),
+    [](const testing::TestParamInfo<
+        std::tuple<ErrorBlockedSaveNeverTestParam, PasswordBubbleTestFeature>>&
+           info) {
+      return base::StrCat(
+          {std::get<0>(info.param).test_name, "_",
+           GetPasswordBubbleTestFeatureName(std::get<1>(info.param))});
+    });

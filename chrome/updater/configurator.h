@@ -91,10 +91,12 @@ class Configurator : public update_client::Configurator {
   std::optional<bool> IsMachineExternallyManaged() const override;
   update_client::UpdaterStateProvider GetUpdaterStateProvider() const override;
   scoped_refptr<update_client::CrxCache> GetCrxCache() const override;
+  std::optional<base::FilePath> GetDownloadCacheRoot() const override;
 #if BUILDFLAG(CHROME_FOR_TESTING)
   std::vector<std::string> GetRequiredComponents() const override;
 #endif
   bool IsConnectionMetered() const override;
+  bool IsVisiblePageLoading() const override;
 
   scoped_refptr<PersistedData> GetUpdaterPersistedData() const;
   scoped_refptr<UpdaterEventLogger> GetEventLogger() const;

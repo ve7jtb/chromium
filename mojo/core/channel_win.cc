@@ -20,11 +20,9 @@
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/logging.h"
-#include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
 #include "base/message_loop/message_pump_for_io.h"
 #include "base/metrics/histogram_macros.h"
-#include "base/no_destructor.h"
 #include "base/process/current_process.h"
 #include "base/rand_util.h"
 #include "base/synchronization/lock.h"
@@ -32,10 +30,8 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/task_runner.h"
 #include "base/thread_annotations.h"
-#include "base/threading/thread_local.h"
 #include "base/time/time.h"
 #include "base/win/scoped_handle.h"
-#include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
 
 namespace mojo {
 namespace core {
@@ -85,84 +81,20 @@ class ChannelWinMessageQueue {
   base::circular_deque<QueuedMessage> queue_;
 };
 
-class ChannelWin;
-
-// The completion key for every ChannelWin handle. It is never destroyed, and
-// forwards each completion to the live ChannelWin that owns its IOContext, if
-// there is one.
-//
-// A ChannelWin can't be its own completion key: the key stays on the pipe's
-// kernel file object after the ChannelWin closes its handle, and I/O that the
-// peer started before handing over the pipe can complete after the ChannelWin
-// is gone.
-class ChannelWinIOHandler final : public base::MessagePumpForIO::IOHandler {
- public:
-  static ChannelWinIOHandler& Get() {
-    static base::NoDestructor<ChannelWinIOHandler> instance;
-    return *instance;
-  }
-
-  ChannelWinIOHandler(const ChannelWinIOHandler&) = delete;
-  ChannelWinIOHandler& operator=(const ChannelWinIOHandler&) = delete;
-
-  // Must be called on the IO thread that dispatches `channel`'s completions.
-  void Register(const base::MessagePumpForIO::IOContext* read_context,
-                const base::MessagePumpForIO::IOContext* write_context,
-                ChannelWin* channel) {
-    ContextMap* contexts = contexts_.Get();
-    if (!contexts) {
-      contexts_.Set(std::make_unique<ContextMap>());
-      contexts = contexts_.Get();
-    }
-    CHECK(contexts->try_emplace(MakeKey(read_context), channel).second);
-    CHECK(contexts->try_emplace(MakeKey(write_context), channel).second);
-  }
-
-  // Must be called on the thread that called Register().
-  void Unregister(const base::MessagePumpForIO::IOContext* read_context,
-                  const base::MessagePumpForIO::IOContext* write_context) {
-    ContextMap* contexts = contexts_.Get();
-    CHECK(contexts);
-    CHECK_EQ(contexts->erase(MakeKey(read_context)), 1u);
-    CHECK_EQ(contexts->erase(MakeKey(write_context)), 1u);
-  }
-
-  // base::MessagePumpForIO::IOHandler:
-  void OnIOCompleted(base::MessagePumpForIO::IOContext* context,
-                     DWORD bytes_transfered,
-                     DWORD error) override;
-
- private:
-  friend class base::NoDestructor<ChannelWinIOHandler>;
-
-  // Maps IOContext addresses to the ChannelWin that owns them.
-  using ContextMap = absl::flat_hash_map<uintptr_t, raw_ptr<ChannelWin>>;
-
-  static uintptr_t MakeKey(const base::MessagePumpForIO::IOContext* context) {
-    return reinterpret_cast<uintptr_t>(context);
-  }
-
-  ChannelWinIOHandler() : base::MessagePumpForIO::IOHandler(FROM_HERE) {}
-  ~ChannelWinIOHandler() override = default;
-
-  // Each IO thread has its own map, so a completion only reaches a ChannelWin
-  // on the IO thread that dequeued it.
-  base::ThreadLocalOwnedPointer<ContextMap> contexts_;
-};
-
 class ChannelWin : public Channel,
                    public base::CurrentThread::DestructionObserver,
-                   public base::MessagePumpForIO::IOEventHandler {
+                   public base::MessagePumpForIO::IOEventHandler,
+                   public base::MessagePumpForIO::IOHandler {
  public:
   ChannelWin(Delegate* delegate,
-             ConnectionParams connection_params,
+             PlatformChannelEndpoint endpoint,
              scoped_refptr<base::SingleThreadTaskRunner> io_task_runner)
       : Channel(delegate),
         base::MessagePumpForIO::IOEventHandler(FROM_HERE),
+        base::MessagePumpForIO::IOHandler(FROM_HERE),
         self_(this),
-        io_task_runner_(io_task_runner) {
-    handle_ =
-        connection_params.TakeEndpoint().TakePlatformHandle().TakeHandle();
+        io_task_runner_(std::move(io_task_runner)) {
+    handle_ = endpoint.TakePlatformHandle().TakeHandle();
     CHECK(handle_.is_valid());
   }
 
@@ -225,8 +157,6 @@ class ChannelWin : public Channel,
   }
 
  private:
-  friend class ChannelWinIOHandler;
-
   struct EventIOState {
     EventIOState(base::win::ScopedHandle read_event,
                  base::win::ScopedHandle write_event)
@@ -238,7 +168,7 @@ class ChannelWin : public Channel,
   };
 
   // May run on any thread.
-  ~ChannelWin() override { CHECK(!contexts_registered_); }
+  ~ChannelWin() override { CHECK(!io_registration_); }
 
   void StartOnIOThread() {
     DCHECK(io_task_runner_->RunsTasksInCurrentSequence());
@@ -266,16 +196,11 @@ class ChannelWin : public Channel,
       read_context_.GetOverlapped()->hEvent =
           event_io_->read_watch.event_handle();
     } else {
-      if (!io_thread->RegisterIOHandler(handle_.get(),
-                                        &ChannelWinIOHandler::Get())) {
+      io_registration_ = io_thread->RegisterIOHandler(handle_.get(), this);
+      if (!io_registration_) {
         OnError(Error::kConnectionFailed);
         return;
       }
-      // Completions are only dispatched from the pump on this thread, so none
-      // can arrive before the contexts are registered.
-      ChannelWinIOHandler::Get().Register(&read_context_, &write_context_,
-                                          this);
-      contexts_registered_ = true;
     }
 
     counted_for_metrics_ = IsRendererProcessForMetrics();
@@ -338,8 +263,7 @@ class ChannelWin : public Channel,
     } else {
       handle_.Close();
     }
-    MaybeFinishEventShutdown();
-    MaybeUnregisterContexts();
+    MaybeFinishShutdown();
 
     if (counted_for_metrics_) {
       DCHECK_GT(g_open_channel_metrics.open_channels, 0u);
@@ -357,14 +281,14 @@ class ChannelWin : public Channel,
     if (self_) {
       ShutDownOnIOThread();
     }
-    // Pending IO will never be dispatched once the pump is gone.
-    UnregisterContexts();
+    // Pending IO will never be dispatched once the pump is gone; clear now on
+    // the IO thread so ~ChannelWin() sees an empty registration.
+    io_registration_ = {};
   }
 
-  void MaybeFinishEventShutdown() {
+  void MaybeFinishShutdown() {
     DCHECK(io_task_runner_->RunsTasksInCurrentSequence());
-    CHECK(is_shutting_down_);
-    if (!event_io_ || pending_read_) {
+    if (!is_shutting_down_ || pending_read_) {
       return;
     }
     {
@@ -372,10 +296,15 @@ class ChannelWin : public Channel,
       if (pending_write_) {
         return;
       }
-      write_context_.GetOverlapped()->hEvent = nullptr;
+      if (event_io_) {
+        write_context_.GetOverlapped()->hEvent = nullptr;
+      }
     }
-    read_context_.GetOverlapped()->hEvent = nullptr;
-    event_io_.reset();
+    if (event_io_) {
+      read_context_.GetOverlapped()->hEvent = nullptr;
+      event_io_.reset();
+    }
+    io_registration_ = {};
   }
 
   // base::MessagePumpForIO::IOEventHandler:
@@ -404,7 +333,7 @@ class ChannelWin : public Channel,
         }
         keep_alive = std::move(pending_write_);
       }
-      MaybeFinishEventShutdown();
+      MaybeFinishShutdown();
       return;
     }
 
@@ -418,14 +347,16 @@ class ChannelWin : public Channel,
     }
   }
 
-  // Called by ChannelWinIOHandler.
-  void OnIOCompleted(base::MessagePumpForIO::IOContext* context) {
+  // base::MessagePumpForIO::IOHandler:
+  void OnIOCompleted(base::MessagePumpForIO::IOContext* context,
+                     DWORD /*bytes_transfered*/,
+                     DWORD /*error*/) override {
     // I/O completion port association belongs to the underlying file object
-    // rather than to `handle_`, so a packet delivered here does not necessarily
-    // correspond to an operation started by this Channel. OnReadDone() and
-    // OnWriteDone() act only on an outstanding operation of ours which the
-    // kernel has completed, and take its result from our own OVERLAPPED rather
-    // than from the packet.
+    // rather than to `handle_`, so a packet delivered here while
+    // `io_registration_` is active does not necessarily correspond to an
+    // operation started by this Channel. OnReadDone() and OnWriteDone() act
+    // only on an outstanding operation of ours which the kernel has completed,
+    // and take its result from our own OVERLAPPED rather than from the packet.
     if (context == &read_context_) {
       OnReadDone();
     } else if (context == &write_context_) {
@@ -469,7 +400,7 @@ class ChannelWin : public Channel,
     } else if (bytes_read == 0) {
       OnError(Error::kDisconnected);
     }
-    MaybeUnregisterContexts();
+    MaybeFinishShutdown();
   }
 
   void OnWriteDone() {
@@ -497,7 +428,7 @@ class ChannelWin : public Channel,
     if (write_error) {
       OnWriteError(Error::kDisconnected);
     }
-    MaybeUnregisterContexts();
+    MaybeFinishShutdown();
   }
 
   void ReadMore(size_t next_read_size_hint) {
@@ -523,23 +454,9 @@ class ChannelWin : public Channel,
 
   bool WriteNoLock(Channel::Message* message)
       EXCLUSIVE_LOCKS_REQUIRED(write_lock_) {
-    // We can release all the handles immediately now that we're attempting an
-    // actual write to the remote process.
-    //
-    // If the HANDLE values are locally owned, that means we're sending them
-    // to a broker who will duplicate-and-close them. If the broker never
-    // receives that message (and thus we effectively leak these handles),
-    // either it died (and our total dysfunction is imminent) or we died; in
-    // either case the handle leak doesn't matter.
-    //
-    // If the handles have already been transferred and are therefore remotely
-    // owned, the only way they won't eventually be managed by the remote
-    // process is if the remote process dies before receiving this message. At
-    // that point, again, potential handle leaks don't matter.
-    std::vector<PlatformHandleInTransit> handles = message->TakeHandles();
-    for (auto& handle : handles) {
-      handle.CompleteTransit();
-    }
+    // On Windows, the ipcz driver serializes handles as message data, so
+    // messages never carry handles out-of-band (see Transport::Transmit()).
+    DCHECK(!message->has_handles());
 
     DCHECK(handle_.is_valid());
     BOOL ok = WriteFile(handle_.get(), message->data(),
@@ -582,29 +499,6 @@ class ChannelWin : public Channel,
     OnError(error);
   }
 
-  void MaybeUnregisterContexts() {
-    DCHECK(io_task_runner_->RunsTasksInCurrentSequence());
-    if (!contexts_registered_ || !is_shutting_down_ || pending_read_) {
-      return;
-    }
-    {
-      base::AutoLock lock(write_lock_);
-      if (pending_write_) {
-        return;
-      }
-    }
-    UnregisterContexts();
-  }
-
-  void UnregisterContexts() {
-    DCHECK(io_task_runner_->RunsTasksInCurrentSequence());
-    if (!contexts_registered_) {
-      return;
-    }
-    contexts_registered_ = false;
-    ChannelWinIOHandler::Get().Unregister(&read_context_, &write_context_);
-  }
-
   // Keeps the Channel alive at least until explicit shutdown on the IO thread.
   scoped_refptr<Channel> self_;
 
@@ -614,7 +508,11 @@ class ChannelWin : public Channel,
   const scoped_refptr<base::SingleThreadTaskRunner> io_task_runner_;
 
   bool counted_for_metrics_ = false;
-  bool contexts_registered_ = false;
+  // Active while registered with the IO thread's completion-port pump. Cleared
+  // on the IO thread once shutdown has begun and all pending reads/writes have
+  // drained (or when the message loop is destroyed), because ~ChannelWin() may
+  // run on any thread.
+  base::MessagePumpForIO::IOHandlerRegistration io_registration_;
 
   base::MessagePumpForIO::IOContext read_context_;
   // A reference to this Channel, held while a read is outstanding.
@@ -635,23 +533,6 @@ class ChannelWin : public Channel,
   bool leak_handle_ = false;
 };
 
-void ChannelWinIOHandler::OnIOCompleted(
-    base::MessagePumpForIO::IOContext* context,
-    DWORD /*bytes_transfered*/,
-    DWORD /*error*/) {
-  const ContextMap* contexts = contexts_.Get();
-  if (!contexts) {
-    return;
-  }
-  auto it = contexts->find(MakeKey(context));
-  if (it == contexts->end()) {
-    return;
-  }
-  // The channel may unregister during this call, which invalidates `it`.
-  ChannelWin* channel = it->second;
-  channel->OnIOCompleted(context);
-}
-
 }  // namespace
 
 // static
@@ -668,8 +549,8 @@ scoped_refptr<Channel> Channel::Create(
     Delegate* delegate,
     PlatformChannelEndpoint endpoint,
     scoped_refptr<base::SingleThreadTaskRunner> io_task_runner) {
-  return new ChannelWin(delegate, ConnectionParams(std::move(endpoint)),
-                        io_task_runner);
+  return new ChannelWin(delegate, std::move(endpoint),
+                        std::move(io_task_runner));
 }
 
 }  // namespace core

@@ -48,6 +48,7 @@ class CC_EXPORT BrowserControlsOffsetManagerCib
   bool HasAnimation() override;
   void OnBrowserControlsParamsChanged(bool animate_changes) override;
   void SetAnimation(const BrowserControlsAnimationParams& params) override;
+  gfx::Vector2dF SetTopControlsVisibleHeight(int visible_height) override;
   void ScrollBegin() override;
   gfx::Vector2dF ScrollBy(const gfx::Vector2dF& pending_delta,
                           bool is_inertial) override;
@@ -68,9 +69,32 @@ class CC_EXPORT BrowserControlsOffsetManagerCib
   // of the current scroll sequence.
   void ReportSnapHint(std::optional<BrowserControlsSnapHint> hint);
 
-  // Shown-ratio animations driven by the browser process.
+  // Sets the shown ratios, allowing ratios above 1 for visible heights above
+  // the heights of the controls.
+  void SetShownRatios(float top_ratio, float bottom_ratio);
+
+  // Animations of the visible heights of the controls, in physical pixels,
+  // driven by the browser process. The shown ratios follow the visible heights
+  // at the current heights of the controls, so that the visible heights are
+  // right even if the heights change during the animation, e.g. when the new
+  // heights for a browser controls height change arrive after the animation
+  // started.
   BrowserControlsAnimation top_controls_animation_;
   BrowserControlsAnimation bottom_controls_animation_;
+
+  // The visible heights of the controls, in physical pixels. This is either
+  // the current height while animations are running, or the latest height value
+  // the controls animated to in the previous animation. These values stay until
+  // the next animation, so that they are applied if the heights change after
+  // the animation starts.
+  std::optional<float> top_visible_height_;
+  std::optional<float> bottom_visible_height_;
+
+  // The maximum shown ratios. Above 1 while a visible height is above the
+  // height of the control, e.g. when a control shrinks before the animation
+  // brings it to its new height.
+  float top_max_shown_ratio_ = 1.0f;
+  float bottom_max_shown_ratio_ = 1.0f;
 
   BrowserControlsSnapAnimationController snap_controller_;
   // The last hint reported during the current scroll sequence.

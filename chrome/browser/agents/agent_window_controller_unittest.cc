@@ -4,6 +4,7 @@
 
 #include "chrome/browser/agents/agent_window_controller.h"
 
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -77,6 +78,19 @@ TEST_F(AgentWindowControllerTest, OpenAgentWebsiteOpensNewForegroundTab) {
   }
 }
 
+TEST_F(AgentWindowControllerTest, OpenAgentWebsiteOpensOwnExtensionPage) {
+  const GURL url(std::string("chrome-extension://") + kExtensionId +
+                 "/options.html");
+  AgentService service(&profile_);
+  SetUpAgent(service, url);
+
+  testing::NiceMock<MockBrowserWindowInterface> browser;
+  AgentWindowController controller(browser, service);
+
+  EXPECT_CALL(browser, OpenURL(IsAgentWebsiteNavigation(url), _));
+  controller.OpenAgentWebsite(kExtensionId);
+}
+
 TEST_F(AgentWindowControllerTest, OpenAgentWebsiteIgnoresUnknownAgent) {
   AgentService service(&profile_);
   testing::NiceMock<MockBrowserWindowInterface> browser;
@@ -86,11 +100,11 @@ TEST_F(AgentWindowControllerTest, OpenAgentWebsiteIgnoresUnknownAgent) {
   controller.OpenAgentWebsite(kExtensionId);
 }
 
-TEST_F(AgentWindowControllerTest, OpenAgentWebsiteIgnoresNonWebUrls) {
+TEST_F(AgentWindowControllerTest, OpenAgentWebsiteIgnoresDisallowedUrls) {
   for (const char* url :
        {"", "http://", "chrome://settings/", "file:///etc/passwd",
         "javascript:alert(1)", "mailto:user@example.com",
-        "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/page.html",
+        "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/page.html",
         "blob:https://example.com/0f6a1e2c-5b1d-4a38-9a5e-3f1c2b7d8e90"}) {
     SCOPED_TRACE(url);
     AgentService service(&profile_);
@@ -101,6 +115,46 @@ TEST_F(AgentWindowControllerTest, OpenAgentWebsiteIgnoresNonWebUrls) {
 
     EXPECT_CALL(browser, OpenURL(_, _)).Times(0);
     controller.OpenAgentWebsite(kExtensionId);
+  }
+}
+
+TEST_F(AgentWindowControllerTest,
+       OpenAgentWebsiteMarksConversationsSeenOnlyForAllowedUrls) {
+  Agent::Conversation finished;
+  finished.id = "done";
+  finished.status = Agent::Conversation::Status::kFinished;
+
+  // Disallowed URL does not navigate or clear unseen status.
+  {
+    AgentService service(&profile_);
+    SetUpAgent(service, GURL("chrome://settings/"));
+    ASSERT_TRUE(service.SetConversations(kExtensionId, {finished}));
+    ASSERT_EQ(Agent::Status::kUnseenCompleted,
+              service.GetAgent(kExtensionId)->GetStatus());
+
+    testing::NiceMock<MockBrowserWindowInterface> browser;
+    AgentWindowController controller(browser, service);
+    EXPECT_CALL(browser, OpenURL(_, _)).Times(0);
+    controller.OpenAgentWebsite(kExtensionId);
+    EXPECT_EQ(Agent::Status::kUnseenCompleted,
+              service.GetAgent(kExtensionId)->GetStatus());
+  }
+
+  // Allowed URL navigates and clears unseen status.
+  {
+    const GURL url("https://example.com/");
+    AgentService service(&profile_);
+    SetUpAgent(service, url);
+    ASSERT_TRUE(service.SetConversations(kExtensionId, {finished}));
+    ASSERT_EQ(Agent::Status::kUnseenCompleted,
+              service.GetAgent(kExtensionId)->GetStatus());
+
+    testing::NiceMock<MockBrowserWindowInterface> browser;
+    AgentWindowController controller(browser, service);
+    EXPECT_CALL(browser, OpenURL(IsAgentWebsiteNavigation(url), _));
+    controller.OpenAgentWebsite(kExtensionId);
+    EXPECT_EQ(Agent::Status::kIdle,
+              service.GetAgent(kExtensionId)->GetStatus());
   }
 }
 

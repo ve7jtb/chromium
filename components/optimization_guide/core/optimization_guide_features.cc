@@ -113,6 +113,9 @@ BASE_FEATURE(kOptimizationGuideBypassFormsClassificationAuth,
 BASE_FEATURE(kOptimizationGuideBypassPasswordChangeAuth,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+BASE_FEATURE(kOptimizationGuideBypassReadAloudAuth,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 // Controls whether to enforce a timeout for subframe page content extraction.
 // If enabled, defaults to 1 second. If disabled, wait indefinitely for all
 // subframes to respond.
@@ -368,8 +371,13 @@ GetPredictionModelVersionsInKillSwitch() {
 }
 
 bool IsOnDeviceExecutionEnabled() {
+#if BUILDFLAG(IS_WIN) && defined(ARCH_CPU_32_BITS)
+  // 32-bit Windows is not supported (crbug.com/593097669).
+  return false;
+#else
   return base::FeatureList::IsEnabled(
       features::kOptimizationGuideModelExecution);
+#endif
 }
 
 std::optional<base::TimeDelta> GetSubframeGetAIPageContentTimeout() {

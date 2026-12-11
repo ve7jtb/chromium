@@ -19,10 +19,13 @@
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/component_updater/optimization_guide_on_device_model_installer.h"
+#include "chrome/browser/global_features.h"
 #include "chrome/browser/metrics/chrome_metrics_service_accessor.h"
+#include "chrome/browser/optimization_guide/model_execution/on_device_model_ui_metadata.h"
 #include "chrome/browser/optimization_guide/prediction/chrome_profile_download_service_tracker.h"
 #include "chrome/common/channel_info.h"
 #include "chrome/common/chrome_paths.h"
+#include "components/application_locale_storage/application_locale_storage.h"
 #include "components/component_updater/installer_policies/prediction_model_component_installer.h"
 #include "components/optimization_guide/core/delivery/optimization_guide_model_provider.h"
 #include "components/optimization_guide/core/delivery/prediction_manager.h"
@@ -163,7 +166,9 @@ ChromePredictionManager::ChromePredictionManager()
       prediction_manager_(&prediction_model_store_,
                           g_browser_process->shared_url_loader_factory(),
                           g_browser_process->local_state(),
-                          g_browser_process->GetApplicationLocale(),
+                          g_browser_process->GetFeatures()
+                              ->application_locale_storage()
+                              ->GetTag(),
                           OptimizationGuideLogger::GetInstance(),
                           base::BindRepeating(&unzip::LaunchUnzipper)) {
   prediction_model_store_.Initialize(GetBaseStoreDir());
@@ -177,7 +182,8 @@ OptimizationGuideGlobalState::OptimizationGuideGlobalState(
     LaunchServiceCallback launch_service_callback) {
   auto manifest_broker_state = std::make_unique<ManifestBrokerState>(
       *g_browser_process->local_state(), CreateManifestDelegate(),
-      launch_service_callback, g_browser_process->component_updater());
+      launch_service_callback, g_browser_process->component_updater(),
+      base::BindRepeating(&IsOnDeviceModelEnabled));
 
   manifest_broker_state->performance_classifier()
       .ListenForPerformanceClassAvailable(

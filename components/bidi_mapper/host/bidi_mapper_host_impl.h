@@ -35,8 +35,8 @@ class WebContents;
 
 namespace bidi_mapper {
 
-// Runs the BiDi mapper in a hidden WebContents that it owns, and drives it
-// over the DevTools protocol the way ChromeDriver does:
+// Runs the BiDi mapper in a never-composited `WebContents` that it owns, and
+// drives it over the DevTools protocol the way ChromeDriver does:
 //  - the mapper is loaded in an empty document;
 //  - `window.cdp` in that document is a browser-wide DevTools protocol
 //    connection relayed directly by the host to a browser DevTools agent host;
@@ -71,6 +71,7 @@ class BidiMapperHostImpl : public BidiMapperHost,
   void Start(int32_t privileged_feature_id);
 
   // BidiMapperHost:
+  const std::string& GetSessionId() const override;
   void SendBidiMessage(std::string_view message) override;
 
  private:
@@ -153,6 +154,7 @@ class BidiMapperHostImpl : public BidiMapperHost,
 
   const raw_ptr<content::BrowserContext> browser_context_;
   const raw_ptr<Client> client_;
+  const std::string session_id_;
 
   State state_ = State::kNotStarted;
 

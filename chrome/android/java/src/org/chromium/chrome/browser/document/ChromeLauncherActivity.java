@@ -212,7 +212,7 @@ public class ChromeLauncherActivity extends Activity {
         boolean success = MultiWindowUtils.launchIntentInInstance(intent, windowId);
         if (!success && windowInfo == null) {
             MultiWindowUtils.finishPersistedAppTask(this, windowId);
-            intent.putExtra(IntentHandler.EXTRA_WINDOW_ID, windowId);
+            intent.putExtra(BrowserIntentUtils.EXTRA_WINDOW_ID, windowId);
             intent.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
         }
         RecordHistogram.recordEnumeratedHistogram(
@@ -225,7 +225,7 @@ public class ChromeLauncherActivity extends Activity {
     }
 
     private static @WindowId int resolveActorIntentWindowId(Intent intent) {
-        if (!IntentHandler.isActorNotificationIntent(intent)) {
+        if (!IntentHandler.isActorBringToFrontIntent(intent)) {
             return TabWindowManager.INVALID_WINDOW_ID;
         }
         ActorTask task = ActorForegroundServiceController.resolveActorIntentTask(intent);
@@ -242,7 +242,7 @@ public class ChromeLauncherActivity extends Activity {
     @SuppressWarnings(value = "UnsafeImplicitIntentLaunch")
     private boolean processWebSearchIntent(@TabId int tabId, Intent intent) {
         boolean incognito =
-                intent.getBooleanExtra(IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_TAB, false);
+                intent.getBooleanExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB, false);
         String url = IntentHandler.getUrlFromIntent(intent);
         if (url != null || tabId != Tab.INVALID_TAB_ID || incognito) return false;
 
@@ -272,8 +272,13 @@ public class ChromeLauncherActivity extends Activity {
         return true;
     }
 
+    // Browser links (CATEGORY_BROWSABLE) do not carry EXTRA_WEBAPK_PACKAGE_NAME and continue
+    // through normal dispatch. Bound WebAPKs target WebappLauncherActivity directly; unbound
+    // WebAPKs set CATEGORY_BROWSABLE only on getSelector(), which hasCategory() does not inspect.
     private static boolean isWebApkIntent(Intent intent) {
-        return intent != null && intent.hasExtra(WebApkConstants.EXTRA_WEBAPK_PACKAGE_NAME);
+        return intent != null
+                && !intent.hasCategory(Intent.CATEGORY_BROWSABLE)
+                && intent.hasExtra(WebApkConstants.EXTRA_WEBAPK_PACKAGE_NAME);
     }
 
     private boolean launchWebApk(Intent intent) {

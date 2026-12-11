@@ -57,7 +57,6 @@ namespace blink {
 class PagePopup;
 class PagePopupClient;
 class WebAutofillClient;
-class WebRecordReplayClient;
 class WebViewImpl;
 
 // Handles window-level notifications from core on behalf of a WebView.
@@ -69,6 +68,7 @@ class CORE_EXPORT ChromeClientImpl final : public ChromeClient {
 
   // ChromeClient methods:
   WebViewImpl* GetWebView() const override;
+  bool DoesComposite() const override;
   void ChromeDestroyed() override;
   void SetWindowRect(const gfx::Rect&, LocalFrame&) override;
   void MoveWindowTo(const gfx::Point&, LocalFrame&) override;
@@ -115,6 +115,7 @@ class CORE_EXPORT ChromeClientImpl final : public ChromeClient {
                      const gfx::Rect& drag_obj_rect) override;
   bool AcceptsLoadDrops() const override;
   std::optional<bool> GetWebRTCPostQuantumKeyAgreement() const override;
+  std::optional<bool> GetWebRTCRtpHeaderEncryptionEnabled() const override;
   Page* CreateWindowDelegate(LocalFrame*,
                              const FrameLoadRequest&,
                              const AtomicString& name,
@@ -344,10 +345,6 @@ class CORE_EXPORT ChromeClientImpl final : public ChromeClient {
   // Returns WebAutofillClient associated with the WebLocalFrame. This takes and
   // returns nullable.
   WebAutofillClient* AutofillClientFromFrame(LocalFrame*);
-
-  // Returns WebRecordReplayClient associated with the WebLocalFrame. This takes
-  // and returns nullable.
-  WebRecordReplayClient* RecordReplayClientFromFrame(LocalFrame*);
 
   // Returns a copy of |pending_rect|, adjusted for available screen area
   // constraints. This is used to synchronously estimate, or preemptively apply,

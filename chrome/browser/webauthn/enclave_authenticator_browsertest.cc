@@ -54,7 +54,6 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
-#include "chrome/browser/ui/webauthn/passkey_upgrade_request_controller.h"
 #include "chrome/browser/webauthn/authenticator_request_dialog_controller.h"
 #include "chrome/browser/webauthn/authenticator_request_dialog_model.h"
 #include "chrome/browser/webauthn/change_pin_controller_impl.h"
@@ -100,6 +99,7 @@
 #include "components/webauthn/core/browser/fake_cmtg_device_key_provider.h"
 #include "components/webauthn/core/browser/passkey_model.h"
 #include "components/webauthn/core/browser/passkey_model_change.h"
+#include "components/webauthn/core/browser/webauthn_metrics_util.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/common/content_features.h"
@@ -394,18 +394,20 @@ static constexpr char kMakeCredentialWithCmtg[] = R"(
             userVerification: 'discouraged',
           },
           extensions: {
-            cmtgKey: true,
+            cmtgKeys: true,
           },
         }
       });
       const ext = c.getClientExtensionResults();
-      if (ext?.cmtgKey?.cmtgKey) {
-        const hex = Array.from(new Uint8Array(ext.cmtgKey.cmtgKey))
+      if (!ext?.cmtgKeys) {
+        resolve('cmtg NONE');
+      } else if (ext.cmtgKeys.length !== 1) {
+        resolve('cmtg COUNT: ' + ext.cmtgKeys.length);
+      } else {
+        const hex = Array.from(new Uint8Array(ext.cmtgKeys[0].cmtgKey))
                         .map(b => b.toString(16).padStart(2, '0'))
                         .join('');
         resolve('cmtg OK: ' + hex);
-      } else {
-        resolve('cmtg NONE');
       }
     } catch (e) {
       resolve('error ' + e.toString());
@@ -422,16 +424,18 @@ static constexpr char kGetAssertionWithCmtg[] = R"(
         timeout: 10000,
         userVerification: "discouraged",
         allowCredentials: [],
-        extensions: { cmtgKey: true },
+        extensions: { cmtgKeys: true },
       }});
       const ext = c.getClientExtensionResults();
-      if (ext?.cmtgKey?.cmtgKey) {
-        const hex = Array.from(new Uint8Array(ext.cmtgKey.cmtgKey))
+      if (!ext?.cmtgKeys) {
+        resolve('cmtg NONE');
+      } else if (ext.cmtgKeys.length !== 1) {
+        resolve('cmtg COUNT: ' + ext.cmtgKeys.length);
+      } else {
+        const hex = Array.from(new Uint8Array(ext.cmtgKeys[0].cmtgKey))
                         .map(b => b.toString(16).padStart(2, '0'))
                         .join('');
         resolve('cmtg OK: ' + hex);
-      } else {
-        resolve('cmtg NONE');
       }
     } catch (e) {
       resolve('error ' + e);
@@ -638,18 +642,20 @@ static constexpr char kMakeCredentialConditionalCreateWithCmtg[] = R"(
           pubKeyCredParams: [{type: "public-key", alg: -7}],
           challenge: new Uint8Array([0]),
           extensions: {
-            cmtgKey: true,
+            cmtgKeys: true,
           },
         }
       });
       const ext = c.getClientExtensionResults();
-      if (ext?.cmtgKey?.cmtgKey) {
-        const hex = Array.from(new Uint8Array(ext.cmtgKey.cmtgKey))
+      if (!ext?.cmtgKeys) {
+        resolve('cmtg NONE');
+      } else if (ext.cmtgKeys.length !== 1) {
+        resolve('cmtg COUNT: ' + ext.cmtgKeys.length);
+      } else {
+        const hex = Array.from(new Uint8Array(ext.cmtgKeys[0].cmtgKey))
                         .map(b => b.toString(16).padStart(2, '0'))
                         .join('');
         resolve('cmtg OK: ' + hex);
-      } else {
-        resolve('cmtg NONE');
       }
     } catch (e) {
       resolve('error ' + e.toString());
@@ -1758,17 +1764,10 @@ IN_PROC_BROWSER_TEST_F(
   EXPECT_EQ(script_result, "\"webauthn: OK\"");
 }
 
-class OpportunisticKeyRetrievalEnclaveAuthenticatorBrowserTest
-    : public EnclaveAuthenticatorBrowserTest {
- private:
-  base::test::ScopedFeatureList scoped_feature_list_{
-      device::kWebAuthnDoNotAlwaysTerminateStateMachineDuringIdentityChange};
-};
-
 // Regression test for https://crbug.com/465139934 ("Chrome crashes after
 // unlocking passkeys in a different browser tab").
 IN_PROC_BROWSER_TEST_F(
-    OpportunisticKeyRetrievalEnclaveAuthenticatorBrowserTest,
+    EnclaveAuthenticatorBrowserTest,
     MakeCredential_WhenPasskeysUnlockedViaOpportunisticFlowInOtherTab) {
   // Starting from the passkey locked state.
   SetTrustedVaultRecoverable();
@@ -1812,7 +1811,7 @@ IN_PROC_BROWSER_TEST_F(
 // unlocking passkeys and creating a GPM PIN, with concurrent unlocking of
 // passkeys during the PIN creation.
 IN_PROC_BROWSER_TEST_F(
-    OpportunisticKeyRetrievalEnclaveAuthenticatorBrowserTest,
+    EnclaveAuthenticatorBrowserTest,
     MakeCredential_AndCreateGpmPin_WhenPasskeysUnlockedViaOpportunisticFlowInOtherTab) {
   // Starting from the passkey locked state and empty security domain (for
   // ensuring that we will be prompted to create a PIN).
@@ -1860,7 +1859,7 @@ IN_PROC_BROWSER_TEST_F(
 // Tests that Chrome doesn't crash when recovering from another source during a
 // WebAuthn request if GPMEnclaveController advances a step after keys have been
 // stored but before the enclave is ready.
-IN_PROC_BROWSER_TEST_F(OpportunisticKeyRetrievalEnclaveAuthenticatorBrowserTest,
+IN_PROC_BROWSER_TEST_F(EnclaveAuthenticatorBrowserTest,
                        MakeCredentialStoreKeysFromAnotherSource) {
   // First, make sure we can recover from a PIN.
   const std::string pin = "123456";
@@ -1930,7 +1929,7 @@ IN_PROC_BROWSER_TEST_F(OpportunisticKeyRetrievalEnclaveAuthenticatorBrowserTest,
 #define MAYBE_MakeCredential_WhenPasskeysBecomingUnregistered \
   MakeCredential_WhenPasskeysBecomingUnregistered
 #endif
-IN_PROC_BROWSER_TEST_F(OpportunisticKeyRetrievalEnclaveAuthenticatorBrowserTest,
+IN_PROC_BROWSER_TEST_F(EnclaveAuthenticatorBrowserTest,
                        MAYBE_MakeCredential_WhenPasskeysBecomingUnregistered) {
   // Starting from the passkeys unlocked state.
   EnableUVKeySupport();
@@ -1978,7 +1977,7 @@ IN_PROC_BROWSER_TEST_F(OpportunisticKeyRetrievalEnclaveAuthenticatorBrowserTest,
 
 // Regression test for crbug.com/485281824.
 // Tests that after recovering via the opportunistic flow, the GPM PIN works.
-IN_PROC_BROWSER_TEST_F(OpportunisticKeyRetrievalEnclaveAuthenticatorBrowserTest,
+IN_PROC_BROWSER_TEST_F(EnclaveAuthenticatorBrowserTest,
                        UnlockedViaOpportunisticFlowWithGpmPin) {
   // First, register the device with a GPM PIN.
   SetTrustedVaultEmpty();
@@ -2037,7 +2036,7 @@ IN_PROC_BROWSER_TEST_F(OpportunisticKeyRetrievalEnclaveAuthenticatorBrowserTest,
 // Tests that concurrent change of Sync consent shouldn't impact the
 // opportunistic key retrieval.
 IN_PROC_BROWSER_TEST_F(
-    OpportunisticKeyRetrievalEnclaveAuthenticatorBrowserTest,
+    EnclaveAuthenticatorBrowserTest,
     UnlockedViaOpportunisticFlowWithConcurrentSyncConsentChange) {
   auto* const identity_manager =
       IdentityManagerFactory::GetForProfile(browser()->GetProfile());
@@ -4713,7 +4712,7 @@ IN_PROC_BROWSER_TEST_P(EnclaveAuthenticatorConditionalCreateBrowserTest,
 
   histogram_tester_.ExpectUniqueSample(
       "WebAuthentication.AutomaticPasskeyUpgrade.Result",
-      /*sample=*/PasskeyUpgradeResult::kSuccess,
+      /*sample=*/webauthn::metrics::PasskeyUpgradeResult::kSuccess,
       /*expected_bucket_count=*/1);
 
   // The request should not have instantiated non-enclave discoveries.
@@ -4741,7 +4740,7 @@ IN_PROC_BROWSER_TEST_P(EnclaveAuthenticatorConditionalCreateBrowserTest,
 
   histogram_tester_.ExpectUniqueSample(
       "WebAuthentication.AutomaticPasskeyUpgrade.Result",
-      /*sample=*/PasskeyUpgradeResult::kSuccess,
+      /*sample=*/webauthn::metrics::PasskeyUpgradeResult::kSuccess,
       /*expected_bucket_count=*/1);
   histogram_tester_.ExpectUniqueSample(
       "WebAuthentication.CmtgDeviceKeys.Result",
@@ -4772,7 +4771,7 @@ IN_PROC_BROWSER_TEST_P(EnclaveAuthenticatorConditionalCreateBrowserTest,
 
   histogram_tester_.ExpectUniqueSample(
       "WebAuthentication.AutomaticPasskeyUpgrade.Result",
-      /*sample=*/PasskeyUpgradeResult::kSuccess,
+      /*sample=*/webauthn::metrics::PasskeyUpgradeResult::kSuccess,
       /*expected_bucket_count=*/1);
 
   // The request should not have instantiated non-enclave discoveries.
@@ -4803,7 +4802,7 @@ IN_PROC_BROWSER_TEST_P(EnclaveAuthenticatorConditionalCreateBrowserTest,
 
   histogram_tester_.ExpectUniqueSample(
       "WebAuthentication.AutomaticPasskeyUpgrade.Result",
-      /*sample=*/PasskeyUpgradeResult::kOptOut,
+      /*sample=*/webauthn::metrics::PasskeyUpgradeResult::kOptOut,
       /*expected_bucket_count=*/1);
 }
 
@@ -4831,7 +4830,7 @@ IN_PROC_BROWSER_TEST_P(EnclaveAuthenticatorConditionalCreateBrowserTest,
 
   histogram_tester_.ExpectUniqueSample(
       "WebAuthentication.AutomaticPasskeyUpgrade.Result",
-      /*sample=*/PasskeyUpgradeResult::kGpmDisabled,
+      /*sample=*/webauthn::metrics::PasskeyUpgradeResult::kGpmDisabled,
       /*expected_bucket_count=*/1);
 }
 
@@ -4854,7 +4853,8 @@ IN_PROC_BROWSER_TEST_P(EnclaveAuthenticatorConditionalCreateBrowserTest,
 
   histogram_tester_.ExpectUniqueSample(
       "WebAuthentication.AutomaticPasskeyUpgrade.Result",
-      /*sample=*/PasskeyUpgradeResult::kEnclaveNotInitialized,
+      /*sample=*/
+      webauthn::metrics::PasskeyUpgradeResult::kEnclaveNotInitialized,
       /*expected_bucket_count=*/1);
 }
 
@@ -4877,7 +4877,7 @@ IN_PROC_BROWSER_TEST_P(EnclaveAuthenticatorConditionalCreateBrowserTest,
 
   histogram_tester_.ExpectUniqueSample(
       "WebAuthentication.AutomaticPasskeyUpgrade.Result",
-      /*sample=*/PasskeyUpgradeResult::kNoMatchingPassword,
+      /*sample=*/webauthn::metrics::PasskeyUpgradeResult::kNoMatchingPassword,
       /*expected_bucket_count=*/1);
 }
 
@@ -4909,7 +4909,7 @@ IN_PROC_BROWSER_TEST_P(EnclaveAuthenticatorConditionalCreateBrowserTest,
 
   histogram_tester_.ExpectUniqueSample(
       "WebAuthentication.AutomaticPasskeyUpgrade.Result",
-      /*sample=*/PasskeyUpgradeResult::kNoMatchingPassword,
+      /*sample=*/webauthn::metrics::PasskeyUpgradeResult::kNoMatchingPassword,
       /*expected_bucket_count=*/1);
 
   // With an upgrade eligible password, we signal the exclude list match with an
@@ -4948,7 +4948,8 @@ IN_PROC_BROWSER_TEST_P(EnclaveAuthenticatorConditionalCreateBrowserTest,
 
   histogram_tester_.ExpectUniqueSample(
       "WebAuthentication.AutomaticPasskeyUpgrade.Result",
-      /*sample=*/PasskeyUpgradeResult::kSecurityDomainStateStale,
+      /*sample=*/
+      webauthn::metrics::PasskeyUpgradeResult::kSecurityDomainStateStale,
       /*expected_bucket_count=*/1);
 }
 
@@ -4974,7 +4975,7 @@ IN_PROC_BROWSER_TEST_P(EnclaveAuthenticatorConditionalCreateBrowserTest,
 
   histogram_tester_.ExpectUniqueSample(
       "WebAuthentication.AutomaticPasskeyUpgrade.Result",
-      /*sample=*/PasskeyUpgradeResult::kOffTheRecord,
+      /*sample=*/webauthn::metrics::PasskeyUpgradeResult::kOffTheRecord,
       /*expected_bucket_count=*/1);
 }
 
@@ -5014,7 +5015,7 @@ IN_PROC_BROWSER_TEST_P(EnclaveAuthenticatorConditionalCreateBrowserTest,
 
   histogram_tester_.ExpectUniqueSample(
       "WebAuthentication.AutomaticPasskeyUpgrade.Result",
-      /*sample=*/PasskeyUpgradeResult::kNoMatchingPassword,
+      /*sample=*/webauthn::metrics::PasskeyUpgradeResult::kNoMatchingPassword,
       /*expected_bucket_count=*/2);
 }
 

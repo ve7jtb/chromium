@@ -248,6 +248,10 @@ TEST(ResolveExtraHeadersTest, ExpandsPlaceholdersAndEnforcesTypes) {
                        ProxyExtraHeader::HeaderType::kVariable),
       ProxyExtraHeader(kTestHeaderKeyLanguages, "${accept_language}",
                        ProxyExtraHeader::HeaderType::kVariable),
+      ProxyExtraHeader("X-Isolated-Placeholder", "${is_isolated_mode}",
+                       ProxyExtraHeader::HeaderType::kVariable),
+      ProxyExtraHeader("X-Isolated-Camel-Placeholder", "${isIsolatedMode}",
+                       ProxyExtraHeader::HeaderType::kVariable),
 
       // kVariable header with direct variable names (expanded)
       ProxyExtraHeader("X-Profile-Camel", "profileId",
@@ -257,6 +261,10 @@ TEST(ResolveExtraHeadersTest, ExpandsPlaceholdersAndEnforcesTypes) {
       ProxyExtraHeader("X-Lang-Camel", "acceptLanguage",
                        ProxyExtraHeader::HeaderType::kVariable),
       ProxyExtraHeader("X-Lang-Snake", "accept_language",
+                       ProxyExtraHeader::HeaderType::kVariable),
+      ProxyExtraHeader("X-Isolated-Camel", "isIsolatedMode",
+                       ProxyExtraHeader::HeaderType::kVariable),
+      ProxyExtraHeader("X-Isolated-Snake", "is_isolated_mode",
                        ProxyExtraHeader::HeaderType::kVariable),
 
       // kVariable header with static value (kept)
@@ -269,7 +277,8 @@ TEST(ResolveExtraHeadersTest, ExpandsPlaceholdersAndEnforcesTypes) {
   };
 
   net::HttpRequestHeaders headers = ResolveExtraHeadersWithValues(
-      extra_headers, kTestProfileId, kTestAcceptLanguages);
+      extra_headers, kTestProfileId, kTestAcceptLanguages,
+      /*is_isolated_mode=*/false);
 
   ExpectHeader(headers, kTestHeaderKeyResourceKey, "static_value");
   ExpectHeader(headers, "X-Constant-Literal-Placeholder",
@@ -277,12 +286,80 @@ TEST(ResolveExtraHeadersTest, ExpandsPlaceholdersAndEnforcesTypes) {
   ExpectHeader(headers, kTestHeaderKeyProfileId,
                "profile_" + std::string(kTestProfileId));
   ExpectHeader(headers, kTestHeaderKeyLanguages, kTestAcceptLanguages);
+  ExpectHeader(headers, "X-Isolated-Placeholder", "false");
+  ExpectHeader(headers, "X-Isolated-Camel-Placeholder", "false");
   ExpectHeader(headers, "X-Profile-Camel", kTestProfileId);
   ExpectHeader(headers, "X-Profile-Snake", kTestProfileId);
   ExpectHeader(headers, "X-Lang-Camel", kTestAcceptLanguages);
   ExpectHeader(headers, "X-Lang-Snake", kTestAcceptLanguages);
+  ExpectHeader(headers, "X-Isolated-Camel", "false");
+  ExpectHeader(headers, "X-Isolated-Snake", "false");
   ExpectHeader(headers, "X-Variable-Static", "hello");
   EXPECT_FALSE(headers.HasHeader("X-Variable-Unknown"));
+
+  net::HttpRequestHeaders isolated_headers = ResolveExtraHeadersWithValues(
+      extra_headers, kTestProfileId, kTestAcceptLanguages,
+      /*is_isolated_mode=*/true);
+  ExpectHeader(isolated_headers, "X-Isolated-Placeholder", "true");
+  ExpectHeader(isolated_headers, "X-Isolated-Camel-Placeholder", "true");
+  ExpectHeader(isolated_headers, "X-Isolated-Camel", "true");
+  ExpectHeader(isolated_headers, "X-Isolated-Snake", "true");
+}
+
+TEST(ResolveExtraHeadersTest, DropsInvalidHeaderNamesAndValuesWithoutCrashing) {
+  std::vector<ProxyExtraHeader> extra_headers = {
+      // Valid entries that must still be resolved.
+      ProxyExtraHeader("X-Valid-Const", "ok-value",
+                       ProxyExtraHeader::HeaderType::kConstant),
+      ProxyExtraHeader("X-Valid-Var", "${profile_id}",
+                       ProxyExtraHeader::HeaderType::kVariable),
+      // Invalid header names (must not trigger SetHeader CHECK).
+      ProxyExtraHeader("", "value", ProxyExtraHeader::HeaderType::kConstant),
+      ProxyExtraHeader("Invalid Key", "value",
+                       ProxyExtraHeader::HeaderType::kConstant),
+      ProxyExtraHeader("X-Colon:Key", "value",
+                       ProxyExtraHeader::HeaderType::kConstant),
+      ProxyExtraHeader("X-Bad\r\nKey", "value",
+                       ProxyExtraHeader::HeaderType::kVariable),
+      // Invalid constant header values (CR, LF, NUL).
+      ProxyExtraHeader("X-Crlf-Const", "ok\r\nX-Injected: 1",
+                       ProxyExtraHeader::HeaderType::kConstant),
+      ProxyExtraHeader("X-Lf-Const", "ok\nline2",
+                       ProxyExtraHeader::HeaderType::kConstant),
+      ProxyExtraHeader("X-Cr-Const", "ok\rline2",
+                       ProxyExtraHeader::HeaderType::kConstant),
+      ProxyExtraHeader("X-Nul-Const", std::string("ok\0nul", 6),
+                       ProxyExtraHeader::HeaderType::kConstant),
+      // Invalid variable header value after placeholder expansion.
+      ProxyExtraHeader("X-Crlf-Template", "prefix\r\n${profile_id}",
+                       ProxyExtraHeader::HeaderType::kVariable),
+  };
+
+  net::HttpRequestHeaders headers = ResolveExtraHeadersWithValues(
+      extra_headers, kTestProfileId, kTestAcceptLanguages,
+      /*is_isolated_mode=*/false);
+  ExpectHeader(headers, "X-Valid-Const", "ok-value");
+  ExpectHeader(headers, "X-Valid-Var", kTestProfileId);
+  EXPECT_FALSE(headers.HasHeader("X-Crlf-Const"));
+  EXPECT_FALSE(headers.HasHeader("X-Lf-Const"));
+  EXPECT_FALSE(headers.HasHeader("X-Cr-Const"));
+  EXPECT_FALSE(headers.HasHeader("X-Nul-Const"));
+  EXPECT_FALSE(headers.HasHeader("X-Crlf-Template"));
+
+  // Runtime-expanded dynamic values containing CRLF must also be dropped
+  // safely rather than crashing SetHeader().
+  net::HttpRequestHeaders poisoned_headers = ResolveExtraHeadersWithValues(
+      {ProxyExtraHeader("X-Profile", "${profile_id}",
+                        ProxyExtraHeader::HeaderType::kVariable),
+       ProxyExtraHeader("X-Lang", "accept_language",
+                        ProxyExtraHeader::HeaderType::kVariable),
+       ProxyExtraHeader("X-Safe", "still-valid",
+                        ProxyExtraHeader::HeaderType::kConstant)},
+      "bad-profile\r\nX-Injected: 1", "en-US\nX-Injected: 2",
+      /*is_isolated_mode=*/false);
+  EXPECT_FALSE(poisoned_headers.HasHeader("X-Profile"));
+  EXPECT_FALSE(poisoned_headers.HasHeader("X-Lang"));
+  ExpectHeader(poisoned_headers, "X-Safe", "still-valid");
 }
 
 TEST(ParseProxyProvisioningDomainPolicyTest, ParsesValidPolicyDict) {
@@ -413,7 +490,8 @@ TEST(ParseProxyProvisioningDomainPolicyTest,
   EXPECT_EQ(policy->extra_headers, expected_headers);
 
   net::HttpRequestHeaders resolved = ResolveExtraHeadersWithValues(
-      policy->extra_headers, kTestProfileId, kTestAcceptLanguages);
+      policy->extra_headers, kTestProfileId, kTestAcceptLanguages,
+      /*is_isolated_mode=*/false);
 
   ExpectHeader(resolved, "x-resource-key", "arbitrary-resource-key-value");
   ExpectHeader(resolved, "x-profile-id", kTestProfileId);
@@ -424,6 +502,82 @@ TEST(ParseProxyProvisioningDomainPolicyTest,
   ExpectHeader(resolved, "x-explicit-constant-placeholder", "${profile_id}");
 }
 
+TEST(IsValidProvisioningDomainIdTest, AcceptsValidAuthorities) {
+  EXPECT_TRUE(IsValidProvisioningDomainId("api.prod.securegateway.goog"));
+  EXPECT_TRUE(IsValidProvisioningDomainId("api.prod.securegateway.goog:443"));
+  EXPECT_TRUE(IsValidProvisioningDomainId("API.PROD.SECUREGATEWAY.GOOG:443"));
+  EXPECT_TRUE(IsValidProvisioningDomainId("xn--bcher-kva.example.com"));
+  EXPECT_TRUE(IsValidProvisioningDomainId("xn--bcher-kva.example.com:8443"));
+  EXPECT_TRUE(IsValidProvisioningDomainId("pvd.example.com."));
+  EXPECT_TRUE(IsValidProvisioningDomainId("localhost:8443"));
+  EXPECT_TRUE(IsValidProvisioningDomainId("127.0.0.1:8443"));
+  EXPECT_TRUE(IsValidProvisioningDomainId("[::1]"));
+  EXPECT_TRUE(IsValidProvisioningDomainId("[::1]:8443"));
+
+  // Maximum valid DNS label length (63 octets).
+  EXPECT_TRUE(IsValidProvisioningDomainId(std::string(63, 'a') + ".com"));
+
+  // Maximum valid DNS hostname length: 253 octets without trailing dot, and
+  // 254 octets with trailing dot.
+  const std::string label63(63, 'a');
+  const std::string max_host_253 =
+      label63 + "." + label63 + "." + label63 + "." + std::string(61, 'b');
+  ASSERT_EQ(253u, max_host_253.size());
+  EXPECT_TRUE(IsValidProvisioningDomainId(max_host_253));
+  EXPECT_TRUE(IsValidProvisioningDomainId(max_host_253 + ":443"));
+  EXPECT_TRUE(IsValidProvisioningDomainId(max_host_253 + "."));
+}
+
+TEST(IsValidProvisioningDomainIdTest, RejectsInvalidAuthorities) {
+  // Embedded NUL byte and control / non-ASCII bytes.
+  EXPECT_FALSE(
+      IsValidProvisioningDomainId(std::string_view("pvd.example.com\0a", 17)));
+  EXPECT_FALSE(IsValidProvisioningDomainId("pvd.example.com\x01"));
+  EXPECT_FALSE(IsValidProvisioningDomainId("pvd.example.com\x7f"));
+  EXPECT_FALSE(
+      IsValidProvisioningDomainId("b\xc3\xbc"
+                                  "cher.example.com"));
+  EXPECT_FALSE(IsValidProvisioningDomainId("pvd.example.com\x80"));
+
+  // DNS label > 63 octets and total hostname length > 253 (or > 254 with
+  // trailing dot).
+  EXPECT_FALSE(IsValidProvisioningDomainId(std::string(64, 'a') + ".com"));
+  const std::string label63(63, 'a');
+  const std::string overlong_host_254 =
+      label63 + "." + label63 + "." + label63 + "." + std::string(62, 'b');
+  ASSERT_EQ(254u, overlong_host_254.size());
+  EXPECT_FALSE(IsValidProvisioningDomainId(overlong_host_254));
+  EXPECT_FALSE(IsValidProvisioningDomainId(overlong_host_254 + "."));
+
+  // Schemes, paths, queries, fragments, userinfo, whitespace, percent-encoding,
+  // wildcards, empty labels, and invalid ports.
+  const char* const kInvalidIds[] = {
+      "",
+      "https://api.prod.securegateway.goog:443",
+      "api.prod.securegateway.goog/path",
+      "api.prod.securegateway.goog?q=1",
+      "api.prod.securegateway.goog#frag",
+      "user@api.prod.securegateway.goog",
+      " api.prod.securegateway.goog",
+      "api.prod.securegateway.goog\\path",
+      "api.prod.securegateway.goog%20",
+      "api%2eprod.securegateway.goog",
+      "*.securegateway.goog",
+      ".",
+      "example..com",
+      "foo!bar",
+      "api.prod.securegateway.goog:",
+      "api.prod.securegateway.goog:0",
+      "api.prod.securegateway.goog:99999",
+      ":443",
+      "::1",
+  };
+  for (const char* invalid_id : kInvalidIds) {
+    SCOPED_TRACE(invalid_id);
+    EXPECT_FALSE(IsValidProvisioningDomainId(invalid_id));
+  }
+}
+
 TEST(ParseProxyProvisioningDomainPolicyTest, RejectsInvalidPolicyDict) {
   base::DictValue missing_pvd_id;
   missing_pvd_id.Set("some_other_key", "value");
@@ -431,6 +585,92 @@ TEST(ParseProxyProvisioningDomainPolicyTest, RejectsInvalidPolicyDict) {
   std::optional<ProvisioningDomainConfig> policy =
       ParseProxyProvisioningDomainPolicy(missing_pvd_id);
   EXPECT_FALSE(policy.has_value());
+
+  base::DictValue scheme_prefixed_pvd_id;
+  scheme_prefixed_pvd_id.Set("pvd_id", "https://example.pvd.com:443");
+  EXPECT_FALSE(
+      ParseProxyProvisioningDomainPolicy(scheme_prefixed_pvd_id).has_value());
+}
+
+TEST(ParseProxyProvisioningDomainPolicyTest, DropsInvalidExtraHeaders) {
+  base::ListValue extra_headers;
+  extra_headers.Append(
+      base::DictValue().Set("key", "x-valid").Set("value", "ok"));
+  extra_headers.Append(
+      base::DictValue().Set("key", "Invalid Key").Set("value", "ok"));
+  extra_headers.Append(
+      base::DictValue().Set("key", "x-colon:key").Set("value", "ok"));
+  extra_headers.Append(base::DictValue()
+                           .Set("key", "x-crlf-val")
+                           .Set("value", "ok\r\nX-Injected: 1"));
+  extra_headers.Append(base::DictValue()
+                           .Set("key", "x-nul-val")
+                           .Set("value", std::string("ok\0nul", 6)));
+
+  base::DictValue dict;
+  dict.Set("pvd_id", "example.pvd.com");
+  dict.Set("extra_headers", std::move(extra_headers));
+
+  std::optional<ProvisioningDomainConfig> policy =
+      ParseProxyProvisioningDomainPolicy(dict);
+  ASSERT_TRUE(policy.has_value());
+  ASSERT_EQ(1u, policy->extra_headers.size());
+  EXPECT_EQ("x-valid", policy->extra_headers[0].key);
+  EXPECT_EQ("ok", policy->extra_headers[0].value);
+
+  net::HttpRequestHeaders resolved = ResolveExtraHeadersWithValues(
+      policy->extra_headers, kTestProfileId, kTestAcceptLanguages,
+      /*is_isolated_mode=*/false);
+  ExpectHeader(resolved, "x-valid", "ok");
+}
+
+TEST(ParseProvisioningDomainConfigTest, DropsInvalidProxyExtraHeaders) {
+  constexpr char kPvdJsonWithInvalidExtraHeaders[] = R"({
+    "identifier": "api.prod.securegateway.goog:443",
+    "proxies": [
+      {
+        "protocol": "https-connect",
+        "proxy": "via.prod.securegateway.goog:443",
+        "identifier": "proxy1",
+        "google_chrome": {
+          "extra_headers": [
+            {"key": "x-valid-const", "constant": "good"},
+            {"key": "x-valid-var", "variable": "${profile_id}"},
+            {"key": "Invalid Key", "constant": "bad-key"},
+            {"key": "X-Colon:Key", "value": "bad-colon"},
+            {"key": "", "value": "empty-key"},
+            {"key": "x-bad-const", "constant": "bad\r\nX-Injected: 1"},
+            {"key": "x-bad-var", "variable": "${profile_id}\n"},
+            {"key": "x-bad-val", "value": "bad\rvalue"}
+          ]
+        }
+      }
+    ],
+    "proxy-match": [
+      {
+        "proxies": ["proxy1"],
+        "domains": ["example.com"]
+      }
+    ]
+  })";
+
+  std::optional<ProvisioningDomainProxyConfig> config =
+      ParseProvisioningDomainConfig(kPvdJsonWithInvalidExtraHeaders);
+  ASSERT_TRUE(config.has_value());
+  auto it = config->proxy_endpoints.find("proxy1");
+  ASSERT_NE(config->proxy_endpoints.end(), it);
+  EXPECT_THAT(
+      it->second.extra_headers,
+      ElementsAre(ProxyExtraHeader("x-valid-const", "good",
+                                   ProxyExtraHeader::HeaderType::kConstant),
+                  ProxyExtraHeader("x-valid-var", "${profile_id}",
+                                   ProxyExtraHeader::HeaderType::kVariable)));
+
+  net::HttpRequestHeaders resolved = ResolveExtraHeadersWithValues(
+      it->second.extra_headers, kTestProfileId, kTestAcceptLanguages,
+      /*is_isolated_mode=*/false);
+  ExpectHeader(resolved, "x-valid-const", "good");
+  ExpectHeader(resolved, "x-valid-var", kTestProfileId);
 }
 
 TEST(ParseProvisioningDomainConfigTest, ParsesValidPvdResponse) {
@@ -741,15 +981,94 @@ TEST(ParseProvisioningDomainConfigTest, HandlesMissingOptionalFields) {
   EXPECT_TRUE(endpoint.extra_headers.empty());
 }
 
-TEST(ParseProvisioningDomainConfigTest, HandlesMalformedJson) {
-  std::optional<ProvisioningDomainProxyConfig> config =
-      ParseProvisioningDomainConfig("{invalid json");
-  EXPECT_FALSE(config.has_value());
+TEST(ParseProvisioningDomainConfigTest, HandlesOmittedProxiesAndProxyMatch) {
+  // Valid 200 OK PvD response with zero applications where protobuf JSON
+  // serialization omits "proxy-match".
+  std::string omitted_proxy_match_json = R"({
+    "identifier": "api.prod.securegateway.goog:443",
+    "expires": "2030-01-01T00:00:00Z",
+    "proxies": [
+      {
+        "protocol": "https-connect",
+        "proxy": "via.prod.securegateway.goog:443",
+        "identifier": "proxy1"
+      }
+    ]
+  })";
+  std::optional<ProvisioningDomainProxyConfig> omitted_match_config =
+      ParseProvisioningDomainConfig(omitted_proxy_match_json);
+  ASSERT_TRUE(omitted_match_config.has_value());
+  EXPECT_EQ("api.prod.securegateway.goog:443", omitted_match_config->pvd_id);
+  EXPECT_EQ(1u, omitted_match_config->proxy_endpoints.size());
+  EXPECT_TRUE(omitted_match_config->routing_rules.empty());
 
-  // Missing required "proxies" key
-  std::optional<ProvisioningDomainProxyConfig> missing_proxies =
-      ParseProvisioningDomainConfig(R"({"proxy-match": []})");
-  EXPECT_FALSE(missing_proxies.has_value());
+  // Valid PvD response where "proxies" is omitted (only DIRECT rules or empty
+  // proxy-match).
+  std::optional<ProvisioningDomainProxyConfig> omitted_proxies_config =
+      ParseProvisioningDomainConfig(R"({
+    "identifier": "example.com",
+    "proxy-match": [
+      {
+        "domains": ["direct.example.com"]
+      }
+    ]
+  })");
+  ASSERT_TRUE(omitted_proxies_config.has_value());
+  EXPECT_TRUE(omitted_proxies_config->proxy_endpoints.empty());
+  ASSERT_EQ(1u, omitted_proxies_config->routing_rules.size());
+  EXPECT_EQ(std::vector<std::string>({"DIRECT"}),
+            omitted_proxies_config->routing_rules[0].proxies);
+
+  // Valid PvD response where both "proxies" and "proxy-match" are omitted.
+  std::optional<ProvisioningDomainProxyConfig> both_omitted_config =
+      ParseProvisioningDomainConfig(R"({
+    "identifier": "api.prod.securegateway.goog:443",
+    "expires": "2030-01-01T00:00:00Z"
+  })");
+  ASSERT_TRUE(both_omitted_config.has_value());
+  EXPECT_EQ("api.prod.securegateway.goog:443", both_omitted_config->pvd_id);
+  EXPECT_TRUE(both_omitted_config->proxy_endpoints.empty());
+  EXPECT_TRUE(both_omitted_config->routing_rules.empty());
+}
+
+TEST(ParseProvisioningDomainConfigTest, HandlesMalformedJson) {
+  EXPECT_FALSE(ParseProvisioningDomainConfig("{invalid json").has_value());
+
+  // Empty or unrelated JSON objects omitting both "proxies" and "proxy-match"
+  // must be rejected unless they carry both a non-empty "identifier" and a
+  // valid "expires" timestamp.
+  EXPECT_FALSE(ParseProvisioningDomainConfig("{}").has_value());
+  EXPECT_FALSE(
+      ParseProvisioningDomainConfig(R"({"identifier": ""})").has_value());
+  EXPECT_FALSE(ParseProvisioningDomainConfig(
+                   R"({"identifier": "", "expires": "2030-01-01T00:00:00Z"})")
+                   .has_value());
+  EXPECT_FALSE(
+      ParseProvisioningDomainConfig(R"({"expires": "2030-01-01T00:00:00Z"})")
+          .has_value());
+  EXPECT_FALSE(
+      ParseProvisioningDomainConfig(R"({"error": "unavailable"})").has_value());
+  EXPECT_FALSE(ParseProvisioningDomainConfig(
+                   R"({"identifier": "req-123", "error": "unavailable"})")
+                   .has_value());
+  EXPECT_FALSE(
+      ParseProvisioningDomainConfig(
+          R"({"identifier": "example.com", "expires": "not-a-timestamp"})")
+          .has_value());
+
+  // Present keys with wrong JSON types must be rejected.
+  EXPECT_FALSE(ParseProvisioningDomainConfig(
+                   R"({"identifier": "example.com", "proxies": "not-a-list"})")
+                   .has_value());
+  EXPECT_FALSE(ParseProvisioningDomainConfig(
+                   R"({"identifier": "example.com", "proxy-match": {}})")
+                   .has_value());
+  EXPECT_FALSE(ParseProvisioningDomainConfig(
+                   R"({"identifier": "example.com", "proxy-match": null})")
+                   .has_value());
+  EXPECT_FALSE(ParseProvisioningDomainConfig(
+                   R"({"identifier": 123, "proxies": [], "proxy-match": []})")
+                   .has_value());
 }
 
 TEST(FindMatchingProxyEndpointTest, FindsFirstMatchingEndpoint) {
@@ -1069,6 +1388,77 @@ TEST(ParseRoutingRuleTest, WildcardApexDomainExpansion) {
       rule->destination_matchers.Matches(GURL("https://notifconfig.co/")));
   EXPECT_FALSE(
       rule->destination_matchers.Matches(GURL("https://otherdomain.co/")));
+}
+
+TEST(ParseRoutingRuleTest, NormalizesBareWildcardDotCatchAll) {
+  // Secure Gateway emits "*." for catch-all applications. It must normalize to
+  // "*" rather than expanding to {"*.", ""} and silently failing to match.
+  std::optional<ProvisioningDomainProxyConfig::RoutingRule> rule =
+      ParseRoutingRule(MakeDomainMatchDict({"*."}));
+  ASSERT_TRUE(rule.has_value());
+  EXPECT_THAT(MatcherStrings(rule->destination_matchers),
+              ElementsAre("*", "<-loopback>"));
+  EXPECT_TRUE(rule->destination_matchers.Matches(GURL("https://example.com/")));
+  EXPECT_TRUE(
+      rule->destination_matchers.Matches(GURL("https://sub.example.com/")));
+  EXPECT_TRUE(
+      rule->destination_matchers.Matches(GURL("http://example.com:8080/")));
+  EXPECT_FALSE(rule->destination_matchers.Matches(GURL("http://localhost/")));
+  EXPECT_FALSE(rule->destination_matchers.Matches(GURL("http://127.0.0.1/")));
+
+  // Whitespace-padded "*." also normalizes to "*".
+  std::optional<ProvisioningDomainProxyConfig::RoutingRule> padded_rule =
+      ParseRoutingRule(MakeDomainMatchDict({"  *.  "}));
+  ASSERT_TRUE(padded_rule.has_value());
+  EXPECT_THAT(MatcherStrings(padded_rule->destination_matchers),
+              ElementsAre("*", "<-loopback>"));
+
+  // Port-scoped "*." rule preserves port filtering on non-iOS and strips ports
+  // on iOS.
+  base::DictValue port_scoped_dict = MakeDomainMatchDict({"*."});
+  base::ListValue ports;
+  ports.Append(443);
+  port_scoped_dict.Set("ports", std::move(ports));
+  std::optional<ProvisioningDomainProxyConfig::RoutingRule> port_scoped_rule =
+      ParseRoutingRule(port_scoped_dict);
+  ASSERT_TRUE(port_scoped_rule.has_value());
+  EXPECT_TRUE(port_scoped_rule->destination_matchers.Matches(
+      GURL("https://example.com:443/")));
+  EXPECT_FALSE(port_scoped_rule->destination_matchers.Matches(
+      GURL("https://localhost:443/")));
+  EXPECT_THAT(MatcherStrings(port_scoped_rule->destination_matchers),
+              ElementsAre(BUILDFLAG(IS_IOS) ? "*" : "*:443", "<-loopback>"));
+  EXPECT_EQ(BUILDFLAG(IS_IOS) ? true : false,
+            port_scoped_rule->destination_matchers.Matches(
+                GURL("http://example.com:80/")));
+
+  // End-to-end PvD parsing + endpoint lookup matches arbitrary hostnames.
+  constexpr char kCatchAllPvdJson[] = R"({
+    "identifier": "api.prod.securegateway.goog:443",
+    "proxies": [
+      {
+        "protocol": "https-connect",
+        "proxy": "via.prod.securegateway.goog:443",
+        "identifier": "proxy1"
+      }
+    ],
+    "proxy-match": [
+      {
+        "proxies": ["proxy1"],
+        "domains": ["*."]
+      }
+    ]
+  })";
+  std::optional<ProvisioningDomainProxyConfig> config =
+      ParseProvisioningDomainConfig(kCatchAllPvdJson);
+  ASSERT_TRUE(config.has_value());
+  const net::ProxyChain expected_chain =
+      MakeHttpsProxyChain("via.prod.securegateway.goog:443");
+  const ProvisioningDomainProxyConfig::ProxyEndpoint* endpoint =
+      FindMatchingProxyEndpoint(*config, GURL("https://example.com/"),
+                                expected_chain);
+  ASSERT_NE(nullptr, endpoint);
+  EXPECT_EQ(expected_chain, endpoint->proxy_chain);
 }
 
 // Tests that parsed routing rules never match loopback, link-local, or

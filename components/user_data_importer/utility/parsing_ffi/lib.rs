@@ -25,6 +25,13 @@ mod ffi {
         StablePortabilityHistory,
     }
 
+    enum ZipStatus {
+        Success,
+        NotFound,
+        TooBig,
+        Error,
+    }
+
     // C++ interop version of the SafariHistoryJSONEntry structure.
     // See SafariHistoryJSONEntry for field documentation.
     struct SafariHistoryEntry {
@@ -81,16 +88,30 @@ mod ffi {
 
     extern "Rust" {
         type ResultOfZipFileArchive;
-        fn err(self: &ResultOfZipFileArchive) -> bool;
+        fn status(self: &ResultOfZipFileArchive) -> ZipStatus;
         fn unwrap(self: &mut ResultOfZipFileArchive) -> Box<ZipFileArchive>;
 
         type ZipFileArchive;
-        fn get_file_size_bytes(self: &mut ZipFileArchive, file_type: FileType) -> u64;
+        fn set_default_history_profile_only(
+            self: &mut ZipFileArchive,
+            default_history_profile_only: bool,
+        );
+        fn get_file_size_bytes(
+            self: &mut ZipFileArchive,
+            file_type: FileType,
+            size_bytes: &mut u64,
+        ) -> ZipStatus;
         fn unzip(
             self: &mut ZipFileArchive,
             file_type: FileType,
             mut output_bytes: Pin<&mut CxxString>,
-        ) -> bool;
+        ) -> ZipStatus;
+        fn unzip_to_file(
+            self: &mut ZipFileArchive,
+            file_type: FileType,
+            output_path: &[u8],
+            bytes_written: &mut u64,
+        ) -> ZipStatus;
         fn parse_safari_history(
             self: &mut ZipFileArchive,
             history_callback: UniquePtr<SafariHistoryCallbackFromRust>,

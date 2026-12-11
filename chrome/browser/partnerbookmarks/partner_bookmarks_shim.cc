@@ -18,13 +18,14 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/pref_names.h"
 #include "components/bookmarks/browser/bookmark_model.h"
+#include "components/bookmarks/browser/bookmark_node.h"
+#include "components/bookmarks/browser/bookmark_node_iterator.h"
 #include "components/bookmarks/browser/bookmark_utils.h"
 #include "components/pref_registry/pref_registry_syncable.h"
 #include "components/prefs/pref_service.h"
 #include "components/url_formatter/url_formatter.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/browser_thread.h"
-#include "ui/base/models/tree_node_iterator.h"
 
 using bookmarks::BookmarkNode;
 using content::BrowserThread;
@@ -259,8 +260,8 @@ const BookmarkNode* PartnerBookmarksShim::GetNodeByID(
   if (parent->id() == id) {
     return parent;
   }
-  for (const auto& node : parent->children()) {
-    const BookmarkNode* result = GetNodeByID(node.get(), id);
+  for (const BookmarkNode* node : parent->children()) {
+    const BookmarkNode* result = GetNodeByID(node, id);
     if (result) {
       return result;
     }
@@ -327,7 +328,7 @@ void PartnerBookmarksShim::GetPartnerBookmarksMatchingProperties(
   if (query_words.empty()) {
     return;
   }
-  ui::TreeNodeIterator<const BookmarkNode> iterator(GetPartnerBookmarksRoot());
+  bookmarks::BookmarkNodeIterator iterator(GetPartnerBookmarksRoot());
   // The check that size < max_count is necessary because we will search for
   // user (non-partner) bookmarks before calling this function
   while (iterator.has_next() && nodes->size() < max_count) {

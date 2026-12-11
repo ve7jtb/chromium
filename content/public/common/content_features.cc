@@ -47,6 +47,12 @@ BASE_FEATURE(kAndroidFallbackToNextSlot, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kAndroidForceTextInputStateUpdateUponFocus,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
+// Forces an active text input state update calculation and push from the
+// renderer process to browser whenever the window gains focus, and resets the
+// IME adapter when window focus is lost.
+BASE_FEATURE(kAndroidForceTextInputStateUpdateUponWindowFocus,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 // Enables IMEs to insert media content such as images, gifs and stickers.
 BASE_FEATURE(kAndroidMediaInsertion, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -78,6 +84,14 @@ BASE_FEATURE(kAndroidRemoveSetLocalFocusWorkaroundOnBaklava,
 // Replay captured KEYCODE_DEL key down events when the IME deletes surrounding
 // text.
 BASE_FEATURE(kAndroidReplayDelKeyEvent, base::FEATURE_ENABLED_BY_DEFAULT);
+
+#if BUILDFLAG(IS_ANDROID)
+// Forwards live speech recognition audio RMS levels from Android's
+// SpeechRecognitionImpl to SpeechRecognitionEventListener::OnAudioLevelsChange
+// (e.g., for embedder audio-level visualizers). Kill switch for b/581955136.
+BASE_FEATURE(kAndroidSpeechRecognitionAudioLevels,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_ANDROID)
 
 // Warm up a spare renderer after each navigation on Android.
 BASE_FEATURE(kAndroidWarmUpSpareRendererWithTimeout,
@@ -629,9 +643,6 @@ BASE_FEATURE_PARAM(base::TimeDelta,
 // Kill switch for the GetInstalledRelatedApps API.
 BASE_FEATURE(kInstalledApp, base::FEATURE_ENABLED_BY_DEFAULT);
 
-// Allow Windows specific implementation for the GetInstalledRelatedApps API.
-BASE_FEATURE(kInstalledAppProvider, base::FEATURE_ENABLED_BY_DEFAULT);
-
 // When enabled, derives isolate priority from the more granular process
 // priority (user-blocking, user-visible, best-effort) instead of renderer
 // visibility (visible, hidden).
@@ -651,9 +662,8 @@ BASE_FEATURE(kIsolatesPriorityUseProcessPriority,
 // user-blocking (e.g. hidden renderers loading in the background), while still
 // deriving isolate priority from process priority.
 //
-// Works best with the performance_manager kPMProcessPriorityPolicy param
-// "audible_frame_user_visible_priority" (kAudibleFrameUserVisiblePriority) set
-// to true: otherwise, hidden renderers playing audio have user-blocking
+// Works best with performance_manager's kAudibleFrameUserVisiblePriority
+// feature enabled: otherwise, hidden renderers playing audio have user-blocking
 // process priority, so they get user-blocking isolates and lose the memory
 // savings.
 BASE_FEATURE(kIsolatesPriorityUserVisibleAsBestEffort,
@@ -867,6 +877,14 @@ const base::FeatureParam<
         PrefetchAheadOfImminentNavigationForceWaitNVSHeaderPolicy::kUseIfNoHint,
         &kPrefetchAheadOfImminentNavigationForceWaitNVSHeaderPolicyOptions};
 
+// If true, `PrefetchResponseReader` bypasses `PrefetchDataPipeTee` for a
+// prefetch ahead of an imminent navigation, handing off the unbuffered Network
+// Service data pipe directly to the single navigating consumer.
+const base::FeatureParam<bool>
+    kPrefetchAheadOfImminentNavigationShouldBypassDataPipeTee{
+        &kPrefetchAheadOfImminentNavigation, "should_bypass_data_pipe_tee",
+        false};
+
 // If true, `PrefetchMatchResolver` uses `BlockUntilHeadTimeout` also for a
 // prefetch ahead of an imminent navigation.
 const base::FeatureParam<bool>
@@ -953,6 +971,14 @@ BASE_FEATURE(kPrerenderActivationBeacon, base::FEATURE_DISABLED_BY_DEFAULT);
 // If enabled, the feature allows user to see a preview of their handwriting
 // gestures (Select and Delete gestures).
 BASE_FEATURE(kPreviewHandwritingGesture, base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Allows `RenderFrameHostManager::CreateRenderFrameHostForPrewarmedProcess()`
+// to pre-create an idle speculative RenderFrameHost in a prerender's warm
+// site-locked renderer process on unassigned tabs (e.g., Android native NTP /
+// about:blank) when invoked by the embedder, while keeping the primary main
+// frame in the initial process. See crbug.com/592806032.
+BASE_FEATURE(kPrewarmNonPrerenderSpeculativeRFH,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Enables exposure of ads APIs in the renderer: Attribution Reporting,
 // FLEDGE, Topics, along with a number of other features actively in development
@@ -1060,13 +1086,6 @@ BASE_FEATURE(kRestrictThreadPoolInBackground,
 // When the View for a RenderFrameHost is HiddenButPainting, report the
 // RenderFrameHost VisibilityState as Hidden.
 BASE_FEATURE(kRFHHiddenWhenHiddenButPainting, base::FEATURE_ENABLED_BY_DEFAULT);
-
-// When enabled, sends the spare renderer information when setting the
-// priority of renderers. Currently only Android handles the spare renderer
-// information in priority.
-// The target priority of a spare renderer in Android is decided by the feature
-// parameters in ContentFeatureList.java.
-BASE_FEATURE(kSpareRendererProcessPriority, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // If enabled, set a soft limit on the number of renderer processes on
 // Android, after which Chrome will reuse existing processes when possible.

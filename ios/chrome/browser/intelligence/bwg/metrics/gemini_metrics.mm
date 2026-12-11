@@ -4,11 +4,13 @@
 
 #import "ios/chrome/browser/intelligence/bwg/metrics/gemini_metrics.h"
 
+#import <optional>
 #import <string_view>
 
 #import "base/metrics/histogram_functions.h"
 #import "base/metrics/user_metrics.h"
 #import "base/metrics/user_metrics_action.h"
+#import "base/notreached.h"
 #import "components/contextual_cueing/contextual_cueing_enums.h"
 #import "components/optimization_guide/core/hints/optimization_guide_decision.h"
 #import "components/page_content_annotations/core/page_content_annotation_type.h"
@@ -59,7 +61,10 @@ std::string_view ContextualCueInteractionCategoryHistogram(
       return kContextualCueInteractionEducationHistogram;
     case page_content_annotations::CategoryType::kShopping:
       return kContextualCueInteractionShoppingHistogram;
+    case page_content_annotations::CategoryType::kTravel:
+      return kContextualCueInteractionTravelHistogram;
   }
+  NOTREACHED();
 }
 
 }  // namespace
@@ -106,8 +111,6 @@ const char kInputPlateAttachmentOptionHistogram[] =
     "IOS.Gemini.InputPlateAttachmentOption";
 
 const char kFirstRunEntryPointHistogram[] = "IOS.Gemini.FRE.EntryPoint";
-
-const char kFirstRunPromoActionHistogram[] = "IOS.Gemini.FRE.PromoAction";
 
 const char kFirstRunConsentActionHistogram[] = "IOS.Gemini.FRE.ConsentAction";
 
@@ -292,22 +295,11 @@ const char kContextualCueInteractionEducationHistogram[] =
 const char kContextualCueInteractionShoppingHistogram[] =
     "IOS.ContextualCueing.CueInteraction.Category.Shopping";
 
+const char kContextualCueInteractionTravelHistogram[] =
+    "IOS.ContextualCueing.CueInteraction.Category.Travel";
+
 const char kContextualCueShownLatencyHistogram[] =
     "IOS.ContextualCueing.CueShownLatency";
-
-void RecordFirstRunPromoAction(IOSGeminiFirstRunAction action) {
-  switch (action) {
-    case IOSGeminiFirstRunAction::kAccept:
-      RecordFirstRunPromoAccept();
-      break;
-    case IOSGeminiFirstRunAction::kDismiss:
-      RecordFirstRunPromoDismiss();
-      break;
-    default:
-      break;
-  }
-  base::UmaHistogramEnumeration(kFirstRunPromoActionHistogram, action);
-}
 
 void RecordFirstRunConsentAction(IOSGeminiFirstRunAction action) {
   switch (action) {
@@ -526,14 +518,6 @@ void RecordGeminiResponseReceived(bool generated_image_included) {
   base::RecordAction(base::UserMetricsAction("MobileGeminiResponseReceived"));
   base::UmaHistogramBoolean(kResponseGeneratedImageIncluded,
                             generated_image_included);
-}
-
-void RecordFirstRunPromoAccept() {
-  base::RecordAction(base::UserMetricsAction("MobileGeminiFREPromoAccept"));
-}
-
-void RecordFirstRunPromoDismiss() {
-  base::RecordAction(base::UserMetricsAction("MobileGeminiFREPromoCancel"));
 }
 
 void RecordFirstRunConsentAccept() {
@@ -992,6 +976,9 @@ void RecordContextualCueShown(
         break;
       case page_content_annotations::CategoryType::kShopping:
         cue_category = IOSContextualCueCategory::kShopping;
+        break;
+      case page_content_annotations::CategoryType::kTravel:
+        cue_category = IOSContextualCueCategory::kTravel;
         break;
     }
   }

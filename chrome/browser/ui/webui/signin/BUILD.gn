@@ -445,9 +445,6 @@ if (enable_dice_support || is_chromeos) {
       "//chrome/browser/profiles:profile",
       "//chrome/browser/profiles/batch_upload",
       "//chrome/browser/resources/signin/batch_upload:resources",
-      "//chrome/browser/ui/browser_window",
-      "//chrome/browser/ui/tabs:tab_model",
-      "//chrome/browser/ui/tabs:tab_strip",
       "//chrome/browser/ui/webui:favicon_source",
       "//chrome/browser/ui/webui:plural_string_handler",
       "//chrome/common",
@@ -506,9 +503,11 @@ source_set("unit_tests") {
       "history_sync_optin_service_unittest.cc",
       "managed_user_profile_notice_handler_unittest.cc",
       "profile_picker_handler_unittest.cc",
+      "signin_ui_error_unittest.cc",
     ]
     deps += [
       ":signin_ui_error",
+      "//chrome/app:generated_resources",
       "//chrome/browser/search_engines",
       "//chrome/browser/signin:identity_test_support",
       "//chrome/browser/sync",
@@ -516,6 +515,8 @@ source_set("unit_tests") {
       "//chrome/browser/ui/webui/signin:profile",
       "//components/supervised_user/core/browser:test_support",
       "//components/user_manager",
+      "//net",
+      "//ui/base",
     ]
   }
 
@@ -528,6 +529,18 @@ source_set("unit_tests") {
       "//chrome/browser/new_tab_page/chrome_colors:selected_colors_info",
       "//chrome/browser/ui/profiles",
       "//chrome/browser/ui/signin",
+    ]
+  }
+
+  if (enable_dice_support || is_chromeos) {
+    sources += [ "batch_upload_handler_unittest.cc" ]
+    deps += [
+      ":batch_upload",
+      "batch_upload:mojo_bindings",
+      "//chrome/browser/profiles/batch_upload",
+      "//components/sync/service",
+      "//mojo/public/cpp/bindings",
+      "//mojo/public/cpp/test_support:test_utils",
     ]
   }
 
@@ -596,8 +609,21 @@ if (!is_chromeos) {
     ]
 
     if (enable_dice_support) {
+      sources += [ "batch_upload_ui_browsertest.cc" ]
       deps += [
+        ":batch_upload",
+        "batch_upload:mojo_bindings",
+        "//chrome/browser/ui/browser_window",
+        "//chrome/browser/ui/tabs:tab_model",
+        "//chrome/browser/ui/tabs:tab_strip",
         "//chrome/browser/ui/webui/signin/signout_confirmation:browser_tests",
+        "//chrome/common",
+        "//chrome/test/base:in_process_browser_test",
+        "//chrome/test/base:ui_test_utils",
+        "//content/public/browser",
+        "//mojo/public/cpp/bindings",
+        "//ui/base",
+        "//url",
       ]
     }
   }

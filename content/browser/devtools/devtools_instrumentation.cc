@@ -8,6 +8,8 @@
 
 #include "base/byte_size.h"
 #include "base/feature_list.h"
+#include "base/files/file_path.h"
+#include "base/functional/callback.h"
 #include "base/notreached.h"
 #include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
@@ -24,6 +26,7 @@
 #include "content/browser/devtools/protocol/audits_handler.h"
 #include "content/browser/devtools/protocol/browser_handler.h"
 #include "content/browser/devtools/protocol/device_access_handler.h"
+#include "content/browser/devtools/protocol/devtools_file_chooser_helper.h"
 #include "content/browser/devtools/protocol/emulation_handler.h"
 #include "content/browser/devtools/protocol/fedcm_handler.h"
 #include "content/browser/devtools/protocol/fetch_handler.h"
@@ -52,8 +55,10 @@
 #include "content/browser/web_contents/web_contents_impl.h"
 #include "content/browser/web_package/signed_exchange_envelope.h"
 #include "content/public/browser/browser_context.h"
+#include "content/public/browser/file_select_listener.h"
 #include "devtools_agent_host_impl.h"
 #include "devtools_instrumentation.h"
+#include "ipc/constants.mojom.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "net/base/features.h"
 #include "net/base/load_flags.h"
@@ -70,6 +75,7 @@
 #include "services/network/public/mojom/devtools_observer.mojom.h"
 #include "services/network/public/mojom/fetch_api.mojom-shared.h"
 #include "services/network/public/mojom/network_context.mojom.h"
+#include "third_party/blink/public/mojom/choosers/file_chooser.mojom.h"
 #include "third_party/blink/public/mojom/devtools/inspector_issue.mojom.h"
 #include "third_party/blink/public/mojom/navigation/navigation_params.mojom.h"
 
@@ -1690,12 +1696,10 @@ void ThrottleServiceWorkerMainScriptFetch(
 }
 
 void ThrottleWorkerMainScriptFetch(
-    const base::UnguessableToken& devtools_worker_token,
+    DedicatedWorkerDevToolsAgentHost* agent_host,
+    DedicatedWorkerDevToolsAgentHost* parent_worker_agent_host,
     const GlobalRenderFrameHostId& ancestor_render_frame_host_id,
     scoped_refptr<DevToolsThrottleHandle> throttle_handle) {
-  DedicatedWorkerDevToolsAgentHost* agent_host =
-      WorkerDevToolsManager::GetInstance().GetDevToolsHostFromToken(
-          devtools_worker_token);
   if (!agent_host) {
     return;
   }
@@ -1710,14 +1714,12 @@ void ThrottleWorkerMainScriptFetch(
   DispatchToAgents(ftn, &protocol::TargetHandler::AddWorkerThrottle, agent_host,
                    throttle_handle);
 
-  if (agent_host->GetParentId() !=
-      ftn->current_frame_host()->GetDevToolsFrameToken().ToString()) {
-    if (auto parent_host =
-            DevToolsAgentHostImpl::GetForId(agent_host->GetParentId())) {
-      DispatchToAgents(parent_host.get(),
-                       &protocol::TargetHandler::AddWorkerThrottle, agent_host,
-                       throttle_handle);
-    }
+  // Use the agent host of the parent worker that the browser holds. Do not
+  // find the parent worker by its ID in the global agent host map.
+  if (parent_worker_agent_host) {
+    DispatchToAgents(parent_worker_agent_host,
+                     &protocol::TargetHandler::AddWorkerThrottle, agent_host,
+                     throttle_handle);
   }
 }
 
@@ -1889,11 +1891,33 @@ void ApplyExtraHeadersForWebSocket(
       apply_overrides(GetDevToolsAgentHostForNetworkOverrides(ftn));
     }
   }
-  if (devtools_worker_token && !devtools_worker_token->is_empty()) {
-    scoped_refptr<DevToolsAgentHostImpl> worker_agent_host =
-        DevToolsAgentHostImpl::GetForId(devtools_worker_token->ToString());
-    apply_overrides(worker_agent_host.get());
+  if (!devtools_worker_token || devtools_worker_token->is_empty()) {
+    return;
   }
+  // `frame_id` identifies the type of the worker. See the declaration. Find a
+  // worker only among the workers of its type. The browser makes the DevTools
+  // token of each worker.
+  if (frame_id.frame_routing_id != IPC::mojom::kRoutingIdNone) {
+    // A dedicated worker. Find it in the browser-owned WorkerDevToolsManager
+    // and not in the global agent host map.
+    apply_overrides(
+        WorkerDevToolsManager::GetInstance().GetDevToolsHostFromToken(
+            *devtools_worker_token));
+    return;
+  }
+  // A shared worker or a service worker. Its token is the ID of its agent
+  // host. Do not apply the overrides of an agent host of a different type.
+  scoped_refptr<DevToolsAgentHostImpl> worker_agent_host =
+      DevToolsAgentHostImpl::GetForId(devtools_worker_token->ToString());
+  if (!worker_agent_host) {
+    return;
+  }
+  const std::string type = worker_agent_host->GetType();
+  if (type != DevToolsAgentHost::kTypeSharedWorker &&
+      type != DevToolsAgentHost::kTypeServiceWorker) {
+    return;
+  }
+  apply_overrides(worker_agent_host.get());
 }
 
 DevtoolsOverriddenOutputParams ApplyNetworkRequestOverrides(
@@ -2188,16 +2212,36 @@ WillCreateURLLoaderFactoryParams::ForSharedWorker(SharedWorkerHost* host) {
 
 WillCreateURLLoaderFactoryParams
 WillCreateURLLoaderFactoryParams::ForWorkerMainScript(
-    DevToolsAgentHostImpl* agent_host,
+    network::mojom::RequestDestination request_destination,
+    const DedicatedWorkerHost* creator_worker,
     const base::UnguessableToken& worker_token,
     RenderFrameHostImpl& ancestor_render_frame_host) {
-  if (agent_host &&
-      agent_host->GetParentId() !=
-          ancestor_render_frame_host.GetDevToolsFrameToken().ToString()) {
-    if (auto parent_host =
-            DevToolsAgentHostImpl::GetForId(agent_host->GetParentId())) {
+  // Use the agent host of the parent worker that the browser holds. Do not
+  // find the parent worker by its ID in the global agent host map.
+  if (creator_worker) {
+    if (DedicatedWorkerDevToolsAgentHost* parent_host =
+            DedicatedWorkerDevToolsAgentHost::GetFor(creator_worker)) {
       return WillCreateURLLoaderFactoryParams(
-          parent_host.get(), worker_token,
+          parent_host, worker_token,
+          ancestor_render_frame_host.GetProcess()->GetDeprecatedID(),
+          ancestor_render_frame_host.GetProcess()->GetStoragePartition());
+    }
+  }
+  // The agent host of a frame that is not a local root is the agent host of
+  // its local root. For a dedicated worker of such a frame, use that agent host
+  // with the worker token. A shared worker always uses the parameters of the
+  // frame.
+  // A dedicated worker of a local root uses the frame token (see below), so
+  // the token is different for the two types of frame. This difference is
+  // existing behavior and not a goal. This function keeps it.
+  const bool is_dedicated_worker =
+      request_destination == network::mojom::RequestDestination::kWorker;
+  if (is_dedicated_worker && !creator_worker &&
+      !ancestor_render_frame_host.is_local_root()) {
+    if (DevToolsAgentHostImpl* local_root_host =
+            RenderFrameDevToolsAgentHost::GetFor(&ancestor_render_frame_host)) {
+      return WillCreateURLLoaderFactoryParams(
+          local_root_host, worker_token,
           ancestor_render_frame_host.GetProcess()->GetDeprecatedID(),
           ancestor_render_frame_host.GetProcess()->GetStoragePartition());
     }
@@ -3044,6 +3088,61 @@ void CleanUpDeviceRequestPrompt(RenderFrameHost* render_frame_host,
                    prompt_info);
 }
 
+namespace {
+
+std::vector<protocol::PageHandler*> FindFileChooserInterceptingHandlers(
+    RenderFrameHost& render_frame_host) {
+  auto& rfh_impl = static_cast<RenderFrameHostImpl&>(render_frame_host);
+  FrameTreeNode* ftn = rfh_impl.frame_tree_node();
+  if (!ftn) {
+    return {};
+  }
+  DevToolsAgentHostImpl* agent_host = RenderFrameDevToolsAgentHost::GetFor(ftn);
+  if (!agent_host) {
+    return {};
+  }
+  std::vector<protocol::PageHandler*> handlers;
+  for (auto* handler : protocol::PageHandler::ForAgentHost(agent_host)) {
+    if (handler->IsInterceptingFileChooserInBrowser()) {
+      handlers.push_back(handler);
+    }
+  }
+  return handlers;
+}
+
+}  // namespace
+
+std::optional<base::OnceClosure> MaybeInterceptFileChooser(
+    RenderFrameHost& render_frame_host,
+    ui::SelectFileDialog::Type type,
+    base::OnceCallback<void(std::optional<std::vector<base::FilePath>>)>
+        callback) {
+  std::vector<protocol::PageHandler*> handlers =
+      FindFileChooserInterceptingHandlers(render_frame_host);
+  if (handlers.empty()) {
+    return std::nullopt;
+  }
+  return protocol::PageHandler::InterceptFileChooser(
+      handlers, static_cast<RenderFrameHostImpl*>(&render_frame_host), type,
+      std::move(callback));
+}
+
+std::optional<base::OnceClosure> MaybeInterceptFileChooser(
+    RenderFrameHost& render_frame_host,
+    const blink::mojom::FileChooserParams& params,
+    scoped_refptr<FileSelectListener> listener) {
+  std::vector<protocol::PageHandler*> handlers =
+      FindFileChooserInterceptingHandlers(render_frame_host);
+  if (handlers.empty()) {
+    return std::nullopt;
+  }
+  return protocol::PageHandler::InterceptFileChooser(
+      handlers, static_cast<RenderFrameHostImpl*>(&render_frame_host),
+      protocol::ToSelectFileDialogType(params.mode),
+      base::BindOnce(&protocol::OnDevToolsFileChooserResultForListener,
+                     std::move(listener), params.mode));
+}
+
 void WillSendFedCmRequest(RenderFrameHost& render_frame_host,
                           bool* intercept,
                           bool* disable_delay) {
@@ -3089,12 +3188,8 @@ void WillSendWebIdNetworkRequest(
   }
 
   // Get the DevTools navigation token from the current frame host
-  const std::optional<base::UnguessableToken>& loader_id =
+  const base::UnguessableToken& loader_id =
       ftn->current_frame_host()->GetDevToolsNavigationToken();
-
-  if (!loader_id.has_value()) {
-    return;
-  }
 
   std::optional<base::UnguessableToken> frame_token =
       ftn->current_frame_host()->devtools_frame_token();
@@ -3105,9 +3200,8 @@ void WillSendWebIdNetworkRequest(
   }
 
   DispatchToAgents(ftn, &protocol::NetworkHandler::WebIdRequestWillBeSent,
-                   request.devtools_request_id.value(),
-                   loader_id.value().ToString(), request, request_body,
-                   initiator_url,
+                   request.devtools_request_id.value(), loader_id.ToString(),
+                   request, request_body, initiator_url,
                    WebIdDestinationToInitiatorType(request.destination),
                    WebIdDestinationToResourceType(request.destination),
                    frame_token, base::TimeTicks::Now());
@@ -3127,12 +3221,8 @@ void DidReceiveWebIdNetworkResponse(
   }
 
   // Get the DevTools navigation token from the current frame host
-  const std::optional<base::UnguessableToken>& loader_id =
+  const base::UnguessableToken& loader_id =
       ftn->current_frame_host()->GetDevToolsNavigationToken();
-
-  if (!loader_id.has_value()) {
-    return;
-  }
 
   const char* resource_type = WebIdDestinationToResourceType(destination);
 
@@ -3144,7 +3234,7 @@ void DidReceiveWebIdNetworkResponse(
         ftn->current_frame_host()->devtools_frame_token();
 
     DispatchToAgents(ftn, &protocol::NetworkHandler::ResponseReceived,
-                     devtools_request_id, loader_id.value().ToString(), url,
+                     devtools_request_id, loader_id.ToString(), url,
                      resource_type, *head_info, frame_token.value().ToString());
   }
 

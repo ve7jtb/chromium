@@ -145,6 +145,9 @@ BASE_FEATURE(kIPHGlassFrameOptInFeature,
 BASE_FEATURE(kIPHGlassFrameOptOutFeature,
              "IPH_GlassFrameOptOut",
              base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kIPHGlicAskGeminiWayfindingFeature,
+             "IPH_GlicAskGeminiWayfinding",
+             base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kIPHGlicPromoFeature,
              "IPH_GlicPromo",
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -304,6 +307,18 @@ BASE_FEATURE(kIPHVerticalTabstripTutorialFeature,
 constinit const base::FeatureParam<int>
     kIPHVerticalTabstripTutorialMinTabsParam{
         &kIPHVerticalTabstripTutorialFeature, "x_min_tabs_for_promo", 20};
+constexpr base::FeatureParam<IPHVerticalTabstripTutorialVariant>::Option
+    kIPHVerticalTabstripTutorialVariantOptions[] = {
+        {IPHVerticalTabstripTutorialVariant::kControl, "control"},
+        {IPHVerticalTabstripTutorialVariant::kTryMoving, "try_moving"},
+        {IPHVerticalTabstripTutorialVariant::kSeeMoreTitles, "see_more_titles"},
+        {IPHVerticalTabstripTutorialVariant::kCrowdedTabs, "crowded_tabs"},
+};
+constinit const base::FeatureParam<IPHVerticalTabstripTutorialVariant>
+    kIPHVerticalTabstripTutorialVariantParam{
+        &kIPHVerticalTabstripTutorialFeature, "x_iph_variant",
+        IPHVerticalTabstripTutorialVariant::kControl,
+        &kIPHVerticalTabstripTutorialVariantOptions};
 BASE_FEATURE(kIPHTabGroupsFocusingFeature,
              "IPH_TabGroupsFocusingFeature",
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -398,6 +413,9 @@ BASE_FEATURE(kIPHAndroidBottomBarEducation,
              base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kIPHAndroidBottomBarEducationTooltips,
              "IPH_AndroidBottomBarEducationTooltips",
+             base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kIPHAndroidBottomBarGlicStandalone,
+             "IPH_AndroidBottomBarGlicStandalone",
              base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kIPHAndroidTabDeclutter,
              "IPH_AndroidTabDeclutter",

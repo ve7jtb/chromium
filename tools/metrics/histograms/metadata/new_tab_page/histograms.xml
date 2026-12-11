@@ -86,10 +86,12 @@ chromium-metrics-reviews@google.com.
   <variant name=".google_calendar" summary="Module ID for Google Calendar"/>
   <variant name=".history_clusters"
       summary="Module ID for History Clusters module"/>
+  <variant name=".launchpad" summary="Module ID for Launchpad"/>
   <variant name=".microsoft_authentication"
       summary="Module ID for Microsoft Authentication"/>
   <variant name=".microsoft_files" summary="Module ID for Microsoft Files"/>
   <variant name=".outlook_calendar" summary="Module ID for Outlook Calendar"/>
+  <variant name=".recently_closed" summary="Module ID for Recently Closed"/>
   <variant name=".shopping_tasks" summary="Module ID for Shopping Tasks"/>
   <variant name=".tab_groups" summary="Module ID for Tab Group"/>
   <variant name=".tab_resumption" summary="Module ID for Tab Resumption"/>
@@ -178,7 +180,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="NewTabPage.ActionChips.RequestLatency{ActionChipsRequestStatus}"
-    units="ms" expires_after="2027-01-17">
+    units="ms" expires_after="2027-06-05">
   <owner>niharm@google.com</owner>
   <owner>chrome-desktop-ntp@google.com</owner>
   <summary>
@@ -258,7 +260,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="NewTabPage.ActioniOS" enum="NewTabPageActioniOS"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>justincohen@chromium.org</owner>
   <owner>gambard@chromium.org</owner>
   <summary>
@@ -292,7 +294,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="NewTabPage.BackgroundImageSource"
-    enum="NTPBackgroundImageSource" expires_after="2027-04-04">
+    enum="NTPBackgroundImageSource" expires_after="2027-06-06">
   <owner>pauladedeji@google.com</owner>
   <owner>danpeng@google.com</owner>
   <owner>chrome-desktop-ntp@google.com</owner>
@@ -946,15 +948,30 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="NewTabPage.FakeSearchBox.HintAnimation.Event"
+    enum="NtpFakeSearchBoxHintAnimationEvent" expires_after="2027-05-01">
+  <owner>jkoblinsky@google.com</owner>
+  <owner>chrome-mobile-search@google.com</owner>
+  <summary>
+    Funnel events for the NTP fake search box Fusebox hint animation. Records
+    'Shown' when the animation starts. Records 'Plus button clicked' (at most
+    once per animation) when the user taps the plus button afterward. Not
+    recorded when the animation is not shown, or when other fake search box
+    targets are tapped. The histogram is Android-only.
+  </summary>
+</histogram>
+
 <histogram name="NewTabPage.FakeSearchBox.Impression2" enum="BooleanVisible"
     expires_after="2027-04-18">
   <owner>hanxi@chromium.org</owner>
   <owner>xinyiji@chromium.org</owner>
   <summary>
-    Record the total number of impressions of the fake search box on the New Tab
-    Page. This logs a baseline impression count for the button in the fake
-    search box. The event is triggered each time the New Tab Page is shown or
-    the button's visibility is updated.The histogram is Android-only.
+    Records a baseline impression count for the buttons in the fake search box
+    on the New Tab Page. Always logs true (Visible) from
+    NewTabPageCoordinator.updatePreviousButtonVisibilityAndRecordMetrics() when
+    mManager.isCurrentPage() is true and the voice search or lens button
+    visibility changes (not on every recordNtpShown()). The histogram is
+    Android-only.
   </summary>
 </histogram>
 
@@ -1157,6 +1174,19 @@ chromium-metrics-reviews@google.com.
   </token>
 </histogram>
 
+<histogram name="NewTabPage.Launchpad.UserAction" enum="NtpLaunchpadUserAction"
+    expires_after="2027-06-01">
+  <owner>igoralsky@google.com</owner>
+  <owner>lmohanan@google.com</owner>
+  <owner>chrome-desktop-ntp@google.com</owner>
+  <summary>
+    Logs count of each type of user action within the Launchpad widget on NTP.
+    Emitted immediately when the user clicks or activates the corresponding
+    enabled control (after client-side disabled, connection, and in-flight IPC
+    guards pass), regardless of whether any underlying Mojo IPC succeeds.
+  </summary>
+</histogram>
+
 <histogram name="NewTabPage.Lens.UploadDialog.DialogAction"
     enum="NewTabPageLensUploadDialogActions" expires_after="never">
 <!-- expires-never: part of vital metric ChromeSearch.Actions -->
@@ -1191,7 +1221,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="NewTabPage.LoadTime{NewTabPageTimings}" units="ms"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>romanarora@chromium.org</owner>
   <owner>tiborg@chromium.org</owner>
   <owner>chrome-desktop-ntp@google.com</owner>
@@ -2294,7 +2324,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="NewTabPage.PrerenderNavigationToActivation" units="ms"
-    expires_after="2026-09-24">
+    expires_after="2027-06-07">
   <owner>robertlin@chromium.org</owner>
   <owner>chrome-prerendering@google.com</owner>
   <summary>
@@ -2302,6 +2332,9 @@ chromium-metrics-reviews@google.com.
     activation. This metrics is recorded upon prerneder activation. Refer to
     NewTabPageInitiatedPageLoadMetricsObserver::DidActivatePrerenderedPage() for
     details.
+
+    Warning: this histogram was expired from 2026-09-24 to 2026-12-07; data may
+    be missing.
   </summary>
 </histogram>
 
@@ -2772,18 +2805,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="NewTabPage.UserClassifier.AverageHoursToUseSuggestions"
-    units="hours" expires_after="2022-01-09">
-  <owner>freedjm@chromium.org</owner>
-  <owner>feed@chromium.org</owner>
-  <summary>
-    Android: The estimated average number of hours between two successive times
-    when the user opens a content suggestion or clicks on the &quot;More&quot;
-    button. Recorded after each time a suggestion or a More button is clicked
-    (and after updating the model used for the estimate).
-  </summary>
-</histogram>
-
 <histogram name="NewTabPage.VoiceActions" enum="NewTabPageVoiceAction"
     expires_after="never">
 <!-- expires-never: part of vital metric ChromeSearch.Actions -->
@@ -3037,7 +3058,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="{MostVisitedSurface}.TileTitleClicked{NewTabPageProviders}"
-    enum="NTPTileTitleSource" expires_after="2027-04-04">
+    enum="NTPTileTitleSource" expires_after="2027-06-06">
   <owner>romanarora@chromium.org</owner>
   <owner>tiborg@chromium.org</owner>
   <owner>ginnyhuang@chromium.org</owner>

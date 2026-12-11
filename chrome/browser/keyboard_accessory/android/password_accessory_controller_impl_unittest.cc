@@ -422,6 +422,10 @@ class PasswordAccessoryControllerTest : public ChromeRenderViewHostTestHarness {
 
   MockPasswordManagerDriver* driver() { return &mock_driver_; }
 
+  void set_driver(password_manager::PasswordManagerDriver* driver) {
+    current_driver_ = driver;
+  }
+
   MockPasswordGenerationFrameHelper& frame_helper() {
     return *mock_frame_helper_;
   }
@@ -464,12 +468,14 @@ class PasswordAccessoryControllerTest : public ChromeRenderViewHostTestHarness {
  private:
   password_manager::PasswordManagerDriver* GetBaseDriver(
       content::WebContents*) {
-    return driver();
+    return current_driver_;
   }
 
   password_manager::CredentialCache credential_cache_;
   std::unique_ptr<MockPasswordManagerClient> mock_pwd_manager_client_;
   NiceMock<MockPasswordManagerDriver> mock_driver_;
+  raw_ptr<password_manager::PasswordManagerDriver> current_driver_ =
+      &mock_driver_;
   NiceMock<MockPasswordManager> mock_password_manager_;
   std::unique_ptr<MockPasswordGenerationFrameHelper> mock_frame_helper_;
   std::unique_ptr<password_manager::MockWebAuthnCredentialsDelegate>
@@ -1736,8 +1742,11 @@ TEST_F(PasswordAccessoryControllerTest, ShowAndSelectCredManReentryOption) {
 // Verify that when
 // WebAuthnCredentialsDelegate::IsSecurityKeyOrHybridFlowAvailable returns true,
 // the hybrid passkey option shows on the sheet, and selecting it triggers
-// hybrid passkey sign-in invocation.
-TEST_F(PasswordAccessoryControllerTest, ShowAndSelectHybridPasskeyOption) {
+// hybrid passkey sign-in invocation. Also verify that selecting the stale
+// option is ignored if the flow is no longer available when the option is
+// tapped (e.g. focus moved to a frame without the flow).
+TEST_F(PasswordAccessoryControllerTest,
+       ShowAndSelectOrIgnoreUnavailableHybridPasskeyOption) {
   ON_CALL(*webauthn_credentials_delegate(), IsSecurityKeyOrHybridFlowAvailable)
       .WillByDefault(Return(true));
   CreateSheetController();
@@ -1759,6 +1768,18 @@ TEST_F(PasswordAccessoryControllerTest, ShowAndSelectHybridPasskeyOption) {
           .Build());
 
   EXPECT_CALL(*webauthn_credentials_delegate(), LaunchSecurityKeyOrHybridFlow);
+
+  controller()->OnOptionSelected(
+      autofill::AccessoryAction::CROSS_DEVICE_PASSKEY);
+
+  // Verify the previous expectation before switching to the unavailable flow:
+  // the delegate of the frame that is focused now doesn't offer the flow, so
+  // tapping the stale option must not crash or launch the flow.
+  Mock::VerifyAndClearExpectations(webauthn_credentials_delegate());
+  ON_CALL(*webauthn_credentials_delegate(), IsSecurityKeyOrHybridFlowAvailable)
+      .WillByDefault(Return(false));
+  EXPECT_CALL(*webauthn_credentials_delegate(), LaunchSecurityKeyOrHybridFlow)
+      .Times(0);
 
   controller()->OnOptionSelected(
       autofill::AccessoryAction::CROSS_DEVICE_PASSKEY);
@@ -1945,6 +1966,22 @@ TEST_F(PasswordAccessoryControllerTest, LogBackupPasswordSelected) {
       password_manager::metrics_util::PasswordDropdownSelectedOption::
           kBackupPassword,
       1);
+}
+
+// Verifies `USE_OTHER_PASSWORD` is ignored without crashing when the focused
+// frame has no `PasswordManagerDriver` (e.g. Android inline PDF tabs, whose
+// main frame is hosted in a PDF process).
+TEST_F(PasswordAccessoryControllerTest, ShowAllPasswordsIgnoredWithoutDriver) {
+  CreateSheetController();
+  controller()->RefreshSuggestionsForField(
+      FocusedFieldType::kFillablePasswordField,
+      /*is_field_eligible_for_manual_generation=*/false);
+
+  set_driver(nullptr);
+  EXPECT_CALL(*mock_profile_password_store_,
+              GetAllLoginsWithAffiliationAndBrandingInformation)
+      .Times(0);
+  controller()->OnOptionSelected(AccessoryAction::USE_OTHER_PASSWORD);
 }
 
 class PasswordAccessoryControllerWithTestStoreTest

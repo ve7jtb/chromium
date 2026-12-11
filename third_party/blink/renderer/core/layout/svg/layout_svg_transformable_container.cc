@@ -97,7 +97,7 @@ SVGTransformChange LayoutSVGTransformableContainer::UpdateLocalTransform(
 gfx::Transform LayoutSVGTransformableContainer::ComputeLocalTransform3D(
     const gfx::RectF& reference_box) const {
   NOT_DESTROYED();
-  gfx::Transform matrix = TransformHelper::ComputeTransformIncludingMotion3D(
+  gfx::Transform matrix = transform_helper::ComputeTransformIncludingMotion3D(
       *GetElement(), reference_box);
   matrix.Translate(additional_translation_.x(), additional_translation_.y());
   return matrix;
@@ -129,18 +129,18 @@ void LayoutSVGTransformableContainer::StyleDidChange(
 
   // To support context-fill and context-stroke
   if (IsA<SVGUseElement>(element)) {
-    SVGResources::UpdatePaints(*this, old_style, new_style);
+    svg_resources::UpdatePaints(*this, old_style, new_style);
   }
 
-  TransformHelper::UpdateOffsetPath(element, old_style);
+  transform_helper::UpdateOffsetPath(element, old_style);
   SetTransformUsesReferenceBox(
-      TransformHelper::DependsOnReferenceBox(new_style));
+      transform_helper::DependsOnReferenceBox(new_style));
 }
 
 void LayoutSVGTransformableContainer::WillBeDestroyed(
     const ComputedStyle* style) {
   if (IsA<SVGUseElement>(GetElement())) {
-    SVGResources::ClearPaints(*this, style);
+    svg_resources::ClearPaints(*this, style);
   }
   LayoutSVGContainer::WillBeDestroyed(style);
 }

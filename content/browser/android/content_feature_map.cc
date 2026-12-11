@@ -54,13 +54,16 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &features::kAndroidDesktopZoomScaling,
     &features::kAndroidFallbackToNextSlot,
     &features::kAndroidForceTextInputStateUpdateUponFocus,
+    &features::kAndroidForceTextInputStateUpdateUponWindowFocus,
     &features::kAndroidMediaInsertion,
     &features::kAndroidPkAutocorrectUnderline,
     &features::kAndroidPkAutocorrectUnderlineV2,
     &features::kAndroidRemoveSetLocalFocusWorkaroundOnBaklava,
     &features::kAndroidReplayDelKeyEvent,
     &features::kAndroidRestartInputAfterHiddenStateUpdate,
+    &features::kAndroidSpeechRecognitionAudioLevels,
     &features::kAndroidSpeechRecognitionInProcessAudio,
+    &features::kClankStartupOptimizations,
     &features::kStrictHighRankProcessLRU,
     &features::kFedCm,
     &features::kFedCmActiveModeMultipleIdentityProviders,
@@ -83,7 +86,6 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &features::kTextClassifierTimeout,
     &features::kJavalessRendererExperimentOn,
     &features::kBtmTtl,
-    &features::kSpareRendererProcessPriority,
 };
 
 // static

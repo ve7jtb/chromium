@@ -103,6 +103,9 @@ struct LaunchpadTask {
   array<SourceReference> source_references;
   // Structured next-step actions for completing or continuing this task.
   array<LaunchpadAction> actions;
+  // Localized deadline label (e.g., "Due today", "Due in 2 hours"), or empty
+  // when unset or expired.
+  string deadline_label;
 };
 
 // Generation state and status metadata tracked by `LaunchpadService`

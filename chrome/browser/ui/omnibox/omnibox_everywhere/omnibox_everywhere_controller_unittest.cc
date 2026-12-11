@@ -16,6 +16,7 @@
 #include "base/test/scoped_path_override.h"
 #include "base/test/test_future.h"
 #include "base/values.h"
+#include "build/branding_buildflags.h"
 #include "build/build_config.h"
 #include "chrome/browser/background/omnibox_everywhere/omnibox_everywhere_background_mode_manager.h"
 #include "chrome/browser/global_features.h"
@@ -29,8 +30,11 @@
 #include "chrome/browser/status_icons/status_icon.h"
 #include "chrome/browser/status_icons/status_tray.h"
 #include "chrome/browser/ui/browser_window/test/mock_browser_window_interface.h"
+#include "chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_icon.h"
 #include "chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_prefs.h"
 #include "chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_ui_manager.h"
+#include "chrome/browser/ui/omnibox/omnibox_everywhere_service.h"
+#include "chrome/browser/ui/omnibox/omnibox_everywhere_service_factory.h"
 #include "chrome/browser/ui/omnibox/omnibox_next_features.h"
 #include "chrome/browser/ui/webui/top_chrome/webui_contents_wrapper.h"
 #include "chrome/common/chrome_constants.h"
@@ -42,6 +46,7 @@
 #include "chrome/test/base/testing_profile.h"
 #include "chrome/test/base/testing_profile_manager.h"
 #include "chrome/test/views/chrome_views_test_base.h"
+#include "components/keyed_service/content/browser_context_keyed_service_factory.h"
 #include "components/prefs/testing_pref_service.h"
 #include "components/search_engines/template_url.h"
 #include "components/search_engines/template_url_data.h"
@@ -147,6 +152,8 @@ class OmniboxEverywhereControllerTest : public ChromeViewsTestBase {
     ASSERT_TRUE(temp_start_menu_dir_.CreateUniqueTempDir());
     start_menu_override_.emplace(base::DIR_START_MENU,
                                  temp_start_menu_dir_.GetPath());
+    taskbar_pins_override_.emplace(base::DIR_TASKBAR_PINS);
+    implicit_app_shortcuts_override_.emplace(base::DIR_IMPLICIT_APP_SHORTCUTS);
 #endif
     ChromeViewsTestBase::SetUp();
     profile_ = std::make_unique<TestingProfile>();
@@ -195,6 +202,8 @@ class OmniboxEverywhereControllerTest : public ChromeViewsTestBase {
 #if BUILDFLAG(IS_WIN)
   base::ScopedTempDir temp_start_menu_dir_;
   std::optional<base::ScopedPathOverride> start_menu_override_;
+  std::optional<base::ScopedPathOverride> taskbar_pins_override_;
+  std::optional<base::ScopedPathOverride> implicit_app_shortcuts_override_;
 #endif
 };
 
@@ -553,7 +562,7 @@ TEST_F(OmniboxEverywhereControllerTest, HideEphemeralMode) {
   EXPECT_FALSE(controller.IsVisible());
 }
 
-TEST_F(OmniboxEverywhereControllerTest, NonGoogleDseBlocksOnInvoke) {
+TEST_F(OmniboxEverywhereControllerTest, NonGoogleDseAllowsOnInvoke) {
   SetDefaultSearchProvider(false);
 
   FakeGlobalAcceleratorListener fake_listener;
@@ -568,11 +577,40 @@ TEST_F(OmniboxEverywhereControllerTest, NonGoogleDseBlocksOnInvoke) {
 
   controller.OnInvoke(omnibox_everywhere::InvocationSource::kGlobalHotkey,
                       profile_.get(), GetContext());
-  EXPECT_FALSE(controller.IsVisible());
+  EXPECT_EQ(profile_.get(), controller.target_profile());
+  EXPECT_TRUE(controller.IsVisible());
+}
 
-  controller.OnInvoke(omnibox_everywhere::InvocationSource::kProfilePicker,
-                      profile_.get());
-  EXPECT_FALSE(controller.IsVisible());
+TEST_F(OmniboxEverywhereControllerTest, IneligibleProfileBlocksOnInvoke) {
+  FakeGlobalAcceleratorListener fake_listener;
+  omnibox_everywhere::OmniboxEverywhereController controller(
+      base::BindRepeating(
+          [](Profile* profile) -> std::unique_ptr<WebUIContentsWrapper> {
+            return std::make_unique<TestWebUIContentsWrapper>(profile);
+          }),
+      &fake_listener);
+
+  Profile* otr_profile =
+      profile_->GetPrimaryOTRProfile(/*create_if_needed=*/true);
+  TestingProfile::Builder ineligible_builder;
+  ineligible_builder.AddTestingFactory(
+      OmniboxEverywhereServiceFactory::GetInstance(),
+      BrowserContextKeyedServiceFactory::TestingFactory());
+  std::unique_ptr<TestingProfile> ineligible_profile =
+      ineligible_builder.Build();
+
+  for (Profile* profile : {static_cast<Profile*>(nullptr), otr_profile,
+                           static_cast<Profile*>(ineligible_profile.get())}) {
+    controller.OnInvoke(omnibox_everywhere::InvocationSource::kGlobalHotkey,
+                        profile, GetContext());
+    EXPECT_FALSE(controller.IsVisible());
+    EXPECT_EQ(nullptr, controller.target_profile());
+
+    controller.OnInvoke(omnibox_everywhere::InvocationSource::kProfilePicker,
+                        profile, GetContext());
+    EXPECT_FALSE(controller.IsVisible());
+    EXPECT_EQ(nullptr, controller.target_profile());
+  }
 }
 
 TEST_F(OmniboxEverywhereControllerTest, NoHotkeyByDefaultOnStartup) {
@@ -774,8 +812,13 @@ TEST_F(OmniboxEverywhereControllerTest,
   EXPECT_EQ(profile_.get(), controller.target_profile());
 
   // Passing an ineligible profile (e.g. missing service) is a NO-OP.
-  TestingProfile ineligible_profile;
-  controller.SetTargetProfile(&ineligible_profile);
+  TestingProfile::Builder ineligible_builder;
+  ineligible_builder.AddTestingFactory(
+      OmniboxEverywhereServiceFactory::GetInstance(),
+      BrowserContextKeyedServiceFactory::TestingFactory());
+  std::unique_ptr<TestingProfile> ineligible_profile =
+      ineligible_builder.Build();
+  controller.SetTargetProfile(ineligible_profile.get());
   EXPECT_EQ(profile_.get(), controller.target_profile());
 
   // Explicitly passing nullptr clears target profile to nullptr.
@@ -987,11 +1030,16 @@ TEST_F(OmniboxEverywhereControllerTest, MAYBE_InvokeForStartupIneligibleFails) {
       GetContext()));
   EXPECT_FALSE(controller.IsVisible());
 
-  // Launching with non-Google DSE profile fails.
-  TestingProfile non_dse_profile;
+  // Launching with a profile missing OmniboxEverywhereService fails.
+  TestingProfile::Builder ineligible_builder;
+  ineligible_builder.AddTestingFactory(
+      OmniboxEverywhereServiceFactory::GetInstance(),
+      BrowserContextKeyedServiceFactory::TestingFactory());
+  std::unique_ptr<TestingProfile> ineligible_profile =
+      ineligible_builder.Build();
   EXPECT_FALSE(controller.InvokeForStartup(
-      omnibox_everywhere::InvocationSource::kCommandLine, &non_dse_profile,
-      GetContext()));
+      omnibox_everywhere::InvocationSource::kCommandLine,
+      ineligible_profile.get(), GetContext()));
   EXPECT_FALSE(controller.IsVisible());
 }
 
@@ -1025,8 +1073,6 @@ TEST_F(OmniboxEverywhereControllerTest,
   EXPECT_EQ(profile_.get(), controller.target_profile());
   EXPECT_TRUE(controller.IsVisible());
 }
-
-
 
 TEST_F(OmniboxEverywhereControllerTest, PinToTaskbar) {
   base::HistogramTester histogram_tester;
@@ -1689,4 +1735,153 @@ TEST_F(OmniboxEverywhereControllerTest,
     EXPECT_GT(status_icon->set_image_count(), count_after_other);
   }
   TestingBrowserProcess::GetGlobal()->SetStatusTray(nullptr);
+}
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+TEST_F(OmniboxEverywhereGlobalFeaturesTest,
+       SwitchToProfileInvokesAndFallsBackToPicker) {
+#if BUILDFLAG(IS_WIN)
+  base::ScopedTempDir temp_start_menu_dir;
+  ASSERT_TRUE(temp_start_menu_dir.CreateUniqueTempDir());
+  base::ScopedPathOverride start_menu_override(base::DIR_START_MENU,
+                                               temp_start_menu_dir.GetPath());
+  base::ScopedPathOverride taskbar_pins_override(base::DIR_TASKBAR_PINS);
+  base::ScopedPathOverride implicit_app_shortcuts_override(
+      base::DIR_IMPLICIT_APP_SHORTCUTS);
+#endif
+  base::test::ScopedFeatureList feature_list{omnibox::kOmniboxEverywhere};
+  TestingProfileManager* profile_manager =
+      TestingBrowserProcess::GetGlobal()->SetUpGlobalFeaturesForTesting(
+          /*profile_manager=*/true);
+  ASSERT_TRUE(profile_manager);
+  TestingBrowserProcess::GetGlobal()->GetTestingLocalState()->SetBoolean(
+      omnibox_everywhere::prefs::kOmniboxEverywhereEnabled, true);
+
+  TestingProfile* source_profile =
+      profile_manager->CreateTestingProfile("source");
+  TestingProfile* target_profile =
+      profile_manager->CreateTestingProfile("target");
+  {
+    TemplateURLServiceFactoryTestUtil turl_util(target_profile);
+    turl_util.VerifyLoad();
+    TemplateURLData template_url_data;
+    template_url_data.SetShortName(u"Google");
+    template_url_data.SetKeyword(u"google.com");
+    template_url_data.SetURL("https://www.google.com/search?q={searchTerms}");
+    TemplateURL* default_turl = turl_util.model()->Add(
+        std::make_unique<TemplateURL>(template_url_data));
+    turl_util.model()->SetUserSelectedDefaultSearchProvider(default_turl);
+
+    OmniboxEverywhereService* service =
+        OmniboxEverywhereServiceFactory::GetForProfile(source_profile);
+    ASSERT_TRUE(service);
+
+    auto* controller = TestingBrowserProcess::GetGlobal()
+                           ->GetFeatures()
+                           ->omnibox_everywhere_controller();
+    controller->ui_manager()->set_contents_wrapper_factory_for_testing(
+        base::BindRepeating(
+            [](Profile* profile) -> std::unique_ptr<WebUIContentsWrapper> {
+              return std::make_unique<TestWebUIContentsWrapper>(profile);
+            }));
+
+    std::unique_ptr<views::Widget> context_widget =
+        CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+    base::HistogramTester histograms;
+    service->SwitchToProfile(target_profile->GetPath(),
+                             context_widget->GetNativeWindow());
+    EXPECT_TRUE(base::test::RunUntil([&]() {
+      return histograms.GetBucketCount(
+                 "OmniboxEverywhere.InvocationSource",
+                 omnibox_everywhere::InvocationSource::kProfilePicker) == 1;
+    }));
+    EXPECT_EQ(target_profile, controller->ui_manager()->profile());
+
+    // Missing profile paths should not invoke a second time, and
+    // `OmniboxEverywhereService::SwitchToProfile()` should fall back to
+    // `ShowProfilePicker()`.
+    const base::FilePath missing_path =
+        profile_manager->profiles_dir().AppendASCII("missing");
+    EXPECT_FALSE(controller->InvokeForProfilePath(
+        missing_path, omnibox_everywhere::InvocationSource::kProfilePicker));
+    class TestSwitchService : public OmniboxEverywhereService {
+     public:
+      using OmniboxEverywhereService::OmniboxEverywhereService;
+      void ShowProfilePicker() override { show_picker_called = true; }
+      bool show_picker_called = false;
+    };
+    {
+      TestSwitchService test_switch_service(source_profile);
+      test_switch_service.SwitchToProfile(missing_path, gfx::NativeWindow());
+      EXPECT_TRUE(test_switch_service.show_picker_called);
+
+      // Ineligible (missing `OmniboxEverywhereService`) profile paths should
+      // also fall back to `ShowProfilePicker()`.
+      TestingProfile* ineligible_profile =
+          profile_manager->CreateTestingProfile(
+              "ineligible",
+              TestingProfile::TestingFactories{TestingProfile::TestingFactory{
+                  OmniboxEverywhereServiceFactory::GetInstance(),
+                  BrowserContextKeyedServiceFactory::TestingFactory()}});
+
+      test_switch_service.show_picker_called = false;
+      test_switch_service.SwitchToProfile(ineligible_profile->GetPath(),
+                                          gfx::NativeWindow());
+      EXPECT_TRUE(test_switch_service.show_picker_called);
+
+      // If an already-loaded target profile is destroyed before the posted
+      // `LoadProfileAsync()` task runs, `SwitchToProfile()` should safely fall
+      // back to `ShowProfilePicker()` rather than dereferencing a dangling
+      // `Profile*`.
+      TestingProfile* ephemeral_profile =
+          profile_manager->CreateTestingProfile("ephemeral");
+      TemplateURLServiceFactoryTestUtil ephemeral_turl_util(ephemeral_profile);
+      ephemeral_turl_util.VerifyLoad();
+      test_switch_service.show_picker_called = false;
+      test_switch_service.SwitchToProfile(ephemeral_profile->GetPath(),
+                                          gfx::NativeWindow());
+      profile_manager->DeleteTestingProfile("ephemeral");
+      base::RunLoop().RunUntilIdle();
+      EXPECT_TRUE(test_switch_service.show_picker_called);
+
+      test_switch_service.Shutdown();
+    }
+    histograms.ExpectUniqueSample(
+        "OmniboxEverywhere.InvocationSource",
+        omnibox_everywhere::InvocationSource::kProfilePicker, 1);
+
+    controller->ui_manager()->Shutdown();
+    base::RunLoop().RunUntilIdle();
+  }
+  TestingBrowserProcess::GetGlobal()->TearDownGlobalFeaturesForTesting();
+}
+#endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+
+TEST_F(OmniboxEverywhereControllerTest, SearchEngineIconFollowsTargetProfile) {
+  TestingPrefServiceSimple* local_state =
+      TestingBrowserProcess::GetGlobal()->GetTestingLocalState();
+  local_state->SetBoolean(omnibox_everywhere::prefs::kOmniboxEverywhereEnabled,
+                          false);
+
+  omnibox_everywhere::OmniboxEverywhereController controller;
+  controller.SetTargetProfile(profile_.get());
+  EXPECT_EQ(controller.ui_manager()->search_engine_icon_for_testing(),
+            omnibox_everywhere::SearchEngineIcon::kUnknown);
+
+  local_state->SetBoolean(omnibox_everywhere::prefs::kOmniboxEverywhereEnabled,
+                          true);
+  EXPECT_EQ(controller.ui_manager()->search_engine_icon_for_testing(),
+            BUILDFLAG(GOOGLE_CHROME_BRANDING)
+                ? omnibox_everywhere::SearchEngineIcon::kGoogle
+                : omnibox_everywhere::SearchEngineIcon::kGeneric);
+
+  SetDefaultSearchProvider(false);
+  EXPECT_EQ(controller.ui_manager()->search_engine_icon_for_testing(),
+            omnibox_everywhere::SearchEngineIcon::kGeneric);
+
+  SetDefaultSearchProvider(true);
+  EXPECT_EQ(controller.ui_manager()->search_engine_icon_for_testing(),
+            BUILDFLAG(GOOGLE_CHROME_BRANDING)
+                ? omnibox_everywhere::SearchEngineIcon::kGoogle
+                : omnibox_everywhere::SearchEngineIcon::kGeneric);
 }

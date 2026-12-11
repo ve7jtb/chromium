@@ -55,6 +55,10 @@ source_set("metrics") {
     "//chrome/browser:chrome_browser_field_trials",
     "//chrome/browser:main_extra_parts",
     "//chrome/browser:memory_details",
+
+    # TODO(crbug.com/504980566): Move to `:impl` once `:metrics` headers and
+    # downstream callers (e.g. `profiles:misc`, `safe_browsing`, `enterprise/*`)
+    # declare their direct `//chrome/browser/policy` and transitive deps.
     "//chrome/browser/policy",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/resource_coordinator:mojo_bindings",
@@ -293,6 +297,7 @@ source_set("impl") {
     "//chrome/browser/net",
     "//chrome/browser/page_load_metrics",
     "//chrome/browser/performance_manager",
+    "//chrome/browser/policy",
     "//chrome/browser/prefs",
     "//chrome/browser/reading_list",
     "//chrome/browser/regional_capabilities",
@@ -401,7 +406,6 @@ source_set("impl") {
       "//chrome/browser/ui/tabs:features",
       "//chrome/browser/ui/tabs:tab_enums",
       "//chrome/browser/ui/tabs:tab_strip",
-      "//chrome/browser/ui/waap:manager",
       "//chrome/browser/ui/webui/webui_toolbar:initial_webui_features_switch",
       "//chrome/browser/web_applications:web_applications_metrics",
     ]
@@ -454,6 +458,7 @@ source_set("impl") {
       "//chrome/browser/ash/system_web_apps/apps/personalization_app",
       "//chrome/browser/ui/ash/shelf:chrome_shelf_metrics_provider",
       "//chrome/browser/ui/webui/ash/settings/services/metrics",
+      "//chrome/common",
       "//chromeos/ash/components/browser_context_helper",
       "//chromeos/ash/components/demo_mode",
       "//chromeos/ash/components/signin:identity_manager_provider",
@@ -725,6 +730,7 @@ source_set("unit_tests") {
       "//chromeos/dbus/power",
       "//chromeos/dbus/u2f",
       "//components/account_id",
+      "//components/metrics/structured:structured_events",
       "//components/metrics/structured:test_support",
       "//components/session_manager/core",
       "//components/session_manager/test:test_support",
@@ -855,6 +861,7 @@ if (!is_android) {
       "//base",
       "//chrome/browser:chrome_browser_main",
       "//chrome/browser:flags",
+      "//chrome/browser:startup_data",
       "//chrome/browser/metrics/structured:test_support",
       "//chrome/browser/sync",
       "//chrome/browser/sync/test/integration:sync_integration_test_support",

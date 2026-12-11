@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import {Colors, LetterSpacing, LineFocus, LineSpacing, ReadAnythingPresentationState} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
+import {Colors, LetterSpacing, LineFocus, LineSpacing, ReadAnythingWebUiOwner} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
 import type {OriginalPageMetrics, VisualBrowserProxy} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
 import {FakeChromeEvent} from 'chrome-untrusted://webui-test/fake_chrome_event.js';
 import {TestBrowserProxy} from 'chrome-untrusted://webui-test/test_browser_proxy.js';
@@ -10,7 +10,7 @@ import {TestBrowserProxy} from 'chrome-untrusted://webui-test/test_browser_proxy
 export class TestVisualBrowserProxy extends TestBrowserProxy implements
     VisualBrowserProxy {
   onPinStateReceived = new FakeChromeEvent();
-  onPresentationStateReceived = new FakeChromeEvent();
+  onWebUiOwnerReceived = new FakeChromeEvent();
   restoreSettingsFromPrefs = new FakeChromeEvent();
 
   fontName: string = 'Poppins';
@@ -27,8 +27,7 @@ export class TestVisualBrowserProxy extends TestBrowserProxy implements
   lineFocusOn: boolean = false;
   lineFocusValue: LineFocus = LineFocus.kOff;
   lineFocusLastNonDisabledValue: LineFocus = LineFocus.kOff;
-  activePresentationState: ReadAnythingPresentationState =
-      ReadAnythingPresentationState.kInSidePanel;
+  webUiOwner: ReadAnythingWebUiOwner|null = ReadAnythingWebUiOwner.kSidePanel;
   pdf: boolean = false;
   originalPageMetrics: OriginalPageMetrics = {
     hasMathML: false,
@@ -38,7 +37,7 @@ export class TestVisualBrowserProxy extends TestBrowserProxy implements
   maxLineWidth: number = 60;
   letterSpacing: LetterSpacing = LetterSpacing.kStandard;
   colorTheme: Colors = Colors.kDefault;
-  translateEntryPointEnabled: boolean = false;
+  translationEnabled: boolean = false;
   experimentalPlaybackUiEnabled: boolean = false;
   imagesEnabled: boolean = true;
   linksEnabled: boolean = true;
@@ -69,7 +68,7 @@ export class TestVisualBrowserProxy extends TestBrowserProxy implements
       'onLineFocusChanged',
       'onFontSizeChanged',
       'onFontSizeReset',
-      'isReadAnythingTranslateEntryPointEnabled',
+      'isReadAnythingTranslationEnabled',
       'onTranslationRequested',
       'togglePresentation',
       'togglePinState',
@@ -81,7 +80,7 @@ export class TestVisualBrowserProxy extends TestBrowserProxy implements
       'isReadAnythingImprovedUiEnabled',
       'isImagesEnabled',
       'isLinksEnabled',
-      'getActivePresentationState',
+      'getWebUiOwner',
       'isPdf',
       'getMaxLineWidth',
       'getOriginalPageMetrics',
@@ -201,9 +200,9 @@ export class TestVisualBrowserProxy extends TestBrowserProxy implements
     return this.linksEnabled;
   }
 
-  getActivePresentationState(): ReadAnythingPresentationState {
-    this.methodCalled('getActivePresentationState');
-    return this.activePresentationState;
+  getWebUiOwner(): ReadAnythingWebUiOwner|null {
+    this.methodCalled('getWebUiOwner');
+    return this.webUiOwner;
   }
 
   isPdf(): boolean {
@@ -249,9 +248,9 @@ export class TestVisualBrowserProxy extends TestBrowserProxy implements
     this.fontSize = this.defaultFontSize;
   }
 
-  isReadAnythingTranslateEntryPointEnabled(): boolean {
-    this.methodCalled('isReadAnythingTranslateEntryPointEnabled');
-    return this.translateEntryPointEnabled;
+  isReadAnythingTranslationEnabled(): boolean {
+    this.methodCalled('isReadAnythingTranslationEnabled');
+    return this.translationEnabled;
   }
 
   onTranslationRequested(): void {

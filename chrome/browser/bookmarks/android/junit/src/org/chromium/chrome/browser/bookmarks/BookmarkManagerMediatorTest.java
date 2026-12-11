@@ -18,6 +18,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
@@ -95,7 +96,7 @@ import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.incognito.IncognitoUtils;
 import org.chromium.chrome.browser.incognito.IncognitoUtilsJni;
-import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
+import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.price_tracking.PriceDropNotificationManager;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileManager;
@@ -132,6 +133,7 @@ import org.chromium.components.payments.ui.CurrencyFormatterJni;
 import org.chromium.components.power_bookmarks.PowerBookmarkMeta;
 import org.chromium.components.power_bookmarks.ProductPrice;
 import org.chromium.components.power_bookmarks.ShoppingSpecifics;
+import org.chromium.components.prefs.PrefService;
 import org.chromium.components.signin.SigninFeatures;
 import org.chromium.components.signin.identitymanager.IdentityManager;
 import org.chromium.components.sync.DataType;
@@ -140,6 +142,7 @@ import org.chromium.components.sync.SyncService;
 import org.chromium.components.sync.SyncService.SyncStateChangedListener;
 import org.chromium.components.url_formatter.SchemeDisplay;
 import org.chromium.components.url_formatter.UrlFormatter;
+import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.ui.base.Clipboard;
 import org.chromium.ui.base.DeviceInput;
 import org.chromium.ui.base.TestActivity;
@@ -269,6 +272,7 @@ public class BookmarkManagerMediatorTest {
     @Captor private ArgumentCaptor<OnScrollListener> mOnScrollListenerCaptor;
     @Captor private ArgumentCaptor<SubscriptionsObserver> mSubscriptionsObserver;
     @Captor private ArgumentCaptor<Snackbar> mSnackbarCaptor;
+    @Captor private ArgumentCaptor<Callback<List<BookmarkId>>> mPriceTrackedBookmarksCallbackCaptor;
 
     private GURL mExampleUrl;
     private String mExampleUrlFormatted;
@@ -308,6 +312,7 @@ public class BookmarkManagerMediatorTest {
     private Activity mActivity;
     private TestSelectableListLayout mSelectableListLayout;
     private RecyclerView mRecyclerView;
+    private Boolean mInTouchModeOverride;
     private LinearLayoutManager mLayoutManager;
     private BookmarkManagerMediator mMediator;
     private DragReorderableRecyclerViewAdapter mDragReorderableRecyclerViewAdapter;
@@ -330,7 +335,11 @@ public class BookmarkManagerMediatorTest {
                         mExampleUrl, SchemeDisplay.OMIT_HTTP_AND_HTTPS);
 
         mBitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
-        mBookmarkUiPrefs = new BookmarkUiPrefs(ChromeSharedPreferences.getInstance());
+        PrefService prefService = PrefService.createForTesting();
+        prefService.setInteger(Pref.BOOKMARKS_ROW_DISPLAY, BookmarkRowDisplayPref.VISUAL);
+        prefService.setInteger(Pref.BOOKMARKS_ROW_SORT_ORDER, BookmarkRowSortOrder.MANUAL);
+        UserPrefs.setPrefServiceForTesting(mOriginalProfile, prefService);
+        mBookmarkUiPrefs = new BookmarkUiPrefs(prefService);
         mDesktopFolderItem =
                 new BookmarkItem(
                         mDesktopFolderId,
@@ -551,7 +560,15 @@ public class BookmarkManagerMediatorTest {
 
         // Setup SelectableListLayout and RecyclerView.
         mSelectableListLayout = new TestSelectableListLayout(mActivity);
-        mRecyclerView = new RecyclerView(mActivity);
+        mRecyclerView =
+                new RecyclerView(mActivity) {
+                    @Override
+                    public boolean isInTouchMode() {
+                        return mInTouchModeOverride != null
+                                ? mInTouchModeOverride
+                                : super.isInTouchMode();
+                    }
+                };
         mLayoutManager = spy(new LinearLayoutManager(mActivity));
         mRecyclerView.setLayoutManager(mLayoutManager);
         mActivity.setContentView(mRecyclerView);
@@ -719,6 +736,32 @@ public class BookmarkManagerMediatorTest {
 
     private void verifyCurrentBookmarkIds(BookmarkId... expectedBookmarkIds) {
         BookmarkModelListTestUtil.verifyModelListHasBookmarkIds(mModelList, expectedBookmarkIds);
+    }
+
+    private void stubPriceTrackedBookmarks(BookmarkId... bookmarkIds) {
+        doCallback(
+                        /* index= */ 0,
+                        (Callback<List<BookmarkId>> callback) ->
+                                callback.onResult(Arrays.asList(bookmarkIds)))
+                .when(mShoppingService)
+                .getAllPriceTrackedBookmarks(any());
+    }
+
+    private PropertyModel getSearchBoxModel() {
+        return mModelList.get(0).model;
+    }
+
+    private boolean isShoppingChipVisible() {
+        return getSearchBoxModel().get(BookmarkSearchBoxRowProperties.SHOPPING_CHIP_VISIBILITY);
+    }
+
+    private void openMobileFolderWithShoppingFilterEnabled() {
+        mMediator.openFolder(mMobileFolderId);
+        assertTrue(isShoppingChipVisible());
+        getSearchBoxModel()
+                .get(BookmarkSearchBoxRowProperties.SHOPPING_CHIP_TOGGLE_CALLBACK)
+                .onResult(/* result= */ true);
+        assertTrue(getSearchBoxModel().get(BookmarkSearchBoxRowProperties.SHOPPING_CHIP_SELECTED));
     }
 
     @Test
@@ -1724,12 +1767,9 @@ public class BookmarkManagerMediatorTest {
         mMediator.openFolder(mFolderId1);
 
         PropertyModel model = mModelList.get(0).model;
-        assertTrue(model.get(BookmarkSearchBoxRowProperties.SHOPPING_CHIP_VISIBILITY));
-        model.get(BookmarkSearchBoxRowProperties.SHOPPING_CHIP_TOGGLE_CALLBACK).onResult(true);
+        assertFalse(model.get(BookmarkSearchBoxRowProperties.SHOPPING_CHIP_VISIBILITY));
 
-        assertBookmarkListEmpty();
-
-        // Simulate creation of a tracked product.
+        // Simulate creation of a tracked product inside mFolderId1.
         BookmarkId trackedProductBookmarkId = new BookmarkId(9999L, 0);
         BookmarkItem trackedProductBookmark =
                 new BookmarkItem(
@@ -1766,10 +1806,15 @@ public class BookmarkManagerMediatorTest {
         mBookmarkModelObserverArgumentCaptor.getValue().bookmarkModelChanged();
 
         doReturn(true).when(mShoppingService).isSubscribedFromCache(any());
+        stubPriceTrackedBookmarks(mPriceTrackedBookmarkId, trackedProductBookmarkId);
 
         mSubscriptionsObserver.getValue().onSubscribe(sub, true);
 
-        assertEquals(2, mModelList.size());
+        model = mModelList.get(0).model;
+        assertTrue(model.get(BookmarkSearchBoxRowProperties.SHOPPING_CHIP_VISIBILITY));
+        model.get(BookmarkSearchBoxRowProperties.SHOPPING_CHIP_TOGGLE_CALLBACK)
+                .onResult(/* result= */ true);
+        verifyCurrentBookmarkIds(null, trackedProductBookmarkId);
     }
 
     @Test
@@ -2802,6 +2847,116 @@ public class BookmarkManagerMediatorTest {
     }
 
     @Test
+    public void testOpenFolder_keyboardNavigateUp_restoresFocusToClosedFolder() {
+        mInTouchModeOverride = false;
+        try {
+            finishLoading();
+            mMediator.openFolder(mFolderId1);
+            mMediator.openFolder(mFolderId2);
+            clearInvocations(mLayoutManager);
+
+            mMediator.openFolder(mFolderId1);
+
+            int expectedPosition = mMediator.getPositionForBookmark(mFolderId2);
+            assertTrue(expectedPosition >= 0);
+            verify(mLayoutManager).scrollToPosition(expectedPosition);
+
+            layoutRecyclerView();
+            mRecyclerView.getViewTreeObserver().dispatchOnPreDraw();
+
+            assertTrue(
+                    mRecyclerView
+                            .findViewHolderForAdapterPosition(expectedPosition)
+                            .itemView
+                            .isFocused());
+        } finally {
+            mInTouchModeOverride = null;
+        }
+    }
+
+    @Test
+    public void testOpenFolder_touchNavigateUp_doesNotRequestFolderFocus() {
+        mInTouchModeOverride = true;
+        try {
+            finishLoading();
+            mMediator.openFolder(mFolderId1);
+            mMediator.openFolder(mFolderId2);
+            clearInvocations(mLayoutManager);
+
+            mMediator.openFolder(mFolderId1);
+            layoutRecyclerView();
+            mRecyclerView.getViewTreeObserver().dispatchOnPreDraw();
+
+            verify(mLayoutManager).scrollToPosition(0);
+            int folderPosition = mMediator.getPositionForBookmark(mFolderId2);
+            assertTrue(folderPosition >= 0);
+            assertFalse(
+                    mRecyclerView
+                            .findViewHolderForAdapterPosition(folderPosition)
+                            .itemView
+                            .isFocused());
+        } finally {
+            mInTouchModeOverride = null;
+        }
+    }
+
+    @Test
+    public void testOnBackPressed_keyboardNavigateUp_restoresFocusToClosedFolder() {
+        mInTouchModeOverride = false;
+        try {
+            finishLoading();
+            mMediator.openFolder(mFolderId1);
+            mMediator.openFolder(mFolderId2);
+            clearInvocations(mLayoutManager);
+
+            assertTrue(mMediator.onBackPressed());
+
+            int expectedPosition = mMediator.getPositionForBookmark(mFolderId2);
+            assertTrue(expectedPosition >= 0);
+            verify(mLayoutManager).scrollToPosition(expectedPosition);
+
+            layoutRecyclerView();
+            mRecyclerView.getViewTreeObserver().dispatchOnPreDraw();
+
+            assertTrue(
+                    mRecyclerView
+                            .findViewHolderForAdapterPosition(expectedPosition)
+                            .itemView
+                            .isFocused());
+        } finally {
+            mInTouchModeOverride = null;
+        }
+    }
+
+    @Test
+    public void testUpdateForUrl_keyboardNavigateUp_restoresFocusToClosedFolder() {
+        mInTouchModeOverride = false;
+        try {
+            finishLoading();
+            mMediator.openFolder(mFolderId1);
+            mMediator.openFolder(mFolderId2);
+            clearInvocations(mLayoutManager);
+
+            mMediator.updateForUrl(BookmarkUiState.createFolderUrl(mFolderId1).toString());
+
+            int expectedPosition = mMediator.getPositionForBookmark(mFolderId2);
+            assertTrue(expectedPosition >= 0);
+            verify(mLayoutManager).scrollToPosition(expectedPosition);
+
+            layoutRecyclerView();
+            mRecyclerView.getViewTreeObserver().dispatchOnPreDraw();
+
+            assertTrue(
+                    mRecyclerView
+                            .findViewHolderForAdapterPosition(expectedPosition)
+                            .itemView
+                            .isFocused());
+        } finally {
+            mInTouchModeOverride = null;
+        }
+    }
+
+    @Test
     public void testFocusRowForBookmark_selectionCancelledBeforeExecution_noFocus() {
         finishLoading();
         mMediator.openFolder(mFolderId1);
@@ -3020,16 +3175,40 @@ public class BookmarkManagerMediatorTest {
     }
 
     @Test
-    public void testSearchBox_priceTrackingFilterVisible() {
+    public void testSearchBox_priceTrackingFilterVisibleOnlyInFoldersWithTrackedBookmarks() {
         finishLoading();
 
-        mMediator.openFolder(mFolderId3);
+        // Root folder is an ancestor of mMobileFolderId (which contains mPriceTrackedBookmarkId).
+        mMediator.openFolder(mRootFolderId);
+        assertTrue(isShoppingChipVisible());
 
+        // Folder containing the tracked bookmark shows the chip.
+        mMediator.openFolder(mMobileFolderId);
+        assertTrue(isShoppingChipVisible());
+
+        // Folder without tracked bookmarks hides the chip, and empty phone search keeps it hidden
+        // until non-empty search text is entered.
+        mMediator.openFolder(mFolderId3);
         assertBookmarkListEmpty();
         assertEquals(ViewType.SEARCH_BOX, mModelList.get(0).type);
+        assertFalse(isShoppingChipVisible());
+        mMediator.openSearchUi();
+        assertFalse(isShoppingChipVisible());
+        mMediator.search("query");
+        assertTrue(isShoppingChipVisible());
 
-        PropertyModel model = mModelList.get(0).model;
-        assertTrue(model.get(BookmarkSearchBoxRowProperties.SHOPPING_CHIP_VISIBILITY));
+        // Clearing search text while the shopping filter is active preserves the chip and filter
+        // instead of silently dropping it; toggling it off hides the chip again.
+        getSearchBoxModel()
+                .get(BookmarkSearchBoxRowProperties.SHOPPING_CHIP_TOGGLE_CALLBACK)
+                .onResult(/* result= */ true);
+        mMediator.search("");
+        assertTrue(isShoppingChipVisible());
+        assertTrue(getSearchBoxModel().get(BookmarkSearchBoxRowProperties.SHOPPING_CHIP_SELECTED));
+        getSearchBoxModel()
+                .get(BookmarkSearchBoxRowProperties.SHOPPING_CHIP_TOGGLE_CALLBACK)
+                .onResult(/* result= */ false);
+        assertFalse(isShoppingChipVisible());
     }
 
     @Test
@@ -3104,19 +3283,106 @@ public class BookmarkManagerMediatorTest {
     }
 
     @Test
-    public void testSearchBox_priceTrackingFilterClicked_noResults() {
+    public void testSearchBox_priceTrackingFilterClearedWhenNavigatingToFolderWithoutTracked() {
         finishLoading();
+        openMobileFolderWithShoppingFilterEnabled();
+
+        // Navigating to a folder without tracked products hides the chip, clears the filter,
+        // and still shows that folder's regular children.
+        mMediator.openFolder(mFolderId1);
+        assertFalse(isShoppingChipVisible());
+        assertFalse(getSearchBoxModel().get(BookmarkSearchBoxRowProperties.SHOPPING_CHIP_SELECTED));
+        verifyCurrentBookmarkIds(null, mFolderId2, mFolderId3);
+    }
+
+    @Test
+    public void testSearchBox_priceTrackingFilterClearedWhenTrackedBookmarkRemoved() {
+        finishLoading();
+        verify(mBookmarkModel).addObserver(mBookmarkModelObserverArgumentCaptor.capture());
+        doReturn(Arrays.asList(mPriceTrackedBookmarkId, mPartnerBookmarkFolderId))
+                .when(mBookmarkModel)
+                .getChildIds(mMobileFolderId);
+
+        openMobileFolderWithShoppingFilterEnabled();
+        verifyCurrentBookmarkIds(null, mPriceTrackedBookmarkId);
+
+        // Deleting the last tracked bookmark hides the chip, clears the active filter, and
+        // restores the remaining sibling items in the folder.
+        doReturn(Arrays.asList(mPartnerBookmarkFolderId))
+                .when(mBookmarkModel)
+                .getChildIds(mMobileFolderId);
+        doReturn(null).when(mBookmarkModel).getBookmarkById(mPriceTrackedBookmarkId);
+        mBookmarkModelObserverArgumentCaptor
+                .getValue()
+                .bookmarkNodeRemoved(
+                        mMobileFolderItem,
+                        /* oldIndex= */ 0,
+                        mPriceTrackedBookmarkItem,
+                        /* isDoingExtensiveChanges= */ false);
+
+        assertFalse(isShoppingChipVisible());
+        assertFalse(getSearchBoxModel().get(BookmarkSearchBoxRowProperties.SHOPPING_CHIP_SELECTED));
+        verifyCurrentBookmarkIds(null, mPartnerBookmarkFolderId);
+    }
+
+    @Test
+    public void testSearchBox_priceTrackingFilterHiddenWhenTrackedFolderRemoved() {
+        stubPriceTrackedBookmarks(mBookmarkId21);
+        finishLoading();
+        verify(mBookmarkModel).addObserver(mBookmarkModelObserverArgumentCaptor.capture());
 
         mMediator.openFolder(mFolderId1);
+        assertTrue(isShoppingChipVisible());
 
-        assertEquals(3, mModelList.size());
-        assertEquals(ViewType.SEARCH_BOX, mModelList.get(0).type);
+        // Deleting the subfolder containing the tracked bookmark prunes it and hides the chip.
+        doReturn(Arrays.asList(mFolderId3)).when(mBookmarkModel).getChildIds(mFolderId1);
+        doReturn(null).when(mBookmarkModel).getBookmarkById(mFolderId2);
+        doReturn(null).when(mBookmarkModel).getBookmarkById(mBookmarkId21);
+        mBookmarkModelObserverArgumentCaptor
+                .getValue()
+                .bookmarkNodeRemoved(
+                        mFolderItem1,
+                        /* oldIndex= */ 0,
+                        mFolderItem2,
+                        /* isDoingExtensiveChanges= */ false);
 
-        PropertyModel model = mModelList.get(0).model;
-        assertTrue(model.get(BookmarkSearchBoxRowProperties.SHOPPING_CHIP_VISIBILITY));
-        model.get(BookmarkSearchBoxRowProperties.SHOPPING_CHIP_TOGGLE_CALLBACK).onResult(true);
+        assertFalse(isShoppingChipVisible());
+        verifyCurrentBookmarkIds(null, mFolderId3);
+    }
 
-        assertBookmarkListEmpty();
+    @Test
+    public void testSearchBox_priceTrackingFilterClearedOnUnsubscribe() {
+        finishLoading();
+        verify(mShoppingService).addSubscriptionsObserver(mSubscriptionsObserver.capture());
+        openMobileFolderWithShoppingFilterEnabled();
+
+        doReturn(false).when(mShoppingService).isSubscribedFromCache(any());
+        stubPriceTrackedBookmarks();
+        CommerceSubscription sub =
+                PowerBookmarkUtils.createCommerceSubscriptionForShoppingSpecifics(
+                        ShoppingSpecifics.newBuilder().setProductClusterId(1).build());
+        mSubscriptionsObserver.getValue().onUnsubscribe(sub, /* succeeded= */ true);
+
+        assertFalse(isShoppingChipVisible());
+        assertFalse(getSearchBoxModel().get(BookmarkSearchBoxRowProperties.SHOPPING_CHIP_SELECTED));
+        verifyCurrentBookmarkIds(null, mPriceTrackedBookmarkId);
+    }
+
+    @Test
+    public void testSearchBox_priceTrackingCallbackCanceledOnDestroy() {
+        finishLoading();
+        mMediator.openFolder(mMobileFolderId);
+        assertTrue(isShoppingChipVisible());
+
+        clearInvocations(mShoppingService);
+        doNothing().when(mShoppingService).getAllPriceTrackedBookmarks(any());
+        mMediator.updateShoppingFilterVisibility();
+        verify(mShoppingService)
+                .getAllPriceTrackedBookmarks(mPriceTrackedBookmarksCallbackCaptor.capture());
+
+        mMediator.onDestroy();
+        mPriceTrackedBookmarksCallbackCaptor.getValue().onResult(Collections.emptyList());
+        assertTrue(isShoppingChipVisible());
     }
 
     @Test
@@ -3136,9 +3402,9 @@ public class BookmarkManagerMediatorTest {
     public void testSearchBox_priceTrackingFilterGoneWithoutBookmarks() {
         finishLoading();
 
-        mMediator.openFolder(mFolderId3);
+        mMediator.openFolder(mMobileFolderId);
 
-        assertBookmarkListEmpty();
+        assertEquals(2, mModelList.size());
         assertEquals(ViewType.SEARCH_BOX, mModelList.get(0).type);
 
         PropertyModel model = mModelList.get(0).model;
@@ -3153,8 +3419,8 @@ public class BookmarkManagerMediatorTest {
                 .when(mShoppingService)
                 .getAllPriceTrackedBookmarks(any());
 
-        mMediator.updateShoppingFilterVisible();
-        assertBookmarkListEmpty();
+        mMediator.updateShoppingFilterVisibility();
+        assertEquals(2, mModelList.size());
         assertEquals(ViewType.SEARCH_BOX, mModelList.get(0).type);
 
         model = mModelList.get(0).model;
@@ -3166,9 +3432,9 @@ public class BookmarkManagerMediatorTest {
         doReturn(false).when(mCommerceFeatureUtilsJniMock).isShoppingListEligible(anyLong());
         finishLoading();
 
-        mMediator.openFolder(mFolderId3);
+        mMediator.openFolder(mMobileFolderId);
 
-        assertBookmarkListEmpty();
+        assertEquals(2, mModelList.size());
         assertEquals(ViewType.SEARCH_BOX, mModelList.get(0).type);
 
         PropertyModel model = mModelList.get(0).model;
@@ -3265,6 +3531,7 @@ public class BookmarkManagerMediatorTest {
 
         // Measure number of #setBookmarks by counting #getChildIds.
         verify(mBookmarkModel, times(2)).getChildIds(mFolderId1);
+        verify(mShoppingService, times(2)).getAllPriceTrackedBookmarks(any());
         verifyCurrentBookmarkIds(null, mFolderId2);
     }
 
@@ -3286,6 +3553,7 @@ public class BookmarkManagerMediatorTest {
         mMediator.onDestroy();
         // Now give the pending task time to run. It should no-op, and not crash.
         RobolectricUtil.runAllBackgroundAndUi();
+        verify(mShoppingService, times(1)).getAllPriceTrackedBookmarks(any());
     }
 
     @Test

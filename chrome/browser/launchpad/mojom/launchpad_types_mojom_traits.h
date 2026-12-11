@@ -191,6 +191,10 @@ struct StructTraits<launchpad::mojom::LaunchpadTaskDataView,
       const launchpad::LaunchpadTask& task) {
     return task.actions;
   }
+  static const std::string& deadline_label(
+      const launchpad::LaunchpadTask& task) {
+    return task.deadline_label;
+  }
 
   static bool Read(launchpad::mojom::LaunchpadTaskDataView data,
                    launchpad::LaunchpadTask* out);

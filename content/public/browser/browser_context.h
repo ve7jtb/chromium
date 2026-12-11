@@ -27,10 +27,8 @@
 #include "content/public/browser/prefetch_request_status_listener.h"
 #include "content/public/browser/preload_pipeline_info.h"
 #include "content/public/browser/zoom_level_delegate.h"
-#include "mojo/public/cpp/bindings/pending_remote.h"
 #include "net/base/schemeful_site.h"
 #include "net/http/http_request_headers.h"
-#include "third_party/blink/public/mojom/blob/blob.mojom-forward.h"
 #include "third_party/blink/public/mojom/push_messaging/push_messaging.mojom-forward.h"
 #include "third_party/blink/public/mojom/push_messaging/push_messaging_status.mojom-forward.h"
 #include "third_party/perfetto/include/perfetto/tracing/traced_value_forward.h"
@@ -40,6 +38,7 @@ class GURL;
 namespace base {
 class ByteSize;
 class FilePath;
+class RefCountedMemory;
 }  // namespace base
 
 namespace download {
@@ -270,8 +269,10 @@ class CONTENT_EXPORT BrowserContext : public base::SupportsUserData {
 
   // This method should be called on UI thread and calls back on UI thread
   // as well. Note that retrieving a blob ptr out of BlobHandle can only be
-  // done on IO. |callback| returns a nullptr on failure.
-  void CreateMemoryBackedBlob(base::span<const uint8_t> data,
+  // done on IO. `data` must be non-null and must not be mutated after calling
+  // this method. `callback` always receives a non-null BlobHandle, though the
+  // underlying blob may be broken (e.g., if quota is exceeded).
+  void CreateMemoryBackedBlob(scoped_refptr<base::RefCountedMemory> data,
                               const std::string& content_type,
                               BlobCallback callback);
 
@@ -285,16 +286,6 @@ class CONTENT_EXPORT BrowserContext : public base::SupportsUserData {
 
   // Get a BlobStorageContext getter that needs to run on IO thread.
   BlobContextGetter GetBlobStorageContext();
-
-  // Returns a mojom::mojo::PendingRemote<blink::mojom::Blob> for a specific
-  // blob. If no blob exists with the given UUID, the
-  // mojo::PendingRemote<blink::mojom::Blob> pipe will close. This method should
-  // be called on the UI thread.
-  // TODO(mek): Blob UUIDs should be entirely internal to the blob system, so
-  // eliminate this method in favor of just passing around the
-  // mojo::PendingRemote<blink::mojom::Blob> directly.
-  mojo::PendingRemote<blink::mojom::Blob> GetBlobRemote(
-      const std::string& uuid);
 
   // Delivers a push message with |data| to the Service Worker identified by
   // |origin| and |service_worker_registration_id|. |record_network_requests|

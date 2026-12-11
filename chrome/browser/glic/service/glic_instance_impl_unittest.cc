@@ -4,17 +4,29 @@
 
 #include "chrome/browser/glic/service/glic_instance_impl.h"
 
+#include <cstdint>
 #include <memory>
+#include <string>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
+#include "base/time/time.h"
+#include "base/types/expected.h"
 #include "chrome/browser/actor/actor_keyed_service_factory.h"
+#include "chrome/browser/actor/actor_keyed_service_fake.h"
+#include "chrome/browser/glic/actor/glic_actor_task_manager.h"
+#include "chrome/browser/glic/common/glic_instance_observer.h"
 #include "chrome/browser/glic/glic_profile_manager.h"
+#include "chrome/browser/glic/host/glic.mojom.h"
+#include "chrome/browser/glic/host/host.h"
+#include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/glic/public/glic_invoke_options.h"
 #include "chrome/browser/glic/public/glic_keyed_service.h"
@@ -30,6 +42,7 @@
 #include "chrome/browser/glic/test_support/mock_glic_keyed_service.h"
 #include "chrome/browser/glic/test_support/structured_metrics_test_util.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
+#include "chrome/common/chrome_features.h"
 #include "chrome/test/base/testing_browser_process.h"
 #include "chrome/test/base/testing_profile.h"
 #include "chrome/test/base/testing_profile_manager.h"
@@ -176,29 +189,40 @@ class TestGlicInstanceCoordinatorImpl : public GlicInstanceCoordinatorImpl {
   raw_ptr<content::TestWebContentsFactory> factory_;
 };
 
-class GlicInvocationHandleTest : public testing::Test {
+class GlicInstanceImplTestBase : public testing::Test {
  protected:
-  using ConversationTarget = std::
-      variant<DefaultConversation, NewConversation, ConversationId, InstanceId>;
-
-  struct TestTab {
-    TestTab(TestingProfile* profile, content::TestWebContentsFactory* factory)
-        : contents(factory->CreateWebContents(profile)), helper(&tab) {
-      ON_CALL(tab, GetContents()).WillByDefault(testing::Return(contents));
-      ON_CALL(tab, GetProfile()).WillByDefault(testing::Return(profile));
+  struct ScopedFeatureInit {
+    ScopedFeatureInit() = default;
+    ScopedFeatureInit(
+        const std::vector<base::test::FeatureRef>& enabled_features,
+        const std::vector<base::test::FeatureRef>& disabled_features) {
+      if (!enabled_features.empty() || !disabled_features.empty()) {
+        feature_list.InitWithFeatures(enabled_features, disabled_features);
+      }
     }
 
-    tabs::MockTabInterface tab;
-    raw_ptr<content::WebContents> contents = nullptr;
-    GlicInstanceHelper helper;
+    base::test::ScopedFeatureList feature_list;
   };
+
+  GlicInstanceImplTestBase() = default;
+  GlicInstanceImplTestBase(
+      const std::vector<base::test::FeatureRef>& enabled_features,
+      const std::vector<base::test::FeatureRef>& disabled_features)
+      : feature_init_(enabled_features, disabled_features) {}
 
   void SetUp() override {
     ASSERT_TRUE(profile_manager_.SetUp());
     TestingProfile::TestingFactories testing_factories;
     testing_factories.emplace_back(
+        actor::ActorKeyedServiceFactory::GetInstance(),
+        base::BindRepeating([](content::BrowserContext* context)
+                                -> std::unique_ptr<KeyedService> {
+          return std::make_unique<actor::ActorKeyedServiceFake>(
+              Profile::FromBrowserContext(context));
+        }));
+    testing_factories.emplace_back(
         GlicKeyedServiceFactory::GetInstance(),
-        base::BindRepeating(&GlicInvocationHandleTest::CreateGlicKeyedService,
+        base::BindRepeating(&GlicInstanceImplTestBase::CreateGlicKeyedService,
                             base::Unretained(this)));
     profile_ = profile_manager_.CreateTestingProfile(
         "test", std::move(testing_factories));
@@ -208,10 +232,6 @@ class GlicInvocationHandleTest : public testing::Test {
     ASSERT_TRUE(service);
     coordinator_ = std::make_unique<TestGlicInstanceCoordinatorImpl>(
         profile_, service, web_contents_factory_.get());
-    primary_tab_ =
-        std::make_unique<TestTab>(profile_, web_contents_factory_.get());
-    secondary_tab_ =
-        std::make_unique<TestTab>(profile_, web_contents_factory_.get());
   }
 
   std::unique_ptr<KeyedService> CreateGlicKeyedService(
@@ -230,11 +250,58 @@ class GlicInvocationHandleTest : public testing::Test {
       coordinator_->Shutdown();
       coordinator_.reset();
     }
-    secondary_tab_.reset();
-    primary_tab_.reset();
     web_contents_factory_.reset();
     profile_ = nullptr;
     profile_manager_.DeleteAllTestingProfiles();
+  }
+
+  // Must be initialized before `task_environment_` to avoid mutating the global
+  // `FeatureList` while ThreadPool workers are running.
+  ScopedFeatureInit feature_init_;
+  content::BrowserTaskEnvironment task_environment_{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  GlicEnabling::ScopedBypassEnablementChecksForTesting bypass_enablement_;
+  GlicProfileManager glic_profile_manager_;
+  TestingProfileManager profile_manager_{TestingBrowserProcess::GetGlobal()};
+  raw_ptr<TestingProfile> profile_ = nullptr;
+  std::unique_ptr<content::TestWebContentsFactory> web_contents_factory_;
+  std::unique_ptr<TestGlicInstanceCoordinatorImpl> coordinator_;
+};
+
+class GlicInvocationHandleTest : public GlicInstanceImplTestBase {
+ protected:
+  GlicInvocationHandleTest() = default;
+  explicit GlicInvocationHandleTest(
+      const std::vector<base::test::FeatureRef>& enabled_features)
+      : GlicInstanceImplTestBase(enabled_features, /*disabled_features=*/{}) {}
+
+  using ConversationTarget = std::
+      variant<DefaultConversation, NewConversation, ConversationId, InstanceId>;
+
+  struct TestTab {
+    TestTab(TestingProfile* profile, content::TestWebContentsFactory* factory)
+        : contents(factory->CreateWebContents(profile)), helper(&tab) {
+      ON_CALL(tab, GetContents()).WillByDefault(testing::Return(contents));
+      ON_CALL(tab, GetProfile()).WillByDefault(testing::Return(profile));
+    }
+
+    tabs::MockTabInterface tab;
+    raw_ptr<content::WebContents> contents = nullptr;
+    GlicInstanceHelper helper;
+  };
+
+  void SetUp() override {
+    GlicInstanceImplTestBase::SetUp();
+    primary_tab_ =
+        std::make_unique<TestTab>(profile_, web_contents_factory_.get());
+    secondary_tab_ =
+        std::make_unique<TestTab>(profile_, web_contents_factory_.get());
+  }
+
+  void TearDown() override {
+    secondary_tab_.reset();
+    primary_tab_.reset();
+    GlicInstanceImplTestBase::TearDown();
   }
 
   GlicInvocationHandle StartHiddenClientInvoke(
@@ -257,13 +324,24 @@ class GlicInvocationHandleTest : public testing::Test {
                                               std::move(auto_submit_options));
   }
 
-  content::BrowserTaskEnvironment task_environment_;
-  GlicEnabling::ScopedBypassEnablementChecksForTesting bypass_enablement_;
-  GlicProfileManager glic_profile_manager_;
-  TestingProfileManager profile_manager_{TestingBrowserProcess::GetGlobal()};
-  raw_ptr<TestingProfile> profile_ = nullptr;
-  std::unique_ptr<content::TestWebContentsFactory> web_contents_factory_;
-  std::unique_ptr<TestGlicInstanceCoordinatorImpl> coordinator_;
+  std::pair<GlicInstanceImpl*, FakeWebContentsManager*>
+  CreateHiddenInstanceForAwaitingResponseTest() {
+    base::test::TestFuture<GlicInvokeError> error_future;
+    GlicInvocationHandle handle = StartHiddenClientInvoke(
+        primary_tab_->tab, NewConversation{},
+        /*supersede_if_in_progress=*/false, error_future.GetCallback());
+    EXPECT_TRUE(handle);
+    auto* instance = static_cast<GlicInstanceImpl*>(handle.instance().get());
+    EXPECT_TRUE(instance);
+    auto* fake_contents = static_cast<FakeWebContentsManager*>(
+        instance->host().contents_manager());
+    EXPECT_TRUE(fake_contents);
+    handle.Cancel();
+    EXPECT_EQ(error_future.Get(), GlicInvokeError::kCancelled);
+    EXPECT_FALSE(instance->IsInvoking());
+    return {instance, fake_contents};
+  }
+
   std::unique_ptr<TestTab> primary_tab_;
   std::unique_ptr<TestTab> secondary_tab_;
 };
@@ -417,5 +495,331 @@ TEST_F(GlicInvocationHandleTest, InvokeTerminatedCapturesHostState) {
 }
 #endif  // BUILDFLAG(STRUCTURED_METRICS_ENABLED)
 
+class RecordingConversationStatusObserver : public GlicInstanceObserver {
+ public:
+  // GlicInstanceObserver:
+  void OnInstanceConversationStatusChanged(
+      const GlicInstance& instance,
+      const mojom::ConversationStatus& status) override {
+    observed_statuses_.push_back(status.which());
+  }
+
+  const std::vector<mojom::ConversationStatus::Tag>& observed_statuses() const {
+    return observed_statuses_;
+  }
+
+ private:
+  std::vector<mojom::ConversationStatus::Tag> observed_statuses_;
+};
+
+TEST_F(GlicInvocationHandleTest,
+       AwaitingResponseTracksConversationStatusAndHibernationGuard) {
+  auto [instance, fake_contents] =
+      CreateHiddenInstanceForAwaitingResponseTest();
+  ASSERT_TRUE(instance);
+  ASSERT_TRUE(fake_contents);
+
+  RecordingConversationStatusObserver observer;
+  instance->AddObserver(&observer);
+
+  EXPECT_FALSE(fake_contents->is_awaiting_response());
+  EXPECT_TRUE(instance->IsEligibleForHibernation());
+
+  // Register a conversation ID (as PreventDeletionOnClose() does) so direct
+  // OnUserInputSubmitted() does not block hibernation via the missing
+  // conversation ID guard, and verify it does not enter awaiting-response.
+  auto conv_info = mojom::ConversationInfo::New();
+  conv_info->conversation_id = "conv-awaiting-response";
+  instance->RegisterConversation(std::move(conv_info), base::DoNothing());
+  instance->OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                 mojom::PromptType::kUnspecified);
+  EXPECT_FALSE(fake_contents->is_awaiting_response());
+  EXPECT_TRUE(instance->IsEligibleForHibernation());
+
+  // Synthesized kResponding activates the keep-awake hold and blocks
+  // hibernation without firing GlicInstanceObserver notifications.
+  instance->OnConversationStatusChanged(
+      mojom::ConversationStatus::NewResponding(std::monostate{}),
+      Host::InstanceDelegate::ConversationStatusSource::kSynthesized);
+  EXPECT_TRUE(fake_contents->is_awaiting_response());
+  EXPECT_FALSE(instance->IsEligibleForHibernation());
+  EXPECT_TRUE(observer.observed_statuses().empty());
+
+  instance->OnConversationStatusChanged(
+      mojom::ConversationStatus::NewResponseReady(std::monostate{}),
+      Host::InstanceDelegate::ConversationStatusSource::kSynthesized);
+  EXPECT_FALSE(fake_contents->is_awaiting_response());
+  EXPECT_TRUE(instance->IsEligibleForHibernation());
+  EXPECT_TRUE(observer.observed_statuses().empty());
+
+  // Explicit updates drive both the hold and GlicInstanceObserver.
+  instance->OnConversationStatusChanged(
+      mojom::ConversationStatus::NewResponding(std::monostate{}),
+      Host::InstanceDelegate::ConversationStatusSource::kExplicit);
+  EXPECT_TRUE(fake_contents->is_awaiting_response());
+  EXPECT_FALSE(instance->IsEligibleForHibernation());
+
+  instance->OnConversationStatusChanged(
+      mojom::ConversationStatus::NewNeedsAttention(
+          mojom::ConversationNeedsAttention::New()),
+      Host::InstanceDelegate::ConversationStatusSource::kExplicit);
+  EXPECT_FALSE(fake_contents->is_awaiting_response());
+  EXPECT_TRUE(instance->IsEligibleForHibernation());
+  EXPECT_EQ(observer.observed_statuses(),
+            (std::vector<mojom::ConversationStatus::Tag>{
+                mojom::ConversationStatus::Tag::kResponding,
+                mojom::ConversationStatus::Tag::kNeedsAttention}));
+
+  instance->OnConversationStatusChanged(
+      mojom::ConversationStatus::NewResponding(std::monostate{}),
+      Host::InstanceDelegate::ConversationStatusSource::kExplicit);
+  EXPECT_TRUE(fake_contents->is_awaiting_response());
+
+  instance->OnWebClientCleared();
+  EXPECT_FALSE(fake_contents->is_awaiting_response());
+  EXPECT_TRUE(instance->IsEligibleForHibernation());
+  instance->RemoveObserver(&observer);
+}
+
+TEST_F(GlicInvocationHandleTest, AwaitingResponseClearsAfterSafetyTimeout) {
+  auto [instance, fake_contents] =
+      CreateHiddenInstanceForAwaitingResponseTest();
+  ASSERT_TRUE(instance);
+  ASSERT_TRUE(fake_contents);
+
+  instance->OnConversationStatusChanged(
+      mojom::ConversationStatus::NewResponding(std::monostate{}),
+      Host::InstanceDelegate::ConversationStatusSource::kExplicit);
+  EXPECT_TRUE(fake_contents->is_awaiting_response());
+  EXPECT_FALSE(instance->IsEligibleForHibernation());
+
+  task_environment_.FastForwardBy(base::Seconds(119));
+  EXPECT_TRUE(fake_contents->is_awaiting_response());
+
+  task_environment_.FastForwardBy(base::Seconds(2));
+  EXPECT_FALSE(fake_contents->is_awaiting_response());
+  EXPECT_TRUE(instance->IsEligibleForHibernation());
+}
+
+class GlicInvocationHandleActuationTest : public GlicInvocationHandleTest {
+ protected:
+  GlicInvocationHandleActuationTest()
+      : GlicInvocationHandleTest({features::kGlicActor,
+                                  features::kGlicActorPolicyControlExemption}) {
+  }
+};
+
+TEST_F(GlicInvocationHandleActuationTest,
+       AwaitingResponseTimeoutPausedDuringActuation) {
+  auto [instance, fake_contents] =
+      CreateHiddenInstanceForAwaitingResponseTest();
+  ASSERT_TRUE(instance);
+  ASSERT_TRUE(fake_contents);
+  ASSERT_TRUE(instance->GetActorTaskManager());
+
+  instance->OnConversationStatusChanged(
+      mojom::ConversationStatus::NewResponding(std::monostate{}),
+      Host::InstanceDelegate::ConversationStatusSource::kSynthesized);
+
+  mojo::Remote<mojom::ActorHandler> actor_handler;
+  mojo::PendingReceiver<mojom::ActorClient> actor_client_receiver;
+  instance->GetActorTaskManager()->Bind(
+      actor_handler.BindNewPipeAndPassReceiver(),
+      actor_client_receiver.InitWithNewPipeAndPassRemote());
+  base::ScopedClosureRunner unbind_session(
+      base::BindOnce(&GlicActorTaskManager::UnbindSession,
+                     base::Unretained(instance->GetActorTaskManager())));
+
+  base::test::TestFuture<base::expected<int32_t, mojom::CreateTaskErrorReason>>
+      create_future;
+  actor_handler->CreateTask(/*task_options=*/nullptr,
+                            create_future.GetCallback());
+  ASSERT_TRUE(create_future.Get().has_value());
+  ASSERT_TRUE(instance->IsActuating());
+
+  // Safety timeout must remain paused while actuating, even past 2 minutes and
+  // across another kResponding update.
+  task_environment_.FastForwardBy(base::Minutes(3));
+  instance->OnConversationStatusChanged(
+      mojom::ConversationStatus::NewResponding(std::monostate{}),
+      Host::InstanceDelegate::ConversationStatusSource::kSynthesized);
+  task_environment_.FastForwardBy(base::Minutes(3));
+  EXPECT_TRUE(fake_contents->is_awaiting_response());
+
+  // Stopping actuation restarts the 2-minute safety timeout.
+  actor_handler->StopActorTask(create_future.Get().value(),
+                               mojom::ActorTaskStopReason::kTaskComplete);
+  actor_handler.FlushForTesting();
+  ASSERT_FALSE(instance->IsActuating());
+  EXPECT_TRUE(fake_contents->is_awaiting_response());
+  EXPECT_FALSE(instance->IsEligibleForHibernation());
+
+  task_environment_.FastForwardBy(base::Seconds(119));
+  EXPECT_TRUE(fake_contents->is_awaiting_response());
+
+  task_environment_.FastForwardBy(base::Seconds(2));
+  EXPECT_FALSE(fake_contents->is_awaiting_response());
+  EXPECT_TRUE(instance->IsEligibleForHibernation());
+}
+
+class GlicInstanceHibernationEligibilityTest : public GlicInstanceImplTestBase {
+ protected:
+  GlicInstanceHibernationEligibilityTest() = default;
+  explicit GlicInstanceHibernationEligibilityTest(
+      const std::vector<base::test::FeatureRef>& disabled_features)
+      : GlicInstanceImplTestBase(/*enabled_features=*/{}, disabled_features) {}
+
+  std::unique_ptr<GlicInstanceImpl> CreateAwakeHiddenInstance() {
+    auto instance = std::make_unique<GlicInstanceImpl>(
+        profile_, InstanceId("test-instance"), coordinator_->GetWeakPtr(),
+        /*contextual_cueing_service=*/nullptr);
+    instance->host().Awaken();
+    return instance;
+  }
+
+  static void RegisterConversation(GlicInstanceImpl& instance,
+                                   const std::string& conversation_id) {
+    auto info = mojom::ConversationInfo::New();
+    info->conversation_id = conversation_id;
+    instance.RegisterConversation(std::move(info), base::DoNothing());
+  }
+};
+
+class GlicInstanceHibernationEligibilityKillswitchDisabledTest
+    : public GlicInstanceHibernationEligibilityTest {
+ protected:
+  GlicInstanceHibernationEligibilityKillswitchDisabledTest()
+      : GlicInstanceHibernationEligibilityTest(
+            /*disabled_features=*/{
+                kGlicPreventHibernationBeforeConversationId}) {}
+};
+
+TEST_F(GlicInstanceHibernationEligibilityTest,
+       InputSubmittedWithoutConversationIdPreventsHibernationUntilRegistered) {
+  auto instance = CreateAwakeHiddenInstance();
+  EXPECT_TRUE(instance->IsEligibleForHibernation());
+
+  instance->OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                 mojom::PromptType::kUnspecified);
+  EXPECT_FALSE(instance->IsEligibleForHibernation());
+  EXPECT_FALSE(instance->HibernateIfEligible());
+  EXPECT_FALSE(instance->IsHibernated());
+
+  // Registering an empty conversation ID must not clear protection.
+  RegisterConversation(*instance, "");
+  EXPECT_FALSE(instance->IsEligibleForHibernation());
+
+  // Once a conversation ID is registered, the instance is hibernatable again.
+  RegisterConversation(*instance, "conv-1");
+  EXPECT_TRUE(instance->IsEligibleForHibernation());
+  EXPECT_TRUE(instance->HibernateIfEligible());
+  EXPECT_TRUE(instance->IsHibernated());
+}
+
+TEST_F(GlicInstanceHibernationEligibilityTest,
+       InputSubmittedWithExistingConversationIdRemainsHibernatable) {
+  auto instance = CreateAwakeHiddenInstance();
+  RegisterConversation(*instance, "conv-1");
+
+  instance->OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                 mojom::PromptType::kUnspecified);
+  EXPECT_TRUE(instance->IsEligibleForHibernation());
+  EXPECT_TRUE(instance->HibernateIfEligible());
+  EXPECT_TRUE(instance->IsHibernated());
+}
+
+TEST_F(GlicInstanceHibernationEligibilityTest,
+       WebClientClearedResetsPendingInputHibernationProtection) {
+  auto instance = CreateAwakeHiddenInstance();
+  instance->OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                 mojom::PromptType::kUnspecified);
+  ASSERT_FALSE(instance->IsEligibleForHibernation());
+
+  instance->OnWebClientCleared();
+  EXPECT_TRUE(instance->IsEligibleForHibernation());
+}
+
+TEST_F(GlicInstanceHibernationEligibilityTest,
+       WebClientDisconnectedResetsPendingInputHibernationProtection) {
+  auto instance = CreateAwakeHiddenInstance();
+  instance->OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                 mojom::PromptType::kUnspecified);
+  ASSERT_FALSE(instance->IsEligibleForHibernation());
+
+  instance->WebClientDisconnected();
+  EXPECT_TRUE(instance->IsEligibleForHibernation());
+}
+
+TEST_F(GlicInstanceHibernationEligibilityTest,
+       HostReloadResetsPendingInputHibernationProtection) {
+  auto instance = CreateAwakeHiddenInstance();
+  instance->OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                 mojom::PromptType::kUnspecified);
+  ASSERT_FALSE(instance->IsEligibleForHibernation());
+
+  instance->host().Reload();
+  EXPECT_TRUE(instance->IsEligibleForHibernation());
+}
+
+TEST_F(GlicInstanceHibernationEligibilityTest,
+       ForcedHibernateResetsPendingInputHibernationProtection) {
+  auto instance = CreateAwakeHiddenInstance();
+  instance->OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                 mojom::PromptType::kUnspecified);
+  ASSERT_FALSE(instance->IsEligibleForHibernation());
+
+  instance->Hibernate();
+  instance->host().Awaken();
+  EXPECT_TRUE(instance->IsEligibleForHibernation());
+}
+
+TEST_F(GlicInstanceHibernationEligibilityTest,
+       SwitchToBlankConversationResetsPendingInputHibernationProtection) {
+  auto instance = CreateAwakeHiddenInstance();
+  instance->OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                 mojom::PromptType::kUnspecified);
+  ASSERT_FALSE(instance->IsEligibleForHibernation());
+
+  instance->MaybeInitializeHiddenClient(
+      mojom::InvocationSource::kConversationSwitch,
+      mojom::FreOverride::kUnspecified);
+  EXPECT_TRUE(instance->IsEligibleForHibernation());
+}
+
+TEST_F(GlicInstanceHibernationEligibilityKillswitchDisabledTest,
+       AllowsHibernationBeforeConversationId) {
+  auto instance = CreateAwakeHiddenInstance();
+  instance->OnUserInputSubmitted(mojom::WebClientMode::kText,
+                                 mojom::PromptType::kUnspecified);
+  EXPECT_TRUE(instance->IsEligibleForHibernation());
+  EXPECT_TRUE(instance->HibernateIfEligible());
+  EXPECT_TRUE(instance->IsHibernated());
+}
+
+TEST_F(GlicInstanceImplTestBase, IsBlankAndUncommittedReflectsClientData) {
+  auto instance = std::make_unique<GlicInstanceImpl>(
+      profile_, InstanceId("test-instance"), coordinator_->GetWeakPtr(),
+      /*contextual_cueing_service=*/nullptr);
+  EXPECT_TRUE(instance->IsBlankAndUncommitted());
+
+  // Empty client_data with an empty conversation_id is still blank.
+  auto empty_client_data_info = mojom::ConversationInfo::New();
+  empty_client_data_info->client_data = "";
+  instance->RegisterConversation(std::move(empty_client_data_info),
+                                 base::DoNothing());
+  EXPECT_TRUE(instance->IsBlankAndUncommitted());
+
+  // Non-empty client_data with an empty conversation_id is not blank.
+  auto client_data_info = mojom::ConversationInfo::New();
+  client_data_info->client_data = "canned_turn_1";
+  instance->RegisterConversation(std::move(client_data_info),
+                                 base::DoNothing());
+  EXPECT_FALSE(instance->IsBlankAndUncommitted());
+
+  // Clearing client_data returns the uncommitted instance to blank.
+  auto cleared_info = mojom::ConversationInfo::New();
+  instance->RegisterConversation(std::move(cleared_info), base::DoNothing());
+  EXPECT_TRUE(instance->IsBlankAndUncommitted());
+}
 }  // namespace
 }  // namespace glic

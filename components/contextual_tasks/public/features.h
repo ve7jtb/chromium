@@ -76,6 +76,10 @@ BASE_DECLARE_FEATURE(kEnableNotifyZeroStateRenderedCapability);
 // requests initiated from within an embedded Co-Browse <webview>.
 BASE_DECLARE_FEATURE(kContextualTasksSendFullVersionListEnabled);
 
+// If enabled, strips the interceptor-injected Authorization header when a
+// request redirects to an ineligible URL or a cross-origin subresource.
+BASE_DECLARE_FEATURE(kContextualTasksStripAuthHeaderOnRedirect);
+
 // When contextual tasks is disabled and this flag is enabled, intecept the
 // contextual tasks URL and redirect to aim URL.
 BASE_DECLARE_FEATURE(kContextualTasksUrlRedirectToAimUrl);
@@ -157,6 +161,11 @@ BASE_DECLARE_FEATURE(kContextualTasksSidePanelRearchitecture);
 // a full tab ("Open in new tab"). Has no effect unless
 // `kContextualTasksSidePanelRearchitecture` is enabled.
 BASE_DECLARE_FEATURE(kContextualTasksSidePanelRearchitectureExpandToFullTab);
+
+// Killswitch for allowing `window.open()` to create windows natively from the
+// desktop rearchitected side panel. Has no effect unless
+// `kContextualTasksSidePanelRearchitecture` is enabled.
+BASE_DECLARE_FEATURE(kContextualTasksSidePanelAllowWindowOpen);
 
 // Enables sticky conversation UI that follows the user around.
 BASE_DECLARE_FEATURE(kContextualTasksEnableStickyConversation);
@@ -265,9 +274,6 @@ bool ShouldAllowABASearchJourneysIntermediateTabs();
 size_t GetABASearchJourneysMinWordsWithoutHint();
 
 BASE_DECLARE_FEATURE(kContextualTasksEnableSpatialModelToolbarLayout);
-
-BASE_DECLARE_FEATURE(kContextualSearchContextualCuesHandleEdu);
-BASE_DECLARE_FEATURE(kContextualSearchContextualCuesHandleShopping);
 
 enum class OverflowMenuItems {
   kAllItems,
@@ -758,6 +764,8 @@ extern bool IsContextualTasksRearchitectureEnabled();
 extern bool IsContextualTasksSidePanelRearchitectureEnabled();
 // Returns whether the rearchitected side panel may expand to a full tab.
 extern bool IsContextualTasksSidePanelRearchitectureExpandToFullTabEnabled();
+// Returns whether the rearchitected side panel allows native `window.open()`.
+extern bool IsContextualTasksSidePanelAllowWindowOpenEnabled();
 extern bool IsContextualTasksClobberActiveTabEnabled();
 extern bool IsContextualTasksTabBasedSuggestionsEnabled();
 extern bool IsContextualTasksUnboundedMenuEnabled();

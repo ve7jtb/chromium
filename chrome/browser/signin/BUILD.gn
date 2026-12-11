@@ -16,6 +16,7 @@ source_set("signin") {
     "account_investigator_factory.h",
     "account_preview_data_service_factory.h",
     "account_reconcilor_factory.h",
+    "account_switching_metrics.h",
     "chrome_device_id_helper.h",
     "chrome_signin_client.h",
     "chrome_signin_client_factory.h",
@@ -43,6 +44,7 @@ source_set("signin") {
     "//chrome/browser/ui/hats",
     "//components/account_id",
     "//components/metrics",
+    "//components/prefs",
     "//components/signin/core/browser",
     "//components/signin/public/browser",
     "//ui/base",
@@ -183,6 +185,32 @@ source_set("signin") {
   }
 }
 
+if (is_android) {
+  source_set("account_manager_facade") {
+    public = [
+      "android/account_manager_facade_android.h",
+      "android/account_manager_facade_android_impl.h",
+    ]
+    sources = [ "android/account_manager_facade_android_impl.cc" ]
+    public_deps = [
+      "//base",
+      "//components/signin/public/identity_manager",
+    ]
+    deps = [ "//chrome/browser/signin/services/android:jni_headers" ]
+  }
+
+  source_set("account_manager_facade_test_support") {
+    testonly = true
+    public = [ "android/test/fake_account_manager_facade_android.h" ]
+    sources = [ "android/test/fake_account_manager_facade_android.cc" ]
+    public_deps = [
+      ":account_manager_facade",
+      "//base",
+      "//components/signin/public/identity_manager",
+    ]
+  }
+}
+
 source_set("impl") {
   public = []
   sources = [
@@ -193,6 +221,7 @@ source_set("impl") {
     "account_investigator_factory.cc",
     "account_preview_data_service_factory.cc",
     "account_reconcilor_factory.cc",
+    "account_switching_metrics.cc",
     "chrome_device_id_helper.cc",
     "chrome_signin_client.cc",
     "chrome_signin_client_factory.cc",
@@ -232,6 +261,7 @@ source_set("impl") {
     "//components/embedder_support:user_agent",
     "//components/profile_metrics",
     "//components/signin/core/browser",
+    "//components/signin/public/base",
     "//components/signin/public/webdata",
     "//components/site_token_provider",
     "//components/skills:features",
@@ -242,7 +272,10 @@ source_set("impl") {
   ]
 
   if (enable_extensions_core) {
-    deps += [ "//chrome/browser/extensions" ]
+    deps += [
+      "//chrome/browser/extensions",
+      "//extensions/common:common_constants",
+    ]
   }
 
   if (enable_dice_support) {
@@ -295,7 +328,6 @@ source_set("impl") {
       "//components/pref_registry",
       "//components/prefs",
       "//components/search_engines",
-      "//components/signin/public/base",
       "//components/signin/public/identity_manager",
       "//google_apis",
       "//net",
@@ -646,11 +678,14 @@ source_set("unit_tests") {
 
   if (is_android) {
     sources += [
+      "android/account_manager_facade_android_unittest.cc",
       "android/cross_device_signin_flow_navigation_throttle_unittest.cc",
       "android/signin_manager_android_unittest.cc",
       "signin_ui_delegate_impl_android_unittest.cc",
     ]
     deps += [
+      ":account_manager_facade",
+      ":account_manager_facade_test_support",
       "//chrome/browser/bookmarks",
       "//chrome/browser/content_settings:content_settings_factory",
       "//chrome/browser/offline_pages",
@@ -705,6 +740,7 @@ source_set("unit_tests") {
   if (enable_dice_support) {
     sources += [
       "account_switching_manager_unittest.cc",
+      "account_switching_metrics_unittest.cc",
       "cross_device_signin_promo_manager_unittest.cc",
       "dice_intercepted_session_startup_helper_unittest.cc",
       "dice_response_handler_factory_unittest.cc",
@@ -724,11 +760,15 @@ source_set("unit_tests") {
       "//chrome/browser/ui:browser_manager_service",
       "//chrome/browser/ui:ui_features",
       "//chrome/browser/ui/browser_window/test:test_support",
+      "//chrome/browser/ui/signin",
       "//chrome/browser/ui/webui/signin:signin_ui_error",
       "//chrome/test:test_support",
       "//chrome/test/base:browser_with_test_window_test",
       "//chrome/test/user_education:impl",
       "//components/metrics",
+      "//components/policy/core/browser",
+      "//components/policy/core/common:test_support",
+      "//components/policy/proto",
       "//components/prefs",
       "//components/signin/core/browser:test_support",
       "//components/signin/public/base",
@@ -874,6 +914,9 @@ if (!is_android) {
         "//chrome/test/base:chrome_test_scoped_utils",
         "//chrome/test/user_education",
         "//components/embedder_support:user_agent",
+        "//components/policy/core/browser",
+        "//components/policy/core/common:test_support",
+        "//components/policy/proto",
         "//components/signin/core/browser:test_support",
         "//components/signin/public/base",
         "//components/signin/public/identity_manager",

@@ -11,3 +11,53 @@ source_set("features") {
 
   public_deps = [ "//base" ]
 }
+
+source_set("classifier") {
+  public = [
+    "composite_selection_classifier.h",
+    "foreign_timezone_detector.h",
+    "selection_classifier.h",
+    "selection_span_selector.h",
+    "utf8_span_converter.h",
+  ]
+
+  sources = [
+    "composite_selection_classifier.cc",
+    "foreign_timezone_detector.cc",
+    "selection_classifier.cc",
+    "selection_span_selector.cc",
+    "utf8_span_converter.cc",
+  ]
+
+  public_deps = [
+    "//base",
+    "//ui/gfx/range",
+  ]
+
+  deps = [
+    ":features",
+    "//base:i18n",
+    "//third_party/re2",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+
+  sources = [
+    "composite_selection_classifier_unittest.cc",
+    "foreign_timezone_detector_unittest.cc",
+    "selection_span_selector_unittest.cc",
+    "utf8_span_converter_unittest.cc",
+  ]
+
+  deps = [
+    ":classifier",
+    ":features",
+    "//base",
+    "//base/test:test_support",
+    "//testing/gmock",
+    "//testing/gtest",
+    "//ui/gfx/range",
+  ]
+}

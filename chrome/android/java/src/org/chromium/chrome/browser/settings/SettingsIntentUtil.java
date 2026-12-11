@@ -18,14 +18,15 @@ import org.chromium.base.IntentUtils;
 import org.chromium.base.ResettersForTesting;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
-import org.chromium.chrome.browser.IntentHandler;
 import org.chromium.chrome.browser.app.tabwindow.TabWindowManagerSingleton;
 import org.chromium.chrome.browser.document.ChromeLauncherActivity;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.intents.BrowserIntentUtils;
 import org.chromium.chrome.browser.tabwindow.TabWindowManager;
 import org.chromium.chrome.browser.tabwindow.WindowId;
 import org.chromium.components.browser_ui.settings.EmbeddableSettingsPage;
 import org.chromium.components.embedder_support.util.UrlConstants;
+import org.chromium.components.embedder_support.util.UrlUtilities;
 
 @NullMarked
 public class SettingsIntentUtil {
@@ -61,6 +62,25 @@ public class SettingsIntentUtil {
     public static void setLastIntentForTesting(@Nullable Intent intent) {
         sLastIntent = intent;
         ResettersForTesting.register(() -> sLastIntent = null);
+    }
+
+    /**
+     * Returns whether {@code intent} is a trusted Chrome-originated intent targeting Chrome
+     * settings.
+     *
+     * <p>Requires both a trusted self-origin token and a settings URI so unrelated intents cannot
+     * forward fragment extras into a settings tab. https://crbug.com/592298349
+     */
+    static boolean isTrustedSettingsIntent(@Nullable Intent intent) {
+        if (!IntentUtils.isTrustedIntentFromSelf(intent)) {
+            return false;
+        }
+        Uri data = intent.getData();
+        if (data == null) {
+            return false;
+        }
+        return UrlUtilities.isChromeScheme(data.getScheme())
+                && UrlConstants.SETTINGS_HOST.equalsIgnoreCase(data.getHost());
     }
 
     /**
@@ -177,11 +197,11 @@ public class SettingsIntentUtil {
                     activity instanceof SettingsActivity
                             ? IntentUtils.safeGetIntExtra(
                                     activity.getIntent(),
-                                    IntentHandler.EXTRA_WINDOW_ID,
+                                    BrowserIntentUtils.EXTRA_WINDOW_ID,
                                     TabWindowManager.INVALID_WINDOW_ID)
                             : TabWindowManagerSingleton.getInstance().getIdForWindow(activity);
             if (windowId != TabWindowManager.INVALID_WINDOW_ID) {
-                intent.putExtra(IntentHandler.EXTRA_WINDOW_ID, windowId);
+                intent.putExtra(BrowserIntentUtils.EXTRA_WINDOW_ID, windowId);
             }
         }
         if (fragmentName != null) {

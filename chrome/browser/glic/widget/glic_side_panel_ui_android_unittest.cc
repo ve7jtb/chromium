@@ -8,12 +8,15 @@
 #include <utility>
 #include <vector>
 
+#include "base/android/device_info.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
-#include "base/test/metrics/user_action_tester.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/unguessable_token.h"
 #include "chrome/browser/glic/android/glic_helper_android.h"
@@ -29,6 +32,7 @@
 #include "chrome/browser/glic/service/metrics/glic_instance_metrics.h"
 #include "chrome/browser/glic/widget/glic_co_browse_views.h"
 #include "chrome/browser/glic/widget/glic_inactive_side_panel_ui_android.h"
+#include "chrome/browser/glic/widget/glic_media_permission_helper_android.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/signin/identity_test_environment_profile_adaptor.h"
@@ -40,17 +44,18 @@
 #include "components/metrics/profile_metrics_service.h"
 #include "components/prefs/pref_service.h"
 #include "components/tabs/public/mock_tab_interface.h"
+#include "content/public/browser/file_select_listener.h"
 #include "content/public/browser/media_stream_request.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/drop_data.h"
 #include "content/public/test/browser_task_environment.h"
-#include "content/public/test/mock_permission_manager.h"
 #include "content/public/test/test_renderer_host.h"
 #include "content/public/test/web_contents_tester.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/mediastream/media_stream_request.h"
 #include "third_party/blink/public/common/page/drag_operation.h"
+#include "third_party/blink/public/mojom/choosers/file_chooser.mojom.h"
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
 #include "ui/android/view_android.h"
 #include "ui/android/window_android.h"
@@ -173,30 +178,6 @@ class FakeGlicUiEmbedderDelegate : public GlicUiEmbedder::Delegate {
   int accept_count_ = 0;
 };
 
-// Records the arguments the media request was answered with.
-class MediaResponseRecorder {
- public:
-  content::MediaResponseCallback GetCallback() {
-    return base::BindOnce(&MediaResponseRecorder::OnResponse,
-                          base::Unretained(this));
-  }
-
-  bool responded() const { return responded_; }
-  blink::mojom::MediaStreamRequestResult result() const { return result_; }
-
- private:
-  void OnResponse(const blink::mojom::StreamDevicesSet& stream_devices_set,
-                  blink::mojom::MediaStreamRequestResult result,
-                  std::unique_ptr<content::MediaStreamUI> ui) {
-    responded_ = true;
-    result_ = result;
-  }
-
-  bool responded_ = false;
-  blink::mojom::MediaStreamRequestResult result_ =
-      blink::mojom::MediaStreamRequestResult::OK;
-};
-
 // Minimal ui::BaseWindow stub. Only activation is meaningful here; everything
 // else is inert.
 class FakeBaseWindow : public ui::BaseWindow {
@@ -238,42 +219,72 @@ class FakeBaseWindow : public ui::BaseWindow {
   bool active_ = true;
 };
 
-class FakeMicPermissionUi : public MicPermissionUi {
+// Minimal MicPermissionUi that defers mic and camera prompt callbacks so tests
+// can observe GlicSidePanelUi activation while a prompt is in flight.
+class DeferredMicPermissionUi : public MicPermissionUi {
  public:
   void ShowMicPermissionDialog(
       ui::WindowAndroid* window_android,
       base::OnceCallback<void(bool)> callback) override {
-    ++dialog_count_;
-    std::move(callback).Run(dialog_result_);
+    pending_dialog_callback_ = std::move(callback);
   }
   bool HasMicOsPermission(ui::WindowAndroid* window_android) override {
-    return has_os_permission_;
+    return false;
   }
   void RequestMicOsPermission(
       ui::WindowAndroid* window_android,
       base::OnceCallback<void(bool)> callback) override {
-    ++os_prompt_count_;
-    std::move(callback).Run(os_prompt_result_);
+    pending_os_callback_ = std::move(callback);
   }
-  void ShowMicDisabledSnackbar(ui::WindowAndroid* window_android) override {
-    ++snackbar_count_;
+  void ShowMicDisabledSnackbar(ui::WindowAndroid* window_android) override {}
+  void ShowCameraPermissionDialog(
+      ui::WindowAndroid* window_android,
+      base::OnceCallback<void(CameraDialogResult)> callback) override {
+    pending_camera_dialog_callback_ = std::move(callback);
+  }
+  bool HasCameraOsPermission(ui::WindowAndroid* window_android) override {
+    return false;
+  }
+  bool CanRequestCameraOsPermission(
+      ui::WindowAndroid* window_android) override {
+    return true;
+  }
+  void RequestCameraOsPermission(
+      ui::WindowAndroid* window_android,
+      base::OnceCallback<void(bool)> callback) override {
+    pending_camera_os_callback_ = std::move(callback);
   }
 
-  void set_dialog_result(bool allowed) { dialog_result_ = allowed; }
-  void set_has_os_permission(bool granted) { has_os_permission_ = granted; }
-  void set_os_prompt_result(bool granted) { os_prompt_result_ = granted; }
-
-  int dialog_count() const { return dialog_count_; }
-  int os_prompt_count() const { return os_prompt_count_; }
-  int snackbar_count() const { return snackbar_count_; }
+  base::OnceCallback<void(bool)> TakePendingDialogCallback() {
+    return std::move(pending_dialog_callback_);
+  }
+  base::OnceCallback<void(bool)> TakePendingOsCallback() {
+    return std::move(pending_os_callback_);
+  }
+  base::OnceCallback<void(CameraDialogResult)>
+  TakePendingCameraDialogCallback() {
+    return std::move(pending_camera_dialog_callback_);
+  }
+  base::OnceCallback<void(bool)> TakePendingCameraOsCallback() {
+    return std::move(pending_camera_os_callback_);
+  }
 
  private:
-  bool dialog_result_ = true;
-  bool has_os_permission_ = true;
-  bool os_prompt_result_ = true;
-  int dialog_count_ = 0;
-  int os_prompt_count_ = 0;
-  int snackbar_count_ = 0;
+  base::OnceCallback<void(bool)> pending_dialog_callback_;
+  base::OnceCallback<void(bool)> pending_os_callback_;
+  base::OnceCallback<void(CameraDialogResult)> pending_camera_dialog_callback_;
+  base::OnceCallback<void(bool)> pending_camera_os_callback_;
+};
+
+class NoOpFileSelectListener : public content::FileSelectListener {
+ public:
+  void FileSelected(std::vector<blink::mojom::FileChooserFileInfoPtr> files,
+                    const base::FilePath& base_dir,
+                    blink::mojom::FileChooserParams::Mode mode) override {}
+  void FileSelectionCanceled() override {}
+
+ private:
+  ~NoOpFileSelectListener() override = default;
 };
 
 content::MediaStreamRequest MakeAudioRequest() {
@@ -299,8 +310,17 @@ class GlicSidePanelUiAndroidTest : public testing::Test {
     ON_CALL(browser_window_, GetWindow())
         .WillByDefault(testing::Return(&window_));
     ON_CALL(mock_tab_, GetProfile()).WillByDefault(testing::Return(&profile_));
+    // GlicVoice is off on desktop and automotive form factors. Pin both off so
+    // the GlicVoice tests behave the same on desktop and automotive bots.
+    base::android::device_info::set_is_desktop_for_testing(false);
+    base::android::device_info::set_is_automotive_for_testing(false);
   }
-  ~GlicSidePanelUiAndroidTest() override = default;
+  ~GlicSidePanelUiAndroidTest() override {
+    // set_is_desktop_for_testing(true) also pins automotive and XR to false.
+    base::android::device_info::reset_is_desktop_for_testing();
+    base::android::device_info::reset_is_automotive_for_testing();
+    base::android::device_info::reset_is_xr_for_testing();
+  }
 
   TestingProfile* profile() { return &profile_; }
 
@@ -496,100 +516,6 @@ TEST_F(GlicSidePanelUiAndroidTest, CanDragEnter_WebDrag) {
   }
 }
 
-// Rejecting Chrome's microphone pre-prompt should fail the request without
-// ever reaching the OS permission prompt.
-TEST_F(GlicSidePanelUiAndroidTest, MicPermissionDialogDenied) {
-  GlicSidePanelUi side_panel_ui(profile(), base::WeakPtr<tabs::TabInterface>(),
-                                delegate(), instance_metrics());
-  side_panel_ui.is_requesting_media_permission_ = true;
-
-  MediaResponseRecorder recorder;
-  side_panel_ui.OnMicPermissionDialogResult(
-      /*web_contents=*/nullptr, MakeAudioRequest(), recorder.GetCallback(),
-      /*allowed=*/false);
-
-  EXPECT_TRUE(recorder.responded());
-  EXPECT_EQ(blink::mojom::MediaStreamRequestResult::PERMISSION_DENIED,
-            recorder.result());
-  EXPECT_FALSE(side_panel_ui.is_requesting_media_permission_);
-}
-
-// Accepting the pre-prompt after the WebContents is gone should fail the
-// request rather than continuing to the OS prompt.
-TEST_F(GlicSidePanelUiAndroidTest,
-       MicPermissionDialogAcceptedWithDeadWebContents) {
-  GlicSidePanelUi side_panel_ui(profile(), base::WeakPtr<tabs::TabInterface>(),
-                                delegate(), instance_metrics());
-  side_panel_ui.is_requesting_media_permission_ = true;
-
-  MediaResponseRecorder recorder;
-  side_panel_ui.OnMicPermissionDialogResult(
-      /*web_contents=*/nullptr, MakeAudioRequest(), recorder.GetCallback(),
-      /*allowed=*/true);
-
-  EXPECT_TRUE(recorder.responded());
-  EXPECT_EQ(
-      blink::mojom::MediaStreamRequestResult::FAILED_DUE_TO_SHUTDOWN_OTHER,
-      recorder.result());
-  EXPECT_FALSE(side_panel_ui.is_requesting_media_permission_);
-}
-
-// The user accepted Chrome's pre-prompt and then granted the OS permission:
-// the request succeeds and the panel is not reported as backgrounded.
-//
-// The hop through MediaCaptureDevicesDispatcher (and thus the real OS prompt)
-// cannot run in a unit test, so the dispatcher's reply is injected directly.
-TEST_F(GlicSidePanelUiAndroidTest,
-       MicPermissionDialogAcceptedAndSystemGranted) {
-  AttachBrowserWindowToTab();
-  window().set_active(true);
-  GlicSidePanelUi side_panel_ui(profile(), tab(), delegate(),
-                                instance_metrics());
-  delegate().ClearActivationChanges();
-  side_panel_ui.is_requesting_media_permission_ = true;
-
-  MediaResponseRecorder recorder;
-  side_panel_ui.OnMediaAccessPermissionResult(
-      /*web_contents=*/nullptr,
-      blink::mojom::MediaStreamType::DEVICE_AUDIO_CAPTURE,
-      recorder.GetCallback(), blink::mojom::StreamDevicesSet(),
-      blink::mojom::MediaStreamRequestResult::OK, /*ui=*/nullptr);
-
-  EXPECT_TRUE(recorder.responded());
-  EXPECT_EQ(blink::mojom::MediaStreamRequestResult::OK, recorder.result());
-  EXPECT_FALSE(side_panel_ui.is_requesting_media_permission_);
-  // The window is active again, so no deactivation should be reported.
-  EXPECT_TRUE(delegate().activation_changes().empty());
-}
-
-// The user accepted Chrome's pre-prompt but denied the OS prompt: the denial is
-// forwarded to the caller and the request is no longer in flight.
-TEST_F(GlicSidePanelUiAndroidTest, MicPermissionDialogAcceptedButSystemDenied) {
-  AttachBrowserWindowToTab();
-  window().set_active(true);
-  GlicSidePanelUi side_panel_ui(profile(), tab(), delegate(),
-                                instance_metrics());
-  delegate().ClearActivationChanges();
-  side_panel_ui.is_requesting_media_permission_ = true;
-
-  MediaResponseRecorder recorder;
-  side_panel_ui.OnMediaAccessPermissionResult(
-      /*web_contents=*/nullptr,
-      blink::mojom::MediaStreamType::DEVICE_AUDIO_CAPTURE,
-      recorder.GetCallback(), blink::mojom::StreamDevicesSet(),
-      blink::mojom::MediaStreamRequestResult::PERMISSION_DENIED,
-      /*ui=*/nullptr);
-
-  EXPECT_TRUE(recorder.responded());
-  EXPECT_EQ(blink::mojom::MediaStreamRequestResult::PERMISSION_DENIED,
-            recorder.result());
-  EXPECT_FALSE(side_panel_ui.is_requesting_media_permission_);
-  EXPECT_TRUE(delegate().activation_changes().empty());
-  // NOTE: the "microphone disabled" snackbar is skipped here because the
-  // WebContents is gone; showing it needs a live WindowAndroid and is only
-  // reachable from a browser test.
-}
-
 // Losing window focus with no permission prompt in flight is a genuine
 // backgrounding and must reach the delegate.
 TEST_F(GlicSidePanelUiAndroidTest,
@@ -636,11 +562,16 @@ TEST_F(GlicSidePanelUiAndroidTest,
        WindowDeactivatedDuringPermissionRequestIsSuppressed) {
   base::test::ScopedFeatureList feature_list{features::kGlicVoice};
   AttachBrowserWindowToTab();
+  DeferredMicPermissionUi mic_permission_ui;
   GlicSidePanelUi side_panel_ui(profile(), tab(), delegate(),
                                 instance_metrics());
+  side_panel_ui.GetMediaPermissionHelperForTesting()
+      ->SetMicPermissionUiForTesting(&mic_permission_ui);
   delegate().ClearActivationChanges();
-  side_panel_ui.is_requesting_media_permission_ = true;
 
+  auto web_contents = CreateWebContentsWithWindow();
+  side_panel_ui.RequestMediaAccessPermission(
+      web_contents.get(), MakeAudioRequest(), base::DoNothing());
   side_panel_ui.OnBrowserDeactivated(&browser_window());
 
   EXPECT_TRUE(delegate().activation_changes().empty());
@@ -653,22 +584,24 @@ TEST_F(GlicSidePanelUiAndroidTest,
 TEST_F(GlicSidePanelUiAndroidTest,
        SuppressedDeactivationDeliveredAfterDialogDismissed) {
   AttachBrowserWindowToTab();
+  DeferredMicPermissionUi mic_permission_ui;
   GlicSidePanelUi side_panel_ui(profile(), tab(), delegate(),
                                 instance_metrics());
+  side_panel_ui.GetMediaPermissionHelperForTesting()
+      ->SetMicPermissionUiForTesting(&mic_permission_ui);
   delegate().ClearActivationChanges();
-  side_panel_ui.is_requesting_media_permission_ = true;
+
+  auto web_contents = CreateWebContentsWithWindow();
+  side_panel_ui.RequestMediaAccessPermission(
+      web_contents.get(), MakeAudioRequest(), base::DoNothing());
   side_panel_ui.OnBrowserDeactivated(&browser_window());
   ASSERT_TRUE(delegate().activation_changes().empty());
 
   window().set_active(false);
-  MediaResponseRecorder recorder;
-  side_panel_ui.OnMicPermissionDialogResult(
-      /*web_contents=*/nullptr, MakeAudioRequest(), recorder.GetCallback(),
-      /*allowed=*/false);
+  mic_permission_ui.TakePendingDialogCallback().Run(/*allowed=*/false);
 
-  EXPECT_EQ(blink::mojom::MediaStreamRequestResult::PERMISSION_DENIED,
-            recorder.result());
-  EXPECT_FALSE(side_panel_ui.is_requesting_media_permission_);
+  EXPECT_FALSE(side_panel_ui.GetMediaPermissionHelperForTesting()
+                   ->IsShowingPermissionPrompt());
   EXPECT_THAT(delegate().activation_changes(), testing::ElementsAre(false));
 }
 
@@ -678,26 +611,71 @@ TEST_F(GlicSidePanelUiAndroidTest,
        SuppressedDeactivationDeliveredAfterSystemPromptCompletes) {
   base::test::ScopedFeatureList feature_list{features::kGlicVoice};
   AttachBrowserWindowToTab();
+  DeferredMicPermissionUi mic_permission_ui;
   GlicSidePanelUi side_panel_ui(profile(), tab(), delegate(),
                                 instance_metrics());
+  side_panel_ui.GetMediaPermissionHelperForTesting()
+      ->SetMicPermissionUiForTesting(&mic_permission_ui);
   delegate().ClearActivationChanges();
-  side_panel_ui.is_requesting_media_permission_ = true;
+
+  auto web_contents = CreateWebContentsWithWindow();
+  side_panel_ui.RequestMediaAccessPermission(
+      web_contents.get(), MakeAudioRequest(), base::DoNothing());
+  mic_permission_ui.TakePendingDialogCallback().Run(/*allowed=*/true);
   side_panel_ui.OnBrowserDeactivated(&browser_window());
   ASSERT_TRUE(delegate().activation_changes().empty());
 
   window().set_active(false);
-  MediaResponseRecorder recorder;
-  side_panel_ui.OnMediaAccessPermissionResult(
-      /*web_contents=*/nullptr,
-      blink::mojom::MediaStreamType::DEVICE_AUDIO_CAPTURE,
-      recorder.GetCallback(), blink::mojom::StreamDevicesSet(),
-      blink::mojom::MediaStreamRequestResult::OK, /*ui=*/nullptr);
+  mic_permission_ui.TakePendingOsCallback().Run(/*granted=*/false);
 
+  EXPECT_FALSE(side_panel_ui.GetMediaPermissionHelperForTesting()
+                   ->IsShowingPermissionPrompt());
   EXPECT_THAT(delegate().activation_changes(), testing::ElementsAre(false));
-  // Activation can lag the end of the OS prompt, so the catch-up does not stop
-  // the microphone the user just granted. Page visibility covers a real
-  // backgrounding.
+  // Activation can lag the end of the OS prompt, so the catch-up sync does not
+  // stop the microphone (even if the user granted it). Page visibility covers a
+  // real backgrounding.
   EXPECT_EQ(0, host().stop_microphone_count());
+}
+
+// Handing off from Chrome's camera dialog to Android's camera OS prompt keeps
+// window deactivation suppressed until the OS prompt finishes.
+TEST_F(GlicSidePanelUiAndroidTest,
+       CameraPromptHandoffKeepsDeactivationSuppressedUntilOsPromptCompletes) {
+  base::test::ScopedFeatureList feature_list{features::kGlicCameraSetting};
+  AttachBrowserWindowToTab();
+  DeferredMicPermissionUi mic_permission_ui;
+  GlicSidePanelUi side_panel_ui(profile(), tab(), delegate(),
+                                instance_metrics());
+  side_panel_ui.GetMediaPermissionHelperForTesting()
+      ->SetMicPermissionUiForTesting(&mic_permission_ui);
+  delegate().ClearActivationChanges();
+
+  auto web_contents = CreateWebContentsWithWindow();
+  content::RenderFrameHostTester::For(web_contents->GetPrimaryMainFrame())
+      ->InitializeRenderFrameIfNeeded();
+  blink::mojom::FileChooserParams params;
+  params.use_media_capture = true;
+  params.accept_types = {u"image/*"};
+  side_panel_ui.RunFileChooser(web_contents->GetPrimaryMainFrame(),
+                               base::MakeRefCounted<NoOpFileSelectListener>(),
+                               params);
+  side_panel_ui.OnBrowserDeactivated(&browser_window());
+  window().set_active(false);
+  ASSERT_TRUE(delegate().activation_changes().empty());
+
+  // Allowing Chrome's dialog starts the Android OS prompt before the dialog
+  // finishes, so SyncEmbedderWindowActivation() must still suppress
+  // deactivation during the handoff.
+  mic_permission_ui.TakePendingCameraDialogCallback().Run(
+      CameraDialogResult::kAllowed);
+  EXPECT_TRUE(side_panel_ui.GetMediaPermissionHelperForTesting()
+                  ->IsShowingPermissionPrompt());
+  EXPECT_TRUE(delegate().activation_changes().empty());
+
+  mic_permission_ui.TakePendingCameraOsCallback().Run(/*granted=*/false);
+  EXPECT_FALSE(side_panel_ui.GetMediaPermissionHelperForTesting()
+                   ->IsShowingPermissionPrompt());
+  EXPECT_THAT(delegate().activation_changes(), testing::ElementsAre(false));
 }
 
 // If the window is active again once the prompt is gone, the suppressed
@@ -705,21 +683,24 @@ TEST_F(GlicSidePanelUiAndroidTest,
 TEST_F(GlicSidePanelUiAndroidTest,
        NoDeactivationWhenWindowRegainsFocusAfterPrompt) {
   AttachBrowserWindowToTab();
+  DeferredMicPermissionUi mic_permission_ui;
   GlicSidePanelUi side_panel_ui(profile(), tab(), delegate(),
                                 instance_metrics());
+  side_panel_ui.GetMediaPermissionHelperForTesting()
+      ->SetMicPermissionUiForTesting(&mic_permission_ui);
   delegate().ClearActivationChanges();
-  side_panel_ui.is_requesting_media_permission_ = true;
+
+  auto web_contents = CreateWebContentsWithWindow();
+  side_panel_ui.RequestMediaAccessPermission(
+      web_contents.get(), MakeAudioRequest(), base::DoNothing());
   side_panel_ui.OnBrowserDeactivated(&browser_window());
   ASSERT_TRUE(delegate().activation_changes().empty());
 
   window().set_active(true);
-  MediaResponseRecorder recorder;
-  side_panel_ui.OnMediaAccessPermissionResult(
-      /*web_contents=*/nullptr,
-      blink::mojom::MediaStreamType::DEVICE_AUDIO_CAPTURE,
-      recorder.GetCallback(), blink::mojom::StreamDevicesSet(),
-      blink::mojom::MediaStreamRequestResult::OK, /*ui=*/nullptr);
+  mic_permission_ui.TakePendingDialogCallback().Run(/*allowed=*/false);
 
+  EXPECT_FALSE(side_panel_ui.GetMediaPermissionHelperForTesting()
+                   ->IsShowingPermissionPrompt());
   EXPECT_TRUE(delegate().activation_changes().empty());
 }
 
@@ -790,211 +771,26 @@ TEST_F(GlicSidePanelUiAndroidTest, GlicVoiceDisabledDoesNotStopMicrophone) {
   EXPECT_EQ(0, host().stop_microphone_count());
 }
 
-// If the panel went away while the OS prompt was up, the request fails without
-// being forwarded.
-TEST_F(GlicSidePanelUiAndroidTest,
-       MicOsPermissionResultRejectsWhenWebContentsGone) {
-  GlicSidePanelUi side_panel_ui(profile(), base::WeakPtr<tabs::TabInterface>(),
-                                delegate(), instance_metrics());
-  side_panel_ui.is_requesting_media_permission_ = true;
-
-  MediaResponseRecorder recorder;
-  side_panel_ui.OnMicOsPermissionResult(
-      /*web_contents=*/nullptr, MakeAudioRequest(), recorder.GetCallback(),
-      /*granted=*/true);
-
-  EXPECT_TRUE(recorder.responded());
-  EXPECT_EQ(
-      blink::mojom::MediaStreamRequestResult::FAILED_DUE_TO_SHUTDOWN_OTHER,
-      recorder.result());
-  EXPECT_FALSE(side_panel_ui.is_requesting_media_permission_);
-}
-
-// When the Glic microphone setting is off and Android has already granted the
-// mic, Chrome's dialog is shown and accepting it skips the Android prompt.
-//
-// The hop through MediaCaptureDevicesDispatcher cannot complete in a unit test,
-// so the dispatcher's reply and pref update are tested separately in
-// MicPermissionDialogAcceptedAndSystemGrantedUpdatesMicPref.
-TEST_F(GlicSidePanelUiAndroidTest,
-       MicPermissionDialogAcceptedWhenMicSettingDisabledSkipsOsPrompt) {
+// GlicVoice stays off on desktop form factors even with kGlicVoice enabled, so
+// neither leaving Chrome nor hiding the sheet stops the microphone.
+TEST_F(GlicSidePanelUiAndroidTest, DesktopFormFactorKeepsGlicVoiceOff) {
   base::test::ScopedFeatureList feature_list{features::kGlicVoice};
-  profile()->GetPrefs()->SetBoolean(prefs::kGlicMicrophoneEnabled, false);
+  base::android::device_info::set_is_desktop_for_testing(true);
+  AttachBrowserWindowToTab();
+  {
+    GlicSidePanelUi side_panel_ui(profile(), tab(), delegate(),
+                                  instance_metrics());
+    side_panel_ui.OnBrowserDeactivated(&browser_window());
+  }
+  for (auto state : {GlicSidePanelCoordinator::State::kClosed,
+                     GlicSidePanelCoordinator::State::kPeek,
+                     GlicSidePanelCoordinator::State::kBackgrounded}) {
+    GlicSidePanelUi side_panel_ui(profile(), tab(), delegate(),
+                                  instance_metrics());
+    side_panel_ui.SidePanelStateChanged(state);
+  }
 
-  FakeMicPermissionUi mic_permission_ui;
-  GlicSidePanelUi side_panel_ui(profile(), base::WeakPtr<tabs::TabInterface>(),
-                                delegate(), instance_metrics());
-  side_panel_ui.SetMicPermissionUiForTesting(&mic_permission_ui);
-
-  auto web_contents = CreateWebContentsWithWindow();
-  MediaResponseRecorder recorder;
-  side_panel_ui.RequestMediaAccessPermission(
-      web_contents.get(), MakeAudioRequest(), recorder.GetCallback());
-
-  EXPECT_EQ(1, mic_permission_ui.dialog_count());
-  EXPECT_EQ(0, mic_permission_ui.os_prompt_count());
-}
-
-// Granting microphone access when GlicVoice is enabled and the setting is off
-// updates the Glic microphone pref to true and records the user action once.
-TEST_F(GlicSidePanelUiAndroidTest,
-       MicPermissionDialogAcceptedAndSystemGrantedUpdatesMicPref) {
-  base::test::ScopedFeatureList feature_list{features::kGlicVoice};
-  profile()->GetPrefs()->SetBoolean(prefs::kGlicMicrophoneEnabled, false);
-  base::UserActionTester user_action_tester;
-
-  GlicSidePanelUi side_panel_ui(profile(), base::WeakPtr<tabs::TabInterface>(),
-                                delegate(), instance_metrics());
-  side_panel_ui.is_requesting_media_permission_ = true;
-
-  MediaResponseRecorder recorder;
-  side_panel_ui.OnMediaAccessPermissionResult(
-      /*web_contents=*/nullptr,
-      blink::mojom::MediaStreamType::DEVICE_AUDIO_CAPTURE,
-      recorder.GetCallback(), blink::mojom::StreamDevicesSet(),
-      blink::mojom::MediaStreamRequestResult::OK, /*ui=*/nullptr);
-
-  EXPECT_TRUE(recorder.responded());
-  EXPECT_EQ(blink::mojom::MediaStreamRequestResult::OK, recorder.result());
-  EXPECT_TRUE(profile()->GetPrefs()->GetBoolean(prefs::kGlicMicrophoneEnabled));
-  EXPECT_EQ(
-      1, user_action_tester.GetActionCount("GlicMicrophonePermissionEnabled"));
-
-  // Subsequent grants when the setting is already enabled do not re-record the
-  // action.
-  MediaResponseRecorder second_recorder;
-  side_panel_ui.OnMediaAccessPermissionResult(
-      /*web_contents=*/nullptr,
-      blink::mojom::MediaStreamType::DEVICE_AUDIO_CAPTURE,
-      second_recorder.GetCallback(), blink::mojom::StreamDevicesSet(),
-      blink::mojom::MediaStreamRequestResult::OK, /*ui=*/nullptr);
-  EXPECT_EQ(
-      1, user_action_tester.GetActionCount("GlicMicrophonePermissionEnabled"));
-}
-
-// Declining Chrome's dialog when the Glic microphone setting is off rejects the
-// request without prompting the OS or enabling the setting.
-TEST_F(GlicSidePanelUiAndroidTest,
-       MicSettingDisabledDialogDeclinedRejectsWithoutEnablingMic) {
-  base::test::ScopedFeatureList feature_list{features::kGlicVoice};
-  profile()->GetPrefs()->SetBoolean(prefs::kGlicMicrophoneEnabled, false);
-
-  FakeMicPermissionUi mic_permission_ui;
-  mic_permission_ui.set_dialog_result(false);
-  GlicSidePanelUi side_panel_ui(profile(), base::WeakPtr<tabs::TabInterface>(),
-                                delegate(), instance_metrics());
-  side_panel_ui.SetMicPermissionUiForTesting(&mic_permission_ui);
-
-  auto web_contents = CreateWebContentsWithWindow();
-  MediaResponseRecorder recorder;
-  side_panel_ui.RequestMediaAccessPermission(
-      web_contents.get(), MakeAudioRequest(), recorder.GetCallback());
-
-  EXPECT_EQ(1, mic_permission_ui.dialog_count());
-  EXPECT_EQ(0, mic_permission_ui.os_prompt_count());
-  EXPECT_TRUE(recorder.responded());
-  EXPECT_EQ(blink::mojom::MediaStreamRequestResult::PERMISSION_DENIED,
-            recorder.result());
-  EXPECT_FALSE(
-      profile()->GetPrefs()->GetBoolean(prefs::kGlicMicrophoneEnabled));
-}
-
-// When the Glic microphone setting is off and the dialog cannot be shown (e.g.
-// no WindowAndroid), the request is rejected rather than forwarded to the
-// system check.
-TEST_F(GlicSidePanelUiAndroidTest,
-       MicSettingDisabledRejectsWhenDialogCannotBeShown) {
-  base::test::ScopedFeatureList feature_list{features::kGlicVoice};
-  profile()->GetPrefs()->SetBoolean(prefs::kGlicMicrophoneEnabled, false);
-
-  GlicSidePanelUi side_panel_ui(profile(), base::WeakPtr<tabs::TabInterface>(),
-                                delegate(), instance_metrics());
-
-  MediaResponseRecorder recorder;
-  side_panel_ui.RequestMediaAccessPermission(
-      /*web_contents=*/nullptr, MakeAudioRequest(), recorder.GetCallback());
-
-  EXPECT_TRUE(recorder.responded());
-  EXPECT_EQ(blink::mojom::MediaStreamRequestResult::PERMISSION_DENIED,
-            recorder.result());
-  EXPECT_FALSE(
-      profile()->GetPrefs()->GetBoolean(prefs::kGlicMicrophoneEnabled));
-}
-
-// When both the Glic microphone setting and the Android permission are enabled,
-// no dialog or OS prompt is shown.
-TEST_F(GlicSidePanelUiAndroidTest,
-       MicSettingEnabledWithOsPermissionSkipsDialog) {
-  base::test::ScopedFeatureList feature_list{features::kGlicVoice};
-  profile()->GetPrefs()->SetBoolean(prefs::kGlicMicrophoneEnabled, true);
-
-  FakeMicPermissionUi mic_permission_ui;
-  GlicSidePanelUi side_panel_ui(profile(), base::WeakPtr<tabs::TabInterface>(),
-                                delegate(), instance_metrics());
-  side_panel_ui.SetMicPermissionUiForTesting(&mic_permission_ui);
-
-  auto web_contents = CreateWebContentsWithWindow();
-  MediaResponseRecorder recorder;
-  side_panel_ui.RequestMediaAccessPermission(
-      web_contents.get(), MakeAudioRequest(), recorder.GetCallback());
-
-  EXPECT_EQ(0, mic_permission_ui.dialog_count());
-  EXPECT_EQ(0, mic_permission_ui.os_prompt_count());
-}
-
-// Denying the OS permission prompt leaves the Glic microphone pref false.
-TEST_F(GlicSidePanelUiAndroidTest,
-       MicPermissionDialogAcceptedButSystemDeniedDoesNotUpdateMicPref) {
-  base::test::ScopedFeatureList feature_list{features::kGlicVoice};
-  profile()->GetPrefs()->SetBoolean(prefs::kGlicMicrophoneEnabled, false);
-
-  GlicSidePanelUi side_panel_ui(profile(), base::WeakPtr<tabs::TabInterface>(),
-                                delegate(), instance_metrics());
-  side_panel_ui.is_requesting_media_permission_ = true;
-
-  MediaResponseRecorder recorder;
-  side_panel_ui.OnMediaAccessPermissionResult(
-      /*web_contents=*/nullptr,
-      blink::mojom::MediaStreamType::DEVICE_AUDIO_CAPTURE,
-      recorder.GetCallback(), blink::mojom::StreamDevicesSet(),
-      blink::mojom::MediaStreamRequestResult::PERMISSION_DENIED,
-      /*ui=*/nullptr);
-
-  EXPECT_TRUE(recorder.responded());
-  EXPECT_EQ(blink::mojom::MediaStreamRequestResult::PERMISSION_DENIED,
-            recorder.result());
-  EXPECT_FALSE(
-      profile()->GetPrefs()->GetBoolean(prefs::kGlicMicrophoneEnabled));
-}
-
-// CheckMediaAccessPermission returns false for audio capture when the Glic
-// microphone setting is off, and passes through when it is on.
-TEST_F(GlicSidePanelUiAndroidTest, CheckMediaAccessPermissionChecksMicSetting) {
-  base::test::ScopedFeatureList feature_list{features::kGlicVoice};
-  auto permission_manager =
-      std::make_unique<testing::NiceMock<content::MockPermissionManager>>();
-  ON_CALL(*permission_manager, GetPermissionResultForCurrentDocument)
-      .WillByDefault(testing::Return(
-          content::PermissionResult(blink::mojom::PermissionStatus::GRANTED)));
-  profile()->SetPermissionControllerDelegate(std::move(permission_manager));
-
-  auto web_contents =
-      content::WebContentsTester::CreateTestWebContents(profile(), nullptr);
-  const GURL kUrl("https://example.com");
-  content::WebContentsTester::For(web_contents.get())->NavigateAndCommit(kUrl);
-
-  GlicSidePanelUi side_panel_ui(profile(), base::WeakPtr<tabs::TabInterface>(),
-                                delegate(), instance_metrics());
-
-  profile()->GetPrefs()->SetBoolean(prefs::kGlicMicrophoneEnabled, false);
-  EXPECT_FALSE(side_panel_ui.CheckMediaAccessPermission(
-      web_contents->GetPrimaryMainFrame(), url::Origin::Create(kUrl),
-      blink::mojom::MediaStreamType::DEVICE_AUDIO_CAPTURE));
-
-  profile()->GetPrefs()->SetBoolean(prefs::kGlicMicrophoneEnabled, true);
-  EXPECT_TRUE(side_panel_ui.CheckMediaAccessPermission(
-      web_contents->GetPrimaryMainFrame(), url::Origin::Create(kUrl),
-      blink::mojom::MediaStreamType::DEVICE_AUDIO_CAPTURE));
+  EXPECT_EQ(0, host().stop_microphone_count());
 }
 
 TEST_F(GlicSidePanelUiAndroidTest,
@@ -1217,4 +1013,5 @@ TEST_F(GlicSidePanelUiAndroidConsentTest,
   enabling().SetCompletedFre(prefs::FreStatus::kNotStarted);
   EXPECT_FALSE(views->IsShowingNativeFreForTesting());
 }
+
 }  // namespace glic

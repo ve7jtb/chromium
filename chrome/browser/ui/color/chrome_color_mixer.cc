@@ -53,6 +53,19 @@ ui::ColorTransform SelectActorUiColor(ui::ColorId fallback_color_id) {
       fallback_color_id);
 }
 
+// Picks white or black chip text, whichever contrasts more with
+// kColorActorUiChipBackground. The better of the two always stays above
+// color_utils::kMinimumReadableContrastRatio, while SelectBasedOnDarkInput()
+// splits at a fixed luminance and can give about 4:1 on mid-tone frames.
+ui::ColorTransform GetActorUiChipForegroundColor() {
+  return base::BindRepeating(
+      [](SkColor input_color, const ui::ColorMixer& mixer) {
+        return color_utils::PickContrastingColor(
+            SK_ColorWHITE, SK_ColorBLACK,
+            mixer.GetResultColor(kColorActorUiChipBackground));
+      });
+}
+
 // Blend the custom color (based on the tab frame of a custom theme) on
 // the provided alpha.
 ui::ColorTransform GetActorUiScrimColor(SkAlpha alpha) {
@@ -268,6 +281,8 @@ void AddChromeColorMixer(ui::ColorProvider* provider,
       /*alpha=*/0x26);
   mixer[kColorActorUiMagicCursor] =
       SelectActorUiColor(ui::kColorSysActorUiBorder);
+  mixer[kColorActorUiChipBackground] = SelectActorUiColor(ui::kColorSysPrimary);
+  mixer[kColorActorUiChipForeground] = GetActorUiChipForegroundColor();
   mixer[kColorAppMenuHighlightSeverityLow] = AdjustHighlightColorForContrast(
       ui::kColorAlertLowSeverity, kColorToolbar);
   mixer[kColorAppMenuHighlightSeverityHigh] = {
@@ -613,8 +628,6 @@ void AddChromeColorMixer(ui::ColorProvider* provider,
   mixer[kColorOrganizerPanelDivider] =
       ui::AlphaBlend(kColorOrganizerPanelForeground,
                      kColorOrganizerPanelBackground, 0.2f * SK_AlphaOPAQUE);
-  mixer[kColorScreenshotCapturedImageBackground] = {ui::kColorBubbleBackground};
-  mixer[kColorScreenshotCapturedImageBorder] = {ui::kColorMidground};
   mixer[kColorShareThisTabAudioToggleBackground] = {
       ui::kColorSubtleEmphasisBackground};
   mixer[kColorShareThisTabSourceViewBorder] = {ui::kColorMidground};

@@ -24,6 +24,7 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.mockito.quality.Strictness;
 import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.shadows.ShadowSystemClock;
 
@@ -38,7 +39,8 @@ import java.util.concurrent.TimeUnit;
 /** Unit tests for {@link ConfirmQuitHelper}. */
 @RunWith(BaseRobolectricTestRunner.class)
 public class ConfirmQuitHelperUnitTest {
-    @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
+    @Rule
+    public final MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
 
     @Mock private ApplicationLifetime.Observer mObserver;
 
@@ -92,7 +94,8 @@ public class ConfirmQuitHelperUnitTest {
 
         // Advance the remainder of the hold duration to verify quit still succeeds.
         ShadowLooper.idleMainLooper(
-                ConfirmQuitHelper.HOLD_DURATION_MS - (ConfirmQuitHelper.DOUBLE_TAP_DELTA_MS + 50));
+                ConfirmQuitHelper.HOLD_DURATION_MS - (ConfirmQuitHelper.DOUBLE_TAP_DELTA_MS + 50),
+                TimeUnit.MILLISECONDS);
         verify(mObserver).onTerminate(false);
     }
 

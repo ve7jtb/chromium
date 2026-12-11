@@ -21,6 +21,8 @@
 #include "base/test/task_environment.h"
 #include "base/test/test_future.h"
 #include "base/uuid.h"
+#include "components/bookmarks/browser/bookmark_node.h"
+#include "components/bookmarks/browser/bookmark_node_iterator.h"
 #include "components/bookmarks/test/test_bookmark_client.h"
 #include "components/bookmarks/test/test_matchers.h"
 #include "components/favicon/core/test/mock_favicon_service.h"
@@ -42,7 +44,6 @@
 #include "components/sync_bookmarks/test_bookmark_model_view.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
-#include "ui/base/models/tree_node_iterator.h"
 
 namespace sync_bookmarks {
 
@@ -61,7 +62,6 @@ using testing::IsEmpty;
 using testing::IsNull;
 using testing::NiceMock;
 using testing::NotNull;
-using testing::Pointer;
 using testing::Property;
 using testing::SizeIs;
 using testing::UnorderedElementsAre;
@@ -291,8 +291,7 @@ class BookmarkDataTypeProcessorTest : public testing::Test {
     syncer::UniquePosition next_unique_position =
         syncer::UniquePosition::InitialPosition(
             syncer::UniquePosition::RandomSuffix());
-    ui::TreeNodeIterator<const bookmarks::BookmarkNode> iterator(
-        bookmark_model_->root_node());
+    bookmarks::BookmarkNodeIterator iterator(bookmark_model_->root_node());
     while (iterator.has_next()) {
       const bookmarks::BookmarkNode* node = iterator.Next();
       if (node->is_permanent_node()) {
@@ -642,7 +641,7 @@ TEST_F(BookmarkDataTypeProcessorTest, ShouldUpdateModelAfterRemoteUpdate) {
                                 /*gc_directive=*/std::nullopt);
 
   // Check if the bookmark has been updated properly.
-  EXPECT_THAT(bookmark_bar->children().front().get(), Eq(bookmark_node));
+  EXPECT_THAT(bookmark_bar->children().front(), Eq(bookmark_node));
   EXPECT_THAT(bookmark_node->GetTitle(), Eq(ASCIIToUTF16(kNewTitle)));
   EXPECT_THAT(bookmark_node->url(), Eq(GURL(kNewUrl)));
 }
@@ -2349,8 +2348,7 @@ TEST_F(BookmarkDataTypeProcessorTest,
   SimulateOnSyncStarting();
 
   processor()->OnSyncStopping(syncer::KEEP_METADATA);
-  EXPECT_THAT(bookmark_model()->mobile_node()->children(),
-              ElementsAre(Pointer(Eq(node))));
+  EXPECT_THAT(bookmark_model()->mobile_node()->children(), ElementsAre(node));
 }
 
 TEST_F(BookmarkDataTypeProcessorTest,

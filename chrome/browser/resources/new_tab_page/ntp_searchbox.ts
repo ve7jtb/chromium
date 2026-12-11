@@ -439,14 +439,6 @@ export class NtpSearchboxElement extends NtpSearchboxElementBase implements
       return;
     }
 
-    if (!this.dropdownIsVisible &&
-        (e.key === 'ArrowUp' || e.key === 'ArrowDown') &&
-        this.multiLineEnabled &&
-        this.shouldSuppressDropdownForMultiline_(
-            this.result?.matches?.length || 0)) {
-      return;
-    }
-
     await super.handleKeyNavigation(e);
   }
 
@@ -500,11 +492,9 @@ export class NtpSearchboxElement extends NtpSearchboxElementBase implements
 
     // In multi-line mode, suppress the dropdown when text wraps or when the
     // only match is the mirror query.
-    if (this.multiLineEnabled && this.dropdownIsVisible) {
+    if (this.dropdownIsVisible) {
       const isUserTyping = this.result.input.trim().length > 0;
-      if (isUserTyping &&
-          this.shouldSuppressDropdownForMultiline_(
-              this.result.matches?.length || 0)) {
+      if (isUserTyping && this.shouldSuppressDropdownForMultiline()) {
         this.dropdownIsVisible = false;
       }
     }
@@ -727,13 +717,14 @@ export class NtpSearchboxElement extends NtpSearchboxElementBase implements
 
     const {response} = await this.pageHandler().onDriveUploadClicked();
 
-    const driveUploads: DriveUpload[] =
-        response.files.map(file => ({
-                             token: file.token,
-                             mimeType: file.mimeType,
-                             fileName: file.fileName,
-                             iconUrl: file.iconUrl ?? null,
-                           }));
+    const driveUploads: DriveUpload[] = response.files.map(file => {
+      return {
+        token: file.token,
+        mimeType: file.mimeType,
+        fileName: file.fileName,
+        iconUrl: file.iconUrl ?? null,
+      };
+    });
 
     recordContextualElementClickedMetric(
         this.composeboxSource, 'ClassicPopup', ContextType.DRIVE);
@@ -915,8 +906,11 @@ export class NtpSearchboxElement extends NtpSearchboxElementBase implements
         this.result.matches.length > 0;
   }
 
-  private shouldSuppressDropdownForMultiline_(numMatches: number): boolean {
-    if (numMatches === 1) {
+  override shouldSuppressDropdownForMultiline(): boolean {
+    if (!this.multiLineEnabled) {
+      return false;
+    }
+    if (this.result?.matches?.length === 1) {
       return true;
     }
     if (this.initialInputScrollHeight === 0) {

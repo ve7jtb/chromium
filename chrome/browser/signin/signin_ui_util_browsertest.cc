@@ -41,6 +41,7 @@
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
+#include "chrome/browser/ui/signin/account_switching_bubble.h"
 #include "chrome/browser/ui/signin/dice_migration_service.h"
 #include "chrome/browser/ui/signin/dice_migration_service_factory.h"
 #include "chrome/browser/ui/signin/promos/signin_promo_tab_helper.h"
@@ -78,8 +79,10 @@
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_base.h"
 #include "content/public/test/browser_test_utils.h"
+#include "google_apis/gaia/core_account_id.h"
 #include "google_apis/gaia/gaia_id.h"
 #include "google_apis/gaia/gaia_urls.h"
+#include "google_apis/gaia/google_service_auth_error.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/base/base_window.h"
@@ -437,6 +440,69 @@ IN_PROC_BROWSER_TEST_F(SigninUiUtilTest, SignInWithAlreadySignedInAccount) {
   EXPECT_EQ(GURL("https://example.com"), active_contents->GetVisibleURL());
   tab_strip->CloseWebContents(active_contents,
                               TabCloseTypes::CLOSE_USER_GESTURE);
+}
+
+IN_PROC_BROWSER_TEST_F(SigninUiUtilTest,
+                       SignInWithDifferentAlreadySignedInAccount) {
+  CoreAccountId primary_account_id =
+      GetIdentityManager()->GetAccountsMutator()->AddOrUpdateAccount(
+          kMainGaiaID, kMainEmail, "refresh_token", false,
+          signin_metrics::AccessPoint::kStartPage,
+          signin_metrics::SourceForRefreshTokenOperation::kUnknown);
+  CoreAccountId secondary_account_id =
+      GetIdentityManager()->GetAccountsMutator()->AddOrUpdateAccount(
+          GaiaId("secondary_gaia_id"), "secondary_email@example.com",
+          "refresh_token", false, signin_metrics::AccessPoint::kStartPage,
+          signin_metrics::SourceForRefreshTokenOperation::kUnknown);
+  GetIdentityManager()->GetPrimaryAccountMutator()->SetPrimaryAccount(
+      primary_account_id, signin::ConsentLevel::kSignin,
+      signin_metrics::AccessPoint::kStartPage);
+
+  base::HistogramTester histogram_tester;
+  SignIn(GetIdentityManager()
+             ->FindExtendedAccountInfoByAccountId(secondary_account_id)
+             .GetCoreAccountInfo());
+
+  EXPECT_EQ(
+      GetIdentityManager()->GetPrimaryAccountId(signin::ConsentLevel::kSignin),
+      primary_account_id);
+  ExpectNoSigninStartedHistograms(histogram_tester);
+
+  // An empty account (from a stale signed-out promo) must not open sign-in UI.
+  SignIn(CoreAccountInfo());
+  EXPECT_EQ(
+      GetIdentityManager()->GetPrimaryAccountId(signin::ConsentLevel::kSignin),
+      primary_account_id);
+  EXPECT_FALSE(GetSignInTabWithAccessPoint(browser(), access_point_));
+  ExpectNoSigninStartedHistograms(histogram_tester);
+
+  // Even if the different account requires reauth, it must not open reauth UI.
+  signin::UpdatePersistentErrorOfRefreshTokenForAccount(
+      GetIdentityManager(), secondary_account_id,
+      GoogleServiceAuthError::FromInvalidGaiaCredentialsReason(
+          GoogleServiceAuthError::InvalidGaiaCredentialsReason::UNKNOWN));
+  EXPECT_CALL(mock_delegate_, ShowReauthUI).Times(0);
+  SignIn(GetIdentityManager()
+             ->FindExtendedAccountInfoByAccountId(secondary_account_id)
+             .GetCoreAccountInfo());
+  EXPECT_EQ(
+      GetIdentityManager()->GetPrimaryAccountId(signin::ConsentLevel::kSignin),
+      primary_account_id);
+  ExpectNoSigninStartedHistograms(histogram_tester);
+
+  // Reauth for the current primary account itself is still allowed.
+  signin::UpdatePersistentErrorOfRefreshTokenForAccount(
+      GetIdentityManager(), primary_account_id,
+      GoogleServiceAuthError::FromInvalidGaiaCredentialsReason(
+          GoogleServiceAuthError::InvalidGaiaCredentialsReason::UNKNOWN));
+  EXPECT_CALL(
+      mock_delegate_,
+      ShowReauthUI(browser()->GetProfile(), kMainEmail,
+                   /*enable_history_sync=*/false, access_point_,
+                   signin_metrics::PromoAction::PROMO_ACTION_WITH_DEFAULT));
+  SignIn(GetIdentityManager()
+             ->FindExtendedAccountInfoByAccountId(primary_account_id)
+             .GetCoreAccountInfo());
 }
 
 IN_PROC_BROWSER_TEST_F(SigninUiUtilTest, SignInWithAccountThatNeedsReauth) {
@@ -1011,9 +1077,12 @@ IN_PROC_BROWSER_TEST_F(SigninUiUtilSigninAvatarUiBrowserTest,
       signin::MakeAccountAvailable(GetIdentityManager(), "target@gmail.com");
   ASSERT_FALSE(IsShowingSigninAvatarUi(browser()));
 
+  AccountSwitchingBubbleData bubble_data;
+  bubble_data.primary.account_info = primary_account;
+  bubble_data.target.account_info = target_account;
   base::ScopedClosureRunner close_handle =
       SigninViewController::From(browser())->ShowAccountSwitchingBubble(
-          primary_account, target_account, base::DoNothing());
+          bubble_data, base::DoNothing());
   EXPECT_TRUE(SigninViewController::From(browser())->ShowsOrHasPendingBubble());
   EXPECT_TRUE(IsShowingSigninAvatarUi(browser()));
 

@@ -230,6 +230,7 @@
 #include "third_party/blink/renderer/core/script/classic_script.h"
 #include "third_party/blink/renderer/core/svg/svg_document_extensions.h"
 #include "third_party/blink/renderer/core/timing/dom_window_performance.h"
+#include "third_party/blink/renderer/core/timing/performance.h"
 #include "third_party/blink/renderer/platform/back_forward_cache_utils.h"
 #include "third_party/blink/renderer/platform/bindings/script_forbidden_scope.h"
 #include "third_party/blink/renderer/platform/bindings/source_location.h"
@@ -532,12 +533,14 @@ LocalFrame* LocalFrame::FromFrameToken(const LocalFrameToken& frame_token) {
 void LocalFrame::Init(
     Frame* opener,
     const DocumentToken& document_token,
+    const base::UnguessableToken& devtools_navigation_token,
     const InitiatorStateToken& initiator_state_token,
     std::unique_ptr<PolicyContainer> policy_container,
     const StorageKey& storage_key,
     ukm::SourceId document_ukm_source_id,
     const KURL& creator_base_url,
     std::unique_ptr<base::UnguessableToken> sandbox_origin_token) {
+  CHECK(!devtools_navigation_token.is_empty());
   if (!policy_container) {
     policy_container = PolicyContainer::CreateEmpty();
   }
@@ -552,7 +555,8 @@ void LocalFrame::Init(
   SetOpenerDoNotNotify(opener);
   loader_.Init(document_token, initiator_state_token,
                std::move(policy_container), storage_key, document_ukm_source_id,
-               creator_base_url, std::move(sandbox_origin_token));
+               creator_base_url, std::move(sandbox_origin_token),
+               devtools_navigation_token);
 
   // If this frame is created inside a same-process parent that is already
   // hidden for media playback (e.g. a subframe inserted into a display:none
@@ -610,14 +614,17 @@ void LocalFrame::CreateView(const gfx::Size& viewport_size,
   }
 
   bool subtree_throttled = false;
+  bool parent_display_lock_throttled = false;
   if (Frame* parent = Tree().Parent()) {
     if (FrameView* parent_view = parent->View()) {
       subtree_throttled = parent_view->CanThrottleRenderingForPropagation();
+      parent_display_lock_throttled = parent_view->IsDisplayLockThrottled();
     }
   }
   frame_view->UpdateRenderThrottlingStatus(
       /*hidden_for_throttling=*/false, subtree_throttled,
-      /*display_locked=*/Owner() && Owner()->IsDisplayLocked(),
+      /*display_locked=*/parent_display_lock_throttled ||
+          (Owner() && Owner()->IsDisplayLocked()),
       /*recurse=*/false);
 
   AttachViewToOwner();
@@ -1944,6 +1951,26 @@ void LocalFrame::SetZoomFactors(float layout_zoom_factor,
   }
 }
 
+void LocalFrame::SetIsInCanvasSubtree(bool is_in_canvas_subtree) {
+  if (is_in_canvas_subtree_ == is_in_canvas_subtree) {
+    return;
+  }
+  is_in_canvas_subtree_ = is_in_canvas_subtree;
+
+  Document* document = GetDocument();
+  if (!document) {
+    return;
+  }
+  if (auto* layout_view = document->GetLayoutView()) {
+    layout_view->SetNeedsPaintPropertyUpdate();
+    layout_view->SetSubtreeShouldDoFullPaintInvalidation();
+  }
+  document->GetStyleEngine().MarkViewportStyleDirty();
+  document->GetStyleEngine().MarkAllElementsForStyleRecalc(
+      StyleChangeReasonForTracing::Create(
+          style_change_reason::kInheritedStyleChangeFromParentFrame));
+}
+
 void LocalFrame::MediaQueryAffectingValueChangedForLocalSubtree(
     MediaValueChange value) {
   GetDocument()->MediaQueryAffectingValueChanged(value);
@@ -2642,9 +2669,10 @@ void LocalFrame::UpdateExtensionScriptTracking() {
   }
   bool should_track =
       Loader().GetDocumentLoader() &&
-      Loader().GetDocumentLoader()->GetScriptInjectionPolicy() !=
-          mojom::blink::ScriptInjectionPolicy::kNone &&
-      RuntimeEnabledFeatures::ExtensionScriptTaggingEnabled();
+      RuntimeEnabledFeatures::ExtensionScriptTaggingEnabled() &&
+      (Loader().GetDocumentLoader()->GetScriptInjectionPolicy() !=
+           mojom::blink::ScriptInjectionPolicy::kNone ||
+       RuntimeEnabledFeatures::ExtensionDynamicScriptMonitoringEnabled());
   if (should_track) {
     if (!extension_script_tracker_) {
       extension_script_tracker_ = MakeGarbageCollected<ExtensionScriptTracker>(
@@ -4526,6 +4554,8 @@ void LocalFrame::SetNavigationConfidence(
   DCHECK(IsOutermostMainFrame());
   loader_.GetDocumentLoader()->GetTiming().SetRandomizedConfidence(
       std::make_pair(randomized_trigger_rate, confidence));
+  Performance::NotifyDeclarativeNavigationTimingChanged(
+      this, /*flush_immediately=*/false);
 }
 
 void LocalFrame::AddPostLayoutSnapshotClient(PostLayoutSnapshotClient& client) {
@@ -4774,6 +4804,7 @@ String LocalFrame::GenerateNewChildFrameUniqueName(
 
 void LocalFrame::DidChangeName(base::PassKey<FrameTree>,
                                const AtomicString& name) {
+  String non_null_name = name.IsNull() ? g_empty_string : String(name);
   auto* web_frame = WebLocalFrameImpl::FromFrame(this);
   if (!web_frame || !web_frame->HasCurrentHistoryItem()) {
     // Once a navigation has committed, the unique name must no longer change to
@@ -4781,7 +4812,7 @@ void LocalFrame::DidChangeName(base::PassKey<FrameTree>,
     unique_name_frame_adapter_->helper().UpdateName(
         name.Utf8(Utf8ConversionMode::kStrictReplacingErrors));
   }
-  Client()->DidChangeName(name);
+  GetLocalFrameHostRemote().DidChangeName(non_null_name, UniqueName());
 }
 
 }  // namespace blink

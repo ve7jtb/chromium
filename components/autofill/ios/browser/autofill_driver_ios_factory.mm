@@ -13,6 +13,7 @@
 #import "components/autofill/ios/browser/autofill_client_ios.h"
 #import "components/autofill/ios/browser/autofill_driver_ios.h"
 #import "components/autofill/ios/browser/autofill_java_script_feature.h"
+#import "ios/web/public/navigation/navigation_context.h"
 #import "ios/web/public/web_state.h"
 
 namespace autofill {
@@ -63,6 +64,32 @@ AutofillDriverIOSFactory::~AutofillDriverIOSFactory() {
   }
 }
 
+void AutofillDriverIOSFactory::DidStartNavigation(
+    web::WebState* web_state,
+    web::NavigationContext* navigation_context) {
+  // Same-document navigations keep all frames.
+  if (navigation_context->IsSameDocument()) {
+    return;
+  }
+  pending_cross_document_navigation_id_ = navigation_context->GetNavigationId();
+}
+
+void AutofillDriverIOSFactory::DidFinishNavigation(
+    web::WebState* web_state,
+    web::NavigationContext* navigation_context) {
+  if (navigation_context->HasCommitted() &&
+      !navigation_context->IsSameDocument()) {
+    blocked_frame_ids_.clear();
+  }
+  // A replaced navigation may finish after its replacement has started, which
+  // must not end the tracking of the replacement.
+  if (pending_cross_document_navigation_id_ !=
+      navigation_context->GetNavigationId()) {
+    return;
+  }
+  pending_cross_document_navigation_id_.reset();
+}
+
 // The AutofillClientIOS contract guarantees that WebStateDestroyed() is called
 // and that `client_` is still alive.
 void AutofillDriverIOSFactory::WebStateDestroyed(
@@ -75,6 +102,7 @@ void AutofillDriverIOSFactory::WebStateDestroyed(
     }
   }
   driver_map_.clear();
+  blocked_frame_ids_.clear();
   GetWebFramesManager().RemoveObserver(this);
   web_state()->RemoveObserver(this);
   web_state_destroyed_ = true;
@@ -92,6 +120,10 @@ web::WebFramesManager& AutofillDriverIOSFactory::GetWebFramesManager() {
   CHECK(web_frames_manager) << "Tests must set the WebFramesManager before "
                                "instantiating AutofillDriverIOSFactory";
   return *web_frames_manager;
+}
+
+bool AutofillDriverIOSFactory::IsCrossDocumentNavigationInProgress() const {
+  return pending_cross_document_navigation_id_.has_value();
 }
 
 void AutofillDriverIOSFactory::WebFrameBecameAvailable(
@@ -113,14 +145,32 @@ void AutofillDriverIOSFactory::WebFrameBecameUnavailable(
     web::WebFramesManager* web_frames_manager,
     const std::string& frame_id) {
   // Keep a null driver for `frame_id` in the map to block DriverForFrame() from
-  // creating a driver for the unavailable frame.
+  // creating a driver for the frame.
   std::unique_ptr<AutofillDriverIOS>& driver = driver_map_[frame_id];
   if (driver) {
+    if (driver->GetLifecycleState() == LifecycleState::kPendingDeletion) {
+      return;
+    }
     SetLifecycleStateAndNotifyObservers(*driver,
                                         LifecycleState::kPendingDeletion);
   }
   driver = nullptr;
   DCHECK_EQ(&driver_map_[frame_id], &driver);
+}
+
+void AutofillDriverIOSFactory::DeleteDriver(const std::string& frame_id) {
+  if (web_state_destroyed_) {
+    return;
+  }
+  blocked_frame_ids_.insert(frame_id);
+  auto it = driver_map_.find(frame_id);
+  if (it == driver_map_.end() || !it->second ||
+      it->second->GetLifecycleState() == LifecycleState::kPendingDeletion) {
+    return;
+  }
+  SetLifecycleStateAndNotifyObservers(*it->second,
+                                      LifecycleState::kPendingDeletion);
+  driver_map_.erase(frame_id);
 }
 
 AutofillDriverIOS* AutofillDriverIOSFactory::DriverForFrame(
@@ -129,6 +179,9 @@ AutofillDriverIOS* AutofillDriverIOSFactory::DriverForFrame(
     return nullptr;
   }
   std::string web_frame_id = web_frame->GetFrameId();
+  if (blocked_frame_ids_.contains(web_frame_id)) {
+    return nullptr;
+  }
   auto [iter, insertion_happened] = driver_map_.emplace(web_frame_id, nullptr);
   std::unique_ptr<AutofillDriverIOS>& driver = iter->second;
   if (insertion_happened) {

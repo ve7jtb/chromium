@@ -242,7 +242,6 @@ crbug.com/419246344 [ Simulator ] TabGroupSyncSignInTestCase/testStopSyncingTabs
 crbug.com/378900884 [ Simulator ] TabGroupsTestCase/testMovingBetweenGroupsUsingGridContextMenuInRegularGrid [ Pass Failure ]
 crbug.com/460748104 TabGroupsTestCase/testMovingBetweenGroupsUsingGridContextMenuInIncognitoGrid [ Pass Failure ]
 crbug.com/524679738 TabGroupsTestCase/testDragAndDropLastTabToOtherWindow [ Pass Failure ]
-crbug.com/427699033 [ iOS26 iOS27 ] TabGroupsTestCase/testDragAndDropLastTabToOtherWindow [ Pass Failure ]
 crbug.com/427699033 [ iOS26 iOS27 ] TabGroupsTestCase/testReopenGroupFromAnotherWindow [ Pass Failure ]
 crbug.com/429593547 [ iOS26 iOS27 ] TabGroupsTestCase/testOpenTabFromGroupView [ Pass Failure ]
 # See also crbug.com/518530903.
@@ -340,7 +339,6 @@ crbug.com/513858033 [ iPad Simulator ] NTPHomeTestCase/testPositionRestoredWithS
 crbug.com/476358542 [ iOS26 iOS27 ] FindInPageTestCase/testFindInPageSwitchOrientation [ Pass Failure ]
 crbug.com/40283787 FindInPageTestCase/testFindInPageDismissKeyboard [ Pass Failure ]
 crbug.com/40940589 FindInPageTestCase/testFindInPageSwitchingTabs [ Pass Failure ]
-crbug.com/40922941 [ iPhone ] FindInPageTestCase/testFindInPageSwitchingTabs [ Pass Failure ]
 crbug.com/366752786 FindInPageTestCase/testFindInPageRTL [ Pass Failure ]
 crbug.com/437314322 [ iOS26 iOS27 ] FindInPageTestCase/testFindInPagePDF [ Pass Failure ]
 crbug.com/437314322 FindInPageTestCase/testWithBottomOmnibox [ Pass Failure ]
@@ -371,11 +369,8 @@ crbug.com/440575187 OmniboxPopupCarouselTestCase/testTappingAndScrollingMostVisi
 crbug.com/440566014 OmniboxPopupCarouselTestCase/testDeleteMostVisitedTiles [ Pass Failure ]
 crbug.com/513297149 OmniboxPopupWithFakeSuggestionTestCase/testTapAppendArrowButton [ Failure ]
 crbug.com/443702124 OverscrollActionsTestCase/testWebViewClose [ Pass Failure ]
-crbug.com/443702124 [ iPhone Device ] OverscrollActionsTestCase/testWebViewClose [ Failure ]
 crbug.com/443702124 OverscrollActionsTestCase/testWebViewAddTab [ Pass Failure ]
-crbug.com/443702124 [ iPhone Device ] OverscrollActionsTestCase/testWebViewAddTab [ Failure ]
 crbug.com/443702124 OverscrollActionsTestCase/testWebViewReload [ Pass Failure ]
-crbug.com/443702124 [ iPhone Device ] OverscrollActionsTestCase/testWebViewReload [ Failure ]
 crbug.com/40263342 OverflowMenuTestCase/testNonErrorDestinationHighlights [ Failure ]
 crbug.com/339689514 OverflowMenuTestCase/testOverflowMenuFooterFamilyLink [ Pass Failure ]
 crbug.com/40817696 [ iPad ] PopupMenuTestCase/testOpenAndCloseToolsMenu [ Pass Failure ]
@@ -400,7 +395,6 @@ crbug.com/40678419 [ Device ] DownloadManagerTestCase/testSuccessfulDownloadInIn
 crbug.com/438749917 [ iPhone Simulator ] DownloadManagerTestCase/testAccessibilityOnCompletedDownloadToolbar [ Pass Failure ]
 crbug.com/438749917 [ iPhone ] DownloadManagerTestCase/testVisibleFileNameAndOpenInDownloads [ Pass Failure ]
 crbug.com/438749917 [ iPhone ] DownloadManagerTestCase/testSwitchTabsAndOpenInDownloads [ Pass Failure ]
-crbug.com/515613762 [ iPhone Device ] DownloadManagerTestCase/testSwitchTabsAndOpenInDownloads [ Pass Failure ]
 crbug.com/518764990 [ iPad ] DownloadManagerTestCase/testDownloadWarnProceedWhenDownloadProtectionEnabled [ Pass Failure ]
 crbug.com/458669054 FileUploadPanelTestCase/testDirectCameraPresentation [ Pass Failure ]
 crbug.com/458669054 [ Device ] FileUploadPanelTestCase/testDirectCameraPresentation [ Failure ]
@@ -489,9 +483,6 @@ crbug.com/484191734 ActivityServiceControllerTestCase/testOpenActivityServiceCon
 crbug.com/455768805 TipsNotificationsTestCase/testTriggerNotifications [ Pass Failure ]
 crbug.com/379849501 VariationsSafeModeEndToEndTestCase/testVariationsSafeModeEndToEnd [ Pass Failure ]
 
-# Gardening surpression 2026-07-09
-crbug.com/533057223 [ iPad ] SigninCoordinatorTestCase/testSyncOnWhenPassphraseIntroducedAfterSignIn [ Pass Failure ]
-
 # Gardening suppression 2026-07-24
 crbug.com/536840723 [ iPad Simulator ] TabGridTestCase/testEmptyStateAfterNoResultsSearchForIncognitoTabGrid [ Pass Failure ]
 
@@ -512,9 +503,6 @@ crbug.com/541236854 ComposeboxTestCase/testAttachUnrealizedTab [ Pass Failure ]
 crbug.com/541236775 OmniboxHardwareKeyboardInteractionTestCase/testHardwareLeftRightArrowKey [ Pass Failure ]
 crbug.com/541290681 SafariDataImportTestCase/testPasswordConflictResolution [ Pass Failure ]
 
-# Gardening suppression 2026-08-11
-crbug.com/545123760 [ iPad Simulator ] TabGroupsTestCase/testReopenGroupFromAnotherWindow [ Pass Failure ]
-
 # Gardening suppression 2026-08-12
 crbug.com/545633687 [ Simulator ] TabGroupsTestCase/testReopenGroupFromAnotherWindow [ Pass Failure ]
 crbug.com/545633687 [ iPad Device ] TabGroupsTestCase/testReopenGroupFromAnotherWindow [ Pass Failure ]
@@ -527,9 +515,6 @@ crbug.com/550305489 [ iPad Device ] TabStripSharedGroupTestCase/testTabStripShar
 
 # Gardening suppression 2026-08-24
 crbug.com/552121965 [ iOS26.5 iPad ] ChildWindowOpenByDOMTestCase/testWindowClosedWithoutName [ Failure ]
-
-# Gardening suppression 2026-08-27
-crbug.com/553554439 [ iOS26.5 iPad Simulator ] ReadingListTestCase/testMarkMixedEntriesRead [ Pass Failure ]
 
 # Gardening suppression 2026-09-04
 crbug.com/557277868 ContentSuggestionsTestCase/testMostVisitedPinnedSiteDragAndDrop [ Pass Failure ]
@@ -687,8 +672,7 @@ crbug.com/587312040 GeminiContainerTestCase [ Pass Failure ]
 
 # Gardening suppression 2026-11-20
 crbug.com/584668727 [ iPad Device ] ChromeTestCaseTestCase/testLoadURLFailsWhenInTabGrid [ Pass Failure ]
-crbug.com/512425968 [ iOS27.3 Simulator ] GoogleServicesSettingsTestCase/testCancelAllowChromeSignin [ Failure ]
-crbug.com/584625508 [ iOS27.3 Simulator ] ManageAccountsTableTestCase/testRemoveAccountSeveralTime [ Failure ]
+crbug.com/584625508 [ iOS27.3 iPhone Simulator ] ManageAccountsTableTestCase/testRemoveAccountSeveralTime [ Failure ]
 crbug.com/40752508 [ iOS26 iOS27 iPad ] TabGridTestCase/testDragAndDropAtEdgeToCreateNewWindow [ Pass Failure ]
 crbug.com/427699033 [ iOS26 iOS27 iPad ] TabGridTestCase/testIncognitoDragAndDropAtEdgeToCreateNewWindow [ Pass Failure ]
 crbug.com/588393258 PasswordManagerSearchTestCase/testPasswordsDeletionNavigation [ Pass Failure ]
@@ -709,16 +693,19 @@ crbug.com/588430151 [ iPad Device ] TabGroupsTestCase/testUpdateGroupByTappingTi
 
 # Gardening suppression 2026-11-30
 crbug.com/591756664 [ iPhone Simulator ] PrivacySafeBrowsingTestCase/testEachSafeBrowsingOption [ Pass Failure ]
-crbug.com/591879811 [ iOS27 Simulator ] AutofillEditCreditCardTestCase/testValidNickname [ Pass Failure ]
-crbug.com/591879811 [ iOS27 Simulator ] AutofillEditCreditCardTestCase/testEmptyNickname [ Pass Failure ]
-crbug.com/591879811 [ iOS27 Simulator ] AutofillEditCreditCardCvcMetricTestCase/testMetricCvcUpdated [ Pass Failure ]
 
 # Gardening suppression 2026-12-02
 crbug.com/592673095 [ iPhone Simulator ] AdaptiveToolbarBottomOmniboxTestCase/testNavigationButtons [ Pass Failure ]
 crbug.com/592652013 PageInfoSecurityTestCase/testSecurity [ Pass Failure ]
 
-# Gardening suppression 2026-12-04
-crbug.com/591879811 [ iOS27 Simulator ] AutofillEditCreditCardCvcMetricTestCase/testMetricCvcRemoved [ Pass Failure ]
-
 # Gardening suppression 2026-12-07
 crbug.com/594376368 [ iPhone Device ] TabGroupIndicatorTestCase/testTabGroupIndicatorMenuDismissedWhenActiveGroupChanges [ Failure ]
+
+# Skipped on Simulator while fixing duplicate force request ping timeout (2026-12-07)
+crbug.com/593376685 [ Simulator ] SafeBrowsingTestCase/testClientSideDetectionForceRequest [ Skip ]
+
+# Gardening suppression 2026-12-08
+crbug.com/591879811 [ iOS27 Simulator ] AutofillEditCreditCardTestCase [ Pass Failure ]
+crbug.com/591879811 [ iOS27 Simulator ] AutofillEditCreditCardCvcMetricTestCase [ Pass Failure ]
+crbug.com/591879811 [ iOS27 Simulator ] AutofillAddCreditCardTestCase [ Pass Failure ]
+crbug.com/589720907 [ iOS27 Simulator ] PasswordManagerDetailsTestCase/testTappingEmptyNoteInPasswordDetailsWhenNotEditing [ Pass Failure ]

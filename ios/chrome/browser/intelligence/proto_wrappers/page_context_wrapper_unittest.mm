@@ -1314,7 +1314,7 @@ TEST_P(PageContextWrapperTest, PopulatePageContextWithAriaCustomFormControls) {
     }
   }
 
-  ASSERT_EQ(form_controls.size(), 11u);
+  ASSERT_EQ(form_controls.size(), 10u);
 
   // 1. checkbox
   // <div id="ctrl1" role="checkbox" aria-checked="true" aria-required="true"
@@ -1384,24 +1384,14 @@ TEST_P(PageContextWrapperTest, PopulatePageContextWithAriaCustomFormControls) {
     EXPECT_EQ(data.placeholder(), "Search...");
   }
 
-  // 6. combobox
-  // <div id="ctrl6" role="combobox" aria-placeholder="Select..." ...>
-  {
-    const auto& ctrl = form_controls[5];
-    const auto& data = ctrl.content_attributes().form_control_data();
-    EXPECT_EQ(data.form_control_type(),
-              optimization_guide::proto::FORM_CONTROL_TYPE_INPUT_TEXT);
-    EXPECT_FALSE(data.is_checked());
-    EXPECT_FALSE(data.is_required());
-    EXPECT_FALSE(data.is_readonly());
-    EXPECT_EQ(data.placeholder(), "Select...");
-  }
+  // Note: ctrl6 (<div role="combobox">) is intentionally not emitted as a form
+  // control, matching Blink's behavior for non-native role="combobox".
 
-  // 7. menuitemcheckbox (aria-required not supported)
+  // 6. menuitemcheckbox (aria-required not supported)
   // <div id="ctrl7" role="menuitemcheckbox" aria-required="true"
   // aria-checked="true" ...>
   {
-    const auto& ctrl = form_controls[6];
+    const auto& ctrl = form_controls[5];
     const auto& data = ctrl.content_attributes().form_control_data();
     EXPECT_EQ(data.form_control_type(),
               optimization_guide::proto::FORM_CONTROL_TYPE_INPUT_CHECKBOX);
@@ -1410,11 +1400,11 @@ TEST_P(PageContextWrapperTest, PopulatePageContextWithAriaCustomFormControls) {
     EXPECT_FALSE(data.is_readonly());
   }
 
-  // 8. menuitemradio (aria-required not supported)
+  // 7. menuitemradio (aria-required not supported)
   // <div id="ctrl8" role="menuitemradio" aria-required="true"
   // aria-checked="true" ...>
   {
-    const auto& ctrl = form_controls[7];
+    const auto& ctrl = form_controls[6];
     const auto& data = ctrl.content_attributes().form_control_data();
     EXPECT_EQ(data.form_control_type(),
               optimization_guide::proto::FORM_CONTROL_TYPE_INPUT_RADIO);
@@ -1423,10 +1413,10 @@ TEST_P(PageContextWrapperTest, PopulatePageContextWithAriaCustomFormControls) {
     EXPECT_FALSE(data.is_readonly());
   }
 
-  // 9. checkbox (aria-checked="undefined" evaluates to false)
+  // 8. checkbox (aria-checked="undefined" evaluates to false)
   // <div id="ctrl9" role="checkbox" aria-checked="undefined" ...>
   {
-    const auto& ctrl = form_controls[8];
+    const auto& ctrl = form_controls[7];
     const auto& data = ctrl.content_attributes().form_control_data();
     EXPECT_EQ(data.form_control_type(),
               optimization_guide::proto::FORM_CONTROL_TYPE_INPUT_CHECKBOX);
@@ -1435,11 +1425,11 @@ TEST_P(PageContextWrapperTest, PopulatePageContextWithAriaCustomFormControls) {
     EXPECT_FALSE(data.is_readonly());
   }
 
-  // 10. checkbox (case normalization: aria-required="TRUE",
+  // 9. checkbox (case normalization: aria-required="TRUE",
   // aria-checked="TRUE") <div id="ctrl10" role="checkbox" aria-required="TRUE"
   // aria-checked="TRUE" ...>
   {
-    const auto& ctrl = form_controls[9];
+    const auto& ctrl = form_controls[8];
     const auto& data = ctrl.content_attributes().form_control_data();
     EXPECT_EQ(data.form_control_type(),
               optimization_guide::proto::FORM_CONTROL_TYPE_INPUT_CHECKBOX);
@@ -1448,10 +1438,10 @@ TEST_P(PageContextWrapperTest, PopulatePageContextWithAriaCustomFormControls) {
     EXPECT_FALSE(data.is_readonly());
   }
 
-  // 11. textbox (case normalization: aria-readonly="TRUE")
+  // 10. textbox (case normalization: aria-readonly="TRUE")
   // <span id="ctrl11" role="textbox" aria-readonly="TRUE" ...>
   {
-    const auto& ctrl = form_controls[10];
+    const auto& ctrl = form_controls[9];
     const auto& data = ctrl.content_attributes().form_control_data();
     EXPECT_EQ(data.form_control_type(),
               optimization_guide::proto::FORM_CONTROL_TYPE_INPUT_TEXT);
@@ -1486,6 +1476,12 @@ TEST_P(PageContextWrapperTest,
           "<input name=\"non_datalist\" type=\"text\" list=\"not-a-datalist\" "
           "style=\"display:block;width:10px;height:10px;\">"
           "<input name=\"password_datalist\" type=\"password\" list=\"fruits\" "
+          "style=\"display:block;width:10px;height:10px;\">"
+          "<input name=\"range_datalist\" type=\"range\" list=\"fruits\" "
+          "aria-autocomplete=\"list\" "
+          "style=\"display:block;width:10px;height:10px;\">"
+          "<input name=\"number_autocomplete\" type=\"number\" "
+          "aria-autocomplete=\"list\" "
           "style=\"display:block;width:10px;height:10px;\">"
           "<input name=\"inline\" type=\"text\" aria-autocomplete=\"inline\" "
           "style=\"display:block;width:10px;height:10px;\">"
@@ -1572,6 +1568,12 @@ TEST_P(PageContextWrapperTest,
       {"password_datalist",
        optimization_guide::proto::FORM_CONTROL_TYPE_INPUT_PASSWORD, false,
        false, optimization_guide::proto::ARIA_AUTOCOMPLETE_UNSPECIFIED},
+      {"range_datalist",
+       optimization_guide::proto::FORM_CONTROL_TYPE_INPUT_RANGE, true, false,
+       optimization_guide::proto::ARIA_AUTOCOMPLETE_UNSPECIFIED},
+      {"number_autocomplete",
+       optimization_guide::proto::FORM_CONTROL_TYPE_INPUT_NUMBER, false, true,
+       optimization_guide::proto::ARIA_AUTOCOMPLETE_LIST},
       {"inline", optimization_guide::proto::FORM_CONTROL_TYPE_INPUT_TEXT, false,
        true, optimization_guide::proto::ARIA_AUTOCOMPLETE_INLINE},
       {"none", optimization_guide::proto::FORM_CONTROL_TYPE_INPUT_TEXT, false,
@@ -1588,8 +1590,6 @@ TEST_P(PageContextWrapperTest,
        optimization_guide::proto::ARIA_AUTOCOMPLETE_LIST},
       {"", optimization_guide::proto::FORM_CONTROL_TYPE_INPUT_SEARCH, false,
        true, optimization_guide::proto::ARIA_AUTOCOMPLETE_INLINE},
-      {"", optimization_guide::proto::FORM_CONTROL_TYPE_INPUT_TEXT, false, true,
-       optimization_guide::proto::ARIA_AUTOCOMPLETE_BOTH},
       {"", optimization_guide::proto::FORM_CONTROL_TYPE_INPUT_CHECKBOX, false,
        false, optimization_guide::proto::ARIA_AUTOCOMPLETE_UNSPECIFIED},
       {"iframe_datalist",
@@ -3764,6 +3764,53 @@ TEST_P(PageContextWrapperTest, PopulatePageContext_RichExtraction_Visibility) {
   EXPECT_EQ(child4.content_attributes().attribute_type(),
             optimization_guide::proto::CONTENT_ATTRIBUTE_CONTAINER);
   ASSERT_EQ(child4.children_nodes_size(), 0);
+}
+
+// Tests that `visibility:collapse` hides content like `visibility:hidden`, so
+// text the user can't see isn't sent as page content (matching Blink, which
+// only extracts `visibility:visible` content).
+TEST_P(PageContextWrapperTest,
+       PopulatePageContext_RichExtraction_VisibilityCollapse) {
+  if (!IsRefactored()) {
+    GTEST_SKIP() << "Visibility logic is improved in the refactored version";
+  }
+
+  auto page_structure = HtmlPage(
+      "RichExtraction_VisibilityCollapse",
+      RawHtml("<div style='visibility:collapse'>Collapsed div text</div>"),
+      RawHtml("<table>"
+              "<tr style='visibility:collapse'><td>Collapsed row text</td></tr>"
+              "<tr><td>Visible row text</td></tr>"
+              "</table>"),
+      RawHtml("<input type='text' value='collapsed input' "
+              "style='visibility:collapse'>"),
+      RawHtml("<div style='visibility:collapse'><p "
+              "style='visibility:visible'>Visible paragraph in collapsed "
+              "div</p></div>"));
+
+  std::string main_html = page_helper_->Build(page_structure);
+  web::test::LoadHtml(base::SysUTF8ToNSString(main_html),
+                      test_server_.GetURL(kMainPagePath), web_state());
+
+  PageContextWrapperConfig config =
+      PageContextWrapperConfigBuilder().SetUseRichExtraction(true).Build();
+
+  PageContextWrapperCallbackResponse response = RunPageContextWrapperWithConfig(
+      web_state(), config, ^(PageContextWrapper* wrapper) {
+        wrapper.shouldGetAnnotatedPageContent = YES;
+      });
+
+  ASSERT_TRUE(response.has_value());
+  const auto& root_node =
+      response.value()->annotated_page_content().root_node();
+
+  std::vector<std::string> annotated_texts;
+  AppendAnnotatedText(root_node, annotated_texts);
+  EXPECT_THAT(annotated_texts,
+              testing::UnorderedElementsAre("Visible row text",
+                                            "Visible paragraph in collapsed "
+                                            "div"));
+  EXPECT_EQ(FindFirstFormControlNode(root_node), nullptr);
 }
 
 // Tests that styles in a same-origin iframe are computed correctly.
@@ -8605,7 +8652,14 @@ TEST_P(PageContextWrapperTest, PopulatePageContext_AriaRole_ActionableMode) {
       "AriaRoles",
       RawHtml("  <div role=\"button\">Button</div>"
               "  <div role=\"unknown_role\" tabindex=\"0\">Unknown</div>"
-              "  <div tabindex=\"0\">No Role</div>"));
+              "  <div tabindex=\"0\">No Role</div>"
+              "  <div role=\"heading\" tabindex=\"0\">Heading</div>"
+              "  <div role=\"toolbar\" tabindex=\"0\">Toolbar</div>"
+              "  <div role=\"listbox\" tabindex=\"0\">ListBox</div>"
+              "  <div role=\"generic\" tabindex=\"0\">Generic</div>"
+              "  <div role=\"presentation\" tabindex=\"0\">Presentation</div>"
+              "  <div role=\"unknown_role toolbar\" "
+              "tabindex=\"0\">Fallback</div>"));
 
   std::string main_html = page_helper_->Build(page_structure);
   web::test::LoadHtml(base::SysUTF8ToNSString(main_html),
@@ -8626,11 +8680,12 @@ TEST_P(PageContextWrapperTest, PopulatePageContext_AriaRole_ActionableMode) {
   const auto& page_context = *response.value();
   const auto& root_node = page_context.annotated_page_content().root_node();
 
-  ASSERT_EQ(root_node.children_nodes_size(), 3);
+  ASSERT_EQ(root_node.children_nodes_size(), 9);
 
   // Button -> AX_ROLE_BUTTON.
-  EXPECT_TRUE(root_node.children_nodes(0).content_attributes().has_aria_role());
-  EXPECT_EQ(root_node.children_nodes(0).content_attributes().aria_role(),
+  const auto& button_attrs = root_node.children_nodes(0).content_attributes();
+  EXPECT_TRUE(button_attrs.has_aria_role());
+  EXPECT_EQ(button_attrs.aria_role(),
             optimization_guide::proto::AX_ROLE_BUTTON);
 
   // Unknown and missing roles leave the field unset. Check presence because
@@ -8640,6 +8695,134 @@ TEST_P(PageContextWrapperTest, PopulatePageContext_AriaRole_ActionableMode) {
       root_node.children_nodes(1).content_attributes().has_aria_role());
   EXPECT_FALSE(
       root_node.children_nodes(2).content_attributes().has_aria_role());
+
+  // Newly mapped semantic, widget, generic, presentational, and fallback roles.
+  const std::array<optimization_guide::proto::AXRole, 6> expected_roles = {
+      optimization_guide::proto::AX_ROLE_HEADING,
+      optimization_guide::proto::AX_ROLE_TOOLBAR,
+      optimization_guide::proto::AX_ROLE_LISTBOX,
+      optimization_guide::proto::AX_ROLE_GENERICCONTAINER,
+      optimization_guide::proto::AX_ROLE_NONE,
+      optimization_guide::proto::AX_ROLE_TOOLBAR,
+  };
+  for (size_t i = 0; i < expected_roles.size(); ++i) {
+    SCOPED_TRACE(i);
+    const auto& attrs = root_node.children_nodes(i + 3).content_attributes();
+    EXPECT_TRUE(attrs.has_aria_role());
+    EXPECT_EQ(attrs.aria_role(), expected_roles[i]);
+  }
+}
+
+// Tests that actionable mode preserves generic containers with explicit
+// semantic ARIA roles or explicit ARIA labels (including `aria-labeledby` and
+// `ariaLabelledByElements`), skips presentational/generic wrappers, and leaves
+// default mode unchanged in the serialized APC proto.
+TEST_P(PageContextWrapperTest,
+       PopulatePageContext_ApcV2_InterestingAriaContainers) {
+  if (!IsRefactored()) {
+    GTEST_SKIP() << "ApcV2 not supported for the non-refactored APC wrapper";
+  }
+
+  auto page_structure =
+      HtmlPage("InterestingAria",
+               RawHtml("<span id='ext-label' hidden>Specifications</span>"
+                       "<div role='heading'>Heading</div>"
+                       "<div role='toolbar'><p>Tools</p></div>"
+                       "<div aria-label='Filters'><p>Price</p></div>"
+                       "<div aria-labeledby='ext-label'><p>Legacy</p></div>"
+                       "<div id='idl-target'><p>IDL</p></div>"
+                       "<div role='none'><p>None</p></div>"
+                       "<div role='presentation'><p>Presentation</p></div>"
+                       "<div role='generic'><p>Generic</p></div>"));
+  std::string main_html = page_helper_->Build(page_structure);
+  web::test::LoadHtml(base::SysUTF8ToNSString(main_html),
+                      test_server_.GetURL(kMainPagePath), web_state());
+  web::test::ExecuteJavaScript(
+      @"document.getElementById('idl-target').ariaLabelledByElements = "
+      @"[document.getElementById('ext-label')];",
+      web_state());
+
+  // Actionable mode emits CONTAINER nodes for semantic ARIA roles and explicit
+  // ARIA labels, while unwrapping presentational and generic wrappers.
+  PageContextWrapperConfig actionable_config =
+      PageContextWrapperConfigBuilder()
+          .SetUseRichExtraction(true)
+          .SetUseRichExtractionWithActionable(true)
+          .Build();
+  PageContextWrapperCallbackResponse actionable_response =
+      RunPageContextWrapperWithConfig(
+          web_state(), actionable_config, ^(PageContextWrapper* wrapper) {
+            wrapper.shouldGetAnnotatedPageContent = YES;
+          });
+  ASSERT_TRUE(actionable_response.has_value());
+  const auto& actionable_root =
+      actionable_response.value()->annotated_page_content().root_node();
+  ASSERT_EQ(actionable_root.children_nodes_size(), 8);
+
+  // 0: role="heading"
+  const auto& heading_attrs =
+      actionable_root.children_nodes(0).content_attributes();
+  EXPECT_EQ(heading_attrs.attribute_type(),
+            optimization_guide::proto::CONTENT_ATTRIBUTE_CONTAINER);
+  EXPECT_EQ(heading_attrs.aria_role(),
+            optimization_guide::proto::AX_ROLE_HEADING);
+
+  // 1: role="toolbar"
+  const auto& toolbar_attrs =
+      actionable_root.children_nodes(1).content_attributes();
+  EXPECT_EQ(toolbar_attrs.attribute_type(),
+            optimization_guide::proto::CONTENT_ATTRIBUTE_CONTAINER);
+  EXPECT_EQ(toolbar_attrs.aria_role(),
+            optimization_guide::proto::AX_ROLE_TOOLBAR);
+
+  // 2: aria-label="Filters"
+  const auto& label_attrs =
+      actionable_root.children_nodes(2).content_attributes();
+  EXPECT_EQ(label_attrs.attribute_type(),
+            optimization_guide::proto::CONTENT_ATTRIBUTE_CONTAINER);
+  EXPECT_EQ(label_attrs.label(), "Filters");
+
+  // 3: aria-labeledby="ext-label"
+  const auto& labeledby_attrs =
+      actionable_root.children_nodes(3).content_attributes();
+  EXPECT_EQ(labeledby_attrs.attribute_type(),
+            optimization_guide::proto::CONTENT_ATTRIBUTE_CONTAINER);
+  EXPECT_EQ(labeledby_attrs.label(), "Specifications");
+
+  // 4: IDL ariaLabelledByElements
+  const auto& idl_attrs =
+      actionable_root.children_nodes(4).content_attributes();
+  EXPECT_EQ(idl_attrs.attribute_type(),
+            optimization_guide::proto::CONTENT_ATTRIBUTE_CONTAINER);
+  EXPECT_EQ(idl_attrs.label(), "Specifications");
+
+  // 5-7: role="none", role="presentation", role="generic" are skipped, leaving
+  // their child <p> elements directly under root.
+  for (int i : {5, 6, 7}) {
+    SCOPED_TRACE(i);
+    EXPECT_EQ(
+        actionable_root.children_nodes(i).content_attributes().attribute_type(),
+        optimization_guide::proto::CONTENT_ATTRIBUTE_PARAGRAPH);
+  }
+
+  // Default (non-actionable) mode skips all of these ARIA-only containers.
+  PageContextWrapperConfig default_config =
+      PageContextWrapperConfigBuilder().SetUseRichExtraction(true).Build();
+  PageContextWrapperCallbackResponse default_response =
+      RunPageContextWrapperWithConfig(
+          web_state(), default_config, ^(PageContextWrapper* wrapper) {
+            wrapper.shouldGetAnnotatedPageContent = YES;
+          });
+  ASSERT_TRUE(default_response.has_value());
+  const auto& default_root =
+      default_response.value()->annotated_page_content().root_node();
+  ASSERT_EQ(default_root.children_nodes_size(), 8);
+  for (int i = 0; i < default_root.children_nodes_size(); ++i) {
+    SCOPED_TRACE(i);
+    EXPECT_NE(
+        default_root.children_nodes(i).content_attributes().attribute_type(),
+        optimization_guide::proto::CONTENT_ATTRIBUTE_CONTAINER);
+  }
 }
 
 // Tests extraction of geometry for fragmented elements (e.g. multi-line text).

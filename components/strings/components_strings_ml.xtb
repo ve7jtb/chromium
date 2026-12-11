@@ -138,7 +138,6 @@
 <translation id="1227224963052638717">അറിയപ്പെടാത്ത നയം.</translation>
 <translation id="1227677022489889280">നീക്കുന്നതിനുള്ള കാരണം നൽകുക (ആവശ്യമാണ്)</translation>
 <translation id="1228893227497259893">തെറ്റായ എന്റിറ്റി ഐഡന്റിഫയർ</translation>
-<translation id="122989279399348496">നിങ്ങൾ സൈൻ ഇൻ ചെയ്തിരിക്കുമ്പോൾ, പിന്തുണയ്ക്കുന്ന സൈറ്റുകളിൽ <ph name="DOMAIN" /> എന്നതിന് <ph name="EMAIL" /> സ്ഥിരീകരിക്കാനാകും, അതിനാൽ നിങ്ങളുടെ ഇൻബോക്‌സ് പരിശോധിക്കേണ്ടതില്ല</translation>
 <translation id="1230244617745022071"><ph name="SOURCE" /> (സ്വയം-കണ്ടെത്തി)</translation>
 <translation id="1232569758102978740">ശീര്‍ഷകമില്ലാത്ത</translation>
 <translation id="1234539281285007945"><ph name="FIELD_1" /> ആവശ്യമാണ്</translation>
@@ -204,7 +203,6 @@
           <ph name="LIST_ITEM" />നിങ്ങളുടെ ഇന്റർനെറ്റ് സേവന ദാതാവിന്
         <ph name="END_LIST" /></translation>
 <translation id="133753543318803399">ഇഷ്യൂ ചെയ്യുന്ന രാജ്യം</translation>
-<translation id="1337692097987160377">ഈ ടാബ് പങ്കിടുക</translation>
 <translation id="1339601241726513588">എൻറോൾമെന്റ് ഡൊമെയ്ൻ:</translation>
 <translation id="1340482604681802745">പിക്കപ്പ് വിലാസം</translation>
 <translation id="1343830902827845050">Chrome-ൽ സൈൻ ഇൻ ചെയ്യുക</translation>
@@ -547,7 +545,6 @@
 <translation id="1919367280705858090">നിർദ്ദിഷ്ട പിശക് സന്ദേശവുമായി ബന്ധപ്പെട്ട് സഹായം നേടുക</translation>
 <translation id="1919526244108283799">400 x 600 മി.മീ</translation>
 <translation id="192020519938775529">{COUNT,plural, =0{ഒന്നുമില്ല}=1{ഒരു സൈറ്റ്}other{# സൈറ്റുകൾ}}</translation>
-<translation id="192095259937375524">'ഈ ടാബ് പങ്കിടുക' ബട്ടൺ, ലിങ്ക് പങ്കിട്ടും QR കോഡ് സൃഷ്ടിച്ചും കാസ്റ്റ് ചെയ്തും മറ്റും ഈ ടാബ് പങ്കിടാൻ സജീവമാക്കുക</translation>
 <translation id="1924727005275031552">പുതിയവ</translation>
 <translation id="1927930548546198515">നിങ്ങളുടെ അഭ്യർത്ഥനകളും നിർദ്ദേശങ്ങൾ സ്വീകരിക്കുമ്പോഴോ അവഗണിക്കുമ്പോഴോ ഉള്ള പ്രവർത്തനരീതിയും പോലുള്ള, നിങ്ങൾ ഫീച്ചർ ഉപയോഗിക്കുന്ന രീതി Chrome ലോഗ് ചെയ്യുന്നു</translation>
 <translation id="1932098463447129402">മുമ്പല്ല</translation>
@@ -861,6 +858,7 @@
 <translation id="2413528052993050574">ഈ സെർവറിന് അത് <ph name="DOMAIN" /> ആണെന്ന് തെളിയിക്കാനായില്ല; സെർവറിന്റെ സുരക്ഷാ സർട്ടിഫിക്കറ്റ് റദ്ദാക്കിയിരിക്കാം. തെറ്റായ കോൺഫിഗറേഷൻ കാരണമോ ഒരു അക്രമണകാരി നിങ്ങളുടെ കണക്ഷനെ തടസ്സപ്പെടുത്തുന്നത് കൊണ്ടോ ആയിരിക്കാം ഇത് സംഭവിച്ചത്.</translation>
 <translation id="2414676293664737497">Markdown</translation>
 <translation id="2414886740292270097">ഇരുണ്ടത്</translation>
+<translation id="2425492359998362660">സൈൻ ചെയ്യാത്തത്</translation>
 <translation id="2429702686644080813">നിങ്ങളുടെ വീഡിയോ സംരക്ഷിക്കാൻ സൈൻ ഇൻ ചെയ്യുക</translation>
 <translation id="2429716554270894715">ഫാബ്രിക് (വാട്ടർപ്രൂഫ്)</translation>
 <translation id="2436186046335138073">എല്ലാ <ph name="PROTOCOL" /> ലിങ്കുകളും തുറക്കാൻ <ph name="HANDLER_HOSTNAME" /> എന്നതിനെ അനുവദിക്കണോ?</translation>
@@ -1024,6 +1022,7 @@
 <translation id="2679659833697380">നിങ്ങളുടെ വിവരങ്ങൾ നിങ്ങളുടെ ഉപകരണത്തിൽ സംരക്ഷിച്ചിരിക്കുന്നു</translation>
 <translation id="2683195745483370038">മറ്റ് ഫലങ്ങൾ കണ്ടെത്തി</translation>
 <translation id="2686919536310834199">എന്നെ എഴുതാൻ സഹായിക്കൂ ഫീച്ചറിനുള്ള ഫീഡ്ബാക്ക് അയയ്ക്കുക.</translation>
+<translation id="2687416458665007743">ക്രമീകരണത്തിൽ കൂടുതലറിയുക, മാനേജ് ചെയ്യുക</translation>
 <translation id="2687555958734450033">ഏറ്റവും അനുയോജ്യമായത്</translation>
 <translation id="2688186765492306706">500 x 760 മി.മീ</translation>
 <translation id="2688969097326701645">ഉവ്വ്, തുടരുക</translation>
@@ -1174,6 +1173,7 @@
 <translation id="2962073860865348475">12 x 18 ഇഞ്ച്</translation>
 <translation id="2965779286557330949">ഏതാനും സെക്കൻഡ് കൂടി മാത്രം...</translation>
 <translation id="2967098518029543669">നിങ്ങളുടെ Google Account-ൽ ഇത് സംരക്ഷിക്കുക</translation>
+<translation id="2970246374182665350">നിങ്ങൾ സൈൻ ഇൻ ചെയ്തിരിക്കുമ്പോൾ, പിന്തുണയ്ക്കുന്ന സൈറ്റുകളിൽ <ph name="DOMAIN" /> എന്നതിന് <ph name="EMAIL" /> സ്ഥിരീകരിക്കാനാകും, അതിനാൽ നിങ്ങളുടെ ഇൻബോക്‌സ് പരിശോധിക്കേണ്ടതില്ല.<ph name="SETTINGS_LINK" /></translation>
 <translation id="2972581237482394796">&amp;വീണ്ടും ചെയ്യുക</translation>
 <translation id="2974468223369775963">ഈ IBAN നിങ്ങളുടെ Google Account-ൽ സംരക്ഷിക്കാനായില്ല. പകരം, ഈ ഉപകരണത്തിലെ Chrome-ൽ സംരക്ഷിച്ചു. നിങ്ങൾ അടുത്ത തവണ ഈ IBAN ഉപയോഗിക്കുമ്പോൾ Chrome വീണ്ടും ചോദിക്കും.</translation>
 <translation id="297667759942911166">ടാബ് ഗ്രൂപ്പുകളിൽ സഹകരിക്കൂ</translation>
@@ -2913,6 +2913,7 @@
 <translation id="5841007907672481419"><ph name="TYPE_1" /> എന്നതിൽ നിന്ന്</translation>
 <translation id="5843987376989109187">നിലവിൽ ഈ ഭാഷ പിന്തുണയ്ക്കുന്നില്ല.
     <ph name="BEGIN_LINK" />കൂടുതലറിയുക<ph name="END_LINK" /></translation>
+<translation id="5847430652732393677">നിങ്ങളുടെ സ്ഥാപനം നെറ്റ്‌വർക്ക് ട്രാഫിക് നിരീക്ഷിക്കുന്നുണ്ട്</translation>
 <translation id="5848445080378515710">നിങ്ങളുടെ ഓർഡർ അവലോകനം ചെയ്ത ശേഷം, <ph name="BNPL_ISSUER_NAME" /> അക്കൗണ്ട് സൃഷ്ടിക്കുകയോ അതിലേക്ക് സൈൻ ഇൻ ചെയ്യുകയോ വേണം. ഈ അക്കൗണ്ട് Google Wallet-ൽ സ്വയമേവ ലിങ്ക് ചെയ്യും.</translation>
 <translation id="5848916806551637625">Pix അക്കൗണ്ട് <ph name="ACCOUNT_EMAIL" /> എന്നതുമായി ലിങ്ക് ചെയ്യും. Pix കോഡ് കണ്ടെത്തൽ ഓഫാക്കാൻ, <ph name="BEGIN_LINK1" />Chrome ക്രമീകരണത്തിലേക്ക്<ph name="END_LINK1" /> പോകുക.</translation>
 <translation id="5851548754964597211">ടാബ് ലിസ്റ്റ്</translation>
@@ -3341,6 +3342,7 @@
 <translation id="654687379535971584"><ph name="ORIGIN" /> - <ph name="DESTINATION" /></translation>
 <translation id="6547208576736763147">ഇടതുവശത്ത് ഇരട്ട പഞ്ച് ചെയ്യുക</translation>
 <translation id="6550245281449521513">മൗസ് ലോക്ക് അനുവദനീയമല്ല</translation>
+<translation id="6550289909915742225">ഡീലുകളും റിവാർഡുകളും</translation>
 <translation id="6551737294564628267"><ph name="ATTRIBUTE_NAME" />, പുതിയത്</translation>
 <translation id="6552244083450538912">നിങ്ങളുടെ ആക്റ്റിവിറ്റി ഇനിപ്പറയുന്നവയിൽ ദൃശ്യമായേക്കാം: നിങ്ങൾ സന്ദർശിക്കുന്ന വെബ്‌സൈറ്റുകൾ, നിങ്ങളുടെ തൊഴിലുടമ അല്ലെങ്കിൽ സ്കൂൾ, നിങ്ങളുടെ ഇന്റർനെറ്റ് സേവന ദാതാവ്</translation>
 <translation id="6552566579578780089">പേയ്മെന്റുകൾ</translation>
@@ -3829,7 +3831,6 @@
 <translation id="7399616692258236448">നിങ്ങൾ അനുവദിക്കുന്ന സൈറ്റുകൾക്ക് ഒഴികെ മറ്റ് എല്ലാ സൈറ്റുകൾക്കും ലൊക്കേഷൻ അഭ്യർത്ഥനകൾ സ്വയമേവ ബ്ലോക്ക് ചെയ്‌തിരിക്കുന്നു</translation>
 <translation id="7400418766976504921">URL</translation>
 <translation id="7402375256128852434">അടുത്തിടെയുള്ള ടാബുകൾ ചേർക്കുക</translation>
-<translation id="7403392780200267761">ലിങ്ക് പങ്കിട്ടും QR കോഡ് സൃഷ്ടിച്ചും കാസ്റ്റ് ചെയ്തും മറ്റും ഈ ടാബ് പങ്കിടുക</translation>
 <translation id="7403591733719184120">നിങ്ങളുടെ <ph name="DEVICE_NAME" /> മാനേജ് ചെയ്യപ്പെട്ടിരിക്കുന്നു</translation>
 <translation id="7404785524901232736">{NUM_SOURCES,plural, =1{നിർദ്ദേശം നീക്കം ചെയ്‌തു. നിങ്ങളുടെ ഒറിജിനൽ ഉറവിടം ഇല്ലാതാക്കില്ല.}other{നിർദ്ദേശം നീക്കം ചെയ്‌തു. നിങ്ങളുടെ ഒറിജിനൽ ഉറവിടങ്ങൾ ഇല്ലാതാക്കില്ല.}}</translation>
 <translation id="7405878640835614059"><ph name="ENROLLMENT_DOMAIN" /> അധിക ഫംഗ്ഷനുകൾക്കുള്ള ആപ്പുകൾ ഇൻസ്‌റ്റാൾ ചെയ്‌തിരിക്കുന്നു. ആപ്പുകൾക്ക് നിങ്ങളുടെ ചില ഡാറ്റയിലേക്ക് ആക്‌സസ് ഉണ്ട്.</translation>
@@ -4630,6 +4631,7 @@
 <translation id="8755125092386286553">A4x9</translation>
 <translation id="875657606603537618">ഉൾച്ചേർത്ത ഉള്ളടക്കം</translation>
 <translation id="8757526089434340176">Google Pay ഓഫർ ലഭ്യം</translation>
+<translation id="8757610766390556726">ഡീലുകളും റിവാർഡുകളും പൂരിപ്പിക്കുക</translation>
 <translation id="8758529215314160755"><ph name="BEGIN_LINK" />Google Account<ph name="END_LINK" /> <ph name="ACCOUNT" /> -ൽ നിങ്ങളുടെ പേര് എഡിറ്റ് ചെയ്യാം</translation>
 <translation id="8759274551635299824">ഈ കാർഡ് കാലഹരണപ്പെട്ടു</translation>
 <translation id="87601671197631245">ഈ സൈറ്റ് കാലഹരണപ്പെട്ട സുരക്ഷാ കോൺഫിഗറേഷൻ ഉപയോഗിക്കുന്നതിനാൽ നിങ്ങളുടെ വിവരങ്ങൾ (ഉദാഹരണത്തിന്, പാസ്‌വേഡുകൾ, സന്ദേശങ്ങൾ, ക്രെഡിറ്റ് കാർഡുകൾ) ഈ സൈറ്റിലേക്ക് അയച്ചാൽ അവ വെളിപ്പെട്ടേക്കാം.</translation>
@@ -4780,7 +4782,6 @@
 <translation id="901834265349196618">ഇമെയില്‍</translation>
 <translation id="90196294733273307">ക്രെഡിറ്റ് കാർഡ് വിശദാംശങ്ങൾ കാണിച്ചിരിക്കുന്ന ഡയലോഗ്</translation>
 <translation id="9020742383383852663">A8</translation>
-<translation id="9021429684248523859"><ph name="SHARE_THIS_PAGE_FOCUSED_FRIENDLY_MATCH_TEXT" />, ലിങ്ക് പങ്കിട്ടും QR കോഡ് സൃഷ്ടിച്ചും കാസ്റ്റ് ചെയ്തും മറ്റും ഈ ടാബ് പങ്കിടാൻ Tab അമർത്തുക, തുടർന്ന് Enter അമർത്തുക</translation>
 <translation id="902590795160480390">PDF ലോഡ് ചെയ്യുന്നു</translation>
 <translation id="9026253329950610248">Google Sites</translation>
 <translation id="9027020981272345766">Chrome Enterprise Core പരീക്ഷിക്കൂ</translation>

@@ -451,6 +451,19 @@ void HTMLVideoElement::UpdateVideoFrameAvailability() {
   }
 }
 
+void HTMLVideoElement::UpdateHardwareSecureVideoState() {
+  const bool has_hardware_secure_video =
+      web_media_player_ && HasVideo() && IsEncrypted() && use_hw_secure_codecs_;
+  if (has_hardware_secure_video == last_reported_has_hardware_secure_video_) {
+    return;
+  }
+  last_reported_has_hardware_secure_video_ = has_hardware_secure_video;
+
+  for (auto& observer : GetMediaPlayerObserverRemoteSet()) {
+    observer->OnHasHardwareSecureVideoChanged(has_hardware_secure_video);
+  }
+}
+
 // TODO(zqzhang): this callback could be used to hide native controls instead of
 // using a settings. See `HTMLMediaElement::onMediaControlsEnabledChange`.
 void HTMLVideoElement::SetPersistentState(bool persistent) {
@@ -549,6 +562,9 @@ void HTMLVideoElement::ReportVisibility(bool meets_visibility_threshold) {
 }
 
 void HTMLVideoElement::OnCdmAttached(const media::CdmConfig& cdm_config) {
+  use_hw_secure_codecs_ = cdm_config.use_hw_secure_codecs;
+  UpdateHardwareSecureVideoState();
+
   if (!base::FeatureList::IsEnabled(media::kEncryptedMediaOcclusionTracking)) {
     return;
   }
@@ -904,19 +920,6 @@ unsigned HTMLVideoElement::webkitDecodedFrameCount() const {
     return wmp->DecodedFrameCount();
   }
   return 0;
-}
-
-void HTMLVideoElement::DidChangeIsInCanvasSubtree(
-    CanvasSubtreePropagation propagation_behavior) {
-  // Reachable from slot assignment recalc; see "Recalc hooks" in
-  // slot_assignment.h.
-  HTMLMediaElement::DidChangeIsInCanvasSubtree(propagation_behavior);
-  if (IsInCanvasSubtree()) {
-    UpdateLayoutObject();
-    if (auto* wmp = GetWebMediaPlayer()) {
-      wmp->RequestVideoFrameCallback();
-    }
-  }
 }
 
 unsigned HTMLVideoElement::webkitDroppedFrameCount() const {
@@ -1286,7 +1289,9 @@ void HTMLVideoElement::OnWebMediaPlayerCreated() {
     vfc_requester->OnWebMediaPlayerCreated();
   }
 
-  if (IsCanvasOrInCanvasSubtree()) {
+  // If this element is not yet styled as in a canvas subtree,
+  // `StyleDidChange` will request the callback once style is updated.
+  if (GetLayoutObject() && GetLayoutObject()->IsInCanvasSubtree()) {
     if (auto* wmp = GetWebMediaPlayer()) {
       wmp->RequestVideoFrameCallback();
     }
@@ -1303,6 +1308,9 @@ void HTMLVideoElement::OnWebMediaPlayerCleared() {
   UpdateVideoVisibilityTracker();
 
   UpdateVideoFrameAvailability();
+
+  use_hw_secure_codecs_ = false;
+  UpdateHardwareSecureVideoState();
 }
 
 void HTMLVideoElement::RecordVideoOcclusionState(
@@ -1314,7 +1322,7 @@ void HTMLVideoElement::RecordVideoOcclusionState(
 
 void HTMLVideoElement::AttributeChanged(
     const AttributeModificationParams& params) {
-  HTMLElement::AttributeChanged(params);
+  HTMLMediaElement::AttributeChanged(params);
 
   if (params.name != html_names::kDisablepictureinpictureAttr) {
     return;
@@ -1338,10 +1346,12 @@ void HTMLVideoElement::OnRequestVideoFrameCallback() {
     vfc_requester->OnRequestVideoFrameCallback();
   }
 
-  if (IsCanvasOrInCanvasSubtree()) {
-    if (GetLayoutObject()) {
-      GetLayoutObject()->SetShouldDoFullPaintInvalidation();
-    }
+  // If this element is not yet styled as in a canvas subtree,
+  // `StyleDidChange` will request the callback (and style diffing will
+  // invalidate paint) once style is updated.
+  if (LayoutObject* layout_object = GetLayoutObject();
+      layout_object && layout_object->IsInCanvasSubtree()) {
+    layout_object->SetShouldDoFullPaintInvalidation();
     if (auto* wmp = GetWebMediaPlayer()) {
       wmp->RequestVideoFrameCallback();
     }
@@ -1371,6 +1381,13 @@ void HTMLVideoElement::StyleDidChange(const ComputedStyle* old_style,
     if (auto* layer = CcLayer()) {
       layer->SetFilterQuality(filter_quality_);
       layer->SetDynamicRangeLimit(dynamic_range_limit_);
+    }
+  }
+
+  if ((!old_style || !old_style->IsInCanvasSubtree()) &&
+      new_style.IsInCanvasSubtree()) {
+    if (auto* wmp = GetWebMediaPlayer()) {
+      wmp->RequestVideoFrameCallback();
     }
   }
 }

@@ -117,7 +117,6 @@
 #include "chrome/browser/ui/views/toolbar/webui_back_forward_control.h"
 #include "chrome/browser/ui/views/toolbar/webui_toolbar_web_view.h"
 #include "chrome/browser/ui/views/zoom/zoom_view_controller.h"
-#include "chrome/browser/ui/waap/initial_webui_window_metrics_manager.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
 #include "chrome/browser/web_applications/link_capturing_features.h"
@@ -451,15 +450,7 @@ void ToolbarView::Init() {
   }
 
   if (!features::IsWebUIReloadButtonEnabled()) {
-    // TODO(crbug.com/548363252): Align `IsWebUIToolbarEnabled()` and
-    // `IsWebUIReloadButtonEnabled()` metrics gating so `OnCreated()` is not
-    // called by both `WebUIToolbarWebView` and `ReloadButton` when another
-    // WebUI toolbar element is enabled without `kWebUIReloadButton`.
-    auto* window_manager = InitialWebUIWindowMetricsManager::From(browser_);
-    reload_ = AddChildView(std::make_unique<ReloadButton>(
-        browser_->GetProfile(),
-        chrome::BrowserCommandController::From(browser_),
-        window_manager ? &window_manager->GetMetricsDispatcher() : nullptr));
+    reload_ = AddChildView(std::make_unique<ReloadButton>(browser_));
   }
 
   if (!features::IsWebUIHomeButtonEnabled()) {
@@ -797,9 +788,8 @@ ToolbarView::CreateGlicSecondaryButton() {
 
 void ToolbarView::OnGlicSecondaryButtonClicked() {
   if (base::FeatureList::IsEnabled(features::kGlicActivityHub)) {
-    if (glic_split_button_controller_ && glic_secondary_button_view_) {
-      glic_secondary_button_view_->ToggleActivityBubble(
-          *glic_split_button_controller_);
+    if (glic_split_button_controller_) {
+      glic_split_button_controller_->OnSecondaryButtonClicked();
     }
     return;
   }
@@ -1260,6 +1250,23 @@ void ToolbarView::SetGlicSecondaryButtonShowState(bool show) {
 void ToolbarView::SetGlicShowState(bool show) {
   should_show_glic_button_ = show;
   UpdateGlicButtonVisibility();
+}
+
+bool ToolbarView::CanPlayGlicWayfindingCue() const {
+  // Only the Views button has the cue.
+  return glic_button_view_ != nullptr;
+}
+
+void ToolbarView::SetHoldingGlicWayfindingOpenLook(bool hold) {
+  if (glic_button_view_) {
+    glic_button_view_->SetHoldingWayfindingOpenLook(hold);
+  }
+}
+
+void ToolbarView::PlayGlicWayfindingCue() {
+  if (CanPlayGlicWayfindingCue()) {
+    glic_button_view_->PlayWayfindingCue();
+  }
 }
 
 void ToolbarView::SetGlicPanelIsOpen(bool open) {
@@ -1958,6 +1965,11 @@ ExtensionsContainerViews* ToolbarView::GetExtensionsContainerViews() {
 
 PinnedToolbarActions* ToolbarView::GetPinnedToolbarActions() {
   return pinned_toolbar_actions_;
+}
+
+agents::AgentToolbarButtonsContainer*
+ToolbarView::GetAgentToolbarButtonsContainer() {
+  return agent_buttons_container_;
 }
 
 gfx::Size ToolbarView::GetToolbarButtonSize() const {

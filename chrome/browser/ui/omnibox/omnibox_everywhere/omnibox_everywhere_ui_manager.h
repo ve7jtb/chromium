@@ -23,10 +23,11 @@
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_context_menu_controller.h"
+#include "chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_icon.h"
 #include "chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_window_drag_controller.h"
 #include "chrome/browser/ui/omnibox/omnibox_everywhere_service.h"
-#include "chrome/browser/ui/views/permissions/permission_prompt_observer.h"
 #include "chrome/browser/ui/webui/top_chrome/webui_contents_wrapper.h"
+#include "components/permissions/permission_prompt_observer.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "content/public/browser/web_contents.h"
 #include "third_party/blink/public/mojom/page/draggable_region.mojom-forward.h"
@@ -48,6 +49,7 @@ class OmniboxEverywhereUI;
 class Profile;
 class ScopedKeepAlive;
 class SkBitmap;
+class TemplateURLService;
 
 namespace blink {
 class WebMouseEvent;
@@ -70,7 +72,7 @@ class OmniboxEverywhereUIManager
       public BrowserCollectionObserver,
       public OmniboxEverywhereContextMenuController::Delegate,
       public OmniboxEverywhereWindowDragController::Delegate,
-      public PermissionPromptObserver::Observer {
+      public permissions::PermissionPromptObserver::Observer {
  public:
   // Modal surfaces owned by the widget that keep it from being dismissed on
   // deactivation.
@@ -277,6 +279,16 @@ class OmniboxEverywhereUIManager
   // renderer. Returns true if `event` should not reach the renderer.
   bool PreHandleMouseEvent(const blink::WebMouseEvent& event);
 
+  // Updates the open widget icon and, on Windows, the taskbar and Start Menu
+  // icons to match `template_url_service`. `template_url_service` is not
+  // retained and may be null (indicating the default search engine is unknown).
+  void OnDefaultSearchEngineChanged(
+      const TemplateURLService* template_url_service);
+
+  SearchEngineIcon search_engine_icon_for_testing() const {
+    return search_engine_icon_;
+  }
+
 #if BUILDFLAG(IS_WIN)
   // Creates the Start Menu shortcut the Shell requires for taskbar pinning,
   // on a COM STA runner. Reports whether a usable shortcut exists.
@@ -329,6 +341,10 @@ class OmniboxEverywhereUIManager
   }
   bool is_dragging_for_testing() const { return is_dragging_; }
   bool is_demoted() const { return is_demoted_; }
+  void set_contents_wrapper_factory_for_testing(
+      ContentsWrapperFactory factory) {
+    contents_wrapper_factory_ = std::move(factory);
+  }
 
  private:
   using ModalSet = base::EnumSet<Modal, Modal::kMinValue, Modal::kMaxValue>;
@@ -344,6 +360,10 @@ class OmniboxEverywhereUIManager
 #if BUILDFLAG(IS_WIN)
   // Disables taskbar pinning if no Start Menu shortcut is available.
   void OnStartMenuShortcutChecked(bool shortcut_exists);
+
+  // Rewrites existing Start Menu and pinned taskbar shortcuts to match
+  // `search_engine_icon_`.
+  void UpdateShortcutIcons();
 #endif
   void OnMostVisitedPrefChanged();
   OmniboxEverywhereService* GetOmniboxEverywhereService();
@@ -478,9 +498,11 @@ class OmniboxEverywhereUIManager
       widget_observation_{this};
   base::ScopedObservation<ProfileBrowserCollection, BrowserCollectionObserver>
       browser_collection_observation_{this};
-  base::ScopedObservation<PermissionPromptObserver,
-                          PermissionPromptObserver::Observer>
+  base::ScopedObservation<permissions::PermissionPromptObserver,
+                          permissions::PermissionPromptObserver::Observer>
       permission_prompt_observation_{this};
+
+  SearchEngineIcon search_engine_icon_ = SearchEngineIcon::kUnknown;
 
 #if BUILDFLAG(IS_WIN)
   base::SequenceBound<OmniboxEverywhereShortcutHelperWin> shortcut_helper_;

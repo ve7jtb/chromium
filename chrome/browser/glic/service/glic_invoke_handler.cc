@@ -187,6 +187,10 @@ std::string_view ClientLoadErrorReasonToDiagnosticString(
       return "GUEST_ORIGIN_BLOCKED_NON_HTTP";
     case ClientLoadErrorReason::kGuestOriginBlockedGoogleDomain:
       return "GUEST_ORIGIN_BLOCKED_GOOGLE_DOMAIN";
+    case ClientLoadErrorReason::kGuestErrorPage:
+      return "GUEST_ERROR_PAGE";
+    case ClientLoadErrorReason::kAssistantChoicePrompt:
+      return "ASSISTANT_CHOICE_PROMPT";
   }
   NOTREACHED();
 }
@@ -843,14 +847,17 @@ mojom::InvokeOptionsPtr GlicInvokeHandler::CreateMojoOptions() {
                  }},
              options_.target.actuation_target);
 
-  if (options_.skill_id) {
+  if (options_.skill_id && !options_.skill_id->empty()) {
     mojo_options->skill_id = *options_.skill_id;
   }
 
   if (options_.zss_config) {
     auto mojo_zss_config = mojom::ZssConfig::New();
-    mojo_zss_config->additional_content =
-        options_.zss_config->additional_content;
+    if (options_.zss_config->additional_content &&
+        !options_.zss_config->additional_content->empty()) {
+      mojo_zss_config->additional_content =
+          options_.zss_config->additional_content;
+    }
     mojo_options->zss_config = std::move(mojo_zss_config);
   }
 

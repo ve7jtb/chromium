@@ -42,7 +42,6 @@ import org.chromium.chrome.browser.browserservices.intents.SessionHolder;
 import org.chromium.chrome.browser.compositor.CompositorViewHolder;
 import org.chromium.chrome.browser.content.WebContentsFactory;
 import org.chromium.chrome.browser.cookies.CookiesFetcher;
-import org.chromium.chrome.browser.crypto.CipherFactory;
 import org.chromium.chrome.browser.customtabs.CustomTabCookiesFetcher;
 import org.chromium.chrome.browser.customtabs.CustomTabDelegateFactory;
 import org.chromium.chrome.browser.customtabs.CustomTabNavigationEventObserver;
@@ -55,19 +54,23 @@ import org.chromium.chrome.browser.customtabs.HiddenTabHolder.HiddenTab;
 import org.chromium.chrome.browser.customtabs.PageLoadMetricsObserver;
 import org.chromium.chrome.browser.customtabs.TwaOfflineDataProvider;
 import org.chromium.chrome.browser.customtabs.apptabs.AppTabsPlaceholder;
+import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
 import org.chromium.chrome.browser.lifecycle.PauseResumeWithNativeObserver;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileProvider;
+import org.chromium.chrome.browser.session_crypto.SessionStateCryptor;
 import org.chromium.chrome.browser.tab.RedirectHandlerTabHelper;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabAssociatedApp;
+import org.chromium.chrome.browser.tab.TabBuilder;
 import org.chromium.chrome.browser.tab.TabCreationState;
 import org.chromium.chrome.browser.tab.TabHidingType;
 import org.chromium.chrome.browser.tab.TabId;
 import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tab.TabObserver;
 import org.chromium.chrome.browser.tab.TabSelectionType;
+import org.chromium.chrome.browser.tab.TabState;
 import org.chromium.chrome.browser.tab.TabStateAttributes;
 import org.chromium.chrome.browser.tabmodel.AsyncTabParams;
 import org.chromium.chrome.browser.tabmodel.TabClosureParams;
@@ -76,6 +79,7 @@ import org.chromium.chrome.browser.tabmodel.TabModelInitializer;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.chrome.browser.tabmodel.TabModelSelectorBase;
 import org.chromium.chrome.browser.translate.TranslateBridge;
+import org.chromium.content_public.browser.LoadUrlParams;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.ui.base.ActivityWindowAndroid;
 import org.chromium.ui.base.WindowAndroid;
@@ -105,7 +109,7 @@ public class CustomTabActivityTabController implements PauseResumeWithNativeObse
     private final Supplier<@Nullable Bundle> mSavedInstanceStateSupplier;
     private final ActivityWindowAndroid mWindowAndroid;
     private final TabModelInitializer mTabModelInitializer;
-    private final CipherFactory mCipherFactory;
+    private final SessionStateCryptor mSessionStateCryptor;
 
     @Nullable private final SessionHolder mSession;
     private final Intent mIntent;
@@ -130,7 +134,7 @@ public class CustomTabActivityTabController implements PauseResumeWithNativeObse
             Supplier<@Nullable Bundle> savedInstanceStateSupplier,
             ActivityWindowAndroid windowAndroid,
             TabModelInitializer tabModelInitializer,
-            CipherFactory cipherFactory,
+            SessionStateCryptor sessionStateCryptor,
             ActivityLifecycleDispatcher lifecycleDispatcher,
             @Nullable CustomTabResumeManager resumeManager) {
         mActivity = activity;
@@ -148,7 +152,7 @@ public class CustomTabActivityTabController implements PauseResumeWithNativeObse
         mSavedInstanceStateSupplier = savedInstanceStateSupplier;
         mWindowAndroid = windowAndroid;
         mTabModelInitializer = tabModelInitializer;
-        mCipherFactory = cipherFactory;
+        mSessionStateCryptor = sessionStateCryptor;
 
         mSession = mIntentDataProvider.getSession();
         mIntent = assertNonNull(mIntentDataProvider.getIntent());
@@ -399,6 +403,129 @@ public class CustomTabActivityTabController implements PauseResumeWithNativeObse
         saveState();
     }
 
+    /**
+     * Restores a frozen app {@link Tab} from pre-loaded {@code tabState} (or {@code fallbackUrl})
+     * into this activity's regular {@link TabModel}, brings it to the foreground, and persists the
+     * updated activity metadata.
+     *
+     * @param tabId The ID of the persisted {@link Tab}.
+     * @param tabState Deserialized {@link TabState} loaded on a background thread, or {@code null}.
+     * @param fallbackUrl URL from {@code tab_state_app} used if {@code tabState} cannot be
+     *     restored.
+     * @param clientPackageName Verified client package name to associate with the restored tab.
+     * @return The restored {@link Tab}, or {@code null} if restoration could not proceed.
+     */
+    public @Nullable Tab restoreFrozenAppTab(
+            @TabId int tabId,
+            @Nullable TabState tabState,
+            @Nullable String fallbackUrl,
+            @Nullable String clientPackageName) {
+        if (mIntentDataProvider.isOffTheRecord()) {
+            return null;
+        }
+        ProfileProvider profileProvider = mProfileProviderSupplier.get();
+        if (profileProvider == null) {
+            return null;
+        }
+        Profile profile = profileProvider.getOriginalProfile();
+        if (profile.shutdownStarted()) {
+            return null;
+        }
+
+        TabModel regularModel = mTabFactory.getTabModelSelector().getModel(/* incognito= */ false);
+        if (regularModel.getTabById(tabId) != null) {
+            return null;
+        }
+
+        boolean hasRestorableTabState =
+                tabState != null
+                        && tabState.contentsState != null
+                        && tabState.contentsState.getMetadata() != null;
+        if (!hasRestorableTabState && TextUtils.isEmpty(fallbackUrl)) {
+            return null;
+        }
+
+        Tab tab =
+                createRestoredAppTab(
+                        profile,
+                        tabId,
+                        hasRestorableTabState ? tabState : null,
+                        fallbackUrl,
+                        /* deferContentView= */ ChromeFeatureList.sLoadAllTabsAtStartup.isEnabled(),
+                        clientPackageName);
+
+        // Clear any stale opener relationship so Back treats the restored tab as an independent
+        // app tab rather than a child of an unrelated tab in this TabModel.
+        tab.setParentId(Tab.INVALID_TAB_ID);
+        // Re-apply clientPackageName after TabImpl#initialize() may have overwritten it with
+        // tabState.openerAppId (setPreInitializeAction() sets it first so
+        // CustomTabNavigationDelegate sees it during initialize() when deferContentView is true).
+        if (clientPackageName != null) {
+            TabAssociatedApp.from(tab).setAppId(clientPackageName);
+        }
+        // Mark dirty before addTab()/setIndex(), because setIndex() triggers
+        // TabImpl#restoreIfNeeded() which sets isBeingRestored() and causes TabStateAttributes to
+        // ignore subsequent setDirty() calls for FROZEN_ON_RESTORE tabs.
+        TabStateAttributes.setDirty(tab);
+
+        mTabObserverRegistrar.registerTabObserver(mCustomTabObserver);
+        mTabObserverRegistrar.registerTabObserver(mTabNavigationEventObserver);
+        registerClientDataHeaderObserver(tab);
+        mCustomTabObserver.setLongPressLinkSelectText(tab, mIntentDataProvider.isAuthTab());
+
+        @TabCreationState
+        int creationState =
+                hasRestorableTabState
+                        ? TabCreationState.FROZEN_ON_RESTORE
+                        : TabCreationState.FROZEN_FOR_LAZY_LOAD;
+        regularModel.addTab(
+                tab, regularModel.getCount(), TabLaunchType.FROM_RESTORE, creationState);
+        int tabIndex = regularModel.indexOf(tab);
+        if (tabIndex != TabModel.INVALID_TAB_INDEX && regularModel.index() != tabIndex) {
+            regularModel.setIndex(tabIndex, TabSelectionType.FROM_USER);
+        }
+        if (!mIntentDataProvider.isWebappOrWebApkActivity()) {
+            requestFocus(tab);
+        }
+        saveState();
+        return tab;
+    }
+
+    @VisibleForTesting
+    Tab createRestoredAppTab(
+            Profile profile,
+            @TabId int tabId,
+            @Nullable TabState tabState,
+            @Nullable String fallbackUrl,
+            boolean deferContentView,
+            @Nullable String clientPackageName) {
+        TabBuilder builder;
+        if (tabState != null && tabState.contentsState != null) {
+            if (!TextUtils.isEmpty(fallbackUrl)) {
+                tabState.contentsState.setFallbackUrlForRestorationFailure(fallbackUrl);
+            }
+            builder = TabBuilder.createFromFrozenState(profile).setTabState(tabState);
+        } else {
+            builder =
+                    TabBuilder.createForLazyLoad(
+                                    profile,
+                                    new LoadUrlParams(assertNonNull(fallbackUrl)),
+                                    /* title= */ null)
+                            .setLaunchType(TabLaunchType.FROM_RESTORE);
+        }
+        builder.setContentViewDeferred(deferContentView)
+                .setId(tabId)
+                .setWindow(mWindowAndroid)
+                .setDelegateFactory(mCustomTabDelegateFactory)
+                .setInitiallyHidden(true);
+        if (clientPackageName != null) {
+            String appId = clientPackageName;
+            builder.setPreInitializeAction(
+                    preInitTab -> TabAssociatedApp.from(preInitTab).setAppId(appId));
+        }
+        return builder.build();
+    }
+
     public void setUpInitialTab(@Nullable Tab hiddenTab) {
         if ((mSavedInstanceStateSupplier.get() == null
                         && CustomTabsConnection.getInstance().hasWarmUpBeenFinished())
@@ -424,7 +551,8 @@ public class CustomTabActivityTabController implements PauseResumeWithNativeObse
         ProfileProvider profileProvider = mProfileProviderSupplier.get();
         assumeNonNull(profileProvider);
         mCookiesFetcher =
-                new CustomTabCookiesFetcher(profileProvider, mCipherFactory, mActivity.getTaskId());
+                new CustomTabCookiesFetcher(
+                        profileProvider, mSessionStateCryptor, mActivity.getTaskId());
     }
 
     @Override
@@ -468,7 +596,8 @@ public class CustomTabActivityTabController implements PauseResumeWithNativeObse
         // state is needed. It is also skipped when the activity is recreated while the process
         // stays alive (e.g. a move to another display): the OTR profile survives and still holds
         // the cookies, and creating the tab synchronously lets the rest of startup see it.
-        boolean hadCipherData = mCipherFactory.restoreFromBundle(mSavedInstanceStateSupplier.get());
+        boolean hadCipherData =
+                mSessionStateCryptor.restoreFromBundle(mSavedInstanceStateSupplier.get());
         if (hadCipherData
                 && mIntentDataProvider.isOffTheRecord()
                 && !isOffTheRecordProfileUsedByTabAwaitingReparenting()) {
@@ -582,9 +711,10 @@ public class CustomTabActivityTabController implements PauseResumeWithNativeObse
         if (mSavedInstanceStateSupplier.get() == null) return null;
 
         // An in-process recreation reparents the live tab through AsyncTabParamsManager without
-        // reading its encrypted TabState file, so it can be restored before CipherFactory has
+        // reading its encrypted TabState file, so it can be restored before SessionStateCryptor has
         // lazily generated a key.
-        boolean hadCipherData = mCipherFactory.restoreFromBundle(mSavedInstanceStateSupplier.get());
+        boolean hadCipherData =
+                mSessionStateCryptor.restoreFromBundle(mSavedInstanceStateSupplier.get());
         if (!hadCipherData
                 && mIntentDataProvider.isOffTheRecord()
                 && !isOffTheRecordProfileUsedByTabAwaitingReparenting()) {
@@ -684,7 +814,13 @@ public class CustomTabActivityTabController implements PauseResumeWithNativeObse
                                 mCustomTabDelegateFactory,
                                 /* finalizeCallback= */ null);
             } else {
-                WebContents webContents = takeWebContents();
+                WebContents webContents =
+                        WebContentsFactory.createWebContentsWithWarmRenderer(
+                                profile,
+                                /* initiallyHidden= */ false,
+                                AutofillClientProviderUtils.isPlatformAutofillEnabledForProfile(
+                                        profile),
+                                mIntentDataProvider.getTargetNetwork());
                 Callback<Tab> tabCallback =
                         preInitTab -> {
                             if (appId != null) {
@@ -709,41 +845,6 @@ public class CustomTabActivityTabController implements PauseResumeWithNativeObse
         }
 
         return tab;
-    }
-
-    private WebContents takeWebContents() {
-        WebContents webContents = takeAsyncWebContents();
-        if (webContents != null) {
-            webContents.resumeLoadingCreatedWebContents();
-            return webContents;
-        }
-
-        ProfileProvider profileProvider = mProfileProviderSupplier.get();
-        assert profileProvider != null;
-        Profile profile =
-                ProfileProvider.getOrCreateProfile(
-                        profileProvider, mIntentDataProvider.isOffTheRecord());
-        return WebContentsFactory.createWebContentsWithWarmRenderer(
-                profile,
-                /* initiallyHidden= */ false,
-                AutofillClientProviderUtils.isPlatformAutofillEnabledForProfile(profile),
-                mIntentDataProvider.getTargetNetwork());
-    }
-
-    private @Nullable WebContents takeAsyncWebContents() {
-        // Async WebContents are not supported for Incognito/Ephemeral CCT.
-        if (mIntentDataProvider.isOffTheRecord()) return null;
-        // Async WebContents are not supported for multi-network CCT. In this case it's better to
-        // always create WebContents from scratch, otherwise we might break the "WebContents
-        // associated with a CCT tab targeting a network will always have
-        // WebContents::GetTargetNetwork == that target network" invariant (see
-        // WebContentsImpl::CreateWithOpener for more info).
-        if (mIntentDataProvider.hasTargetNetwork()) return null;
-        int assignedTabId = IntentHandler.getTabId(mIntent);
-        AsyncTabParams asyncParams =
-                AsyncTabParamsManagerSingleton.getInstance().remove(assignedTabId);
-        if (asyncParams == null) return null;
-        return asyncParams.getWebContents();
     }
 
     private boolean hasParentInTabModel(Tab tab) {
@@ -971,7 +1072,7 @@ public class CustomTabActivityTabController implements PauseResumeWithNativeObse
     private @Nullable Tab maybeRestoreTab(Profile profile, @Nullable String appId) {
         if (mResumeManager != null && appId != null) {
             return mResumeManager.maybeRestoreTab(
-                    mCipherFactory,
+                    mSessionStateCryptor,
                     profile,
                     mTabFactory.getTabModelSelector(),
                     mIntentDataProvider.isOffTheRecord(),

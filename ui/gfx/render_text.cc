@@ -369,23 +369,23 @@ void SkiaTextRenderer::SetStrokeWidth(SkScalar stroke_width) {
   flags_.setStrokeWidth(stroke_width);
 }
 
-void SkiaTextRenderer::DrawPosText(const SkPoint* pos,
-                                   const uint16_t* glyphs,
-                                   size_t glyph_count) {
+void SkiaTextRenderer::DrawPosText(base::span<const SkPoint> pos,
+                                   base::span<const uint16_t> glyphs) {
+  CHECK_EQ(pos.size(), glyphs.size());
+
   SkTextBlobBuilder builder;
-  const auto& run_buffer = builder.allocRunPos(font_, glyph_count);
+  const auto& run_buffer =
+      builder.allocRunPos(font_, base::checked_cast<int>(glyphs.size()));
 
-  static_assert(sizeof(*glyphs) == sizeof(*run_buffer.glyphs), "");
-  // SAFETY: `allocRunPos(font_, glyph_count)` allocates storage for exactly
-  // `glyph_count` glyph IDs in `run_buffer.glyphs`.
-  UNSAFE_TODO(base::span(run_buffer.glyphs, glyph_count)
-                  .copy_from(base::span(glyphs, glyph_count)));
+  // SAFETY: `allocRunPos(font_, glyphs.size())` allocates storage for exactly
+  // `glyphs.size()` glyph IDs in `run_buffer.glyphs`.
+  UNSAFE_BUFFERS(base::span(run_buffer.glyphs, glyphs.size()))
+      .copy_from(glyphs);
 
-  static_assert(sizeof(*pos) == sizeof(*run_buffer.points()), "");
-  // SAFETY: `allocRunPos(font_, glyph_count)` allocates storage for exactly
-  // `glyph_count` `SkPoint`s in `run_buffer.pos`, exposed via `points()`.
-  UNSAFE_TODO(base::span(run_buffer.points(), glyph_count)
-                  .copy_from(base::span(pos, glyph_count)));
+  // SAFETY: `allocRunPos(font_, glyphs.size())` allocates storage for exactly
+  // `pos.size()` (equal to `glyphs.size()`) `SkPoint`s in `run_buffer.pos`,
+  // exposed via `points()`.
+  UNSAFE_BUFFERS(base::span(run_buffer.points(), pos.size())).copy_from(pos);
 
   canvas_skia_->drawTextBlob(builder.make(), 0, 0, flags_);
 }
@@ -537,11 +537,9 @@ constexpr bool RenderText::kDragToEndIfOutsideVerticalBounds;
 constexpr int RenderText::kInvalidBaseline;
 constexpr SkScalar RenderText::kLineThicknessFactor;
 
-RenderText::~RenderText() = default;
-
 // static
 std::unique_ptr<RenderText> RenderText::CreateRenderText() {
-  return std::make_unique<RenderTextHarfBuzz>();
+  return std::make_unique<RenderText>();
 }
 
 std::unique_ptr<RenderText> RenderText::CreateInstanceOfSameStyle(
@@ -1541,8 +1539,6 @@ Range RenderText::GetLineRange(std::u16string_view text,
   return Range(min_index, max_index);
 }
 
-RenderText::RenderText() = default;
-
 internal::StyleIterator RenderText::GetTextStyleIterator() const {
   return internal::StyleIterator(&colors_, &baselines_, &font_size_overrides_,
                                  &weights_, &resolved_typefaces_, &fill_styles_,
@@ -1653,6 +1649,8 @@ size_t RenderText::DisplayIndexToTextIndex(size_t index) const {
 
 void RenderText::OnLayoutTextAttributeChanged() {
   layout_text_up_to_date_ = false;
+  update_layout_run_list_ = true;
+  OnDisplayTextAttributeChanged();
 }
 
 void RenderText::EnsureLayoutTextUpdated() const {

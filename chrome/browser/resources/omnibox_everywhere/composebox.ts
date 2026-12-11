@@ -457,11 +457,11 @@ export class OmniboxEverywhereComposeboxElement extends
           });
     }
     installContextMenuToggleCloseListeners(
-        this.shadowRoot, () => this.omniboxEverywhereUnboundedEnabled,
-        () => this.getContextEntrypointElement() as
-                ContextualEntrypointAndMenuElement |
-            null,
-        () => this.isContextMenuOpen, () => this.closeContextMenu_());
+        this.shadowRoot, () => this.omniboxEverywhereUnboundedEnabled, () => {
+          return this.getContextEntrypointElement() as
+              ContextualEntrypointAndMenuElement |
+              null;
+        }, () => this.isContextMenuOpen, () => this.closeContextMenu_());
   }
 
   override getActiveElement(): Element|null {
@@ -511,13 +511,10 @@ export class OmniboxEverywhereComposeboxElement extends
     if (this.isPendingContextUpload) {
       return false;
     }
-    if (this.omniboxEverywhereUnboundedEnabled) {
-      // Unbounded menus render in an external popup window, so opening them
-      // does not need to expand the Composebox dropdown.
-      return super.computeShowDropdown();
-    }
-    return this.isContextMenuOpen || this.isScreenshotMenuOpen ||
-        super.computeShowDropdown();
+    // Context and screenshot menus render in external windows (either unbounded
+    // popups or native Views menus), so opening them does not need to expand
+    // the Composebox dropdown (and resizing the host cancels open Views menus).
+    return super.computeShowDropdown();
   }
 
   override onAutocompleteResultChanged(result: AutocompleteResult) {

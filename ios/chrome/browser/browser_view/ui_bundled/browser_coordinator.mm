@@ -17,7 +17,6 @@
 #import "base/memory/raw_ptr.h"
 #import "base/memory/weak_ptr.h"
 #import "base/metrics/histogram_functions.h"
-#import "base/not_fatal_until.h"
 #import "base/scoped_observation.h"
 #import "base/strings/sys_string_conversions.h"
 #import "base/trace_event/trace_event.h"
@@ -654,7 +653,7 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
 }
 
 - (void)dealloc {
-  CHECK(!self.started, base::NotFatalUntil::M152);
+  CHECK(!self.started);
 }
 
 #pragma mark - Public
@@ -2509,6 +2508,12 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
     // the WebState view is laid out fullscreen and should be inset by the
     // viewport insets.
     if (IsFullscreenRefactoringEnabled()) {
+      // The WebState's view spans the vertical sidebar (iPhone Duo folded), but
+      // lays its page out beside it, so crop the sidebar's column, unlike the
+      // side safe areas.
+      UIEdgeInsets sidebarInsets = self.viewController.verticalSidebarInsets;
+      viewportInsets.left = sidebarInsets.left;
+      viewportInsets.right = sidebarInsets.right;
       return viewportInsets;
     } else {
       return _fullscreenController->ResizesScrollView() ? UIEdgeInsetsZero

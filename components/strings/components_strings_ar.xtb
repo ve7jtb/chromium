@@ -138,7 +138,6 @@
 <translation id="1227224963052638717">سياسة غير معروفة.</translation>
 <translation id="1227677022489889280">أدخِل سببًا للنقل (مطلوب).</translation>
 <translation id="1228893227497259893">معرف الكيان خاطئ</translation>
-<translation id="122989279399348496">بعد تسجيل دخولك، يمكن لـ <ph name="DOMAIN" /> تأكيد <ph name="EMAIL" /> على المواقع الإلكترونية المتوافقة ليوفّر عليك عناء التحقّق من بريدك الوارد</translation>
 <translation id="1230244617745022071"><ph name="SOURCE" /> (تم التعرّف عليها تلقائيًا)</translation>
 <translation id="1232569758102978740">بلا عنوان</translation>
 <translation id="1234539281285007945">يجب ملء الحقل "<ph name="FIELD_1" />"</translation>
@@ -204,7 +203,6 @@
           <ph name="LIST_ITEM" />مزوّد خدمة الإنترنت
         <ph name="END_LIST" /></translation>
 <translation id="133753543318803399">بلد الإصدار</translation>
-<translation id="1337692097987160377">مشاركة علامة التبويب هذه</translation>
 <translation id="1339601241726513588">نطاق التسجيل:</translation>
 <translation id="1340482604681802745">عنوان الاستلام</translation>
 <translation id="1343830902827845050">‏سجِّل الدخول إلى Chrome</translation>
@@ -547,7 +545,6 @@
 <translation id="1919367280705858090">الحصول على مساعدة بخصوص رسالة خطأ محددة</translation>
 <translation id="1919526244108283799">400 × 600 ملم</translation>
 <translation id="192020519938775529">{COUNT,plural, =0{بدون}=1{موقع واحد}two{ موقعان (#)}few{# مواقع}many{# موقعًا}other{# موقع}}</translation>
-<translation id="192095259937375524">زر مشاركة علامة التبويب هذه: انقر على هذا الزر لمشاركة علامة التبويب الحالية عن طريق مشاركة الرابط وإنشاء رمز استجابة سريعة وبث المحتوى وغير ذلك.</translation>
 <translation id="1924727005275031552">الجديد</translation>
 <translation id="1927930548546198515">‏يسجّل Chrome طريقة استخدامك للميزة، بما في ذلك طلباتك وسلوكك عند قبول الاقتراحات أو تجاهلها</translation>
 <translation id="1932098463447129402">أول يوم لتفعيل الصلاحية</translation>
@@ -2914,6 +2911,7 @@
 <translation id="5841007907672481419">من <ph name="TYPE_1" /></translation>
 <translation id="5843987376989109187">هذه اللغة غير متوفّرة بعد.
     <ph name="BEGIN_LINK" />مزيد من المعلومات<ph name="END_LINK" /></translation>
+<translation id="5847430652732393677">تراقب مؤسستك حركة بيانات الشبكة</translation>
 <translation id="5848445080378515710">‏بعد مراجعة طلبك، عليك تسجيل الدخول أو إنشاء حساب باستخدام "<ph name="BNPL_ISSUER_NAME" />". وسيتم ربط هذا الحساب تلقائيًا في "محفظة Google".</translation>
 <translation id="5848916806551637625">‏سيتم ربط حساب Pix بحساب <ph name="ACCOUNT_EMAIL" />. لإيقاف ميزة "رصد رمز Pix"، يُرجى الانتقال إلى <ph name="BEGIN_LINK1" />إعدادات Chrome<ph name="END_LINK1" />.</translation>
 <translation id="5851548754964597211">قائمة علامات التبويب</translation>
@@ -3342,6 +3340,7 @@
 <translation id="654687379535971584">‫<ph name="ORIGIN" /> - <ph name="DESTINATION" /></translation>
 <translation id="6547208576736763147">عمل ثقبَين يسارًا</translation>
 <translation id="6550245281449521513">لا يُسمح بقفل الماوس</translation>
+<translation id="6550289909915742225">الصفقات والمكافآت</translation>
 <translation id="6551737294564628267">‫<ph name="ATTRIBUTE_NAME" />، جديد</translation>
 <translation id="6552244083450538912">قد يظل نشاطك مرئيًا للجهات التالية: المواقع الإلكترونية التي تتم زيارتها، وصاحب العمل أو المؤسسة التعليمية، ومزوّد خدمة الإنترنت</translation>
 <translation id="6552566579578780089">طرق الدفع</translation>
@@ -3830,7 +3829,6 @@
 <translation id="7399616692258236448">يتم تلقائيًا منع جميع المواقع الإلكترونية من رصد الموقع الجغرافي باستثناء تلك المواقع التي تسمح لها بذلك.</translation>
 <translation id="7400418766976504921">‏عنوان URL</translation>
 <translation id="7402375256128852434">إضافة علامات التبويب الأخيرة</translation>
-<translation id="7403392780200267761">يمكنك مشاركة علامة التبويب هذه عن طريق مشاركة الرابط وإنشاء رمز استجابة سريعة وبث المحتوى وغير ذلك</translation>
 <translation id="7403591733719184120">إدارة <ph name="DEVICE_NAME" /></translation>
 <translation id="7404785524901232736">{NUM_SOURCES,plural, =1{تمت إزالة الاقتراح. ولن يتم حذف المصدر الأصلي.}zero{تمت إزالة الاقتراح. ولن يتم حذف المصادر الأصلية.}two{تمت إزالة الاقتراح. ولن يتم حذف المصدرَين الأصليَين.}few{تمت إزالة الاقتراح. ولن يتم حذف المصادر الأصلية.}many{تمت إزالة الاقتراح. ولن يتم حذف المصادر الأصلية.}other{تمت إزالة الاقتراح. ولن يتم حذف المصادر الأصلية.}}</translation>
 <translation id="7405878640835614059">ثبَّت <ph name="ENROLLMENT_DOMAIN" /> تطبيقات للوظائف الإضافية. ويمكن لهذه التطبيقات الوصول إلى بعض بياناتك.</translation>
@@ -4636,6 +4634,7 @@
 <translation id="8755125092386286553">A4x9</translation>
 <translation id="875657606603537618">المحتوى المضمَّن</translation>
 <translation id="8757526089434340176">‏يتوفّر عرض Google Pay.</translation>
+<translation id="8757610766390556726">ملء بيانات الصفقات والمكافآت</translation>
 <translation id="8758529215314160755">‏يمكنك تعديل اسمك في <ph name="BEGIN_LINK" />حسابك على Google<ph name="END_LINK" />‏ <ph name="ACCOUNT" /></translation>
 <translation id="8759274551635299824">هذه البطاقة منتهية الصلاحية</translation>
 <translation id="87601671197631245">يستخدم هذا الموقع الإلكتروني إعداد أمان غير محدَّث، وقد يكشف ذلك عن معلوماتك (مثل كلمات المرور أو الرسائل أو بطاقات الائتمان) عند إرسالها إلى هذا الموقع الإلكتروني.</translation>
@@ -4786,7 +4785,6 @@
 <translation id="901834265349196618">بريد إلكتروني</translation>
 <translation id="90196294733273307">تم عرض مربّع حوار يتضمّن تفاصيل بطاقة الائتمان</translation>
 <translation id="9020742383383852663">A8</translation>
-<translation id="9021429684248523859">‏<ph name="SHARE_THIS_PAGE_FOCUSED_FRIENDLY_MATCH_TEXT" />، اضغط على مفتاح Tab ثم مفتاح Enter لمشاركة علامة التبويب عن طريق مشاركة الرابط وإنشاء رمز استجابة سريعة وبث المحتوى وغير ذلك</translation>
 <translation id="902590795160480390">‏جارٍ تحميل ملف PDF</translation>
 <translation id="9026253329950610248">‏مواقع Google</translation>
 <translation id="9027020981272345766">‏تجربة إصدار Chrome Enterprise Core</translation>

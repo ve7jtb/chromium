@@ -4,9 +4,14 @@
 
 #include "base/android/self_compaction_manager.h"
 
+#include <errno.h>
 #include <sys/mman.h>
 
+#include "base/android/pre_freeze_background_memory_trimmer.h"
+#include "base/check.h"
 #include "base/feature_list.h"
+#include "base/functional/bind.h"
+#include "base/location.h"
 #include "base/logging.h"
 #include "base/memory/page_size.h"
 #include "base/metrics/field_trial_params.h"
@@ -15,7 +20,6 @@
 #include "base/strings/strcat.h"
 #include "base/task/thread_pool.h"
 #include "base/task/thread_pool/thread_pool_instance.h"
-#include "base/trace_event/named_trigger.h"  // no-presubmit-check
 #include "base/trace_event/trace_event.h"
 
 namespace base::android {
@@ -143,7 +147,6 @@ void SelfCompactionManager::MaybeCancelCompactionInternal(
 // static
 void SelfCompactionManager::OnTriggerRunningCompact(
     std::unique_ptr<CompactionState> state) {
-  base::AutoLock locker(lock());
   Instance().OnTriggerCompact(std::move(state));
 }
 
@@ -153,8 +156,10 @@ void SelfCompactionManager::RequestRunningCompactWithDelay(
   TRACE_EVENT0("base", "RequestRunningCompactWithDelay");
 
   const auto triggered_at = base::TimeTicks::Now();
-  base::AutoLock locker(lock());
-  Instance().compaction_last_triggered_ = triggered_at;
+  {
+    base::AutoLock locker(lock());
+    Instance().compaction_last_triggered_ = triggered_at;
+  }
 
   auto task_runner = base::ThreadPool::CreateSequencedTaskRunner(
       {base::TaskPriority::BEST_EFFORT, MayBlock()});
@@ -191,7 +196,7 @@ void SelfCompactionManager::OnSelfFreeze() {
 
 void SelfCompactionManager::OnTriggerCompact(
     std::unique_ptr<CompactionState> state) {
-  PreFreezeBackgroundMemoryTrimmer::Instance().RunPreFreezeTasks();
+  PreFreezeBackgroundMemoryTrimmer::RunPendingPreFreezeTasks();
   const auto task_runner = state->task_runner_;
   task_runner->PostDelayedTask(
       FROM_HERE,
@@ -203,8 +208,10 @@ void SelfCompactionManager::OnTriggerCompact(
     scoped_refptr<SequencedTaskRunner> task_runner,
     std::string_view metric_prefix) {
   const auto triggered_at = base::TimeTicks::Now();
-  base::AutoLock locker(lock());
-  compaction_last_triggered_ = triggered_at;
+  {
+    base::AutoLock locker(lock());
+    compaction_last_triggered_ = triggered_at;
+  }
   auto state = std::make_unique<CompactionState>(std::move(task_runner),
                                                  triggered_at, metric_prefix,
                                                  kMaxBytesPerCompactionTask);
@@ -219,7 +226,6 @@ void SelfCompactionManager::StartCompaction(
     compaction_last_started_ = base::TimeTicks::Now();
     metric = state->MakeCompactionMetric(compaction_last_started_);
     TRACE_EVENT0("base", "StartCompaction");
-    base::trace_event::EmitNamedTrigger("start-self-compaction");
     process_compacted_metadata_.emplace(
         "PreFreezeBackgroundMemoryTrimmer.ProcessCompacted",
         /*is_compacted=*/1, base::SampleMetadataScope::kProcess);

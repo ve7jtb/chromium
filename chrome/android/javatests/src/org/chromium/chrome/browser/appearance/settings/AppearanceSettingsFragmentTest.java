@@ -12,6 +12,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -25,7 +26,6 @@ import static org.chromium.chrome.browser.appearance.settings.AppearanceSettings
 import static org.chromium.chrome.browser.appearance.settings.AppearanceSettingsFragment.PREF_TOOLBAR_SHORTCUT;
 import static org.chromium.chrome.browser.appearance.settings.AppearanceSettingsFragment.PREF_UI_THEME;
 import static org.chromium.chrome.browser.preferences.ChromePreferenceKeys.BOTTOM_BAR_ENABLED;
-import static org.chromium.chrome.browser.preferences.ChromePreferenceKeys.BOTTOM_BAR_GLIC_BUTTON_ENABLED;
 import static org.chromium.chrome.browser.preferences.ChromePreferenceKeys.HOMEPAGE_ENABLED;
 import static org.chromium.chrome.browser.preferences.ChromePreferenceKeys.TOOLBAR_TOP_ANCHORED;
 import static org.chromium.chrome.browser.preferences.ChromePreferenceKeys.UI_THEME_SETTING;
@@ -92,9 +92,7 @@ import org.chromium.components.browser_ui.settings.ChromeSwitchPreference;
 import org.chromium.components.browser_ui.settings.search.SettingsIndexData;
 import org.chromium.components.feature_engagement.EventConstants;
 import org.chromium.components.feature_engagement.Tracker;
-import org.chromium.components.prefs.PrefChangeRegistrar;
 import org.chromium.components.prefs.PrefChangeRegistrar.PrefObserver;
-import org.chromium.components.prefs.PrefChangeRegistrarJni;
 import org.chromium.components.prefs.PrefService;
 import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.components.user_prefs.UserPrefsJni;
@@ -116,16 +114,17 @@ public class AppearanceSettingsFragmentTest {
     @Rule public final MockitoRule mMockitoRule = MockitoJUnit.rule();
 
     @Mock private GlicEnabling.Natives mGlicEnablingJni;
-    @Mock private PrefChangeRegistrar.Natives mPrefChangeRegistrarJni;
-    @Mock private PrefService mPrefService;
     @Mock private Profile mProfile;
     @Mock private SettingsIndexData mIndexData;
     @Mock private UserPrefs.Natives mUserPrefsJni;
     @Mock private Tracker mTracker;
 
+    private final PrefService mPrefService = spy(PrefService.createForTesting());
+
     private Set<PrefObserver> mBookmarkBarSettingObserverCache;
     private SettableNonNullObservableSupplier<Boolean> mBookmarkBarSettingSupplier;
     private SettableNonNullObservableSupplier<Integer> mBookmarkBarVisibilityStateSupplier;
+    private boolean mBottomBarGlicButtonEnabled;
     private AppearanceSettingsFragment mSettings;
     private UserActionTester mUserActionTester;
 
@@ -145,7 +144,6 @@ public class AppearanceSettingsFragmentTest {
         GlicEnablingJni.setInstanceForTesting(mGlicEnablingJni);
         // Settings may resolve and cache the bottom bar candidate; reset it after every test.
         BottomBarActionEligibility.setCachedCandidateExtraActionForTesting(null);
-        PrefChangeRegistrarJni.setInstanceForTesting(mPrefChangeRegistrarJni);
         UserPrefsJni.setInstanceForTesting(mUserPrefsJni);
 
         // Cache bookmark bar setting observers.
@@ -187,6 +185,15 @@ public class AppearanceSettingsFragmentTest {
         doAnswer(i -> mBookmarkBarVisibilityStateSupplier.get())
                 .when(mPrefService)
                 .getInteger(eq(Pref.BOOKMARK_BAR_VISIBILITY_STATE));
+
+        // Back the bottom bar GLIC button pref with a field, starting from its registered default.
+        mBottomBarGlicButtonEnabled = true;
+        doAnswer(i -> mBottomBarGlicButtonEnabled)
+                .when(mPrefService)
+                .getBoolean(eq(Pref.BOTTOM_BAR_GLIC_BUTTON_ENABLED));
+        doAnswer(i -> mBottomBarGlicButtonEnabled = i.getArgument(1))
+                .when(mPrefService)
+                .setBoolean(eq(Pref.BOTTOM_BAR_GLIC_BUTTON_ENABLED), anyBoolean());
     }
 
     @After
@@ -195,7 +202,6 @@ public class AppearanceSettingsFragmentTest {
         mUserActionTester.tearDown();
         ChromeSharedPreferences.getInstance().removeKey(VERTICAL_TABS_ENABLED);
         ChromeSharedPreferences.getInstance().removeKey(BOTTOM_BAR_ENABLED);
-        ChromeSharedPreferences.getInstance().removeKey(BOTTOM_BAR_GLIC_BUTTON_ENABLED);
         AddressBarPreference.setToolbarPositionAndSource(ToolbarPositionAndSource.TOP_SETTINGS);
         ChromeSharedPreferences.getInstance().removeKey(TOOLBAR_TOP_ANCHORED);
         ChromeSharedPreferences.getInstance().removeKey(HOMEPAGE_ENABLED);
@@ -204,7 +210,6 @@ public class AppearanceSettingsFragmentTest {
     @AfterClass
     public static void tearDown() {
         GlicEnablingJni.setInstanceForTesting(null);
-        PrefChangeRegistrarJni.setInstanceForTesting(null);
         UserPrefsJni.setInstanceForTesting(null);
     }
 
@@ -290,6 +295,7 @@ public class AppearanceSettingsFragmentTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     BookmarkBarUtils.setDevicePrefBookmarkBarVisibilityState(
+                            mProfile,
                             BookmarkBarVisibilityState.ALWAYS_SHOW,
                             BookmarkBarSettingChangeOrigin.APPEARANCE_SETTINGS);
                 });
@@ -305,6 +311,7 @@ public class AppearanceSettingsFragmentTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     BookmarkBarUtils.setDevicePrefBookmarkBarVisibilityState(
+                            mProfile,
                             BookmarkBarVisibilityState.ONLY_SHOW_ON_NTP,
                             BookmarkBarSettingChangeOrigin.APPEARANCE_SETTINGS);
                 });
@@ -315,6 +322,7 @@ public class AppearanceSettingsFragmentTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     BookmarkBarUtils.setDevicePrefBookmarkBarVisibilityState(
+                            mProfile,
                             BookmarkBarVisibilityState.ALWAYS_HIDE,
                             BookmarkBarSettingChangeOrigin.APPEARANCE_SETTINGS);
                 });
@@ -371,7 +379,7 @@ public class AppearanceSettingsFragmentTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     BookmarkBarUtils.setDevicePrefShowBookmarksBar(
-                            true, /* fromKeyboardShortcut= */ false);
+                            mProfile, true, /* fromKeyboardShortcut= */ false);
                 });
         BookmarkBarUtils.setDeviceBookmarkBarCompatibleForTesting(true);
         launchSettings();
@@ -382,12 +390,12 @@ public class AppearanceSettingsFragmentTest {
         ThreadUtils.runOnUiThreadBlocking(bookmarkBarPref::performClick);
         Assert.assertFalse(bookmarkBarPref.isChecked());
         Assert.assertFalse(BookmarkBarUtils.isDevicePrefShowBookmarksBarEnabled(mProfile));
-        Assert.assertTrue(BookmarkBarUtils.hasUserSetDevicePrefShowBookmarksBar());
+        Assert.assertTrue(BookmarkBarUtils.hasUserSetDevicePrefShowBookmarksBar(mProfile));
 
         ThreadUtils.runOnUiThreadBlocking(bookmarkBarPref::performClick);
         Assert.assertTrue(bookmarkBarPref.isChecked());
         Assert.assertTrue(BookmarkBarUtils.isDevicePrefShowBookmarksBarEnabled(mProfile));
-        Assert.assertTrue(BookmarkBarUtils.hasUserSetDevicePrefShowBookmarksBar());
+        Assert.assertTrue(BookmarkBarUtils.hasUserSetDevicePrefShowBookmarksBar(mProfile));
     }
 
     @Test
@@ -398,7 +406,7 @@ public class AppearanceSettingsFragmentTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     BookmarkBarUtils.setDevicePrefShowBookmarksBar(
-                            true, /* fromKeyboardShortcut= */ false);
+                            mProfile, true, /* fromKeyboardShortcut= */ false);
                 });
 
         BookmarkBarUtils.setDeviceBookmarkBarCompatibleForTesting(true);
@@ -410,13 +418,13 @@ public class AppearanceSettingsFragmentTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () ->
                         BookmarkBarUtils.setDevicePrefShowBookmarksBar(
-                                false, /* fromKeyboardShortcut= */ true));
+                                mProfile, false, /* fromKeyboardShortcut= */ true));
         Assert.assertFalse(bookmarkBarPref.isChecked());
 
         ThreadUtils.runOnUiThreadBlocking(
                 () ->
                         BookmarkBarUtils.setDevicePrefShowBookmarksBar(
-                                true, /* fromKeyboardShortcut= */ false));
+                                mProfile, true, /* fromKeyboardShortcut= */ false));
         Assert.assertTrue(bookmarkBarPref.isChecked());
     }
 
@@ -653,7 +661,7 @@ public class AppearanceSettingsFragmentTest {
 
         ThreadUtils.runOnUiThreadBlocking(glicSwitch::performClick);
 
-        Assert.assertFalse(BottomBarConfigUtils.isGlicButtonEnabled());
+        Assert.assertFalse(BottomBarConfigUtils.isGlicButtonEnabled(mProfile));
         Assert.assertEquals(
                 1, mUserActionTester.getActionCount("Glic.Settings.BottomBarGlicButton.Disabled"));
     }

@@ -13,6 +13,7 @@
 #include "base/containers/span.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
+#include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
@@ -27,7 +28,9 @@
 #include "ui/views/background.h"
 #include "ui/views/controls/image_view.h"
 #include "ui/views/examples/example_base.h"
+#include "ui/views/examples/example_descriptor.h"
 #include "ui/views/examples/examples_main_proc.h"
+#include "ui/views/examples/grit/views_examples_resources.h"
 #include "ui/views/examples/vector_example.h"
 #include "ui/views/layout/box_layout.h"
 #include "ui/views/view.h"
@@ -128,8 +131,7 @@ class VectorIconViewerExample : public views::examples::ExampleBase {
                           std::optional<int> custom_size,
                           std::optional<SkColor> icon_color,
                           std::optional<SkColor> bg_color)
-      : ExampleBase("Vector Icon Viewer"),
-        dynamic_icon_(
+      : dynamic_icon_(
             views::examples::CleanUpContents(icon_source,
                                              /*first_icon_only=*/false)),
         custom_size_(std::move(custom_size)),
@@ -179,6 +181,16 @@ class VectorIconViewerExample : public views::examples::ExampleBase {
   std::optional<SkColor> icon_color_;
   std::optional<SkColor> bg_color_;
 };
+
+std::unique_ptr<views::examples::ExampleBase> CreateVectorIconViewerExample(
+    const std::string& icon_source,
+    std::optional<int> custom_size,
+    std::optional<SkColor> icon_color,
+    std::optional<SkColor> bg_color) {
+  return std::make_unique<VectorIconViewerExample>(icon_source, custom_size,
+                                                   icon_color, bg_color);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -259,9 +271,12 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  views::examples::ExampleVector examples;
-  examples.push_back(std::make_unique<VectorIconViewerExample>(
-      file_content, custom_size, icon_color, bg_color));
+  views::examples::ExampleDescriptorVector examples;
+  examples.push_back(
+      views::examples::MakeExampleDescriptor<VectorIconViewerExample>(
+          IDS_VECTOR_ICON_VIEWER_SELECT_LABEL,
+          base::BindRepeating(&CreateVectorIconViewerExample, file_content,
+                              custom_size, icon_color, bg_color)));
 
   return static_cast<int>(
       views::examples::ExamplesMainProc(false, std::move(examples)));

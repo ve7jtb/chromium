@@ -138,7 +138,6 @@ Nếu bạn từ chối, chế độ cài đặt quyền riêng tư của bạn 
 <translation id="1227224963052638717">Chính sách không xác định.</translation>
 <translation id="1227677022489889280">Cung cấp lý do di chuyển tệp (bắt buộc)</translation>
 <translation id="1228893227497259893">Số nhận dạng tổ chức không đúng</translation>
-<translation id="122989279399348496">Khi bạn đăng nhập, <ph name="DOMAIN" /> có thể xác nhận <ph name="EMAIL" /> trên các trang web được hỗ trợ để bạn không phải kiểm tra hộp thư đến</translation>
 <translation id="1230244617745022071"><ph name="SOURCE" /> (tự động phát hiện)</translation>
 <translation id="1232569758102978740">Không tên</translation>
 <translation id="1234539281285007945">Bạn phải điền vào <ph name="FIELD_1" /></translation>
@@ -204,7 +203,6 @@ Nếu bạn từ chối, chế độ cài đặt quyền riêng tư của bạn 
           <ph name="LIST_ITEM" />Nhà cung cấp dịch vụ Internet của bạn
         <ph name="END_LIST" /></translation>
 <translation id="133753543318803399">Quốc gia cấp</translation>
-<translation id="1337692097987160377">Chia sẻ thẻ này</translation>
 <translation id="1339601241726513588">Tên miền đăng ký:</translation>
 <translation id="1340482604681802745">Địa chỉ nhận hàng</translation>
 <translation id="1343830902827845050">Đăng nhập vào Chrome</translation>
@@ -547,7 +545,6 @@ Nếu bạn từ chối, chế độ cài đặt quyền riêng tư của bạn 
 <translation id="1919367280705858090">Nhận trợ giúp về thông báo lỗi cụ thể</translation>
 <translation id="1919526244108283799">400 x 600 mm</translation>
 <translation id="192020519938775529">{COUNT,plural, =0{Không có}=1{1 trang web}other{# trang web}}</translation>
-<translation id="192095259937375524">Nút Chia sẻ thẻ này, hãy nhấn nút để chia sẻ thẻ này bằng cách chia sẻ đường liên kết, tạo mã QR, truyền và nhiều cách khác</translation>
 <translation id="1924727005275031552">Mới</translation>
 <translation id="1927930548546198515">Chrome ghi lại cách bạn sử dụng tính năng này, chẳng hạn như các yêu cầu và hành vi của bạn khi chấp nhận hoặc bỏ qua các đề xuất</translation>
 <translation id="1932098463447129402">Không được Trước</translation>
@@ -2914,6 +2911,7 @@ Nếu bạn từ chối, chế độ cài đặt quyền riêng tư của bạn 
 <translation id="5841007907672481419">Từ <ph name="TYPE_1" /></translation>
 <translation id="5843987376989109187">Ngôn ngữ này chưa được hỗ trợ.
     <ph name="BEGIN_LINK" />Tìm hiểu thêm<ph name="END_LINK" /></translation>
+<translation id="5847430652732393677">Tổ chức của bạn giám sát lưu lượng truy cập mạng</translation>
 <translation id="5848445080378515710">Sau khi xem lại đơn đặt hàng, bạn phải đăng nhập hoặc tạo một tài khoản <ph name="BNPL_ISSUER_NAME" />. Tài khoản này sẽ tự động được liên kết trong Google Wallet.</translation>
 <translation id="5848916806551637625">Tài khoản Pix sẽ được liên kết với <ph name="ACCOUNT_EMAIL" />. Để tắt tính năng phát hiện mã Pix, hãy chuyển đến <ph name="BEGIN_LINK1" />phần cài đặt Chrome<ph name="END_LINK1" />.</translation>
 <translation id="5851548754964597211">Danh sách thẻ</translation>
@@ -3342,6 +3340,7 @@ Nếu bạn từ chối, chế độ cài đặt quyền riêng tư của bạn 
 <translation id="654687379535971584"><ph name="ORIGIN" /> – <ph name="DESTINATION" /></translation>
 <translation id="6547208576736763147">Đục 2 lỗ bên trái</translation>
 <translation id="6550245281449521513">Đã từ chối cấp quyền khoá chuột</translation>
+<translation id="6550289909915742225">Ưu đãi và phần thưởng</translation>
 <translation id="6551737294564628267"><ph name="ATTRIBUTE_NAME" />, mới</translation>
 <translation id="6552244083450538912">Hoạt động của bạn có thể hiển thị với: trang web bạn truy cập, công ty hoặc trường học, nhà cung cấp dịch vụ Internet của bạn</translation>
 <translation id="6552566579578780089">Thanh toán</translation>
@@ -3830,7 +3829,6 @@ Thông tin chi tiết bổ sung:
 <translation id="7399616692258236448">Tự động chặn yêu cầu vị trí đối với mọi trang web, ngoại trừ các trang web bạn cho phép</translation>
 <translation id="7400418766976504921">URL</translation>
 <translation id="7402375256128852434">Thêm các thẻ gần đây</translation>
-<translation id="7403392780200267761">Chia sẻ thẻ này bằng cách chia sẻ đường liên kết, tạo mã QR, truyền và nhiều cách khác</translation>
 <translation id="7403591733719184120"><ph name="DEVICE_NAME" /> của bạn được quản lý</translation>
 <translation id="7404785524901232736">{NUM_SOURCES,plural, =1{Đã xoá đề xuất. Nguồn ban đầu của bạn sẽ không bị xoá.}other{Đã xoá đề xuất. Nguồn ban đầu của bạn sẽ không bị xoá.}}</translation>
 <translation id="7405878640835614059"><ph name="ENROLLMENT_DOMAIN" /> đã cài đặt một số ứng dụng nhằm bổ sung chức năng. Các ứng dụng sẽ có quyền truy cập vào một số dữ liệu của bạn.</translation>
@@ -4634,6 +4632,7 @@ Thông tin chi tiết bổ sung:
 <translation id="8755125092386286553">A4x9</translation>
 <translation id="875657606603537618">nội dung được nhúng</translation>
 <translation id="8757526089434340176">Ưu đãi hiện có của Google Pay</translation>
+<translation id="8757610766390556726">Điền thông tin ưu đãi và phần thưởng</translation>
 <translation id="8758529215314160755">Bạn có thể chỉnh sửa tên trong <ph name="BEGIN_LINK" />Tài khoản Google<ph name="END_LINK" /> <ph name="ACCOUNT" /></translation>
 <translation id="8759274551635299824">Thẻ này đã hết hạn</translation>
 <translation id="87601671197631245">Trang web này dùng cấu hình bảo mật lỗi thời nên có thể làm lộ thông tin của bạn (chẳng hạn như mật khẩu, thư hoặc thẻ tín dụng) trong quá trình gửi các thông tin này đến trang web này.</translation>
@@ -4784,7 +4783,6 @@ Thông tin chi tiết bổ sung:
 <translation id="901834265349196618">email</translation>
 <translation id="90196294733273307">Hộp thoại có thông tin chi tiết về thẻ tín dụng đã hiện</translation>
 <translation id="9020742383383852663">A8</translation>
-<translation id="9021429684248523859"><ph name="SHARE_THIS_PAGE_FOCUSED_FRIENDLY_MATCH_TEXT" />, Nhấn phím Tab rồi nhấn phím Enter để chia sẻ thẻ này bằng cách chia sẻ đường liên kết, tạo mã QR, truyền và nhiều cách khác</translation>
 <translation id="902590795160480390">Đang tải tệp PDF</translation>
 <translation id="9026253329950610248">Google Sites</translation>
 <translation id="9027020981272345766">Hãy dùng thử Chrome Enterprise Core</translation>

@@ -146,6 +146,7 @@ Du hittar fler inställningar som använder data för att förbättra Chrome-upp
 <translation id="1515901671075971249">Kortkommandon för flikar</translation>
 <translation id="1516966594427080024">Öppna ett nytt fönster i inkognitoläge</translation>
 <translation id="152204906462707884">Radera snabbt din webbhistorik och ta mer kontroll över din integritet</translation>
+<translation id="1531038290222364269">Visa flikar</translation>
 <translation id="153446405401665083">En ny version av Chrome är tillgänglig</translation>
 <translation id="1537160738459068682">Öppna element i utvecklarverktygen</translation>
 <translation id="1540012742443808215">Adressfältet är för närvarande högst upp</translation>
@@ -175,6 +176,7 @@ Din krypterade data kan endast läsas av en person som har din lösenfras. Löse
 <translation id="164269334534774161">Det som visas är en offlinekopia av den här sidan från <ph name="CREATION_TIME" /></translation>
 <translation id="1644574205037202324">Historik</translation>
 <translation id="1645262572857218659">Logga in med <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /></translation>
+<translation id="1649481188309591322">Chrome behöver behörighet att använda kameran så att du kan ta foton och dela dem med Gemini. Du kan även hantera detta i <ph name="BEGIN_LINK" />inställningarna<ph name="END_LINK" />.</translation>
 <translation id="1650979352027263879">Dina utseendeinställningar har tagits bort</translation>
 <translation id="1671236975893690980">Nedladdning väntar …</translation>
 <translation id="1672586136351118594">Visa inte igen</translation>
@@ -461,7 +463,6 @@ Din krypterade data kan endast läsas av en person som har din lösenfras. Löse
 <translation id="2789486458103222910">OK</translation>
 <translation id="2791129728587938169">{NUM_PASSWORDS,plural, =1{Chrome har hittat ett återanvänt lösenord som du kan förbättra}other{Chrome har hittat # återanvända lösenord som du kan förbättra}}</translation>
 <translation id="2794551654724114396">Aktivera aviseringar om användbara tips som hjälper dig att få ut mesta möjliga av Chrome</translation>
-<translation id="2798977804328097977">Fortsätt sömlöst på vilken enhet som helst</translation>
 <translation id="2805210243313393104">Använd dina bokmärken med mera på alla dina enheter</translation>
 <translation id="2820047235535485532">Du kan välja vilken data som ska sparas i Google-kontot, <ph name="ACCOUNT_EMAIL" />.\nDu kan även visa och hantera objekten i bokmärken, läslistan eller Lösenordshantering.</translation>
 <translation id="2826576843404243001">Om webbplatsen inte har stöd för säkra anslutningar får du en varning innan du besöker webbplatsen. Det går inte att ändra den här inställningen eftersom Avancerat skydd är aktiverat.</translation>
@@ -497,6 +498,7 @@ Din krypterade data kan endast läsas av en person som har din lösenfras. Löse
 <translation id="2909615210195135082">Googles aviseringsplattform</translation>
 <translation id="2912247081180973411">Stäng fönster</translation>
 <translation id="2912345083818861431">Använd skärmlåset för att se öppna inkognitoflikar</translation>
+<translation id="2916900049900975670"><ph name="FIRST_PART" />, <ph name="SECOND_PART" /></translation>
 <translation id="2918484639460781603">Öppna Inställningar</translation>
 <translation id="2920713489113095380"><ph name="TAB_TITLE" />, flik med ljud av</translation>
 <translation id="2923908459366352541">Namnet är ogiltigt</translation>
@@ -514,7 +516,6 @@ Din krypterade data kan endast läsas av en person som har din lösenfras. Löse
 <translation id="2977350910003566746">Sorterar efter senast öppnade</translation>
 <translation id="297771753501244313">Sortera efter sist öppnad</translation>
 <translation id="2979639724566107830">Öppna i nytt fönster</translation>
-<translation id="2980545254049127870">Öppna enkelt länkar från meddelanden, dokument och andra appar</translation>
 <translation id="2983398917942897288">Inaktiva (<ph name="ITEM_COUNT" />)</translation>
 <translation id="2983835398644161987">Avsluta bild-i-bild-läge</translation>
 <translation id="2984978667043170458">Inkludera omgivande text i sökningar på Google</translation>
@@ -590,7 +591,6 @@ Din krypterade data kan endast läsas av en person som har din lösenfras. Löse
 <translation id="3265093782546847662">Alla sidor på <ph name="DOMAIN" /></translation>
 <translation id="3268048651973962414">Dra uppåt för att se sökresultat</translation>
 <translation id="3268205181992599708">Aktivera mikrofonen om du vill använda rösten</translation>
-<translation id="3269093882174072735">Läs in bild</translation>
 <translation id="3280562213547448728">Röstsökning</translation>
 <translation id="3282801380074962248">Utöka avsnitt</translation>
 <translation id="3285065882678541460">{TAB_COUNT,plural, =1{<ph name="TAB_GROUPS_PART" />, <ph name="TAB_COUNT_ONE" /> flik}other{<ph name="TAB_GROUPS_PART" />, <ph name="TAB_COUNT_MANY" /> flikar}}</translation>
@@ -772,6 +772,7 @@ Din krypterade data kan endast läsas av en person som har din lösenfras. Löse
 <translation id="4024768890073681126">Webbläsaren hanteras av din förälder</translation>
 <translation id="4027569221211770437">Mappen <ph name="FOLDER_TITLE" /></translation>
 <translation id="4034817413553209278">{HOURS,plural, =1{# tim}other{# tim}}</translation>
+<translation id="4035877632587724847">Tillåt inte</translation>
 <translation id="4042941173059740150">Fortsätt till <ph name="SITE_ETLD_PLUS_ONE" /> med <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /></translation>
 <translation id="4044708993631234325">Ark på nedre delen av skärmen</translation>
 <translation id="4045441967987592849">Öppna igen</translation>
@@ -805,7 +806,6 @@ Din krypterade data kan endast läsas av en person som har din lösenfras. Löse
 <translation id="4150837143272125910">En uppdatering har laddats ned</translation>
 <translation id="4150903149492129817">Prova Chromes nya utseende – utformat för att vara smidigt</translation>
 <translation id="4162867837470729563">Lista över delningsalternativ har öppnats över hela skärmen.</translation>
-<translation id="4164642020717536140">Snabb och säker webbsökning</translation>
 <translation id="4165077084524712774">Fler verktyg</translation>
 <translation id="4169156312706405526">Bifoga filer från Drive</translation>
 <translation id="4170577491341606575">Hämtar dina grejer \u2026</translation>
@@ -1064,6 +1064,7 @@ Det kan finnas andra former av webbhistorik i Google-kontot på <ph name="BEGIN_
 <translation id="5075939510584558547">Spara utan kryptering</translation>
 <translation id="5078638979202084724">Bokmärk alla flikar</translation>
 <translation id="5085038751173179818">Logga in på den här webbplatsen och i Chrome om du vill få dina bokmärken med mera på alla dina enheter</translation>
+<translation id="5086082738160935172">HID</translation>
 <translation id="509429900233858213">Det har uppstått ett fel.</translation>
 <translation id="5096775069898886423">Om webbplatsen inte har stöd för säkra anslutningar får du en varning innan du besöker webbplatsen</translation>
 <translation id="510275257476243843">1 timme kvar</translation>
@@ -1131,6 +1132,7 @@ Det kan finnas andra former av webbhistorik i Google-kontot på <ph name="BEGIN_
 <translation id="5342314432463739672">Behörighetsförfrågningar</translation>
 <translation id="534580735623577507">Inga webbplatser från <ph name="TIME_PERIOD" /></translation>
 <translation id="5355191726083956201">Förbättrat skydd är aktiverat</translation>
+<translation id="536615642738399091">Gemini vill få åtkomst till din kamera</translation>
 <translation id="5370504953185181057"><ph name="TAB_TITLE" />, fäst inkognitoflik som delas</translation>
 <translation id="5375374982898812658">Du förlorar omedelbart åtkomst till flikgruppen <ph name="GROUP_NAME" /> och den raderas från alla dina enheter</translation>
 <translation id="537865165090710757">Spara och dela</translation>
@@ -1431,6 +1433,7 @@ Vissa webbplatser kan till exempel svara på begäran genom att visa annonser so
 <translation id="6481963882741794338">Länka Chrome och andra tjänster från Google för anpassning och andra syften</translation>
 <translation id="6482749332252372425">Det gick inte att ladda ned <ph name="FILE_NAME" /> eftersom det inte finns tillräckligt med lagringsutrymme.</translation>
 <translation id="6486420406192123355">Den här PDF-filen kommer från en webbplats som använder en osäker anslutning</translation>
+<translation id="6492860247065516547">Använd kameran för att ta och dela foton med Gemini. När du tar foton med Gemini lagras fotona i Gemini-historiken (om den är aktiverad). Din data används inte för att förbättra generativa AI-modeller.</translation>
 <translation id="650224091954855786">{FILE_COUNT,plural, =1{Filen har laddats ned}other{# nedladdningar har slutförts}}</translation>
 <translation id="6502991525169604759">Utan dina ändringar</translation>
 <translation id="6508722015517270189">Starta om Chrome</translation>
@@ -1565,6 +1568,7 @@ Vissa webbplatser kan till exempel svara på begäran genom att visa annonser so
 <translation id="6944854424004126054">Återställ fönstret</translation>
 <translation id="6945221475159498467">Välj</translation>
 <translation id="6955535239952325894">Inställningen är inaktiverad för hanterade webbläsare</translation>
+<translation id="6958021969402497717">Organisationen tillåter inte ytterligare konton</translation>
 <translation id="6963766334940102469">Radera bokmärken</translation>
 <translation id="6964300328304469089"><ph name="NAME" />, <ph name="EMAIL" /> är valt just nu. Välj ett konto.</translation>
 <translation id="696447261358045621">Inaktivera inkognitoläge</translation>
@@ -2134,7 +2138,6 @@ Om du vill ändra den här inställningen <ph name="BEGIN_LINK" />raderar du Chr
 <translation id="9015111999662965458">Organisationen behöver kanske se information om operativsystem, webbläsare och inställningar samt vilken mjukvara som är installerad på enheten för att säkerställa att enheten kan användas på ett säkert sätt</translation>
 <translation id="9019199799064251516">Vill du fortsätta utan ett profillås i bilen?</translation>
 <translation id="9022774213089566801">Mest besökta</translation>
-<translation id="9024318700713112071">Ställ in Chrome som standardwebbläsare</translation>
 <translation id="9027728231343310283">Ångra <ph name="SITE" /></translation>
 <translation id="9035378196785279980">Flytta till\u2026</translation>
 <translation id="9038316201889095704">Sök på sidan har inaktiverats eftersom det finns ändringar som inte har sparats.</translation>

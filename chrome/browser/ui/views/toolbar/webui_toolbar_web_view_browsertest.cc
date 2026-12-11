@@ -35,6 +35,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
+#include "base/test/metrics/user_action_tester.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/simple_test_tick_clock.h"
@@ -47,6 +48,7 @@
 #include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/chained_back_navigation_tracker.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/extensions/chrome_test_extension_loader.h"
 #include "chrome/browser/extensions/extension_tab_util.h"
@@ -161,6 +163,7 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/render_widget_host.h"
+#include "content/public/browser/render_widget_host_observer.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/scoped_accessibility_mode.h"
 #include "content/public/browser/site_instance.h"
@@ -269,6 +272,10 @@
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/ui/views/profiles/profile_menu_view.h"
 #endif
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/renderer_host/chrome_render_widget_host_view_mac_delegate_options.h"
+#endif  // BUILDFLAG(IS_MAC)
 
 namespace {
 constexpr int kNumMaxRecoveryTime = 2;
@@ -1059,6 +1066,59 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarWebViewPixelBrowserTest,
   }
 }
 
+IN_PROC_BROWSER_TEST_F(
+    WebUIToolbarWebViewPixelBrowserTest,
+    BackForwardButtonsRecordUserActionsAndChainedNavigation) {
+  ui::TrackedElement* element = nullptr;
+  WebUIToolbarWebView* webui_toolbar_view = nullptr;
+  views::WebView* web_view = nullptr;
+  ASSERT_NO_FATAL_FAILURE(SetUpWebUI(kWebUIToolbarElementIdentifier, &element,
+                                     &webui_toolbar_view, &web_view,
+                                     browser()));
+  PinButton(browser(), web_view, prefs::kShowForwardButton);
+
+  const GURL url1 = embedded_test_server()->GetURL("/title1.html");
+  const GURL url2 = embedded_test_server()->GetURL("/title2.html");
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url1));
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url2));
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url1));
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url2));
+
+  ChainedBackNavigationTracker* tracker =
+      ChainedBackNavigationTracker::From(browser()->GetActiveTabInterface());
+  ASSERT_TRUE(tracker);
+  base::UserActionTester user_action_tester;
+  EXPECT_FALSE(tracker->IsBackButtonChainedBackNavigationRecentlyPerformed());
+
+  auto click_and_wait = [&](const std::string& selector,
+                            const std::string& script,
+                            const GURL& expected_url) {
+    ASSERT_TRUE(WaitForButtonEnabled(web_view->GetWebContents(), selector));
+    content::TestNavigationObserver nav_observer(
+        browser()->GetTabStripModel()->GetActiveWebContents());
+    EXPECT_TRUE(content::ExecJs(web_view->GetWebContents(), script));
+    nav_observer.Wait();
+    EXPECT_EQ(expected_url, browser()
+                                ->GetTabStripModel()
+                                ->GetActiveWebContents()
+                                ->GetLastCommittedURL());
+  };
+
+  // Two Back clicks record Toolbar_BackButton_Clicked twice, but are below the
+  // chained navigation threshold (3).
+  click_and_wait(kBackSelector, DispatchPointerDownAndUp(kBackSelector), url1);
+  click_and_wait(kBackSelector, DispatchPointerDownAndUp(kBackSelector), url2);
+  EXPECT_EQ(2, user_action_tester.GetActionCount("Toolbar_BackButton_Clicked"));
+  EXPECT_FALSE(tracker->IsBackButtonChainedBackNavigationRecentlyPerformed());
+
+  // Forward does not record Toolbar_BackButton_Clicked, and completes the
+  // 3-navigation chain for ChainedBackNavigationTracker.
+  click_and_wait(kForwardSelector, DispatchPointerDownAndUp(kForwardSelector),
+                 url1);
+  EXPECT_EQ(2, user_action_tester.GetActionCount("Toolbar_BackButton_Clicked"));
+  EXPECT_TRUE(tracker->IsBackButtonChainedBackNavigationRecentlyPerformed());
+}
+
 IN_PROC_BROWSER_TEST_F(WebUIToolbarWebViewPixelBrowserTest,
                        BackForwardButtonsModifierClick) {
   ui::TrackedElement* element = nullptr;
@@ -1284,11 +1344,10 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarWebViewPixelBrowserTest,
   // some checks for this, but this test also checks with the control directly.
   EXPECT_TRUE(webui_toolbar_view->battery_saver_control_.IsVisible());
 
-  // Verify appropriate accessibility properties for battery saver button.
+  // Verify appropriate accessibility properties for battery saver button. Like
+  // native, there's no description, since it would repeat the name.
   std::string expected_bsm_name =
       l10n_util::GetStringUTF8(IDS_BATTERY_SAVER_BUTTON_ACCNAME);
-  std::string expected_bsm_description =
-      l10n_util::GetStringUTF8(IDS_BATTERY_SAVER_BUTTON_TOOLTIP);
   content::WaitForAccessibilityTreeToContainNodeWithName(webui_web_contents,
                                                          expected_bsm_name);
   content::FindAccessibilityNodeCriteria find_criteria;
@@ -1299,9 +1358,9 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarWebViewPixelBrowserTest,
     return node && node->GetData().role == ax::mojom::Role::kButton &&
            node->GetData().GetStringAttribute(
                ax::mojom::StringAttribute::kName) == expected_bsm_name &&
-           node->GetData().GetStringAttribute(
-               ax::mojom::StringAttribute::kDescription) ==
-               expected_bsm_description;
+           node->GetData()
+               .GetStringAttribute(ax::mojom::StringAttribute::kDescription)
+               .empty();
   }));
 
   // Now we can get the tracked element for the BSM button.
@@ -1543,6 +1602,19 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarWebViewStabilityTest,
   // so we just have to make sure it doesn't crash.
   ASSERT_TRUE(observer.last_navigation_succeeded());
 }
+
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(WebUIToolbarWebViewStabilityTest,
+                       SetsMacDelegateOptions) {
+  WebUIToolbarWebView* toolbar_view = GetWebUIToolbarWebView();
+  ASSERT_TRUE(toolbar_view);
+  ChromeRenderWidgetHostViewMacDelegateOptions expected =
+      ChromeRenderWidgetHostViewMacDelegateOptions::BrowserUIDefaults();
+  expected.refuse_becoming_key_view = true;
+  EXPECT_EQ(expected, ChromeRenderWidgetHostViewMacDelegateOptions::Get(
+                          GetWebContents(toolbar_view)));
+}
+#endif  // BUILDFLAG(IS_MAC)
 
 class WebUIToolbarWebViewStabilityAboutBlankTest
     : public WebUIToolbarWebViewStabilityTest,
@@ -6774,6 +6846,116 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarSurfaceSyncBrowserTest, SetsDeadlineOnInit) {
   EXPECT_EQ(main_rwhv->GetForceSpecifiedDeadlineForTesting(), std::nullopt);
 }
 
+class WebUIToolbarKeepPageVisibleBrowserTest
+    : public WebUIToolbarWebViewBrowserTest,
+      public testing::WithParamInterface<bool> {
+ protected:
+  WebUIToolbarKeepPageVisibleBrowserTest()
+      : WebUIToolbarWebViewBrowserTest(
+            {features::kInitialWebUI, features::kWebUISplitTabsButton,
+             features::kWebUIHomeButton,
+             features::kSkipIPCChannelPausingForNonGuests,
+             features::kWebUIInProcessResourceLoadingV2,
+             blink::features::kInitialWebUISurfaceSync},
+            {}) {
+    keep_visible_feature_list_.InitAndEnableFeatureWithParameters(
+        features::kWebUIReloadButton,
+        {{"WebUIReloadButtonKeepVisibleUntilPaint",
+          GetParam() ? "true" : "false"}});
+  }
+
+ private:
+  base::test::ScopedFeatureList keep_visible_feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_P(WebUIToolbarKeepPageVisibleBrowserTest,
+                       PreCommitOcclusion) {
+  const bool keep_visible = GetParam();
+  ASSERT_EQ(keep_visible,
+            features::kWebUIReloadButtonKeepVisibleUntilPaint.Get());
+  base::CommandLine::ForCurrentProcess()->RemoveSwitch(
+      switches::kDisableBackgroundingOccludedWindowsForTesting);
+
+  auto webui_toolbar_view = std::make_unique<WebUIToolbarWebView>(
+      browser(), chrome::BrowserCommandController::From(browser()),
+      /*location_bar=*/nullptr, /*pane=*/nullptr);
+  content::WebContents* web_contents =
+      webui_toolbar_view->GetWebViewForTesting()->GetWebContents();
+  ASSERT_TRUE(web_contents);
+
+  auto widget = std::make_unique<views::Widget>();
+  views::Widget::InitParams params(
+      views::Widget::InitParams::CLIENT_OWNS_WIDGET,
+      views::Widget::InitParams::TYPE_WINDOW);
+  params.context = browser()->GetWindow()->GetNativeWindow();
+  params.bounds = gfx::Rect(0, 0, 400, 50);
+  widget->Init(std::move(params));
+
+  WebUIToolbarWebView* view_ptr =
+      widget->GetContentsView()->AddChildView(std::move(webui_toolbar_view));
+  view_ptr->SetBounds(0, 0, 400, 50);
+  widget->Show();
+  ASSERT_TRUE(web_contents->GetLastCommittedURL().is_empty());
+  ASSERT_FALSE(web_contents->CompletedFirstVisuallyNonEmptyPaint());
+
+  web_contents->UpdateWebContentsVisibility(content::Visibility::VISIBLE);
+  // On macOS, attaching the child WebView to the unshown NSWindow marks
+  // `web_contents` VISIBLE before AddedToWidget() calls LoadInitialURL() and
+  // creates the RenderWidgetHostView, so UpdateWebContentsVisibility(VISIBLE)
+  // above returns early and leaves the new view hidden. Call WasShown() so the
+  // view is showing before simulating occlusion.
+  ASSERT_TRUE(web_contents->GetRenderWidgetHostView());
+  if (!web_contents->GetRenderWidgetHostView()->IsShowing()) {
+    web_contents->WasShown();
+  }
+  ASSERT_TRUE(web_contents->GetRenderWidgetHostView()->IsShowing());
+
+  class VisibilityObserver : public content::RenderWidgetHostObserver {
+   public:
+    explicit VisibilityObserver(content::RenderWidgetHost* rwh) {
+      observation_.Observe(rwh);
+    }
+    void RenderWidgetHostVisibilityChanged(
+        content::RenderWidgetHost* widget_host,
+        bool became_visible) override {
+      events_.push_back(became_visible);
+    }
+    void RenderWidgetHostDestroyed(
+        content::RenderWidgetHost* widget_host) override {
+      observation_.Reset();
+    }
+    const std::vector<bool>& events() const { return events_; }
+
+   private:
+    std::vector<bool> events_;
+    base::ScopedObservation<content::RenderWidgetHost,
+                            content::RenderWidgetHostObserver>
+        observation_{this};
+  };
+
+  VisibilityObserver rwh_observer(
+      web_contents->GetPrimaryMainFrame()->GetRenderWidgetHost());
+
+  web_contents->UpdateWebContentsVisibility(content::Visibility::OCCLUDED);
+  EXPECT_EQ(content::Visibility::OCCLUDED, web_contents->GetVisibility());
+
+  if (keep_visible) {
+    EXPECT_TRUE(rwh_observer.events().empty());
+    view_ptr->DidFirstVisuallyNonEmptyPaint();
+    EXPECT_EQ(content::Visibility::OCCLUDED, web_contents->GetVisibility());
+    EXPECT_THAT(rwh_observer.events(), testing::ElementsAre(false));
+  } else {
+    EXPECT_THAT(rwh_observer.events(), testing::ElementsAre(false));
+  }
+
+  view_ptr->DestroyWebContents();
+  widget->CloseNow();
+}
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         WebUIToolbarKeepPageVisibleBrowserTest,
+                         testing::Bool());
+
 class WebUIToolbarWebViewPermissionBrowserTest
     : public WebUIToolbarWebViewBrowserTest,
       public testing::WithParamInterface<permissions::RequestType> {
@@ -7876,6 +8058,21 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledBrowserTest,
                    kToolbarHomeButtonElementId},
       /*hidden=*/{kToolbarSplitTabsToolbarButtonElementId,
                   kToolbarOverflowButtonElementId}));
+}
+
+IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledBrowserTest,
+                       OverflowButtonRecordsUserAction) {
+  const int spacer_width = browser()->GetWindow()->GetBounds().width();
+  ASSERT_EQ(SetSpacerWidth(spacer_width), true);
+  ASSERT_TRUE(WaitForTrackedElements({kToolbarOverflowButtonElementId}, {}));
+
+  base::UserActionTester user_action_tester;
+  ASSERT_TRUE(content::ExecJs(GetWebUIWebContents(),
+                              DispatchPointerDownAndUp("#overflow")));
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return user_action_tester.GetActionCount(
+               "ResponsiveToolbar.OverflowButtonActivated") == 1;
+  }));
 }
 
 // Tests that changing pin state of buttons triggers a full priority-based

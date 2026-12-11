@@ -23,6 +23,7 @@
 #include "components/bookmarks/browser/bookmark_client.h"
 #include "components/bookmarks/browser/bookmark_model.h"
 #include "components/bookmarks/browser/bookmark_model_observer.h"
+#include "components/bookmarks/browser/bookmark_node.h"
 #include "components/bookmarks/browser/bookmark_node_data.h"
 #include "components/bookmarks/common/bookmark_metrics.h"
 #include "components/bookmarks/test/test_bookmark_client.h"
@@ -323,7 +324,7 @@ TEST_F(BookmarkUtilsTest, CloneMetaInfo) {
   ASSERT_EQ(1u, folder->children().size());
 
   // Verify that the cloned node contains the same meta info.
-  const BookmarkNode* clone = folder->children().front().get();
+  const BookmarkNode* clone = folder->children().front();
   ASSERT_TRUE(clone->GetMetaInfoMap());
   EXPECT_EQ(2u, clone->GetMetaInfoMap()->size());
   std::string value;
@@ -1129,6 +1130,29 @@ TEST_F(
                           model->other_node(), local_folder2,
                           model->bookmark_bar_node()));
 #endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
+}
+
+TEST_F(BookmarkUtilsTest, MakeTitleUnique) {
+  std::unique_ptr<BookmarkModel> model(TestBookmarkClient::CreateModel());
+  const BookmarkNode* bar = model->bookmark_bar_node();
+  const GURL url("https://example.com/");
+  const GURL other_url("https://other.example.com/");
+
+  model->AddURL(bar, 0, u"Title", other_url);
+  std::u16string title = u"Title";
+  MakeTitleUnique(bar, url, &title);
+  EXPECT_EQ(u"Title", title);
+
+  model->AddURL(bar, 1, u"Title", url);
+  model->AddURL(bar, 2, u"Title (2)", url);
+  title = u"Title";
+  MakeTitleUnique(bar, url, &title);
+  EXPECT_EQ(u"Title (1)", title);
+
+  model->AddURL(bar, 3, u"Title (1)", url);
+  title = u"Title";
+  MakeTitleUnique(bar, url, &title);
+  EXPECT_EQ(u"Title (3)", title);
 }
 
 }  // namespace

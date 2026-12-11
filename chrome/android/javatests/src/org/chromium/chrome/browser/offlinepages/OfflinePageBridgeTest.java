@@ -32,10 +32,10 @@ import org.chromium.chrome.browser.offlinepages.downloads.OfflinePageDownloadBri
 import org.chromium.chrome.browser.profiles.OtrProfileId;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileKey;
-import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.chrome.test.transit.AutoResetCtaTransitTestRule;
 import org.chromium.chrome.test.transit.ChromeTransitTestRules;
+import org.chromium.components.offline_items_collection.OfflineItem;
 import org.chromium.components.offlinepages.DeletePageResult;
 import org.chromium.components.offlinepages.SavePageResult;
 import org.chromium.content_public.browser.LoadUrlParams;
@@ -135,10 +135,7 @@ public class OfflinePageBridgeTest {
                     }
                 });
 
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    mProfile = ProfileManager.getLastUsedRegularProfile();
-                });
+        mProfile = mActivityTestRule.getProfile(/* incognito= */ false);
 
         initializeBridgeForProfile();
         List<Long> ids = new ArrayList<>();
@@ -207,12 +204,7 @@ public class OfflinePageBridgeTest {
     @Test
     @MediumTest
     public void testOfflinePageBridgeDisabled_InIncognitoTabbedActivity() throws Exception {
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    mProfile =
-                            ProfileManager.getLastUsedRegularProfile()
-                                    .getPrimaryOtrProfile(/* createIfNeeded= */ true);
-                });
+        mProfile = mActivityTestRule.getProfile(/* incognito= */ true);
         initializeBridgeForProfile();
         Assert.assertEquals(null, mOfflinePageBridge);
     }
@@ -221,12 +213,7 @@ public class OfflinePageBridgeTest {
     @MediumTest
     public void testOfflinePageBridgeForProfileKeyDisabled_InIncognitoTabbedActivity()
             throws Exception {
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    mProfile =
-                            ProfileManager.getLastUsedRegularProfile()
-                                    .getPrimaryOtrProfile(/* createIfNeeded= */ true);
-                });
+        mProfile = mActivityTestRule.getProfile(/* incognito= */ true);
         OfflinePageBridge offlinePageBridgeRetrievedByKey = getBridgeForProfileKey();
         Assert.assertNull(offlinePageBridgeRetrievedByKey);
     }
@@ -238,7 +225,8 @@ public class OfflinePageBridgeTest {
                 () -> {
                     OtrProfileId otrProfileId = OtrProfileId.createUniqueIncognitoCctId();
                     mProfile =
-                            ProfileManager.getLastUsedRegularProfile()
+                            mActivityTestRule
+                                    .getProfile(/* incognito= */ false)
                                     .getOffTheRecordProfile(
                                             otrProfileId, /* createIfNeeded= */ true);
                     Assert.assertTrue(mProfile.isOffTheRecord());
@@ -255,7 +243,8 @@ public class OfflinePageBridgeTest {
                 () -> {
                     OtrProfileId otrProfileId = OtrProfileId.createUniqueIncognitoCctId();
                     mProfile =
-                            ProfileManager.getLastUsedRegularProfile()
+                            mActivityTestRule
+                                    .getProfile(/* incognito= */ false)
                                     .getOffTheRecordProfile(
                                             otrProfileId, /* createIfNeeded= */ true);
                     Assert.assertTrue(mProfile.isOffTheRecord());
@@ -396,6 +385,17 @@ public class OfflinePageBridgeTest {
 
         List<OfflinePageItem> pages = OfflineTestUtil.getAllPages();
         Assert.assertEquals(originString, pages.get(0).getRequestOrigin());
+
+        CriteriaHelper.pollInstrumentationThread(
+                () -> {
+                    for (OfflineItem item : OfflineTestUtil.getOfflineItems()) {
+                        if (item.url != null && mTestUrl.equals(item.url.getSpec())) {
+                            return true;
+                        }
+                    }
+                    return false;
+                },
+                "Downloaded offline page was not exposed by OfflineContentAggregator.");
     }
 
     @Test

@@ -11,11 +11,15 @@
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_actuation_delegate.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_chat_message_handler.h"
 
+@protocol GeminiCommands;
+class AuthenticationService;
+class PrefService;
+class WebStateList;
+
 namespace actor {
 class ActorService;
-}
-
-class WebStateList;
+class EnterprisePolicyChecker;
+}  // namespace actor
 
 // The handler for Gemini actuations, bridging to the Actor orchestration layer.
 // Also handles user chat messages, which may answer a pending task request.
@@ -24,16 +28,24 @@ class WebStateList;
 @interface GeminiActuationHandler
     : NSObject <GeminiActuationDelegate, GeminiChatMessageHandler>
 
-// Initialize the handler with the ActorService, WebStateList and Browser ID.
-- (instancetype)initWithActorService:(actor::ActorService*)actorService
-                        webStateList:(WebStateList*)webStateList
-                           browserId:(SessionID)browserId
-    NS_DESIGNATED_INITIALIZER;
+// Handler for Gemini commands (e.g. presenting the Gemini Actor FRE).
+@property(nonatomic, weak) id<GeminiCommands> geminiHandler;
+
+// Initializes the handler with `actorService`, `policyChecker`, `prefService`,
+// `webStateList`, `authenticationService`, and `browserId`. Fails closed if
+// `policyChecker` is null or destroyed. Crashes if `prefService` is null.
+- (instancetype)
+     initWithActorService:(actor::ActorService*)actorService
+            policyChecker:(actor::EnterprisePolicyChecker*)policyChecker
+              prefService:(PrefService*)prefService
+             webStateList:(WebStateList*)webStateList
+    authenticationService:(AuthenticationService*)authenticationService
+                browserId:(SessionID)browserId NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 
 // Stops the tasks created by this handler. Their pending requests are answered
 // asynchronously with `kTaskWentAway`, or dropped if `ActorService` shuts down
-// first (crbug.com/568342921).
+// first.
 - (void)disconnect;
 
 @end

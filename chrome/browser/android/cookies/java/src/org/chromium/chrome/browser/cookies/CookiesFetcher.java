@@ -19,23 +19,20 @@ import org.chromium.base.task.AsyncTask;
 import org.chromium.base.task.BackgroundOnlyAsyncTask;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
-import org.chromium.chrome.browser.crypto.CipherFactory;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.browser.profiles.ProfileProvider;
+import org.chromium.chrome.browser.session_crypto.SessionStateCryptor;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
-
-import javax.crypto.Cipher;
-import javax.crypto.CipherInputStream;
-import javax.crypto.CipherOutputStream;
 
 /**
  * Responsible for fetching, (de)serializing, and restoring cookies between the CookieJar and an
@@ -55,7 +52,7 @@ public class CookiesFetcher implements Destroyable {
     private static final String TAG = "CookiesFetcher";
 
     private final ProfileProvider mProfileProvider;
-    private final CipherFactory mCipherFactory;
+    private final SessionStateCryptor mSessionStateCryptor;
     private final ProfileManager.Observer mProfileManagerObserver;
     private final String mCookieDirPath;
 
@@ -64,9 +61,10 @@ public class CookiesFetcher implements Destroyable {
      *
      * <p>Consumers must call {@link #destroy()} on this object.
      */
-    public CookiesFetcher(ProfileProvider profileProvider, CipherFactory cipherFactory) {
+    public CookiesFetcher(
+            ProfileProvider profileProvider, SessionStateCryptor sessionStateCryptor) {
         mProfileProvider = profileProvider;
-        mCipherFactory = cipherFactory;
+        mSessionStateCryptor = sessionStateCryptor;
 
         mProfileManagerObserver =
                 new ProfileManager.Observer() {
@@ -133,13 +131,25 @@ public class CookiesFetcher implements Destroyable {
         return mProfileProvider.getOriginalProfile().isInitialProfile();
     }
 
-    /** Asynchronously fetches cookies from the incognito profile and saves them to a file. */
-    public void persistCookies() {
+    /** Returns the current OTR profile, or null if there is none or it is shutting down. */
+    private @Nullable Profile getActiveOffTheRecordProfile() {
         ThreadUtils.assertOnUiThread();
         Profile offTheRecordProfile = mProfileProvider.getOffTheRecordProfile();
+        if (offTheRecordProfile == null || offTheRecordProfile.shutdownStarted()) {
+            return null;
+        }
+        return offTheRecordProfile;
+    }
+
+    /** Asynchronously fetches cookies from the incognito profile and saves them to a file. */
+    public void persistCookies() {
+        Profile offTheRecordProfile = getActiveOffTheRecordProfile();
         if (offTheRecordProfile == null) {
             return;
         }
+        // Ensure the GCM key exists synchronously before Activity#onSaveInstanceState() runs,
+        // since encryption happens asynchronously after the native cookie fetch completes.
+        mSessionStateCryptor.ensureGcmKey();
         CookiesFetcherJni.get().persistCookies(offTheRecordProfile, this);
     }
 
@@ -174,27 +184,23 @@ public class CookiesFetcher implements Destroyable {
             protected List<CanonicalCookie> doInBackground() {
                 // Read cookies from disk on a background thread to avoid strict mode violations.
                 List<CanonicalCookie> cookies = new ArrayList<>();
-                DataInputStream in = null;
                 try {
-                    Cipher cipher = mCipherFactory.getCipher(Cipher.DECRYPT_MODE);
-                    if (cipher == null) {
-                        // Something is wrong. Can't encrypt, don't restore cookies.
-                        return cookies;
-                    }
                     File fileIn = getCookieFile();
                     if (fileIn == null) return cookies; // Nothing to read
 
-                    FileInputStream streamIn = new FileInputStream(fileIn);
-                    in = new DataInputStream(new CipherInputStream(streamIn, cipher));
-                    cookies = CanonicalCookie.readListFromStream(in);
+                    byte[] encrypted = Files.readAllBytes(fileIn.toPath());
+                    byte[] decrypted = mSessionStateCryptor.decrypt(encrypted);
+                    if (decrypted == null) {
+                        // Something is wrong. Can't decrypt, don't restore cookies.
+                        return cookies;
+                    }
+
+                    try (DataInputStream in =
+                            new DataInputStream(new ByteArrayInputStream(decrypted))) {
+                        cookies = CanonicalCookie.readListFromStream(in);
+                    }
                 } catch (Throwable t) {
                     Log.w(TAG, "Error restoring cookies.", t);
-                } finally {
-                    try {
-                        if (in != null) in.close();
-                    } catch (Throwable t) {
-                        Log.w(TAG, "Error restoring cookies.", t);
-                    }
                 }
                 return cookies;
             }
@@ -303,9 +309,20 @@ public class CookiesFetcher implements Destroyable {
                 sourceType);
     }
 
+    /**
+     * Saves the cookies fetched by {@link #persistCookies()} to a file.
+     *
+     * @param cookies The fetched cookies.
+     */
     @VisibleForTesting
     @CalledByNative
     void onCookieFetchFinished(final CanonicalCookie[] cookies) {
+        // Native drops the result if the fetched profile started shutting down. This guards the
+        // Java side in case the OTR profile went away by other means; writing the cookies then
+        // would restore them into a later session.
+        if (getActiveOffTheRecordProfile() == null) {
+            return;
+        }
         // Cookies fetching requires operations with the profile and must be
         // done in the main thread. Once that is done, do the save to disk
         // part in {@link BackgroundOnlyAsyncTask} to avoid strict mode violations.
@@ -317,7 +334,7 @@ public class CookiesFetcher implements Destroyable {
                     Log.e(TAG, "Unable to save OTR cookies because file is null");
                     return null;
                 }
-                saveFetchedCookiesToDisk(fileName, mCipherFactory, cookies);
+                saveFetchedCookiesToDisk(fileName, mSessionStateCryptor, cookies);
                 return null;
             }
         }.executeOnExecutor(AsyncTask.SERIAL_EXECUTOR);
@@ -325,32 +342,22 @@ public class CookiesFetcher implements Destroyable {
 
     @VisibleForTesting
     static void saveFetchedCookiesToDisk(
-            String fileName, CipherFactory cipherFactory, CanonicalCookie[] cookies) {
-        DataOutputStream out = null;
+            String fileName, SessionStateCryptor sessionStateCryptor, CanonicalCookie[] cookies) {
         try {
-            Cipher cipher = cipherFactory.getCipher(Cipher.ENCRYPT_MODE);
-            if (cipher == null) {
+            ByteArrayOutputStream byteOut = new ByteArrayOutputStream();
+            try (DataOutputStream out = new DataOutputStream(byteOut)) {
+                CanonicalCookie.saveListToStream(out, cookies);
+            }
+            byte[] encrypted = sessionStateCryptor.encrypt(byteOut.toByteArray());
+            if (encrypted == null) {
                 // Something is wrong. Can't encrypt, don't save cookies.
                 return;
             }
-
-            ByteArrayOutputStream byteOut = new ByteArrayOutputStream();
-            CipherOutputStream cipherOut = new CipherOutputStream(byteOut, cipher);
-            out = new DataOutputStream(cipherOut);
-            CanonicalCookie.saveListToStream(out, cookies);
-            out.close();
-            ImportantFileWriterAndroid.writeFileAtomically(fileName, byteOut.toByteArray());
-            out = null;
+            ImportantFileWriterAndroid.writeFileAtomically(fileName, encrypted);
         } catch (IOException e) {
             Log.w(TAG, "IOException during Cookie Fetch");
         } catch (Throwable t) {
             Log.w(TAG, "Error storing cookies.", t);
-        } finally {
-            try {
-                if (out != null) out.close();
-            } catch (IOException e) {
-                Log.w(TAG, "IOException during Cookie Fetch");
-            }
         }
     }
 

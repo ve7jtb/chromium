@@ -97,6 +97,7 @@
 #include "third_party/blink/renderer/platform/mhtml/mhtml_archive.h"
 #include "third_party/blink/renderer/platform/mojo/mojo_binding_context.h"
 #include "third_party/blink/renderer/platform/network/encoded_form_data.h"
+#include "third_party/blink/renderer/platform/network/http_names.h"
 #include "third_party/blink/renderer/platform/network/network_utils.h"
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "third_party/blink/renderer/platform/scheduler/public/agent_group_scheduler.h"
@@ -892,7 +893,8 @@ ResourceFetcher::ResourceFetcher(const ResourceFetcherInit& init)
           *properties_,
           init.frame_or_worker_scheduler,
           *console_logger_,
-          init.loading_behavior_observer)),
+          init.loading_behavior_observer,
+          freezable_task_runner_)),
       back_forward_cache_loader_helper_(init.back_forward_cache_loader_helper),
       archive_(init.archive),
       resource_timing_report_timer_(
@@ -1692,7 +1694,7 @@ Resource* ResourceFetcher::RequestResource(FetchParameters& params,
   // The resource width can change after the request was initially created.
   if (prepare_helper.WasUpgradeForLoaderCalled()) {
     resource->UpdateResourceWidth(
-        resource_request.HttpHeaderField(AtomicString("sec-ch-width")));
+        resource_request.HttpHeaderField(http_names::kResourceWidth));
   }
 
   if (needs_load) {

@@ -8,10 +8,11 @@
 
 {
   "agent": {
-    "channel": "canary",
+    // Not restricted by channel: gated by the default-off `ApiAgent` feature
+    // flag.
+    "channel": "stable",
     "extension_types": ["extension"],
     "feature_flag": "ApiAgent",
-    "location": "unpacked",
     "min_manifest_version": 3
   },
   "app.linked_icons": {

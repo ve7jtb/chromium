@@ -146,6 +146,7 @@
 <translation id="1515901671075971249">Пречице за навигацију помоћу тастера Tab</translation>
 <translation id="1516966594427080024">Отворите нови прозор у режиму без архивирања</translation>
 <translation id="152204906462707884">Брзо избришите историју прегледања и преузмите већу контролу над приватношћу</translation>
+<translation id="1531038290222364269">Прикажите картице</translation>
 <translation id="153446405401665083">Доступна је нова верзија Chrome-а</translation>
 <translation id="1537160738459068682">Отвори елементе алатки за програмере</translation>
 <translation id="1540012742443808215">Трака за адресу је тренутно у врху</translation>
@@ -175,6 +176,7 @@
 <translation id="164269334534774161">Приказује се офлајн копија ове странице од <ph name="CREATION_TIME" /></translation>
 <translation id="1644574205037202324">Историја</translation>
 <translation id="1645262572857218659">Пријавите се на <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /></translation>
+<translation id="1649481188309591322">Chrome-у треба дозвола за коришћење камере да бисте могли да снимате слике и делите их са Gemini-јем. Тиме можете да управљате и у <ph name="BEGIN_LINK" />подешавањима<ph name="END_LINK" />.</translation>
 <translation id="1650979352027263879">Уклоњена су подешавања изгледа</translation>
 <translation id="1671236975893690980">Преузимање је на чекању…</translation>
 <translation id="1672586136351118594">Не приказуј поново</translation>
@@ -461,7 +463,6 @@
 <translation id="2789486458103222910">Потврди</translation>
 <translation id="2791129728587938169">{NUM_PASSWORDS,plural, =1{Chrome је пронашао лозинку коју користите за више налога и коју можете да побољшате}one{Chrome је пронашао # лозинку коју користите за више налога и коју можете да побољшате}few{Chrome је пронашао # лозинке које користите за више налога и које можете да побољшате}other{Chrome је пронашао # лозинки које користите за више налога и које можете да побољшате}}</translation>
 <translation id="2794551654724114396">Укључите обавештења о корисним саветима који ће вам помоћи да искористите Chrome на најбољи начин</translation>
-<translation id="2798977804328097977">Лако наставите на било ком уређају</translation>
 <translation id="2805210243313393104">Нека вам обележивачи и други садржај буду доступни на свим уређајима</translation>
 <translation id="2820047235535485532">Можете да одаберете које податке желите да чувате на Google налогу, <ph name="ACCOUNT_EMAIL" />.\nМожете и да прегледате ове ставке и управљате њима у обележивачима, на листи за читање или у менаџеру лозинки.</translation>
 <translation id="2826576843404243001">За сајтове који не подржавају безбедне везе, добијајте упозорење пре него што посетите сајт. Не можете да промените ово подешавање јер је омогућена Напредна заштита.</translation>
@@ -497,6 +498,7 @@
 <translation id="2909615210195135082">Google платформа за обавештења</translation>
 <translation id="2912247081180973411">Затвори прозоре</translation>
 <translation id="2912345083818861431">Користите откључавање екрана да бисте видели отворене картице без архивирања</translation>
+<translation id="2916900049900975670"><ph name="FIRST_PART" />, <ph name="SECOND_PART" /></translation>
 <translation id="2918484639460781603">Иди на подешавања</translation>
 <translation id="2920713489113095380"><ph name="TAB_TITLE" />, картица са искљученим звуком</translation>
 <translation id="2923908459366352541">Назив је неважећи</translation>
@@ -514,7 +516,6 @@
 <translation id="2977350910003566746">Сортира се према последњем отварању</translation>
 <translation id="297771753501244313">По последњем отварању</translation>
 <translation id="2979639724566107830">Отворите у новом прозору</translation>
-<translation id="2980545254049127870">Лако отварајте линкове из порука, докумената и других апликација</translation>
 <translation id="2983398917942897288">Неактивне (<ph name="ITEM_COUNT" />)</translation>
 <translation id="2983835398644161987">Изађи из режима слике у слици</translation>
 <translation id="2984978667043170458">Уврсти околни текст у Google претраге</translation>
@@ -590,7 +591,6 @@
 <translation id="3265093782546847662">Све странице са <ph name="DOMAIN" /></translation>
 <translation id="3268048651973962414">Превуците нагоре да бисте видели резултате претраге</translation>
 <translation id="3268205181992599708">Омогућите микрофон да бисте користили глас</translation>
-<translation id="3269093882174072735">Учитај слику</translation>
 <translation id="3280562213547448728">Гласовна претрага</translation>
 <translation id="3282801380074962248">Прошири одељак</translation>
 <translation id="3285065882678541460">{TAB_COUNT,plural, =1{<ph name="TAB_GROUPS_PART" />, <ph name="TAB_COUNT_ONE" /> картица}one{<ph name="TAB_GROUPS_PART" />, <ph name="TAB_COUNT_MANY" /> картица}few{<ph name="TAB_GROUPS_PART" />, <ph name="TAB_COUNT_MANY" /> картице}other{<ph name="TAB_GROUPS_PART" />, <ph name="TAB_COUNT_MANY" /> картица}}</translation>
@@ -771,6 +771,7 @@
 <translation id="4024768890073681126">Родитељ управља прегледачем</translation>
 <translation id="4027569221211770437">Фолдер <ph name="FOLDER_TITLE" /></translation>
 <translation id="4034817413553209278">{HOURS,plural, =1{# ч}one{# ч}few{# ч}other{# ч}}</translation>
+<translation id="4035877632587724847">Не дозволи</translation>
 <translation id="4042941173059740150">Наставите на <ph name="SITE_ETLD_PLUS_ONE" /> уз <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /></translation>
 <translation id="4044708993631234325">Доња табела</translation>
 <translation id="4045441967987592849">Поново отвори</translation>
@@ -804,7 +805,6 @@
 <translation id="4150837143272125910">Ажурирање је преузето</translation>
 <translation id="4150903149492129817">Прегледајте нови изглед Chrome-а, направљен ради практичности</translation>
 <translation id="4162867837470729563">Листа опција за дељење је отворена на целом екрану.</translation>
-<translation id="4164642020717536140">Брзо и безбедно прегледање веба</translation>
 <translation id="4165077084524712774">Још алатки</translation>
 <translation id="4169156312706405526">Приложите фајлове са Диска</translation>
 <translation id="4170577491341606575">Преузимају се ствари\u2026</translation>
@@ -1063,6 +1063,7 @@ Google налог можда има друге облике историје п�
 <translation id="5075939510584558547">Сачувајте без шифровања</translation>
 <translation id="5078638979202084724">Обележавање свих картица</translation>
 <translation id="5085038751173179818">Пријавите се на овај сајт и у Chrome да би вам обележивачи и други садржај били доступни на свим уређајима</translation>
+<translation id="5086082738160935172">Уређај са интерфејсом за људе</translation>
 <translation id="509429900233858213">Дошло је до грешке.</translation>
 <translation id="5096775069898886423">За сајтове који не подржавају безбедне везе, добијајте упозорење пре него што посетите сајт</translation>
 <translation id="510275257476243843">Још 1 сат</translation>
@@ -1130,6 +1131,7 @@ Google налог можда има друге облике историје п�
 <translation id="5342314432463739672">Захтеви за дозволу</translation>
 <translation id="534580735623577507">Нема сајтова из периода <ph name="TIME_PERIOD" /></translation>
 <translation id="5355191726083956201">Побољшана заштита је укључена</translation>
+<translation id="536615642738399091">Gemini жели да користи камеру</translation>
 <translation id="5370504953185181057"><ph name="TAB_TITLE" />, закачена картица без архивирања за дељење</translation>
 <translation id="5375374982898812658">Одмах ћете изгубити приступ групи картица <ph name="GROUP_NAME" /> и она ће бити избрисана са свих уређаја</translation>
 <translation id="537865165090710757">Сачувај и дели</translation>
@@ -1430,6 +1432,7 @@ Google налог можда има друге облике историје п�
 <translation id="6481963882741794338">Повежите Chrome и друге Google услуге ради персонализације и других сврха</translation>
 <translation id="6482749332252372425">Преузимање датотеке <ph name="FILE_NAME" /> није успело због недостатка меморијског простора.</translation>
 <translation id="6486420406192123355">Овај PDF фајл је са сајта који користи небезбедну везу</translation>
+<translation id="6492860247065516547">Користите камеру да бисте снимали и делили слике са Gemini-јем. Кад снимате слике помоћу Gemini-ја, слике се чувају у Gemini историји (ако је укључена). Подаци се не користе за побољшавање модела генеративне вештачке интелигенције.</translation>
 <translation id="650224091954855786">{FILE_COUNT,plural, =1{Фајл је преузет}one{# преузимање је довршено}few{# преузимања су довршена}other{# преузимања је довршено}}</translation>
 <translation id="6502991525169604759">Без ваших промена</translation>
 <translation id="6508722015517270189">Поново покрените Chrome</translation>
@@ -1564,6 +1567,7 @@ Google налог можда има друге облике историје п�
 <translation id="6944854424004126054">Вратите прозор</translation>
 <translation id="6945221475159498467">Изабери</translation>
 <translation id="6955535239952325894">Ово подешавање је онемогућено у прегледачима којима се управља</translation>
+<translation id="6958021969402497717">Организација не дозвољава додатне налоге</translation>
 <translation id="6963766334940102469">Избриши обележиваче</translation>
 <translation id="6964300328304469089">Тренутно је изабрано <ph name="NAME" />, <ph name="EMAIL" />. Одаберите налог.</translation>
 <translation id="696447261358045621">Изађи из режима без архивирања</translation>
@@ -2133,7 +2137,6 @@ Google налог можда има друге облике историје п�
 <translation id="9015111999662965458">Да би се уверила да овај уређај може безбедно да се користи, организација ће можда морати да види информације о оперативном систему, прегледачу и подешавањима, као и о софтверу који је инсталиран на уређају</translation>
 <translation id="9019199799064251516">Желите да наставите без закључавања профила за аутомобил?</translation>
 <translation id="9022774213089566801">Често посећивано</translation>
-<translation id="9024318700713112071">Подесите Chrome као подразумевани прегледач</translation>
 <translation id="9027728231343310283">Опозови <ph name="SITE" /></translation>
 <translation id="9035378196785279980">Преместите у\u2026</translation>
 <translation id="9038316201889095704">Проналажење на страници је онемогућено док постоје несачуване промене.</translation>

@@ -6,6 +6,7 @@
 
 #include <array>
 
+#include "base/auto_reset.h"
 #include "base/callback_list.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/bind.h"
@@ -34,6 +35,7 @@
 #include "chrome/test/base/testing_browser_process.h"
 #include "components/actor/core/actor_features.h"
 #include "components/actor/core/actor_surface.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/actor/core/task_id.h"
 #include "components/actor/public/mojom/actor_types.mojom.h"
 #include "components/affiliations/core/browser/mock_affiliation_service.h"
@@ -110,7 +112,8 @@ void PostFederatedLoginResumeAfterClick(
     content::webid::FederatedLoginResult fed_result,
     MockActorLoginService::FederatedLoginResumeCallback resume_callback) {
   auto* actor_service = actor::ActorKeyedService::Get(profile);
-  actor::ActorTask* task = actor_service->GetTaskFromTab(*tab);
+  actor::ActorTask* task = actor_service->GetTaskFromActorSurface(
+      ActorSurfaceHandle::From(tab->GetHandle()));
   // ExecutionEngineStateWaiter is notified before the state change, so we need
   // to asynchronously resume.
   auto async_resume = base::BindOnce(
@@ -308,8 +311,10 @@ IN_PROC_BROWSER_TEST_F(ActorAttemptLoginToolTest,
   ASSERT_TRUE(frame_filling_started_cb);
   content::FrameTreeNodeId main_frame_id =
       web_contents()->GetPrimaryMainFrame()->GetFrameTreeNodeId();
+  const url::Origin login_form_origin =
+      url::Origin::Create(GURL("https://login.example.com"));
   std::move(frame_filling_started_cb)
-      .Run(/*global_frame_ids=*/{main_frame_id.value()});
+      .Run(login_form_origin, /*global_frame_ids=*/{main_frame_id.value()});
 
   std::optional<autofill::ActorLoginContext> login_context =
       actor_task()
@@ -318,6 +323,7 @@ IN_PROC_BROWSER_TEST_F(ActorAttemptLoginToolTest,
           .ConsumeLoginContext();
   ASSERT_TRUE(login_context.has_value());
   EXPECT_EQ(login_context->origin, url::Origin::Create(url));
+  EXPECT_EQ(login_context->login_form_origin, login_form_origin);
   EXPECT_TRUE(login_context->should_use_strong_matching);
   EXPECT_TRUE(login_context->navigations_per_frame.contains(main_frame_id));
 }
@@ -423,7 +429,7 @@ IN_PROC_BROWSER_TEST_F(
     ASSERT_FALSE(IsDocumentTainted(*main_frame()));
     ASSERT_FALSE(IsDocumentTainted(*child_frame));
 
-    std::move(cb).Run({});
+    std::move(cb).Run(/*login_form_origin=*/url::Origin::Create(url), {});
     EXPECT_TRUE(IsDocumentTainted(*main_frame()));
     EXPECT_TRUE(IsDocumentTainted(*child_frame));
   }
@@ -447,7 +453,8 @@ IN_PROC_BROWSER_TEST_F(
     ASSERT_FALSE(IsDocumentTainted(*child_frame));
 
     const std::array<int, 1> invalid_frame_ids = {-1};
-    std::move(cb).Run(invalid_frame_ids);
+    std::move(cb).Run(/*login_form_origin=*/url::Origin::Create(url),
+                      invalid_frame_ids);
     EXPECT_TRUE(IsDocumentTainted(*main_frame()));
     EXPECT_TRUE(IsDocumentTainted(*child_frame));
   }
@@ -1661,7 +1668,7 @@ IN_PROC_BROWSER_TEST_F(ActorAttemptLoginToolFederatedTest,
 
 IN_PROC_BROWSER_TEST_F(ActorAttemptLoginToolFederatedTest,
                        FederatedLoginFailedButtonClick) {
-  WaitTool::SetNoDelayForTesting();
+  base::AutoReset<bool> no_delay = WaitTool::SetNoDelayForTesting();
 
   const GURL idp_url = GURL("https://accounts.google.com");
   const GURL url = embedded_https_test_server().GetURL(

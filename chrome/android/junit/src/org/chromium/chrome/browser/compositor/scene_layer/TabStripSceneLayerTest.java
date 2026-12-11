@@ -4,11 +4,12 @@
 
 package org.chromium.chrome.browser.compositor.scene_layer;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyFloat;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -21,6 +22,7 @@ import android.content.res.Resources;
 import android.graphics.Color;
 import android.view.ContextThemeWrapper;
 
+import androidx.annotation.ColorInt;
 import androidx.test.core.app.ApplicationProvider;
 
 import com.google.android.material.color.MaterialColors;
@@ -31,12 +33,12 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.annotation.Config;
 
-import org.chromium.base.Token;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.compositor.LayerTitleCache;
@@ -56,7 +58,10 @@ import org.chromium.chrome.browser.compositor.overlays.strip.StripLayoutView.Str
 import org.chromium.chrome.browser.compositor.overlays.strip.StripLayoutView.StripLayoutViewOnLongClickHandler;
 import org.chromium.chrome.browser.compositor.overlays.strip.TabLoadTracker.TabLoadTrackerCallback;
 import org.chromium.chrome.browser.layouts.scene_layer.SceneLayer;
+import org.chromium.chrome.browser.tasks.tab_management.TabUiThemeUtil;
+import org.chromium.components.browser_ui.styles.ChromeColors;
 import org.chromium.components.browser_ui.styles.SemanticColorUtils;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.components.tabs.TabAlert;
 import org.chromium.ui.resources.ResourceManager;
 
@@ -85,6 +90,7 @@ public class TabStripSceneLayerTest {
     @Mock private TintedCompositorButton mTabSearchButton;
 
     private static final float DP_TO_PX = 1.f;
+    private static final TabGroupId TAB_GROUP_ID = TabGroupId.generateNew();
 
     private TintedCompositorTextButton mGlicButton;
     private TintedCompositorButton mModelSelectorButton;
@@ -117,7 +123,7 @@ public class TabStripSceneLayerTest {
 
     private void initializeTest() {
         mNativePtr = JniRawPtr.createForTesting(1L);
-        mTabStripSceneLayer = new TabStripSceneLayer(DP_TO_PX, /* activityCreationUptimeMs= */ 0L);
+        mTabStripSceneLayer = new TabStripSceneLayer(mContext, /* activityCreationUptimeMs= */ 0L);
         when(mTabStripSceneMock.init(mTabStripSceneLayer)).thenReturn(mNativePtr);
         mGlicDismissButton =
                 new TintedCompositorButton(
@@ -198,20 +204,8 @@ public class TabStripSceneLayerTest {
         when(mStripLayoutHelper.getTabSearchButton()).thenReturn(mTabSearchButton);
         when(mTrailingButtonsCoordinator.getGlicButton()).thenReturn(mGlicButton);
         when(mTrailingButtonsCoordinator.getModelSelectorButton()).thenReturn(mModelSelectorButton);
-        when(mStripLayoutHelperManager.getContext()).thenReturn(mContext);
         when(mStripLayoutTab.getCloseButton()).thenReturn(mCloseButton);
-        when(mStripGroupTitle.getKeyboardFocusRingColor())
-                .thenReturn(
-                        MaterialColors.getColor(
-                                mContext, R.attr.colorPrimary, /* defaultValue= */ 0));
-        when(mStripGroupTitle.getKeyboardFocusRingOffset())
-                .thenReturn(
-                        mContext.getResources()
-                                .getDimensionPixelSize(R.dimen.tabstrip_keyfocus_offset));
-        when(mStripGroupTitle.getKeyboardFocusRingWidth())
-                .thenReturn(
-                        mContext.getResources()
-                                .getDimensionPixelSize(R.dimen.tabstrip_strokewidth));
+        when(mStripGroupTitle.getTabGroupId()).thenReturn(TAB_GROUP_ID);
     }
 
     @Test
@@ -232,7 +226,7 @@ public class TabStripSceneLayerTest {
                 mLayerTitleCache,
                 mResourceManager,
                 mStripLayoutTabs,
-                null,
+                new StripLayoutGroupTitle[0],
                 1.f,
                 0,
                 Color.YELLOW,
@@ -629,7 +623,7 @@ public class TabStripSceneLayerTest {
                         anyBoolean(),
                         anyBoolean(),
                         anyBoolean(),
-                        nullable(Token.class),
+                        eq(TAB_GROUP_ID),
                         anyInt(),
                         anyInt(),
                         anyInt(),
@@ -724,6 +718,7 @@ public class TabStripSceneLayerTest {
 
     @Test
     public void testUpdateGlicButton() {
+        Resources res = mContext.getResources();
         mGlicButton.setKeyboardFocused(true);
         mTabStripSceneLayer.pushButtonsAndBackground(
                 mStripLayoutHelperManager,
@@ -754,10 +749,22 @@ public class TabStripSceneLayerTest {
                                         mContext, R.attr.colorPrimary, /* defaultValue= */ 0)),
                         anyFloat(),
                         anyInt(),
-                        anyFloat(),
-                        anyFloat(),
-                        anyFloat(),
-                        anyFloat(),
+                        eq(
+                                (float)
+                                        res.getDimensionPixelSize(
+                                                R.dimen.tab_strip_glic_button_start_padding)),
+                        eq(
+                                (float)
+                                        res.getDimensionPixelSize(
+                                                R.dimen.tab_strip_glic_icon_text_padding)),
+                        eq(
+                                (float)
+                                        res.getDimensionPixelSize(
+                                                R.dimen.tab_strip_glic_button_corner_radius)),
+                        eq(
+                                (float)
+                                        res.getDimensionPixelSize(
+                                                R.dimen.tab_strip_glic_button_corner_radius)),
                         anyInt(),
                         anyFloat(),
                         anyFloat(),
@@ -770,6 +777,7 @@ public class TabStripSceneLayerTest {
 
     @Test
     public void testUpdateGlicActorButton() {
+        Resources res = mContext.getResources();
         when(mTrailingButtonsCoordinator.getGlicActorButton()).thenReturn(mGlicButton);
         mGlicButton.setKeyboardFocused(true);
         mTabStripSceneLayer.pushButtonsAndBackground(
@@ -801,10 +809,22 @@ public class TabStripSceneLayerTest {
                                         mContext, R.attr.colorPrimary, /* defaultValue= */ 0)),
                         anyFloat(),
                         anyInt(),
-                        anyFloat(),
-                        anyFloat(),
-                        anyFloat(),
-                        anyFloat());
+                        eq(
+                                (float)
+                                        res.getDimensionPixelSize(
+                                                R.dimen.tab_strip_glic_button_start_padding)),
+                        eq(
+                                (float)
+                                        res.getDimensionPixelSize(
+                                                R.dimen.tab_strip_glic_icon_text_padding)),
+                        eq(
+                                (float)
+                                        res.getDimensionPixelSize(
+                                                R.dimen.tab_strip_glic_button_inner_corner_radius)),
+                        eq(
+                                (float)
+                                        res.getDimensionPixelSize(
+                                                R.dimen.tab_strip_glic_button_corner_radius)));
     }
 
     @Test
@@ -846,7 +866,7 @@ public class TabStripSceneLayerTest {
                 mLayerTitleCache,
                 mResourceManager,
                 mStripLayoutTabs,
-                null,
+                new StripLayoutGroupTitle[0],
                 1.f,
                 0,
                 Color.YELLOW,
@@ -864,28 +884,20 @@ public class TabStripSceneLayerTest {
     }
 
     @Test
+    @Config(qualifiers = "sw600dp-xhdpi")
     public void testPushLinkDropIndicator_Visible() {
         // Use a density other than 1 to verify the dp to px conversion.
-        JniRawPtr<TabStripSceneLayer.NativeTabStripSceneLayer> ptr = JniRawPtr.createForTesting(2L);
-        try {
-            TabStripSceneLayer sceneLayer =
-                    new TabStripSceneLayer(/* density= */ 2.f, /* activityCreationUptimeMs= */ 0L);
-            when(mTabStripSceneMock.init(sceneLayer)).thenReturn(ptr);
-            sceneLayer.initializeNativeForTesting();
-            when(mStripLayoutHelper.isLinkDropIndicatorVisible()).thenReturn(true);
-            when(mStripLayoutHelper.getLinkDropIndicatorXDp()).thenReturn(50.f);
+        when(mStripLayoutHelper.isLinkDropIndicatorVisible()).thenReturn(true);
+        when(mStripLayoutHelper.getLinkDropIndicatorXDp()).thenReturn(50.f);
 
-            sceneLayer.pushLinkDropIndicator(mStripLayoutHelperManager);
-            verify(mTabStripSceneMock)
-                    .updateLinkDropIndicator(
-                            ptr,
-                            R.drawable.ic_tab_strip_drop_arrow,
-                            /* centerXPx= */ 100.f,
-                            /* visible= */ true,
-                            /* tint= */ SemanticColorUtils.getColorOutline(mContext));
-        } finally {
-            ptr.release();
-        }
+        mTabStripSceneLayer.pushLinkDropIndicator(mStripLayoutHelperManager);
+        verify(mTabStripSceneMock)
+                .updateLinkDropIndicator(
+                        mNativePtr,
+                        R.drawable.ic_tab_strip_drop_arrow,
+                        /* centerXPx= */ 100.f,
+                        /* visible= */ true,
+                        /* tint= */ SemanticColorUtils.getColorOutline(mContext));
     }
 
     @Test
@@ -901,5 +913,57 @@ public class TabStripSceneLayerTest {
                         anyFloat(),
                         /* visible= */ eq(true),
                         /* tint= */ eq(mContext.getColor(R.color.baseline_neutral_variant_60)));
+    }
+
+    @Test
+    public void testFocusRingColor_UsesPerViewIncognito() {
+        @ColorInt
+        int normalColor =
+                ChromeColors.getKeyboardFocusRingColor(mContext, /* isIncognito= */ false);
+        @ColorInt
+        int incognitoColor =
+                ChromeColors.getKeyboardFocusRingColor(mContext, /* isIncognito= */ true);
+        assertNotEquals(normalColor, incognitoColor);
+
+        int expectedOffset = TabUiThemeUtil.getFocusRingOffset(mContext);
+        int expectedLineWidth = TabUiThemeUtil.getLineWidth(mContext);
+
+        when(mStripGroupTitle.isIncognito()).thenReturn(false);
+        mTabStripSceneLayer.pushGroupIndicators(mStripGroupTitles);
+
+        when(mStripGroupTitle.isIncognito()).thenReturn(true);
+        mTabStripSceneLayer.pushGroupIndicators(mStripGroupTitles);
+
+        ArgumentCaptor<Integer> colorCaptor = ArgumentCaptor.forClass(Integer.class);
+        verify(mTabStripSceneMock, times(2))
+                .putGroupIndicatorLayer(
+                        eq(mNativePtr),
+                        anyBoolean(),
+                        anyBoolean(),
+                        anyBoolean(),
+                        anyBoolean(),
+                        eq(TAB_GROUP_ID),
+                        anyInt(),
+                        anyInt(),
+                        anyInt(),
+                        anyFloat(),
+                        anyFloat(),
+                        anyFloat(),
+                        anyFloat(),
+                        anyFloat(),
+                        anyFloat(),
+                        anyFloat(),
+                        anyFloat(),
+                        anyFloat(),
+                        anyFloat(),
+                        anyFloat(),
+                        anyBoolean(),
+                        anyInt(),
+                        colorCaptor.capture(),
+                        eq(expectedOffset),
+                        eq(expectedLineWidth));
+
+        assertEquals(Integer.valueOf(normalColor), colorCaptor.getAllValues().get(0));
+        assertEquals(Integer.valueOf(incognitoColor), colorCaptor.getAllValues().get(1));
     }
 }

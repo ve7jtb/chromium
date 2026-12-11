@@ -4,7 +4,6 @@
 
 #include "third_party/blink/renderer/core/html/custom/element_internals.h"
 
-#include "base/no_destructor.h"
 #include "third_party/blink/public/mojom/use_counter/metrics/web_feature.mojom-blink.h"
 #include "third_party/blink/renderer/bindings/core/v8/frozen_array.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_union_file_formdata_usvstring.h"
@@ -428,13 +427,11 @@ const FrozenArray<Element>* ElementInternals::GetElementArrayAttribute(
   return it->value.Get();
 }
 
-const FrozenArray<ElementBehavior>& ElementInternals::behaviors() const {
+const FrozenArray<ElementBehavior>& ElementInternals::behaviors() {
   DCHECK(RuntimeEnabledFeatures::ElementInternalsBehaviorsEnabled());
 
   if (!behaviors_) {
-    static base::NoDestructor<Persistent<FrozenArray<ElementBehavior>>> empty(
-        MakeGarbageCollected<FrozenArray<ElementBehavior>>());
-    return **empty;
+    behaviors_ = MakeGarbageCollected<FrozenArray<ElementBehavior>>();
   }
   return *behaviors_;
 }
@@ -453,6 +450,7 @@ void ElementInternals::SetBehaviors(
     HeapVector<Member<ElementBehavior>> behaviors,
     ExceptionState& exception_state) {
   DCHECK(RuntimeEnabledFeatures::ElementInternalsBehaviorsEnabled());
+  DCHECK(!behaviors_);
   UseCounter::Count(Target().GetDocument(),
                     WebFeature::kElementInternalsWithBehaviors);
 
@@ -480,6 +478,14 @@ void ElementInternals::SetBehaviors(
   }
   behaviors_ =
       MakeGarbageCollected<FrozenArray<ElementBehavior>>(std::move(behaviors));
+  // Attaching HTMLSubmitButtonBehavior after upgrade (e.g., in
+  // connectedCallback()) makes an already-associated custom element eligible
+  // for :default without re-running DidChangeForm().
+  if (auto* owner_form = Form(); owner_form &&
+                                 Target().IsFormAssociatedCustomElement() &&
+                                 Target().SubmitBehavior()) {
+    owner_form->InvalidateDefaultButtonStyle();
+  }
 }
 
 ElementBehavior* ElementInternals::FindBehaviorByType(
@@ -638,8 +644,23 @@ void ElementInternals::AppendToFormData(FormData& form_data) {
   }
 }
 
+void ElementInternals::WillChangeForm() {
+  ListedElement::WillChangeForm();
+  if (HTMLFormElement* form = Form(); form && Target().SubmitBehavior()) {
+    form->InvalidateDefaultButtonStyle();
+    // When an external form owner is disconnected or moved to another tree
+    // scope while its listed elements are dirty, InvalidateDefaultButtonStyle()
+    // may no longer traverse to this target.
+    Target().PseudoStateChanged(CSSSelector::kPseudoDefault);
+  }
+}
+
 void ElementInternals::DidChangeForm() {
   ListedElement::DidChangeForm();
+  if (HTMLFormElement* form = Form();
+      form && Target().isConnected() && Target().SubmitBehavior()) {
+    form->InvalidateDefaultButtonStyle();
+  }
   CustomElement::EnqueueFormAssociatedCallback(Target(), Form());
 }
 

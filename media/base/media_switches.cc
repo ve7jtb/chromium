@@ -8,9 +8,12 @@
 
 #include "media/base/media_switches.h"
 
+#include <stddef.h>
+
 #include "base/command_line.h"
 #include "base/feature_list.h"
 #include "base/logging.h"
+#include "base/metrics/field_trial_params.h"
 #include "base/strings/string_number_conversions.h"
 #include "build/build_config.h"
 #include "build/chromecast_buildflags.h"
@@ -368,10 +371,6 @@ namespace media {
 
 // Whether we should allow color space changes to flush AcceleratedVideoDecoder.
 BASE_FEATURE(kAVDColorSpaceChanges, base::FEATURE_ENABLED_BY_DEFAULT);
-
-// Controls whether AOM/VPX decoders should use the presentation thread type.
-BASE_FEATURE(kAomVpxUsePresentationThreadType,
-             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Enables flash to be ducked by audio focus. This is enabled on Chrome OS which
 // has audio focus enabled.
@@ -761,6 +760,18 @@ BASE_FEATURE(kLiveCaptionLogFlickerRate, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Enable or disable Live Caption from the right click menu.
 BASE_FEATURE(kLiveCaptionRightClick, base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Enables scrollability in Live Caption. Owner: evliu@google.com,
+// see crbug.com/413733359.
+BASE_FEATURE(kLiveCaptionScrollable, base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Maximum number of lines retained in the Live Caption bubble when
+// scrollability is enabled.
+BASE_FEATURE_PARAM(size_t,
+                   kLiveCaptionScrollableMaxLines,
+                   &kLiveCaptionScrollable,
+                   "live_caption_scrollable_max_lines",
+                   250);
 
 // Enable speech recognition model LLM integration for Live Caption.
 BASE_FEATURE(kLiveCaptionSpeechRecognitionSmallExpertModel,
@@ -1386,6 +1397,11 @@ BASE_FEATURE(kSkipMediaCodecReallocation, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kStrictMediaCodecAudioDecoderSupport,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
+// Allows CodecWrapper input queueing and output dequeueing to run without
+// holding CodecWrapper's lock on Android S+ (API 31+).
+BASE_FEATURE(kUnlockCodecWrapperAroundMediaCodecCalls,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 // Allow the video decoder (MediaCodecVideoDecoder) to query the MediaCrypto
 // object with a mime type to see if a secure decoder component is required.
 // If disabled, we use the fallback Widevine L1/L3 security level check.
@@ -1534,12 +1550,9 @@ BASE_FEATURE(kCastStreamingMacHardwareH264, base::FEATURE_ENABLED_BY_DEFAULT);
 // compatible AirPods (Off, Fixed, Head Tracking).
 BASE_FEATURE(kMacAVFoundationPlayback, base::FEATURE_DISABLED_BY_DEFAULT);
 
-// Will gate caching macOS native screen-capture picker sessions across
-// repeated captures in a follow-up (`RetainNativeScreenCaptureSession()`).
-// Currently only configures the `max_idle_timeout` parameter below and is not
-// yet checked as a gate by
-// `NativeScreenCapturePickerMac::RetainSessionForScreenshots()`. Tracked under
-// crbug.com/575410002; remove once caching has launched.
+// Gates caching macOS native screen-capture picker sessions across repeated
+// captures via `content::desktop_capture::RetainNativeScreenCaptureSession()`.
+// Tracked under crbug.com/575410002; remove once caching has launched.
 BASE_FEATURE(kMacNativeScreenCapturePickerSessionCache,
              base::FEATURE_DISABLED_BY_DEFAULT);
 

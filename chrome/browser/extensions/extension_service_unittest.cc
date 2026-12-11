@@ -56,6 +56,7 @@
 #include "chrome/browser/extensions/chrome_zipfile_installer.h"
 #include "chrome/browser/extensions/component_loader.h"
 #include "chrome/browser/extensions/corrupted_extension_reinstaller.h"
+#include "chrome/browser/extensions/extension_browser_test_util.h"
 #include "chrome/browser/extensions/extension_error_ui.h"
 #include "chrome/browser/extensions/extension_management_test_util.h"
 #include "chrome/browser/extensions/extension_service_test_base.h"
@@ -5240,6 +5241,62 @@ TEST_F(ExtensionServiceTest, ExternalExtensionRemainsDisabledIfIgnored) {
 }
 #endif
 
+// Verify that an externally installed extension is disabled on update if the
+// permissions have increased.
+TEST_F(ExtensionServiceTest, ExternalExtensionDisabledOnPermissionsIncrease) {
+  FeatureSwitch::ScopedOverride external_prompt_override(
+      FeatureSwitch::prompt_for_external_extensions(), false);
+  InitializeEmptyExtensionService();
+
+  TestExtensionDir test_dir;
+  test_dir.WriteManifest(R"({
+      "name": "Test",
+      "version": "1.0",
+      "manifest_version": 3
+    })");
+
+  // Packing v1 without a pem generates temp.pem next to the crx; sharing it
+  // between versions keeps the extension id stable.
+  base::ScopedTempDir crx_dir;
+  ASSERT_TRUE(crx_dir.CreateUniqueTempDir());
+  const base::FilePath v1_crx_path = crx_dir.GetPath().AppendASCII("v1.crx");
+  PackCRX(test_dir.UnpackedPath(), base::FilePath(), v1_crx_path);
+  const base::FilePath pem_path = crx_dir.GetPath().AppendASCII("temp.pem");
+  ASSERT_TRUE(base::PathExists(pem_path));
+  const std::string extension_id =
+      browser_test_util::GetExtensionIdFromPrivateKeyFile(pem_path);
+
+  MockExternalProvider* provider =
+      AddMockExternalProvider(ManifestLocation::kExternalPref);
+  provider->UpdateOrAddExtension(extension_id, "1.0", v1_crx_path);
+  WaitForExternalExtensionInstalled(extension_id);
+
+  EXPECT_TRUE(registry()->enabled_extensions().Contains(extension_id));
+
+  // Update the extension by increasing the permissions and bumping the
+  // version.
+  test_dir.WriteManifest(R"({
+      "name": "Test",
+      "version": "2.0",
+      "manifest_version": 3,
+      "permissions": ["tabs"]
+    })");
+  const base::FilePath v2_crx_path = crx_dir.GetPath().AppendASCII("v2.crx");
+  PackCRX(test_dir.UnpackedPath(), pem_path, v2_crx_path);
+  provider->UpdateOrAddExtension(extension_id, "2.0", v2_crx_path);
+  WaitForInstallationAttemptToComplete(extension_id);
+
+  const Extension* extension = registry()->GetInstalledExtension(extension_id);
+  ASSERT_TRUE(extension);
+  EXPECT_EQ(extension->version().GetString(), "2.0");
+
+  // The permission increase disables the updated extension.
+  EXPECT_TRUE(registry()->disabled_extensions().Contains(extension_id));
+  EXPECT_THAT(
+      prefs()->GetDisableReasons(extension_id),
+      testing::ElementsAre(disable_reason::DISABLE_PERMISSIONS_INCREASE));
+}
+
 // Test that if an external extension becomes force-installed, it's enabled
 // (even if the user hasn't acknowledged the prompt).
 TEST_F(ExtensionServiceTest, ExternalExtensionBecomesEnabledIfForceInstalled) {
@@ -9244,6 +9301,134 @@ INSTANTIATE_TEST_SUITE_P(
             .is_force_installed = true,
             .incognito_allowed = true,
             .isolated_mode_pref = false,
+            .expect_reloaded = false,
+        }),
+    [](const auto& info) { return info.param.name; });
+
+struct IsolatedModeUserInstalledSettingsReloadTestCase {
+  std::string name;
+  bool isolated_mode_enabled = true;
+  ManagedInstallationMode installation_mode = ManagedInstallationMode::kAllowed;
+  bool is_component = false;
+  bool incognito_allowed = true;
+  std::optional<bool> isolated_mode_pref;
+  bool expect_reloaded = false;
+};
+
+class ExtensionServiceIsolatedModeUserInstalledSettingsTest
+    : public ExtensionServiceTest,
+      public testing::WithParamInterface<
+          IsolatedModeUserInstalledSettingsReloadTestCase> {};
+
+// Verifies that updating `kIsolatedModeUserInstalledExtensionsSettings` reloads
+// only enabled, incognito-capable non-force-installed extensions (excluding
+// always-incognito extensions) whose per-extension Isolated Mode pref is not
+// explicitly false.
+TEST_P(ExtensionServiceIsolatedModeUserInstalledSettingsTest,
+       OnIsolatedModeUserInstalledExtensionsSettingsChanged) {
+  const auto& test_case = GetParam();
+  enterprise_isolated_mode::ScopedIsolatedModeOverrideForTesting
+      scoped_isolated_mode(test_case.isolated_mode_enabled);
+  InitializeEmptyExtensionServiceWithTestingPrefs();
+
+  TestExtensionDir extension_dir;
+  auto manifest = base::DictValue()
+                      .Set("name", "Test Extension")
+                      .Set("version", "1.0")
+                      .Set("manifest_version", 3)
+                      .Set("incognito", test_case.incognito_allowed
+                                            ? "spanning"
+                                            : "not_allowed");
+  extension_dir.WriteManifest(manifest);
+
+  ManifestLocation location = ManifestLocation::kInternal;
+  if (test_case.is_component) {
+    location = ManifestLocation::kComponent;
+  } else if (test_case.installation_mode == ManagedInstallationMode::kForced) {
+    location = ManifestLocation::kExternalPolicyDownload;
+  } else if (test_case.installation_mode ==
+             ManagedInstallationMode::kRecommended) {
+    location = ManifestLocation::kExternalPrefDownload;
+  }
+
+  scoped_refptr<const Extension> extension = InstallCRX(
+      extension_dir.Pack(), location, INSTALL_NEW, Extension::FROM_WEBSTORE);
+  ASSERT_TRUE(extension);
+
+  if (test_case.installation_mode == ManagedInstallationMode::kForced ||
+      test_case.installation_mode == ManagedInstallationMode::kRecommended) {
+    ExtensionManagementPrefUpdater<sync_preferences::TestingPrefServiceSyncable>
+        pref_updater(testing_pref_service());
+    pref_updater.SetIndividualExtensionAutoInstalled(
+        extension->id(), extension_urls::kChromeWebstoreUpdateURL,
+        /*forced=*/test_case.installation_mode ==
+            ManagedInstallationMode::kForced);
+  }
+  if (test_case.isolated_mode_pref.has_value()) {
+    ExtensionPrefs::Get(profile())->SetIsIsolatedModeEnabled(
+        extension->id(), *test_case.isolated_mode_pref);
+  }
+
+  ASSERT_EQ(enterprise_isolated_mode::IsolatedModeReplacesIncognito(profile()),
+            test_case.isolated_mode_enabled);
+
+  // Packed CRX extensions reload synchronously.
+  testing_pref_service()->SetManagedPref(
+      pref_names::kIsolatedModeUserInstalledExtensionsSettings,
+      base::Value(std::to_underlying(
+          IsolatedModeUserInstalledExtensionsSetting::kBlocked)));
+
+  const Extension* current_extension =
+      registry()->enabled_extensions().GetByID(extension->id());
+  ASSERT_TRUE(current_extension);
+  if (test_case.expect_reloaded) {
+    EXPECT_NE(extension.get(), current_extension);
+  } else {
+    EXPECT_EQ(extension.get(), current_extension);
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    ExtensionServiceIsolatedModeUserInstalledSettingsTest,
+    testing::Values(
+        IsolatedModeUserInstalledSettingsReloadTestCase{
+            .name = "ReloadsWhenPrefUnset",
+            .expect_reloaded = true,
+        },
+        IsolatedModeUserInstalledSettingsReloadTestCase{
+            .name = "ReloadsWhenPrefEnabled",
+            .isolated_mode_pref = true,
+            .expect_reloaded = true,
+        },
+        IsolatedModeUserInstalledSettingsReloadTestCase{
+            .name = "SkipsWhenPrefDisabled",
+            .isolated_mode_pref = false,
+            .expect_reloaded = false,
+        },
+        IsolatedModeUserInstalledSettingsReloadTestCase{
+            .name = "ReloadsRecommendedExtension",
+            .installation_mode = ManagedInstallationMode::kRecommended,
+            .expect_reloaded = true,
+        },
+        IsolatedModeUserInstalledSettingsReloadTestCase{
+            .name = "SkipsForceInstalled",
+            .installation_mode = ManagedInstallationMode::kForced,
+            .expect_reloaded = false,
+        },
+        IsolatedModeUserInstalledSettingsReloadTestCase{
+            .name = "SkipsComponent",
+            .is_component = true,
+            .expect_reloaded = false,
+        },
+        IsolatedModeUserInstalledSettingsReloadTestCase{
+            .name = "SkipsIncognitoNotAllowed",
+            .incognito_allowed = false,
+            .expect_reloaded = false,
+        },
+        IsolatedModeUserInstalledSettingsReloadTestCase{
+            .name = "SkipsWhenIsolatedModeDisabled",
+            .isolated_mode_enabled = false,
             .expect_reloaded = false,
         }),
     [](const auto& info) { return info.param.name; });

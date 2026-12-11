@@ -286,6 +286,9 @@ class ToolbarView : public views::AccessiblePaneView,
   void SetGlicSecondaryButtonPressedState(bool pressed) override;
   void UpdateGlicSplitButtonUi(
       const glic::GlicSplitButtonUiState& state) override;
+  bool CanPlayGlicWayfindingCue() const override;
+  void SetHoldingGlicWayfindingOpenLook(bool hold) override;
+  void PlayGlicWayfindingCue() override;
   void ShowActivityListBubble() override;
   // Updates the currently showing activity list bubble in place, or closes it
   // if the anchor icon can no longer host it or no rows remain. Does nothing
@@ -328,6 +331,8 @@ class ToolbarView : public views::AccessiblePaneView,
   // ToolbarButtonProvider:
   ExtensionsContainerViews* GetExtensionsContainerViews() override;
   PinnedToolbarActions* GetPinnedToolbarActions() override;
+  agents::AgentToolbarButtonsContainer* GetAgentToolbarButtonsContainer()
+      override;
   gfx::Size GetToolbarButtonSize() const override;
   views::BubbleAnchor GetDefaultExtensionDialogAnchor() override;
   page_actions::PageActionViewInterface* GetPageActionViewInterface(

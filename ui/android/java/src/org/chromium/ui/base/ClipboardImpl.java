@@ -100,10 +100,29 @@ public class ClipboardImpl extends Clipboard
 
     private @Nullable ClipboardUriMetadata mPendingCopiedImageMetadata;
 
+    // Timestamp of the primary clip most recently observed by native (either already present when
+    // native attached or already forwarded via onPrimaryClipChanged), used to ignore delayed
+    // duplicate onPrimaryClipChanged broadcasts (e.g., Android 12+ TextClassifier updates).
+    private long mLastObservedClipTimestamp;
+
     public ClipboardImpl(ClipboardManager clipboardManager) {
         mContext = ContextUtils.getApplicationContext();
         mClipboardManager = clipboardManager;
         mClipboardManager.addPrimaryClipChangedListener(this);
+    }
+
+    @Override
+    void setNativePtr(long nativeClipboard) {
+        super.setNativePtr(nativeClipboard);
+        if (nativeClipboard != 0) {
+            ClipDescription clipDescription = getPrimaryClipDescriptionNoException();
+            mLastObservedClipTimestamp =
+                    clipDescription != null && clipDescription.getTimestamp() > 0
+                            ? clipDescription.getTimestamp()
+                            : 0;
+        } else {
+            mLastObservedClipTimestamp = 0;
+        }
     }
 
     @Override
@@ -204,14 +223,20 @@ public class ClipboardImpl extends Clipboard
                 || description.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML);
     }
 
+    private static boolean isMultiUrlClip(@Nullable ClipDescription description) {
+        return description != null
+                && description.hasMimeType(URI_LIST_MIME_TYPE)
+                && TextUtils.equals(URLS_CLIP_LABEL, description.getLabel());
+    }
+
     @Override
     boolean hasUrl() {
-        ClipDescription description = getPrimaryClipDescriptionNoException();
-        if (description == null
-                || (description.hasMimeType(URI_LIST_MIME_TYPE)
-                        && TextUtils.equals(URLS_CLIP_LABEL, description.getLabel()))) {
-            return false;
-        }
+        return hasUrl(getPrimaryClipDescriptionNoException());
+    }
+
+    private boolean hasUrl(@Nullable ClipDescription description) {
+        if (description == null) return false;
+        if (isMultiUrlClip(description)) return true;
 
         // ClipDescription#getConfidenceScore is only available on Android S+, so before Android S,
         // we will access the clipboard content and valid by URLUtil#isValidUrl.
@@ -237,7 +262,16 @@ public class ClipboardImpl extends Clipboard
 
     @Override
     @Nullable String getUrl() {
-        if (!hasUrl()) return null;
+        ClipDescription clipDescription = getPrimaryClipDescriptionNoException();
+        if (!hasUrl(clipDescription)) return null;
+
+        if (isMultiUrlClip(clipDescription)) {
+            String text = getCoercedText();
+            if (text == null) return null;
+            int newline = text.indexOf('\n');
+            String firstUrl = newline >= 0 ? text.substring(0, newline) : text;
+            return firstUrl.isEmpty() ? null : firstUrl;
+        }
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return getCoercedText();
 
@@ -339,9 +373,17 @@ public class ClipboardImpl extends Clipboard
         return description.getTimestamp();
     }
 
+    @Override
+    protected long getPrimaryClipTimestamp() {
+        ClipDescription description = getPrimaryClipDescriptionNoException();
+        return description != null
+                ? description.getTimestamp()
+                : ClipboardUriMetadata.INVALID_TIMESTAMP;
+    }
+
     /**
-     * Returns the primary clip description, or null if unavailable. Reading can throw an uncaught
-     * exception that would crash the browser.
+     * Returns the primary clip description, or null if the clipboard is empty, access is blocked
+     * (e.g., unfocused app or OS DLP policy), or reading threw an exception.
      */
     private @Nullable ClipDescription getPrimaryClipDescriptionNoException() {
         try {
@@ -499,6 +541,8 @@ public class ClipboardImpl extends Clipboard
 
     @Override
     public boolean hasFilenames() {
+        if (getPrimaryClipDescriptionNoException() == null) return false;
+
         // getPrimaryClip() has been observed to throw unexpected exceptions for some devices (see
         // crbug/654802 and b/31501780)
         try {
@@ -649,6 +693,9 @@ public class ClipboardImpl extends Clipboard
 
     private void setImageUri(final Uri uri, boolean notifyOnSuccess, boolean isNativeWrite) {
         if (uri == null) {
+            if (isNativeWrite) {
+                onNativeImageClipWritten(ClipboardUriMetadata.INVALID_TIMESTAMP);
+            }
             showCopyToClipboardFailureMessage();
             return;
         }
@@ -692,14 +739,14 @@ public class ClipboardImpl extends Clipboard
         // timestamp. That is okay: if the timestamp is wrong here, we just keep the image
         // file (and, for native writes, local-only formats) until the next clipboard change.
         long imageTimestamp = getImageTimestamp();
-        if (clipWritten
-                && isNativeWrite
-                && imageTimestamp != ClipboardUriMetadata.INVALID_TIMESTAMP) {
+        if (isNativeWrite) {
             // The image clip lands asynchronously after CommitToAndroidClipboard() finished, so
             // its timestamp is newer than native's recorded write time. Record this clip as
             // native's own so onPrimaryClipChanged() and window focus checks do not mistake it
-            // for an external clipboard change.
-            onNativeImageClipWritten(imageTimestamp);
+            // for an external clipboard change, and clear the pending native write flag even if
+            // writing failed.
+            onNativeImageClipWritten(
+                    clipWritten ? imageTimestamp : ClipboardUriMetadata.INVALID_TIMESTAMP);
         }
 
         if (mImageFileProvider == null) {
@@ -711,11 +758,11 @@ public class ClipboardImpl extends Clipboard
     }
 
     @Override
-    public void setImage(final byte[] imageData, final String extension) {
-        if (mImageFileProvider == null) {
+    public boolean setImage(final byte[] imageData, final String extension) {
+        if (mImageFileProvider == null || imageData.length == 0) {
             // Since |mImageFileProvider| is set on very early on during process init, and if
             // setImage is called before the file provider is set, we can just drop it on the floor.
-            return;
+            return false;
         }
 
         mImageFileProvider.storeImageAndGenerateUri(
@@ -724,6 +771,7 @@ public class ClipboardImpl extends Clipboard
                 (Uri uri) -> {
                     setImageUri(uri, /* notifyOnSuccess= */ false, /* isNativeWrite= */ true);
                 });
+        return true;
     }
 
     @Override
@@ -860,18 +908,24 @@ public class ClipboardImpl extends Clipboard
     @Override
     public void onPrimaryClipChanged() {
         RecordUserAction.record("MobileClipboardChanged");
-        // Android delivers onPrimaryClipChanged for our own writes as well as
-        // for foreign clipboard changes. Native writes already bumped the native clipboard
-        // sequence number synchronously in CommitToAndroidClipboard and recorded last-modified
-        // time (updated in onNativeImageClipWritten for images). Bumping the sequence number
-        // again would signal a false divergence for any listeners that captured it synchronously
-        // relative to the write, so ignore native echoes. Newer non-native clips clear
-        // local-only formats and notify; empty clips notify without clearing local-only formats.
+        // Android delivers onPrimaryClipChanged for our own writes as well as for foreign
+        // clipboard changes, and may deliver delayed duplicate callbacks with the same clip
+        // timestamp (e.g., after Android 12+ text classification). Native writes already bumped
+        // the native clipboard sequence number synchronously in CommitToAndroidClipboard and
+        // recorded last-modified time (updated in onNativeImageClipWritten for images), and
+        // attaching native already observes any pre-existing clip. Bumping the sequence number
+        // again for the same clip would signal a false divergence for any listeners that captured
+        // it synchronously relative to the write or read, so ignore echoes of already-seen clips.
+        // Newer non-native clips clear local-only formats and notify; empty clips notify without
+        // clearing local-only formats.
         ClipDescription clipDescription = getPrimaryClipDescriptionNoException();
         if (clipDescription != null && clipDescription.getTimestamp() > 0) {
-            if (clipDescription.getTimestamp() <= getLastModifiedTimeMs()) {
+            long clipTimestamp = clipDescription.getTimestamp();
+            if (clipTimestamp <= mLastObservedClipTimestamp
+                    || clipTimestamp <= getLastModifiedTimeMs()) {
                 return;
             }
+            mLastObservedClipTimestamp = clipTimestamp;
             clearLocalOnlyFormats();
         }
         notifyPrimaryClipChanged();
@@ -940,9 +994,15 @@ public class ClipboardImpl extends Clipboard
 
     private void onPrimaryClipTimestampInvalidated() {
         ClipDescription clipDescription = getPrimaryClipDescriptionNoException();
-        if (clipDescription == null) return;
+        if (clipDescription == null) {
+            notifyPrimaryClipUnavailable();
+            return;
+        }
 
         long timestamp = clipDescription.getTimestamp();
+        if (timestamp > mLastObservedClipTimestamp) {
+            mLastObservedClipTimestamp = timestamp;
+        }
         if (timestamp > getLastModifiedTimeMs()) {
             clearLocalOnlyFormats();
         }
@@ -961,6 +1021,7 @@ public class ClipboardImpl extends Clipboard
     public ClipboardManager overrideClipboardManagerForTesting(ClipboardManager manager) {
         ClipboardManager oldManager = mClipboardManager;
         mClipboardManager = manager;
+        mLastObservedClipTimestamp = 0;
         return oldManager;
     }
 

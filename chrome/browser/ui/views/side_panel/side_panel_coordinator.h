@@ -10,13 +10,16 @@
 
 #include "base/callback_list.h"
 #include "base/memory/raw_ref.h"
+#include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
 #include "base/scoped_observation.h"
 #include "base/time/time.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry.h"
+#include "chrome/browser/ui/side_panel/side_panel_enums.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui_base.h"
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/views/side_panel/side_panel_toolbar_pinning_controller.h"
+#include "chrome/browser/ui/views/side_panel/side_panel_zoom_helper.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
 #include "ui/views/view_observer.h"
 
@@ -59,11 +62,13 @@ class SidePanelCoordinator final : public SidePanelUIBase,
 
   // SidePanelUIBase:
   using SidePanelUIBase::Show;
-  void Show(const UniqueKey& entry,
+  void Show(UniqueKey entry,
             std::optional<SidePanelOpenTrigger> open_trigger,
             bool suppress_animations) override;
 
   void SetNoDelaysForTesting(bool no_delays_for_testing) override;
+
+  content::WebContents* GetFocusedZoomableContents() override;
 
   content::WebContents* GetWebContentsForTest(SidePanelEntryId id) override;
   void DisableAnimationsForTesting() override;
@@ -73,6 +78,10 @@ class SidePanelCoordinator final : public SidePanelUIBase,
   // not registered in the currently observed registries. This looks through the
   // active contextual registry first, then the global registry.
   SidePanelEntry* GetEntryForKey(const SidePanelEntry::Key& entry_key) const;
+
+  // Returns the currently showing entry, or nullptr if the side panel is not
+  // showing or the entry is no longer registered.
+  base::WeakPtr<SidePanelEntry> GetCurrentEntry() const;
 
   // SidePanelUIBase:
   void PopulateSidePanel(
@@ -103,13 +112,30 @@ class SidePanelCoordinator final : public SidePanelUIBase,
 
   SidePanel* GetSidePanel();
 
+  void CloseInternal(SidePanelEntryHideReason reason,
+                     bool suppress_animations,
+                     bool notify_will_hide,
+                     bool restore_focus_to_contents);
+
+  bool NotifyEntryWillHide(SidePanel* side_panel,
+                           SidePanelEntry* entry,
+                           SidePanelEntryHideReason reason);
+
+  std::unique_ptr<views::View> DetachContentView(views::View* content_wrapper);
+
   const raw_ref<BrowserWindowInterface> browser_;
 
   std::unique_ptr<SidePanelToolbarPinningController>
       side_panel_toolbar_pinning_controller_;
 
+  // Makes the browser's zoom commands follow the `WebContents` of the showing
+  // entry's zoomable `views::WebView`, if it has one.
+  SidePanelZoomHelper zoom_helper_;
+
   base::ScopedObservation<views::View, views::ViewObserver>
       side_panel_observation_{this};
+
+  std::optional<SidePanelEntryHideReason> pending_hide_reason_;
 };
 
 #endif  // CHROME_BROWSER_UI_VIEWS_SIDE_PANEL_SIDE_PANEL_COORDINATOR_H_

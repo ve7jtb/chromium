@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <concepts>
+#include <optional>
 #include <type_traits>
 
 #include "base/compiler_specific.h"
@@ -51,6 +52,7 @@
 #include "base/task/thread_pool/thread_pool_instance.h"
 #include "services/webnn/public/cpp/in_process_context_provider.h"  // nogncheck
 #include "services/webnn/public/cpp/webgpu_context_properties.h"
+#include "third_party/dawn/include/dawn/dawn_proc_table.h"
 #include "third_party/litert/buildflags.h"  // nogncheck
 #endif                                      // BUILDFLAG(WEBNN_USE_LITERT)
 
@@ -392,7 +394,7 @@ void WebNNGraphImplBackendTest::SetUp() {
       "BuildAndComputeGraphWithTwoReshape",
       "BuildAndComputeGraphWithTwoTranspose",
       "BuildAndComputeMultipleOperatorGemm",
-      // "BuildAndComputeReluWithOnlyConstantInput",
+  // "BuildAndComputeReluWithOnlyConstantInput",
 #if !BUILDFLAG(IS_WIN)
       "BuildAndComputeReshapeConcatAndClamp",
 #endif  // !BUILDFLAG(IS_WIN)
@@ -431,6 +433,7 @@ void WebNNGraphImplBackendTest::SetUp() {
       "FuseStandaloneOperationsIntoMatmul",
       // "MultipleOutputsCanNotFuseStandaloneActivation",
       "NewGraphInputTensorIsZeroInitialized",
+      "ReusedGraphInputTensorIsZeroInitialized",
   });
 
   if (!kSupportedTests.contains(GetBaseTestName(current_test_name))) {
@@ -3958,6 +3961,108 @@ TEST_P(WebNNGraphImplBackendTest, NewGraphInputTensorIsZeroInitialized) {
   }
 }
 
+// A backend or EP that pools device allocations must clear them before reuse,
+// so the renderer cannot observe a previous tensor's contents.
+TEST_P(WebNNGraphImplBackendTest, ReusedGraphInputTensorIsZeroInitialized) {
+  for (uint32_t elements :
+       {uint32_t{1}, uint32_t{1024 * 1024}, uint32_t{2 * 1024 * 1024 + 2}}) {
+    SCOPED_TRACE(elements);
+
+    // Builds a graph that copies `input_shape` into `output_shape`.
+    auto build_reshape_graph = [&](std::vector<uint32_t> input_shape,
+                                   std::vector<uint32_t> output_shape) {
+      mojo::Remote<mojom::WebNNGraphBuilder> remote =
+          BindNewGraphBuilderRemote();
+      GraphInfoBuilder builder(remote);
+      const OperandId input_operand_id =
+          builder.BuildInput("input", input_shape, OperandDataType::kFloat32);
+      const OperandId output_operand_id = builder.BuildOutput(
+          "output", output_shape, OperandDataType::kFloat32);
+      builder.BuildReshape(input_operand_id, output_operand_id);
+
+      base::test::TestFuture<
+          base::expected<mojom::CreateGraphSuccessPtr, mojom::ErrorPtr>>
+          create_graph_future;
+      remote->CreateGraph(builder.TakeGraphInfo(),
+                          create_graph_future.GetCallback());
+      return create_graph_future.Take();
+    };
+
+    auto create_device_tensor = [&] {
+      return CreateTensor(
+          context(),
+          mojom::TensorInfo::New(OperandDescriptor::UnsafeCreateForTesting(
+                                     OperandDataType::kFloat32,
+                                     std::array<uint32_t, 2>{elements, 1}),
+                                 MLTensorUsage()));
+    };
+
+    auto write_graph = build_reshape_graph({elements}, {elements, 1});
+    ASSERT_TRUE(write_graph.has_value()) << write_graph.error()->message;
+    auto read_graph = build_reshape_graph({elements, 1}, {elements});
+    ASSERT_TRUE(read_graph.has_value()) << read_graph.error()->message;
+
+    const std::vector<uint8_t> non_zero(elements * sizeof(float), 0xff);
+
+    // Fill a device tensor with a non-zero pattern through a graph, since it
+    // cannot be written directly, then free it.
+    {
+      TensorRemoteAndHandle source = CreateTensorWithValues(
+          context(),
+          mojom::TensorInfo::New(
+              OperandDescriptor::UnsafeCreateForTesting(
+                  OperandDataType::kFloat32, std::array<uint32_t, 1>{elements}),
+              MLTensorUsage{MLTensorUsageFlags::kRead,
+                            MLTensorUsageFlags::kWrite}),
+          non_zero);
+      TensorRemoteAndHandle written = create_device_tensor();
+      context()->Dispatch(write_graph.value()->graph_token,
+                          {{"input", source.handle}},
+                          {{"output", written.handle}});
+
+      base::test::TestFuture<mojom::ReadTensorResultPtr> read_source_future;
+      source.remote->ReadTensor(read_source_future.GetCallback());
+      mojom::ReadTensorResultPtr read_source_result = read_source_future.Take();
+      ASSERT_FALSE(read_source_result->is_error());
+      ASSERT_EQ(read_source_result->get_buffer().size(), non_zero.size());
+      ASSERT_TRUE(
+          std::ranges::all_of(base::span(read_source_result->get_buffer()),
+                              [](uint8_t byte) { return byte == 0xff; }));
+    }
+
+    // A new device tensor of the same size, which the backend may serve from
+    // the allocation just freed.
+    TensorRemoteAndHandle reused = create_device_tensor();
+
+    // Filled with a non-zero pattern first, so a dispatch that never wrote the
+    // output could not be mistaken for a zeroed input.
+    TensorRemoteAndHandle output = CreateTensorWithValues(
+        context(),
+        mojom::TensorInfo::New(
+            OperandDescriptor::UnsafeCreateForTesting(
+                OperandDataType::kFloat32, std::array<uint32_t, 1>{elements}),
+            MLTensorUsage{MLTensorUsageFlags::kRead,
+                          MLTensorUsageFlags::kWrite}),
+        non_zero);
+
+    context()->Dispatch(read_graph.value()->graph_token,
+                        {{"input", reused.handle}},
+                        {{"output", output.handle}});
+
+    base::test::TestFuture<mojom::ReadTensorResultPtr> read_tensor_future;
+    output.remote->ReadTensor(read_tensor_future.GetCallback());
+    mojom::ReadTensorResultPtr read_tensor_result = read_tensor_future.Take();
+    ASSERT_FALSE(read_tensor_result->is_error());
+
+    // Checked as bytes rather than floats because -0.0f compares equal to 0.
+    const mojo_base::BigBuffer buffer =
+        std::move(read_tensor_result->get_buffer());
+    ASSERT_EQ(buffer.size(), non_zero.size());
+    EXPECT_TRUE(std::ranges::all_of(base::span(buffer),
+                                    [](uint8_t byte) { return byte == 0; }));
+  }
+}
+
 #if BUILDFLAG(IS_MAC)
 TEST_P(WebNNGraphImplBackendTest,
        RejectPool2dWithPaddingGreaterOrEqualToWindow) {
@@ -4537,6 +4642,251 @@ TEST(WebNNLiteRtInRendererTest, ContextProviderGpuRoutingWithFeatureEnabled) {
   webnn_test_environment.WaitForAllContextsToBeDestroyed();
   provider_remote.reset();
   webnn_test_environment.TearDown();
+}
+
+// Verifies that tearing down an in-renderer LiteRT `kGpu` context while a
+// graph dispatch has pending Dawn wire commands completes cleanly and leaves
+// pooled Dawn native instances healthy for subsequent contexts.
+TEST(WebNNLiteRtInRendererTest, DestroyGpuContextWithPendingDispatch) {
+  std::vector<base::test::FeatureRef> enabled_features = {
+      webnn::mojom::features::kWebMachineLearningNeuralNetwork,
+      webnn::mojom::features::kWebNNLiteRTGpuInRenderer,
+  };
+  std::vector<base::test::FeatureRef> disabled_features;
+#if BUILDFLAG(IS_WIN)
+  disabled_features.push_back(webnn::mojom::features::kWebNNOnnxRuntime);
+#endif
+#if BUILDFLAG(IS_APPLE)
+  disabled_features.push_back(webnn::mojom::features::kWebNNCoreML);
+#endif
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(enabled_features, disabled_features);
+
+  WebNNTestEnvironment webnn_test_environment;
+  mojo::Remote<mojom::WebNNContextProvider> provider_remote;
+  webnn_test_environment.BindWebNNContextProvider(
+      provider_remote.BindNewPipeAndPassReceiver());
+
+  auto create_gpu_context = [&]() -> mojo::Remote<mojom::WebNNContext> {
+    base::test::TestFuture<mojom::CreateContextResultPtr> create_context_future;
+    provider_remote->CreateWebNNContext(
+        mojom::CreateContextOptions::New(
+            mojom::Device::kGpu,
+            mojom::CreateContextOptions::PowerPreference::kDefault),
+        create_context_future.GetCallback());
+    mojom::CreateContextResultPtr create_context_result =
+        create_context_future.Take();
+    if (!create_context_result->is_success()) {
+      ADD_FAILURE() << create_context_result->get_error()->message;
+      return {};
+    }
+#if BUILDFLAG(IS_LINUX) && BUILDFLAG(BUILD_LITERT_WITH_ML_DRIFT) && \
+    BUILDFLAG(WEBNN_USE_DAWN)
+    EXPECT_FALSE(create_context_result->get_success()
+                     ->context_properties.data_type_limits.input.data_types.Has(
+                         OperandDataType::kInt64));
+#endif
+    return mojo::Remote<mojom::WebNNContext>(
+        std::move(create_context_result->get_success()->context_remote));
+  };
+
+  // Create a GPU context, build and dispatch a graph without waiting for
+  // ReadTensor, and immediately tear down the context.
+  {
+    mojo::Remote<mojom::WebNNContext> webnn_context = create_gpu_context();
+    ASSERT_TRUE(webnn_context.is_bound());
+
+    mojo::Remote<mojom::WebNNGraphBuilder> builder_remote;
+    webnn_context->CreateGraphBuilder(
+        builder_remote.BindNewPipeAndPassReceiver());
+    GraphInfoBuilder builder(builder_remote);
+    const std::vector<uint32_t> shape = {1, 2, 2, 1};
+    const OperandId input_id =
+        builder.BuildInput("input", shape, OperandDataType::kFloat32);
+    const OperandId output_id =
+        builder.BuildOutput("output", shape, OperandDataType::kFloat32);
+    builder.BuildClamp(input_id, output_id, /*min_value=*/0.0f,
+                       /*max_value=*/3.0f);
+
+    mojom::GraphInfoPtr graph_info = builder.TakeGraphInfo();
+    const std::array<float, 4> input_data = {-2.0f, 0.5f, 1.5f, 5.0f};
+    auto input_tensor = CreateTensorWithValues(
+        webnn_context,
+        mojom::TensorInfo::New(
+            graph_info->operands.at(input_id.value())->descriptor,
+            MLTensorUsage{MLTensorUsageFlags::kWrite}),
+        base::as_byte_span(base::allow_nonunique_obj, input_data));
+    auto output_tensor =
+        CreateTensor(webnn_context,
+                     mojom::TensorInfo::New(
+                         graph_info->operands.at(output_id.value())->descriptor,
+                         MLTensorUsage{MLTensorUsageFlags::kRead}));
+
+    base::test::TestFuture<
+        base::expected<mojom::CreateGraphSuccessPtr, mojom::ErrorPtr>>
+        create_graph_future;
+    builder_remote->CreateGraph(std::move(graph_info),
+                                create_graph_future.GetCallback());
+    auto create_graph_result = create_graph_future.Take();
+    ASSERT_TRUE(create_graph_result.has_value())
+        << create_graph_result.error()->message;
+
+    webnn_context->Dispatch(create_graph_result.value()->graph_token,
+                            {{"input", input_tensor.handle}},
+                            {{"output", output_tensor.handle}});
+    webnn_context.FlushForTesting();
+  }
+  webnn_test_environment.WaitForAllContextsToBeDestroyed();
+
+  // Verify a subsequent GPU context still computes correctly.
+  {
+    mojo::Remote<mojom::WebNNContext> webnn_context = create_gpu_context();
+    ASSERT_TRUE(webnn_context.is_bound());
+
+    mojo::Remote<mojom::WebNNGraphBuilder> builder_remote;
+    webnn_context->CreateGraphBuilder(
+        builder_remote.BindNewPipeAndPassReceiver());
+    GraphInfoBuilder builder(builder_remote);
+    const std::vector<uint32_t> shape = {1, 2, 2, 1};
+    const OperandId input_id =
+        builder.BuildInput("input", shape, OperandDataType::kFloat32);
+    const OperandId output_id =
+        builder.BuildOutput("output", shape, OperandDataType::kFloat32);
+    builder.BuildClamp(input_id, output_id, /*min_value=*/0.0f,
+                       /*max_value=*/3.0f);
+
+    const std::array<float, 4> input_data = {-1.0f, 1.0f, 2.0f, 4.0f};
+    base::flat_map<std::string, base::span<const float>> named_inputs;
+    named_inputs.insert({"input", input_data});
+    base::flat_map<std::string, std::vector<float>> named_outputs =
+        BuildAndCompute(webnn_context, std::move(builder_remote),
+                        builder.TakeGraphInfo(), std::move(named_inputs));
+    VerifyFloatDataIsEqual(named_outputs["output"],
+                           std::array<float, 4>{0.0f, 1.0f, 2.0f, 3.0f});
+  }
+  webnn_test_environment.WaitForAllContextsToBeDestroyed();
+  provider_remote.reset();
+  webnn_test_environment.TearDown();
+}
+
+// Verifies that uploading and computing with a constant larger than the 1 MiB
+// serializer chunk capacity (covering both C2S upload and S2C readback chunk
+// rollovers) properly flushes, queues, and recycles chunks without corrupting
+// commands or results.
+TEST(WebNNLiteRtInRendererTest, GpuLargeConstantChunkedFlushAndCompute) {
+  std::vector<base::test::FeatureRef> enabled_features = {
+      webnn::mojom::features::kWebMachineLearningNeuralNetwork,
+      webnn::mojom::features::kWebNNLiteRTGpuInRenderer,
+  };
+  std::vector<base::test::FeatureRef> disabled_features;
+#if BUILDFLAG(IS_WIN)
+  disabled_features.push_back(webnn::mojom::features::kWebNNOnnxRuntime);
+#endif
+#if BUILDFLAG(IS_APPLE)
+  disabled_features.push_back(webnn::mojom::features::kWebNNCoreML);
+#endif
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(enabled_features, disabled_features);
+
+  WebNNTestEnvironment webnn_test_environment;
+  mojo::Remote<mojom::WebNNContextProvider> provider_remote;
+  webnn_test_environment.BindWebNNContextProvider(
+      provider_remote.BindNewPipeAndPassReceiver());
+
+  base::test::TestFuture<mojom::CreateContextResultPtr> create_context_future;
+  provider_remote->CreateWebNNContext(
+      mojom::CreateContextOptions::New(
+          mojom::Device::kGpu,
+          mojom::CreateContextOptions::PowerPreference::kDefault),
+      create_context_future.GetCallback());
+  mojom::CreateContextResultPtr create_context_result =
+      create_context_future.Take();
+  ASSERT_TRUE(create_context_result->is_success())
+      << create_context_result->get_error()->message;
+#if BUILDFLAG(IS_LINUX) && BUILDFLAG(BUILD_LITERT_WITH_ML_DRIFT) && \
+    BUILDFLAG(WEBNN_USE_DAWN)
+  // `GetContextProperties(kGpu)` omits `kInt64`, confirming LiteRT GPU
+  // execution is active rather than a silent CPU fallback.
+  EXPECT_FALSE(create_context_result->get_success()
+                   ->context_properties.data_type_limits.input.data_types.Has(
+                       OperandDataType::kInt64));
+#endif
+
+  mojo::Remote<mojom::WebNNContext> webnn_context(
+      std::move(create_context_result->get_success()->context_remote));
+  ASSERT_TRUE(webnn_context.is_bound());
+
+  // 300,000 float32 elements = 1.2 MB > 1 MiB serializer chunk size.
+  constexpr uint32_t kElementCount = 300000;
+  std::vector<float> constant_data(kElementCount);
+  std::vector<float> input_data(kElementCount);
+  for (uint32_t i = 0; i < kElementCount; ++i) {
+    constant_data[i] = static_cast<float>(i % 97);
+    input_data[i] = static_cast<float>((i * 3) % 53);
+  }
+
+  mojo::Remote<mojom::WebNNGraphBuilder> builder_remote;
+  webnn_context->CreateGraphBuilder(
+      builder_remote.BindNewPipeAndPassReceiver());
+  GraphInfoBuilder builder(builder_remote);
+  const std::vector<uint32_t> shape = {1, kElementCount};
+  const OperandId input_id =
+      builder.BuildInput("input", shape, OperandDataType::kFloat32);
+  const OperandId constant_id = builder.BuildConstant(
+      shape, OperandDataType::kFloat32,
+      base::as_byte_span(base::allow_nonunique_obj, constant_data));
+  const OperandId output_id =
+      builder.BuildOutput("output", shape, OperandDataType::kFloat32);
+  builder.BuildElementWiseBinary(mojom::ElementWiseBinary::Kind::kAdd, input_id,
+                                 constant_id, output_id);
+
+  base::flat_map<std::string, base::span<const float>> named_inputs;
+  named_inputs.insert({"input", input_data});
+  base::flat_map<std::string, std::vector<float>> named_outputs =
+      BuildAndCompute(webnn_context, std::move(builder_remote),
+                      builder.TakeGraphInfo(), std::move(named_inputs));
+  const std::vector<float>& output = named_outputs["output"];
+  ASSERT_EQ(output.size(), kElementCount);
+  for (uint32_t idx :
+       {0u, 1024u, 262143u, 262144u, 262145u, kElementCount - 1}) {
+    EXPECT_FLOAT_EQ(output[idx], input_data[idx] + constant_data[idx]);
+  }
+
+  webnn_context.reset();
+  webnn_test_environment.WaitForAllContextsToBeDestroyed();
+  provider_remote.reset();
+  webnn_test_environment.TearDown();
+}
+
+// Verifies that tearing down `TestDawnWireContext` while an unflushed
+// `Queue::Submit` work-done callback is pending drains device teardown before
+// releasing the wire `Instance` so `EventManager::SetFutureReady` does not
+// use-after-free the destroyed `Instance`.
+TEST(WebNNLiteRtInRendererTest, DestroyDawnWireContextWithPendingQueueSubmit) {
+  base::test::TaskEnvironment task_environment;
+  base::test::TestFuture<WebGpuContextProperties> future;
+  CreateTestWebGpuContext(task_environment.GetMainThreadTaskRunner(),
+                          future.GetCallback());
+  std::optional<WebGpuContextProperties> properties = future.Take();
+#if BUILDFLAG(IS_LINUX) && BUILDFLAG(BUILD_LITERT_WITH_ML_DRIFT) && \
+    BUILDFLAG(WEBNN_USE_DAWN)
+  ASSERT_TRUE(properties->IsValid());
+#else
+  if (!properties->IsValid()) {
+    GTEST_SKIP() << "WebGPU device unavailable in this test environment.";
+  }
+#endif
+
+  const DawnProcTable* dawn_procs =
+      static_cast<const DawnProcTable*>(properties->dawn_procs.get());
+  ASSERT_NE(dawn_procs, nullptr);
+  WGPUQueue queue = dawn_procs->deviceGetQueue(properties->wgpu_device.get());
+  ASSERT_NE(queue, nullptr);
+  dawn_procs->queueSubmit(queue, 0, nullptr);
+  dawn_procs->queueRelease(queue);
+  // Drop `properties` (and `TestDawnWireContext`) without calling
+  // `properties->webgpu_flush` first.
+  properties.reset();
 }
 #endif  // BUILDFLAG(WEBNN_USE_LITERT)
 

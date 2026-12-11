@@ -254,12 +254,12 @@ class TestEmbedderDelegate
   ~TestEmbedderDelegate() override = default;
 };
 
-class GlicViewNoWebviewTest : public ChromeViewsTestBase {
+class GlicViewPwcTest : public ChromeViewsTestBase {
  public:
-  GlicViewNoWebviewTest() {
+  GlicViewPwcTest() {
     feature_list_.InitAndEnableFeature(features::kGlicDragAndDropFileUpload);
   }
-  ~GlicViewNoWebviewTest() override = default;
+  ~GlicViewPwcTest() override = default;
 
   void SetUp() override {
     ChromeViewsTestBase::SetUp();
@@ -306,7 +306,7 @@ class GlicViewNoWebviewTest : public ChromeViewsTestBase {
   std::unique_ptr<GlicView> glic_view_;
 };
 
-TEST_F(GlicViewNoWebviewTest, SetWebContents_ClearsOldDelegate) {
+TEST_F(GlicViewPwcTest, SetWebContents_ClearsOldDelegate) {
   auto fresh_pwc = CreatePwc();
   EXPECT_EQ(fresh_pwc->embedder_delegate(), nullptr);
 
@@ -319,7 +319,7 @@ TEST_F(GlicViewNoWebviewTest, SetWebContents_ClearsOldDelegate) {
   EXPECT_EQ(fresh_pwc->embedder_delegate(), nullptr);
 }
 
-TEST_F(GlicViewNoWebviewTest, SetWebContents_DoesNotClearIfOverwritten) {
+TEST_F(GlicViewPwcTest, SetWebContents_DoesNotClearIfOverwritten) {
   TestEmbedderDelegate other_delegate;
   EXPECT_EQ(pwc()->embedder_delegate(), glic_view());
 
@@ -347,7 +347,7 @@ TEST_F(GlicViewTest, CheckMediaAccessPermission_RoutesToDispatcher) {
       blink::mojom::MediaStreamType::DEVICE_AUDIO_CAPTURE));
 }
 
-TEST_F(GlicViewNoWebviewTest, CheckMediaAccessPermission_ForwardsFromPwc) {
+TEST_F(GlicViewPwcTest, CheckMediaAccessPermission_ForwardsFromPwc) {
   EXPECT_FALSE(pwc()->web_contents()->GetDelegate()->CheckMediaAccessPermission(
       pwc()->web_contents()->GetPrimaryMainFrame(), test_origin(),
       blink::mojom::MediaStreamType::DEVICE_AUDIO_CAPTURE));
@@ -398,7 +398,7 @@ TEST_F(GlicViewTest, RequestMediaAccessPermission_RoutesToDispatcher) {
             blink::mojom::MediaStreamRequestResult::INVALID_SECURITY_ORIGIN);
 }
 
-TEST_F(GlicViewNoWebviewTest, RequestMediaAccessPermission_ForwardsFromPwc) {
+TEST_F(GlicViewPwcTest, RequestMediaAccessPermission_ForwardsFromPwc) {
   content::MediaStreamRequest request(
       /*render_process_id=*/pwc()
           ->web_contents()
@@ -467,7 +467,7 @@ class TestGlicViewForFileChooser : public GlicView {
   bool file_chooser_called_ = false;
 };
 
-TEST_F(GlicViewNoWebviewTest, RunFileChooser_ForwardsFromPwc) {
+TEST_F(GlicViewPwcTest, RunFileChooser_ForwardsFromPwc) {
   auto test_view = std::make_unique<TestGlicViewForFileChooser>(
       profile(), gfx::Size(800, 600), nullptr);
 
@@ -485,7 +485,7 @@ TEST_F(GlicViewNoWebviewTest, RunFileChooser_ForwardsFromPwc) {
   EXPECT_TRUE(listener->canceled());
 }
 
-TEST_F(GlicViewNoWebviewTest, CanDragEnter_ForwardsFromPwc) {
+TEST_F(GlicViewPwcTest, CanDragEnter_ForwardsFromPwc) {
   content::DropData drop_data;
   drop_data.filenames.emplace_back(
       base::FilePath(FILE_PATH_LITERAL("test.txt")),
@@ -502,7 +502,7 @@ TEST_F(GlicViewNoWebviewTest, CanDragEnter_ForwardsFromPwc) {
       pwc()->web_contents(), empty_drop_data, ops));
 }
 
-TEST_F(GlicViewNoWebviewTest, CanDragEnter_RejectedBeforeFreCompleted) {
+TEST_F(GlicViewPwcTest, CanDragEnter_RejectedBeforeFreCompleted) {
   content::DropData drop_data;
   drop_data.filenames.emplace_back(
       base::FilePath(FILE_PATH_LITERAL("test.txt")),
@@ -517,7 +517,7 @@ TEST_F(GlicViewNoWebviewTest, CanDragEnter_RejectedBeforeFreCompleted) {
   EXPECT_TRUE(glic_view()->CanDragEnter(pwc()->web_contents(), drop_data, ops));
 }
 
-TEST_F(GlicViewNoWebviewTest, DraggableRegionsChanged_ForwardsFromPwc) {
+TEST_F(GlicViewPwcTest, DraggableRegionsChanged_ForwardsFromPwc) {
   std::vector<blink::mojom::DraggableRegionPtr> regions;
   auto region = blink::mojom::DraggableRegion::New();
   region->bounds = gfx::Rect(0, 0, 800, 50);
@@ -538,14 +538,17 @@ class TestGlicViewForWindowCreation : public GlicView {
  public:
   using GlicView::GlicView;
 
-  bool HandleWindowCreation(
-      content::RenderFrameHost* opener,
-      const GURL& target_url,
-      ui::mojom::WindowOpenDisposition disposition,
-      const blink::mojom::WindowFeatures& features) override {
+  bool HandleWindowCreation(content::RenderFrameHost* opener,
+                            const GURL& target_url,
+                            ui::mojom::WindowOpenDisposition disposition,
+                            const blink::mojom::WindowFeatures& features,
+                            bool user_gesture,
+                            const url::Origin& initiator_origin) override {
     last_opener_ = opener;
     last_url_ = target_url;
     last_disposition_ = disposition;
+    last_user_gesture_ = user_gesture;
+    last_initiator_origin_ = initiator_origin;
     window_creation_called_ = true;
     return true;
   }
@@ -554,10 +557,12 @@ class TestGlicViewForWindowCreation : public GlicView {
   GURL last_url_;
   ui::mojom::WindowOpenDisposition last_disposition_ =
       ui::mojom::WindowOpenDisposition::kUnknown;
+  bool last_user_gesture_ = false;
+  url::Origin last_initiator_origin_;
   bool window_creation_called_ = false;
 };
 
-TEST_F(GlicViewNoWebviewTest, HandleWindowCreation_ForwardsFromPwc) {
+TEST_F(GlicViewPwcTest, HandleWindowCreation_ForwardsFromPwc) {
   auto test_view = std::make_unique<TestGlicViewForWindowCreation>(
       profile(), gfx::Size(800, 600), nullptr);
 
@@ -565,20 +570,27 @@ TEST_F(GlicViewNoWebviewTest, HandleWindowCreation_ForwardsFromPwc) {
   ASSERT_EQ(pwc()->embedder_delegate(), test_view.get());
 
   content::RenderFrameHost* rfh = pwc()->web_contents()->GetPrimaryMainFrame();
+  content::RenderFrameHostTester::For(rfh)->SimulateUserActivation();
+  ASSERT_TRUE(rfh->HasTransientUserActivation());
   GURL target_url("https://example.com");
+  const url::Origin initiator_origin =
+      url::Origin::Create(GURL("https://initiator.example"));
   blink::mojom::WindowFeatures features;
 
   EXPECT_TRUE(pwc()->HandleWindowCreation(
       rfh, target_url, ui::mojom::WindowOpenDisposition::kNewForegroundTab,
-      features));
+      features, /*user_gesture=*/true, initiator_origin));
   EXPECT_TRUE(test_view->window_creation_called_);
   EXPECT_EQ(test_view->last_opener_, rfh);
   EXPECT_EQ(test_view->last_url_, target_url);
   EXPECT_EQ(test_view->last_disposition_,
             ui::mojom::WindowOpenDisposition::kNewForegroundTab);
+  EXPECT_TRUE(test_view->last_user_gesture_);
+  EXPECT_EQ(test_view->last_initiator_origin_, initiator_origin);
+  EXPECT_FALSE(rfh->HasTransientUserActivation());
 }
 
-TEST_F(GlicViewNoWebviewTest, SetWebContents_InformsSize) {
+TEST_F(GlicViewPwcTest, SetWebContents_InformsSize) {
   auto widget = CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
   widget->SetBounds(gfx::Rect(0, 0, 500, 700));
   auto* view = widget->SetContentsView(
@@ -596,7 +608,7 @@ TEST_F(GlicViewNoWebviewTest, SetWebContents_InformsSize) {
             view->GetContentsBounds().size());
 }
 
-TEST_F(GlicViewNoWebviewTest, RenderFrameCreated_InformsSize) {
+TEST_F(GlicViewPwcTest, RenderFrameCreated_InformsSize) {
   auto widget = CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
   widget->SetBounds(gfx::Rect(0, 0, 500, 700));
   auto* view = widget->SetContentsView(
@@ -623,7 +635,7 @@ TEST_F(GlicViewNoWebviewTest, RenderFrameCreated_InformsSize) {
             view->GetContentsBounds().size());
 }
 
-TEST_F(GlicViewNoWebviewTest, RenderFrameHostChanged_InformsSize) {
+TEST_F(GlicViewPwcTest, RenderFrameHostChanged_InformsSize) {
   auto widget = CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
   widget->SetBounds(gfx::Rect(0, 0, 500, 700));
   auto* view = widget->SetContentsView(
@@ -647,7 +659,7 @@ TEST_F(GlicViewNoWebviewTest, RenderFrameHostChanged_InformsSize) {
             view->GetContentsBounds().size());
 }
 
-TEST_F(GlicViewNoWebviewTest, OnBoundsChanged_InformsSize) {
+TEST_F(GlicViewPwcTest, OnBoundsChanged_InformsSize) {
   auto widget = CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
   widget->SetBounds(gfx::Rect(0, 0, 200, 300));
   auto* view = widget->SetContentsView(
@@ -671,7 +683,7 @@ TEST_F(GlicViewNoWebviewTest, OnBoundsChanged_InformsSize) {
   EXPECT_EQ(view->GetContentsBounds().size(), gfx::Size(300, 400));
 }
 
-TEST_F(GlicViewNoWebviewTest, EmptyInitialSize_InformsSizeAfterLayout) {
+TEST_F(GlicViewPwcTest, EmptyInitialSize_InformsSizeAfterLayout) {
   auto widget = CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
   widget->SetBounds(gfx::Rect(0, 0, 200, 300));
 
@@ -967,9 +979,8 @@ TEST_F(GlicViewPixelTest,
 
   auto delegate =
       GlicWidget::CreateWidgetDelegate(std::move(detached_view), false);
-  auto widget =
-      GlicWidget::Create(delegate.get(), profile(), gfx::Rect(10, 10, 400, 500),
-                         false, GetContext());
+  auto widget = GlicWidget::Create(delegate.get(), profile(),
+                                   gfx::Rect(10, 10, 400, 500), GetContext());
   widget->Show();
   view->UpdateBackgroundColor();
   widget->SetColorModeOverride(ui::ColorProviderKey::ColorMode::kLight);
@@ -1079,9 +1090,8 @@ TEST_F(
 
       auto delegate =
           GlicWidget::CreateWidgetDelegate(std::move(detached_view), false);
-      auto widget =
-          GlicWidget::Create(delegate.get(), profile(),
-                             gfx::Rect(10, 10, 400, 500), false, GetContext());
+      auto widget = GlicWidget::Create(
+          delegate.get(), profile(), gfx::Rect(10, 10, 400, 500), GetContext());
       widget->Show();
       widget->Activate();
 
@@ -1219,9 +1229,8 @@ TEST_F(GlicViewTest,
 
   auto delegate =
       GlicWidget::CreateWidgetDelegate(std::move(detached_view), false);
-  auto widget =
-      GlicWidget::Create(delegate.get(), profile(), gfx::Rect(10, 10, 400, 500),
-                         false, GetContext());
+  auto widget = GlicWidget::Create(delegate.get(), profile(),
+                                   gfx::Rect(10, 10, 400, 500), GetContext());
   widget->Show();
   widget->Activate();
 
@@ -1283,9 +1292,8 @@ TEST_F(GlicViewTest,
 
     auto delegate =
         GlicWidget::CreateWidgetDelegate(std::move(detached_view), false);
-    auto widget =
-        GlicWidget::Create(delegate.get(), profile(),
-                           gfx::Rect(10, 10, 400, 500), false, GetContext());
+    auto widget = GlicWidget::Create(delegate.get(), profile(),
+                                     gfx::Rect(10, 10, 400, 500), GetContext());
     widget->Show();
     widget->Activate();
     views::FocusManager* focus_manager = widget->GetFocusManager();
@@ -1376,9 +1384,8 @@ TEST_F(GlicViewTest, LoadingPlaceholder_HideWithFocusDoesNotTraverseFocus) {
 
   auto delegate =
       GlicWidget::CreateWidgetDelegate(std::move(detached_view), false);
-  auto widget =
-      GlicWidget::Create(delegate.get(), profile(), gfx::Rect(10, 10, 400, 500),
-                         false, GetContext());
+  auto widget = GlicWidget::Create(delegate.get(), profile(),
+                                   gfx::Rect(10, 10, 400, 500), GetContext());
   widget->Show();
   widget->Activate();
   views::FocusManager* focus_manager = widget->GetFocusManager();

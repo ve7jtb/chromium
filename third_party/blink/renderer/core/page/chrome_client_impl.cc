@@ -60,7 +60,6 @@
 #include "third_party/blink/public/web/web_node.h"
 #include "third_party/blink/public/web/web_plugin.h"
 #include "third_party/blink/public/web/web_popup_menu_info.h"
-#include "third_party/blink/public/web/web_record_replay_client.h"
 #include "third_party/blink/public/web/web_settings.h"
 #include "third_party/blink/public/web/web_view_client.h"
 #include "third_party/blink/public/web/web_window_features.h"
@@ -220,6 +219,10 @@ void ChromeClientImpl::Trace(Visitor* visitor) const {
 
 WebViewImpl* ChromeClientImpl::GetWebView() const {
   return web_view_;
+}
+
+bool ChromeClientImpl::DoesComposite() const {
+  return web_view_ && web_view_->does_composite();
 }
 
 void ChromeClientImpl::ChromeDestroyed() {
@@ -402,6 +405,13 @@ bool ChromeClientImpl::AcceptsLoadDrops() const {
 std::optional<bool> ChromeClientImpl::GetWebRTCPostQuantumKeyAgreement() const {
   CHECK(web_view_);
   return web_view_->GetRendererPreferences().webrtc_post_quantum_key_agreement;
+}
+
+std::optional<bool> ChromeClientImpl::GetWebRTCRtpHeaderEncryptionEnabled()
+    const {
+  CHECK(web_view_);
+  return web_view_->GetRendererPreferences()
+      .webrtc_rtp_header_encryption_enabled;
 }
 
 Page* ChromeClientImpl::CreateWindowDelegate(
@@ -1302,13 +1312,9 @@ void ChromeClientImpl::ShowVirtualKeyboardOnElementFocus(LocalFrame& frame) {
 }
 
 void ChromeClientImpl::DidDispatchMouseDown(Node& mouse_down_node) {
-  LocalFrame* frame = mouse_down_node.GetDocument().GetFrame();
-  if (auto* fill_client = AutofillClientFromFrame(frame)) {
+  if (auto* fill_client =
+          AutofillClientFromFrame(mouse_down_node.GetDocument().GetFrame())) {
     fill_client->DidReceiveLeftMouseDownOrGestureTapInNode(
-        WebNode(&mouse_down_node));
-  }
-  if (auto* record_replay_client = RecordReplayClientFromFrame(frame)) {
-    record_replay_client->DidReceiveLeftMouseDownOrGestureTapInNode(
         WebNode(&mouse_down_node));
   }
 }
@@ -1379,13 +1385,9 @@ void ChromeClientImpl::DidUserChangeContentEditableContent(Element& element) {
 
 void ChromeClientImpl::DidEndEditingOnTextField(
     HTMLInputElement& input_element) {
-  LocalFrame* frame = input_element.GetDocument().GetFrame();
-  if (auto* fill_client = AutofillClientFromFrame(frame)) {
+  if (auto* fill_client =
+          AutofillClientFromFrame(input_element.GetDocument().GetFrame())) {
     fill_client->TextFieldDidEndEditing(WebInputElement(&input_element));
-  }
-  if (auto* record_replay_client = RecordReplayClientFromFrame(frame)) {
-    record_replay_client->TextFieldDidEndEditing(
-        WebInputElement(&input_element));
   }
 }
 
@@ -1406,13 +1408,9 @@ void ChromeClientImpl::TextFieldDataListChanged(HTMLInputElement& input) {
 
 void ChromeClientImpl::DidChangeSelectionInSelectControl(
     HTMLFormControlElement& element) {
-  LocalFrame* frame = element.GetDocument().GetFrame();
-  if (auto* fill_client = AutofillClientFromFrame(frame)) {
+  if (auto* fill_client =
+          AutofillClientFromFrame(element.GetDocument().GetFrame())) {
     fill_client->SelectControlSelectionChanged(WebFormControlElement(&element));
-  }
-  if (auto* record_replay_client = RecordReplayClientFromFrame(frame)) {
-    record_replay_client->SelectControlSelectionChanged(
-        WebFormControlElement(&element));
   }
 }
 
@@ -1501,16 +1499,6 @@ WebAutofillClient* ChromeClientImpl::AutofillClientFromFrame(
 
   return WebLocalFrameImpl::FromFrame(frame)->AutofillClient();
 }
-
-WebRecordReplayClient* ChromeClientImpl::RecordReplayClientFromFrame(
-    LocalFrame* frame) {
-  if (!frame) {
-    return nullptr;
-  }
-
-  return WebLocalFrameImpl::FromFrame(frame)->RecordReplayClient();
-}
-
 
 void ChromeClientImpl::DocumentDetached(Document& document) {
   for (auto& it : file_chooser_queue_) {

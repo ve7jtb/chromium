@@ -13,14 +13,17 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#include "base/compiler_specific.h"
 #include "base/containers/flat_map.h"
 #include "base/memory/raw_ptr.h"
 #include "base/task/cancelable_task_tracker.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
 #include "components/bookmarks/browser/bookmark_form_factor.h"
+#include "components/bookmarks/browser/bookmark_node_children_view.h"
 #include "components/bookmarks/browser/titled_url_node.h"
 #include "ui/gfx/image/image.h"
 #include "url/gurl.h"
@@ -35,8 +38,6 @@ class BookmarkModel;
 // ID and type. BookmarkNodes are returned from BookmarkModel.
 class BookmarkNode : public TitledUrlNode {
  public:
-  using TreeNodes = std::vector<std::unique_ptr<BookmarkNode>>;
-
   enum Type {
     URL,
     FOLDER,
@@ -82,7 +83,11 @@ class BookmarkNode : public TitledUrlNode {
   // Returns true if this is the root node.
   bool is_root() const { return parent_ == nullptr; }
 
-  const TreeNodes& children() const { return children_; }
+  // Returns a borrowed read-only view of direct children; see
+  // `BookmarkNodeChildrenView` for lifetime and mutation-invalidation rules.
+  BookmarkNodeChildrenView children() const LIFETIME_BOUND {
+    return BookmarkNodeChildrenView(children_);
+  }
 
   // Returns the number of all nodes in the subtree rooted at this node,
   // including this node.
@@ -102,10 +107,12 @@ class BookmarkNode : public TitledUrlNode {
   // `[0, children().size())`.
   void ReorderChildren(const std::vector<size_t>& new_order);
 
-  // Sorts children according to a comparator.
+  // Sorts children according to a comparator over `const BookmarkNode*`.
   template <typename Compare>
   void SortChildren(Compare comp) {
-    std::stable_sort(children_.begin(), children_.end(), comp);
+    std::ranges::stable_sort(
+        children_, std::move(comp),
+        [](const auto& node) -> const BookmarkNode* { return node.get(); });
   }
 
   // Returns true if the node is a BookmarkPermanentNode (which does not include
@@ -283,6 +290,8 @@ class BookmarkNode : public TitledUrlNode {
   const bool is_permanent_node_;
 
   base::Time date_last_used_;
+
+  using TreeNodes = std::vector<std::unique_ptr<BookmarkNode>>;
 
   std::u16string title_;
   raw_ptr<BookmarkNode> parent_ = nullptr;

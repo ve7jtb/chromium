@@ -114,6 +114,34 @@ public class KeyboardShortcutsUnitTest {
     }
 
     @Test
+    public void testDuplicateTab_AltShiftD() {
+        KeyEvent event =
+                createKeyEvent(KeyEvent.KEYCODE_D, KeyEvent.META_ALT_ON | KeyEvent.META_SHIFT_ON);
+        doReturn(true)
+                .when(mController)
+                .onMenuOrKeyboardAction(eq(R.id.duplicate_tab_menu_id), eq(false));
+
+        assertFalse(
+                KeyboardShortcuts.onKeyDown(
+                        event,
+                        /* isCurrentTabVisible= */ false,
+                        /* tabSwitchingEnabled= */ true,
+                        mTabModelSelector,
+                        mController));
+        assertFalse(
+                KeyboardShortcuts.onKeyDown(
+                        event,
+                        /* isCurrentTabVisible= */ true,
+                        /* tabSwitchingEnabled= */ false,
+                        mTabModelSelector,
+                        mController));
+        verify(mController, never()).onMenuOrKeyboardAction(anyInt(), anyBoolean());
+
+        assertTrue(onKeyDown(event));
+        verify(mController).onMenuOrKeyboardAction(eq(R.id.duplicate_tab_menu_id), eq(false));
+    }
+
+    @Test
     @EnableFeatures(ChromeFeatureList.ANDROID_KEYBOARD_SHORTCUT_OPEN_FILE)
     public void testOpenFile_CtrlO_TriggersOpenFileDialog() {
         KeyEvent event =
@@ -299,6 +327,23 @@ public class KeyboardShortcutsUnitTest {
     }
 
     @Test
+    @DisableFeatures(UiAndroidFeatures.ANDROID_UNIFIED_KEYBOARD_SHORTCUTS)
+    public void testFindInPage_DispatchesActionByKeyCombo() {
+        doReturn(true).when(mController).onMenuOrKeyboardAction(anyInt(), eq(false));
+
+        assertTrue(onKeyDown(KeyEvent.KEYCODE_F, KeyEvent.META_CTRL_ON));
+        verify(mController).onMenuOrKeyboardAction(R.id.find_in_page_id, false);
+
+        assertTrue(onKeyDown(KeyEvent.KEYCODE_G, KeyEvent.META_CTRL_ON));
+        assertTrue(onKeyDown(KeyEvent.KEYCODE_F3));
+        verify(mController, times(2)).onMenuOrKeyboardAction(R.id.find_next_id, false);
+
+        assertTrue(onKeyDown(KeyEvent.KEYCODE_G, KeyEvent.META_CTRL_ON | KeyEvent.META_SHIFT_ON));
+        assertTrue(onKeyDown(KeyEvent.KEYCODE_F3, KeyEvent.META_SHIFT_ON));
+        verify(mController, times(2)).onMenuOrKeyboardAction(R.id.find_previous_id, false);
+    }
+
+    @Test
     @Config(qualifiers = "sw600dp")
     @EnableFeatures(ChromeFeatureList.ANDROID_KEYBOARD_SHORTCUT_HINTS)
     public void testGetShortcutText_RequiresAlphabeticKeyboard() {
@@ -356,6 +401,26 @@ public class KeyboardShortcutsUnitTest {
         assertFalse(onKeyDown(KeyEvent.KEYCODE_BUTTON_B));
         assertFalse(onKeyDown(KeyEvent.KEYCODE_MENU));
         verify(mController, never()).onMenuOrKeyboardAction(anyInt(), anyBoolean());
+    }
+
+    @Test
+    @DisableFeatures(UiAndroidFeatures.ANDROID_UNIFIED_KEYBOARD_SHORTCUTS)
+    public void testTaskManager_ShiftEscOnlyAndNoSpuriousEscUma() {
+        assertTrue(onKeyDown(KeyEvent.KEYCODE_ESCAPE, KeyEvent.META_SHIFT_ON));
+        verify(mController).onMenuOrKeyboardAction(eq(R.id.task_manager), eq(false));
+
+        assertFalse(onKeyDown(KeyEvent.KEYCODE_ESCAPE, KeyEvent.META_CTRL_ON));
+        try (HistogramWatcher watcher =
+                HistogramWatcher.newBuilder()
+                        .expectNoRecords("Accessibility.Android.KeyboardShortcut.NoScreenReader8")
+                        .build()) {
+            assertFalse(onKeyDown(KeyEvent.KEYCODE_ESCAPE));
+            assertFalse(
+                    onKeyDown(
+                            KeyEvent.KEYCODE_ESCAPE,
+                            KeyEvent.META_META_ON | KeyEvent.META_SHIFT_ON));
+        }
+        verify(mController, times(1)).onMenuOrKeyboardAction(anyInt(), anyBoolean());
     }
 
     @Test

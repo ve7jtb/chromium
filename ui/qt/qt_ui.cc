@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <ranges>
 
 #include "base/check.h"
 #include "base/command_line.h"
@@ -123,9 +124,7 @@ int Qt5WeightToCssWeight(int weight) {
   });
 
   weight = std::clamp(weight, 0, 99);
-  for (size_t i = 0; i < kMapping.size() - 1; i++) {
-    const auto& lo = kMapping[i];
-    const auto& hi = kMapping[i + 1];
+  for (auto [lo, hi] : std::views::pairwise(kMapping)) {
     if (weight <= hi.qt_weight) {
       return (weight - lo.qt_weight) * (hi.css_weight - lo.css_weight) /
                  (hi.qt_weight - lo.qt_weight) +
@@ -632,23 +631,13 @@ void QtUi::SetAccentColor(std::optional<SkColor> accent_color) {
   os_settings_provider_->SetAccentColor(accent_color);
 }
 
+void QtUi::SetHighContrast(bool high_contrast) {
+  os_settings_provider_->SetHighContrast(high_contrast);
+}
+
 DISABLE_CFI_VCALL
 bool QtUi::AnimationsEnabled() const {
   return shim_->GetAnimationDurationMs() > 0;
-}
-
-void QtUi::AddWindowButtonOrderObserver(
-    ui::WindowButtonOrderObserver* observer) {
-  if (fallback_linux_ui_) {
-    fallback_linux_ui_->AddWindowButtonOrderObserver(observer);
-  }
-}
-
-void QtUi::RemoveWindowButtonOrderObserver(
-    ui::WindowButtonOrderObserver* observer) {
-  if (fallback_linux_ui_) {
-    fallback_linux_ui_->RemoveWindowButtonOrderObserver(observer);
-  }
 }
 
 std::unique_ptr<ui::NavButtonProvider> QtUi::CreateNavButtonProvider(

@@ -10,23 +10,18 @@
 
 #include "base/callback_list.h"
 #include "base/feature_list.h"
+#include "base/functional/callback_forward.h"
 #include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "build/build_config.h"
-#include "components/enterprise/buildflags/buildflags.h"
-#include "components/enterprise/common/files_scan_data.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/web_contents_based_canceller.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "net/base/directory_lister.h"
 #include "third_party/blink/public/mojom/choosers/file_chooser.mojom.h"
 #include "ui/shell_dialogs/select_file_dialog.h"
-
-#if BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS) || BUILDFLAG(IS_ANDROID)
-#include "chrome/browser/enterprise/connectors/analysis/content_analysis_delegate.h"
-#endif
 
 class Profile;
 class ScopedDisallowPictureInPicture;
@@ -84,7 +79,6 @@ class FileSelectHelper : public base::RefCountedThreadSafe<
   friend class base::DeleteHelper<FileSelectHelper>;
   friend class FileSelectHelperContactsAndroid;
   friend class FileSelectHelperTest;
-  friend class FileSelectHelperChromeOSTest;
   friend class FileSelectHelperContentAnalysisTest;
   friend struct content::BrowserThread::DeleteOnThread<
       content::BrowserThread::UI>;
@@ -92,35 +86,13 @@ class FileSelectHelper : public base::RefCountedThreadSafe<
   FRIEND_TEST_ALL_PREFIXES(FileSelectHelperTest, IsAcceptTypeValid);
   FRIEND_TEST_ALL_PREFIXES(FileSelectHelperTest, ZipPackage);
   FRIEND_TEST_ALL_PREFIXES(FileSelectHelperTest, ZipPackageSkipsSymlinks);
+  FRIEND_TEST_ALL_PREFIXES(
+      FileSelectHelperTest,
+      ZipPackageSkipsSpecialFilesAndRejectsTrailingSlashSymlink);
+  FRIEND_TEST_ALL_PREFIXES(FileSelectHelperTest,
+                           ZipPackageFailsClosedOnMidArchiveReplacement);
   FRIEND_TEST_ALL_PREFIXES(FileSelectHelperTest, GetSanitizedFileName);
   FRIEND_TEST_ALL_PREFIXES(FileSelectHelperTest, LastSelectedDirectory);
-  FRIEND_TEST_ALL_PREFIXES(FileSelectHelperTest,
-                           ContentAnalysisCompletionCallback_NoFiles);
-  FRIEND_TEST_ALL_PREFIXES(FileSelectHelperTest,
-                           ContentAnalysisCompletionCallback_OneOKFile);
-  FRIEND_TEST_ALL_PREFIXES(FileSelectHelperTest,
-                           ContentAnalysisCompletionCallback_TwoOKFiles);
-  FRIEND_TEST_ALL_PREFIXES(FileSelectHelperTest,
-                           ContentAnalysisCompletionCallback_TwoBadFiles);
-  FRIEND_TEST_ALL_PREFIXES(FileSelectHelperTest,
-                           ContentAnalysisCompletionCallback_OKBadFiles);
-  FRIEND_TEST_ALL_PREFIXES(
-      FileSelectHelperTest,
-      ContentAnalysisCompletionCallback_SystemFilesSkipped);
-  FRIEND_TEST_ALL_PREFIXES(FileSelectHelperTest,
-                           ContentAnalysisCompletionCallback_SystemOKBadFiles);
-  FRIEND_TEST_ALL_PREFIXES(FileSelectHelperTest,
-                           ContentAnalysisCompletionCallback_FolderUpload_OK);
-  FRIEND_TEST_ALL_PREFIXES(FileSelectHelperTest,
-                           ContentAnalysisCompletionCallback_FolderUpload_Bad);
-  FRIEND_TEST_ALL_PREFIXES(
-      FileSelectHelperTest,
-      ContentAnalysisCompletionCallback_FolderUploadBlockedThenAllowed);
-  FRIEND_TEST_ALL_PREFIXES(
-      FileSelectHelperTest,
-      ContentAnalysisCompletionCallback_FolderUpload_OKBad);
-  FRIEND_TEST_ALL_PREFIXES(FileSelectHelperTest,
-                           ContentAnalysisCompletionCallback_ContentUriFile);
   FRIEND_TEST_ALL_PREFIXES(FileSelectHelperTest, GetFileTypesFromAcceptType);
   FRIEND_TEST_ALL_PREFIXES(FileSelectHelperTest, MultipleFileExtensionsForMime);
   FRIEND_TEST_ALL_PREFIXES(FileSelectHelperTest, ConfirmationDialog);
@@ -204,62 +176,21 @@ class FileSelectHelper : public base::RefCountedThreadSafe<
   // temporary destination, if the zip was successful. Otherwise returns an
   // empty path.
   static base::FilePath ZipPackage(const base::FilePath& path);
+
+  // Like `ZipPackage()`, but invokes `on_progress` as files are added to the
+  // archive so tests can deterministically exercise concurrent modifications.
+  static base::FilePath ZipPackageForTesting(
+      const base::FilePath& path,
+      base::RepeatingClosure on_progress);
 #endif  // BUILDFLAG(IS_MAC)
 
-  // This function is the start of a call chain that may or may not be async
-  // depending on the platform and features enabled.  The call to this method
-  // is made after the user has chosen the file(s) in the UI in order to
-  // process and filter the list before returning the final result to the
-  // caller.  The call chain is as follows:
-  //
-  // ConvertToFileChooserFileInfoList: converts a vector of SelectedFileInfo
-  // into a vector of FileChooserFileInfoPtr and then calls
-  // PerformContentAnalysisIfNeeded().  On chromeos, the conversion is
-  // performed asynchronously.
-  //
-  // PerformContentAnalysisIfNeeded: if the deep scanning feature is
-  // enabled and it is determined by enterprise policy that scans are required,
-  // starts the scans and sets ContentAnalysisCompletionCallback() as the async
-  // callback.  If deep scanning is not enabled or is not supported on the
-  // platform, this function calls NotifyListenerAndEnd() directly.
-  //
-  // ContentAnalysisCompletionCallback: processes the results of the deep scan.
-  // For folder upload, any files not passing the scan result in the entire
-  // folder being blocked (the list cleared). For multiple-file upload, any
-  // files that did not pass the scan are removed from the list. Ends by calling
-  // NotifyListenerAndEnd().
-  //
-  // NotifyListenerAndEnd: Informs the listener of the final list of files to
-  // use and performs any required cleanup.
-  //
-  // Because the state of the web contents may change at each asynchronous
-  // step, calls are make to AbortIfWebContentsDestroyed() to check if, for
-  // example, the tab has been closed or the contents navigated.  In these
-  // cases the file selection is aborted and the state cleaned up.
+  // Converts a vector of `SelectedFileInfo` into a vector of
+  // `FileChooserFileInfoPtr` and then calls `NotifyListenerAndEnd()`. On
+  // ChromeOS, the conversion of non-native files is performed asynchronously.
   void ConvertToFileChooserFileInfoList(
       const std::vector<ui::SelectedFileInfo>& files);
 
-  // Checks to see if scans are required for the specified files.
-  void PerformContentAnalysisIfNeeded(
-      std::vector<blink::mojom::FileChooserFileInfoPtr> list);
-
-  // Helper to resolve virtual file system paths to local Fusebox paths on
-  // ChromeOS.
-  base::FilePath MaybeSubstituteFuseboxFilePath(
-      const blink::mojom::FileSystemFileInfo& file_system_info);
-
-#if BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS) || BUILDFLAG(IS_ANDROID)
-  // Callback used to receive the results of a content analysis scan.
-  void ContentAnalysisCompletionCallback(
-      std::vector<blink::mojom::FileChooserFileInfoPtr> list,
-      const enterprise_connectors::ContentAnalysisDelegate::Data& data,
-      enterprise_connectors::ContentAnalysisDelegate::Result& result);
-#endif
-
-  // Finish the PerformContentAnalysisIfNeeded() handling after the
-  // deep scanning checks have been performed.  Deep scanning may change the
-  // list of files chosen by the user, so the list of files passed here may be
-  // a subset of of the files passed to PerformContentAnalysisIfNeeded().
+  // Informs `listener_` of the chosen files and performs cleanup.
   void NotifyListenerAndEnd(
       std::vector<blink::mojom::FileChooserFileInfoPtr> list);
 
@@ -276,8 +207,6 @@ class FileSelectHelper : public base::RefCountedThreadSafe<
 
   void SetFileSelectListenerForTesting(
       scoped_refptr<content::FileSelectListener> listener);
-
-  void DontAbortOnMissingWebContentsForTesting();
 
   // Helper method to get allowed extensions for select file dialog from
   // the specified accept types as defined in the spec:
@@ -346,9 +275,6 @@ class FileSelectHelper : public base::RefCountedThreadSafe<
   // Tracks whether the initial reference (added in RunFileChooser or
   // EnumerateDirectoryImpl) has been released.
   scoped_refptr<FileSelectHelper> self_ptr_;
-
-  // Set to false in unit tests since there is no WebContents.
-  bool abort_on_missing_web_contents_in_tests_ = true;
 
   base::CallbackListSubscription tab_deactivated_subscription_;
 

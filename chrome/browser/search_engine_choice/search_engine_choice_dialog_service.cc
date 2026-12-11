@@ -4,6 +4,9 @@
 
 #include "chrome/browser/search_engine_choice/search_engine_choice_dialog_service.h"
 
+#include <algorithm>
+#include <vector>
+
 #include "base/check_deref.h"
 #include "base/check_is_test.h"
 #include "base/command_line.h"
@@ -13,7 +16,6 @@
 #include "base/not_fatal_until.h"
 #include "base/notreached.h"
 #include "base/strings/utf_string_conversions.h"
-#include "base/types/optional_util.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/first_run/first_run.h"
@@ -33,6 +35,7 @@
 #include "components/regional_capabilities/access/country_access_reason.h"
 #include "components/regional_capabilities/regional_capabilities_country_id.h"
 #include "components/regional_capabilities/regional_capabilities_service.h"
+#include "components/search_engines/search_engine_choice/choice_completion_metadata_store.h"
 #include "components/search_engines/search_engine_choice/search_engine_choice_service.h"
 #include "components/search_engines/search_engine_choice/search_engine_choice_utils.h"
 #include "components/search_engines/search_engines_switches.h"
@@ -329,8 +332,11 @@ SearchEngineChoiceDialogService::GetChoiceDataFromProfile(Profile& profile) {
       CurrentDefaultPropagationOutcome::kPropagatedCurrentDefault);
 
   return search_engines::ChoiceData{
-      .metadata = base::OptionalFromExpected(
-          search_engines::GetChoiceCompletionMetadata(*pref_service)),
+      .completion_records =
+          search_engines::ChoiceCompletionMetadataStore(*pref_service)
+              .GetAllMetadata()
+              .value_or(
+                  std::vector<search_engines::ChoiceCompletionMetadata>{}),
       .default_search_engine = default_search_engine};
 }
 
@@ -342,9 +348,11 @@ void SearchEngineChoiceDialogService::UpdateProfileFromChoiceData(
     return;
   }
 
-  if (choice_data->metadata.has_value()) {
-    search_engines::SetChoiceCompletionMetadata(*profile.GetPrefs(),
-                                                *choice_data->metadata);
+  // Keep any existing choice record of `profile` if there is nothing to
+  // propagate, e.g. when switching to an existing profile.
+  if (!choice_data->completion_records.empty()) {
+    search_engines::ChoiceCompletionMetadataStore(*profile.GetPrefs())
+        .SetAllMetadata(choice_data->completion_records);
   }
 
   TemplateURLService* template_url_service =

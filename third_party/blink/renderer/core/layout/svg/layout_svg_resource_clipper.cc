@@ -56,7 +56,7 @@ ClipStrategy ModifyStrategyForClipPath(const LayoutObject& layout_object,
   }
   // PathFromElement() would flatten a 3D transform.
   // TODO(crbug.com/41310059): Support 3D transforms on clip path content.
-  if (TransformHelper::HasCss3DTransform(layout_object)) {
+  if (transform_helper::HasCss3DTransform(layout_object)) {
     return ClipStrategy::kMask;
   }
   return strategy;
@@ -322,8 +322,9 @@ bool LayoutSVGResourceClipper::FindCycleFromSelf() const {
     // The resource can be null if the reference is external but external
     // references are not allowed.
     if (SVGResource* resource = reference_clip->Resource()) {
-      if (resource->FindCycle(*SVGResources::GetClient(*this)))
+      if (resource->FindCycle(*SVGElementResourceClient::From(*this))) {
         return true;
+      }
     }
   }
   return LayoutSVGResourceContainer::FindCycleFromSelf();

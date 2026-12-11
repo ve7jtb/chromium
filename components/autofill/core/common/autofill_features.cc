@@ -489,6 +489,12 @@ BASE_FEATURE(kAutofillAndroidDisableSuggestionsOnJSFocus,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_ANDROID)
+// Skips synchronous `AutofillManager` Binder IPCs on cold start when local
+// prefs indicate platform autofill is unused, querying availability
+// asynchronously for UMA parity.
+BASE_FEATURE(kAutofillAndroidFastPathSkipPlatformCheck,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 // Kill switch for hiding Autofill suggestions and the keyboard accessory when a
 // mouse-triggered context menu opens on Android.
 BASE_FEATURE(kAutofillAndroidHideSuggestionsOnContextMenu,
@@ -563,6 +569,12 @@ BASE_FEATURE(kAutofillAtMemorySearchStatefulness,
 // TODO(crbug.com/320965828): Remove when launched.
 BASE_FEATURE(kAutofillBetterLocalHeuristicPlaceholderSupport,
              base::FEATURE_DISABLED_BY_DEFAULT);
+
+// When enabled, randomized field metadata is seeded with each upload's own form
+// signature and each upload in a submission is throttled independently.
+// TODO(crbug.com/569882071): Remove once rolled out.
+BASE_FEATURE(kAutofillBetterMetadataRandomizationAndThrottling,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Check that between the time a filling flow is triggered and the popup being
 // displayed, the field id to anchor the popup on did not change.
@@ -1109,6 +1121,13 @@ BASE_FEATURE(kAutofillRequireSameDocument, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kAutofillResetAcceptanceBarrierOnDataListUpdate,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
+// Kill switch: When enabled, `FormFiller::RefillOptions::may_refill()` applies
+// field-type sensitivity rules to address, phone, and name refills rather than
+// allowing any field in an initially filled `FieldTypeGroup`.
+// TODO(crbug.com/41482260): Clean up after May 5, 2027.
+BASE_FEATURE(kAutofillRestrictRefillFieldTypes,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 // TODO(crbug.com/435646513) - Clean-up after feature lands at 100% Stable.
 // Enables the new experimental server-side signatures for evaluation purposes.
 BASE_FEATURE(kAutofillServerExperimentalSignatures,
@@ -1122,6 +1141,12 @@ BASE_FEATURE(kAutofillServerUploadMoreData, base::FEATURE_ENABLED_BY_DEFAULT);
 // are shown.
 BASE_FEATURE(kAutofillShowGmailOtpSuggestions,
              base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Kill switch: When enabled, OTP suggestions are not filtered against the
+// trigger field's value or autofilled state.
+// TODO(crbug.com/593970001): Remove once safely rolled out.
+BASE_FEATURE(kAutofillSkipOtpFieldValueMatching,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // When enabled, the PHONE_EXTENSION regex only matches "ext" as a token
 // (e.g. "Ext.", "phone_ext", "phoneExt") and no longer matches words that

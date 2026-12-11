@@ -375,10 +375,11 @@ component("gfx") {
       "onecore.lib",
     ]
     all_dependent_configs = [ ":gfx_win_linker_flags" ]
-    public_deps += [
-      "//base/i18n:language_tag",
-      "//components/crash/core/common",
-    ]
+    public_deps += [ "//components/crash/core/common" ]
+  }
+
+  if (is_win || use_blink) {
+    public_deps += [ "//base/i18n:language_tag" ]
   }
 
   if (use_blink) {
@@ -813,6 +814,7 @@ test("gfx_unittests") {
   if (is_win) {
     sources += [
       "blit_unittest.cc",
+      "color_space_win_unittest.cc",
       "font_fallback_win_unittest.cc",
       "win/get_elevation_icon_unittest.cc",
       "win/hwnd_util_unittest.cc",

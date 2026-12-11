@@ -5,11 +5,13 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <vector>
 
 #include "base/bits.h"
 #include "base/check.h"
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
+#include "base/feature_list.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/notimplemented.h"
@@ -43,8 +45,7 @@
 #include "ui/gl/gl_version_info.h"
 #include "ui/gl/scoped_make_current.h"
 
-namespace gpu {
-namespace gles2 {
+namespace gpu::gles2 {
 
 namespace {
 
@@ -76,43 +77,6 @@ auto CopyVolatileData(const volatile T* v, GLsizei array_element_count = 1)
   // Handlers are responsible to validate enough data is available to uphold
   // that guarantee.
   return {v, UNSAFE_BUFFERS(v + total_count)};
-}
-
-template <typename ClientType, typename ServiceType, typename GenFunction>
-error::Error GenHelper(GLsizei n,
-                       const volatile ClientType* client_ids,
-                       ClientServiceMap<ClientType, ServiceType>* id_map,
-                       GenFunction gen_function) {
-  DCHECK(n >= 0);
-  auto client_ids_copy = CopyVolatileData(client_ids, n);
-  for (GLsizei ii = 0; ii < n; ++ii) {
-    if (id_map->HasClientID(client_ids_copy[ii])) {
-      return error::kInvalidArguments;
-    }
-  }
-  if (!CheckUniqueAndNonNullIds(n, client_ids_copy.data())) {
-    return error::kInvalidArguments;
-  }
-
-  std::vector<ServiceType> service_ids(n, 0);
-  gen_function(n, service_ids.data());
-  for (GLsizei ii = 0; ii < n; ++ii) {
-    id_map->SetIDMapping(client_ids_copy[ii], service_ids[ii]);
-  }
-
-  return error::kNoError;
-}
-
-template <typename ClientType, typename ServiceType, typename GenFunction>
-error::Error CreateHelper(ClientType client_id,
-                          ClientServiceMap<ClientType, ServiceType>* id_map,
-                          GenFunction create_function) {
-  if (id_map->HasClientID(client_id)) {
-    return error::kInvalidArguments;
-  }
-  ServiceType service_id = create_function();
-  id_map->SetIDMapping(client_id, service_id);
-  return error::kNoError;
 }
 
 template <typename ClientType, typename ServiceType, typename DeleteFunction>
@@ -152,6 +116,10 @@ ServiceType GetServiceID(ClientType client_id,
                          ClientServiceMap<ClientType, ServiceType>* id_map) {
   ServiceType service_id = id_map->invalid_service_id();
   if (id_map->GetServiceID(client_id, &service_id)) {
+    if (client_id != 0 && service_id == ServiceType{0} &&
+        base::FeatureList::IsEnabled(kRejectZeroPassthroughServiceIds)) {
+      return id_map->invalid_service_id();
+    }
     return service_id;
   }
 
@@ -161,12 +129,7 @@ ServiceType GetServiceID(ClientType client_id,
 GLuint GetTextureServiceID(gl::GLApi* api,
                            GLuint client_id,
                            PassthroughResources* resources) {
-  GLuint service_id = resources->texture_id_map.invalid_service_id();
-  if (resources->texture_id_map.GetServiceID(client_id, &service_id)) {
-    return service_id;
-  }
-
-  return resources->texture_id_map.invalid_service_id();
+  return GetServiceID(client_id, &resources->texture_id_map);
 }
 
 GLuint GetBufferServiceID(gl::GLApi* api,
@@ -189,34 +152,36 @@ GLuint GetFramebufferServiceID(gl::GLApi* api,
 
 GLuint GetTransformFeedbackServiceID(GLuint client_id,
                                      ClientServiceMap<GLuint, GLuint>* id_map) {
-  return id_map->GetServiceIDOrInvalid(client_id);
+  return GetServiceID(client_id, id_map);
 }
 
 GLuint GetVertexArrayServiceID(GLuint client_id,
                                ClientServiceMap<GLuint, GLuint>* id_map) {
-  return id_map->GetServiceIDOrInvalid(client_id);
+  return GetServiceID(client_id, id_map);
 }
 
 GLuint GetProgramServiceID(GLuint client_id, PassthroughResources* resources) {
-  return resources->program_id_map.GetServiceIDOrInvalid(client_id);
+  return GetServiceID(client_id, &resources->program_id_map);
 }
 
 GLuint GetShaderServiceID(GLuint client_id, PassthroughResources* resources) {
-  return resources->shader_id_map.GetServiceIDOrInvalid(client_id);
+  return GetServiceID(client_id, &resources->shader_id_map);
 }
 
 GLuint GetQueryServiceID(GLuint client_id,
                          ClientServiceMap<GLuint, GLuint>* id_map) {
+  // Emulated queries intentionally map to service ID 0 when
+  // occlusion_query_boolean is not supported.
   return id_map->GetServiceIDOrInvalid(client_id);
 }
 
 GLuint GetSamplerServiceID(GLuint client_id, PassthroughResources* resources) {
-  return resources->sampler_id_map.GetServiceIDOrInvalid(client_id);
+  return GetServiceID(client_id, &resources->sampler_id_map);
 }
 
 GLsync GetSyncServiceID(GLuint client_id, PassthroughResources* resources) {
   return reinterpret_cast<GLsync>(
-      resources->sync_id_map.GetServiceIDOrInvalid(client_id));
+      GetServiceID(client_id, &resources->sync_id_map));
 }
 
 template <typename T>
@@ -334,6 +299,38 @@ class ScopedPackStateButAlignmentReset {
   GLint row_length_ = 0;
 };
 
+// Returns true if a ReadPixels of `width` pixels into client memory (or a
+// decoder staging buffer) has a row pitch of at least
+// CopySharedImageHelper::kMaxReadbackRowBytes. GL_PACK_ROW_LENGTH is reset to
+// 0 for these reads, but ANGLE's GL backend clips reads to the framebuffer and
+// then uses the unclipped `width` as the pack row length. Known GLES drivers
+// (ARM Mali, Imagination) compute the stride in bits in signed 32-bit math,
+// which wraps at this pitch and writes rows before the destination. Any read
+// this wide extends far past the largest framebuffer, so legitimate clients
+// never send one. The pitch is rounded up to the largest GL_PACK_ALIGNMENT.
+// Format/type pairs that GLES2Util cannot size are assumed to use the largest
+// pixel size, so that they fail closed.
+bool ReadPixelsRowPitchTooLarge(GLsizei width, GLenum format, GLenum type) {
+  if (width <= 0) {
+    return false;
+  }
+  constexpr uint32_t kMaxPackAlignment = 8;
+  // GL_RGBA32F / GL_RGBA32UI.
+  constexpr uint32_t kMaxBytesPerPixel = 16;
+  uint32_t bytes_per_pixel = GLES2Util::ComputeImageGroupSize(format, type);
+  if (bytes_per_pixel == 0) {
+    bytes_per_pixel = kMaxBytesPerPixel;
+  }
+  uint32_t padded_row_size = 0;
+  if (!((base::CheckMul(static_cast<uint32_t>(width), bytes_per_pixel) +
+         (kMaxPackAlignment - 1)) /
+        kMaxPackAlignment * kMaxPackAlignment)
+           .AssignIfValid(&padded_row_size)) {
+    return true;
+  }
+  return padded_row_size >= CopySharedImageHelper::kMaxReadbackRowBytes;
+}
+
 bool ModifyAttachmentForEmulatedFramebuffer(GLenum* attachment) {
   switch (*attachment) {
     case GL_BACK:
@@ -398,6 +395,105 @@ bool IsGLFormatAndTypeSupported(GLenum format, GLenum type) {
 
 }  // anonymous namespace
 
+template <typename CleanupFunction>
+error::Error GLES2DecoderPassthroughImpl::HandleObjectAllocationFailure(
+    const char* error_message,
+    CleanupFunction cleanup_function) {
+  had_error_callback_ = false;
+  const bool flushed_error = FlushErrors();
+  cleanup_function();
+  if (!flushed_error && !WasContextLost()) {
+    InsertError(GL_OUT_OF_MEMORY, error_message);
+    LoseContextOnOutOfMemory();
+  }
+  return WasContextLost() ? error::kLostContext : error::kNoError;
+}
+
+template <typename ClientType,
+          typename ServiceType,
+          typename GenFunction,
+          typename DeleteFunction>
+error::Error GLES2DecoderPassthroughImpl::GenHelper(
+    GLsizei n,
+    const volatile ClientType* client_ids,
+    ClientServiceMap<ClientType, ServiceType>* id_map,
+    GenFunction gen_function,
+    DeleteFunction delete_function) {
+  DCHECK(n >= 0);
+  auto client_ids_copy = CopyVolatileData(client_ids, n);
+  for (GLsizei ii = 0; ii < n; ++ii) {
+    if (id_map->HasClientID(client_ids_copy[ii])) {
+      return error::kInvalidArguments;
+    }
+  }
+  if (!CheckUniqueAndNonNullIds(n, client_ids_copy.data())) {
+    return error::kInvalidArguments;
+  }
+
+  if (had_error_callback_ &&
+      base::FeatureList::IsEnabled(kRejectZeroPassthroughServiceIds)) {
+    CheckErrorCallbackState();
+    if (WasContextLost()) {
+      return error::kLostContext;
+    }
+  }
+
+  std::vector<ServiceType> service_ids(n, 0);
+  gen_function(n, service_ids.data());
+  if ((had_error_callback_ ||
+       std::ranges::contains(service_ids, ServiceType{0})) &&
+      base::FeatureList::IsEnabled(kRejectZeroPassthroughServiceIds)) {
+    return HandleObjectAllocationFailure(
+        "Failed to generate GL object.", [&]() {
+          std::erase(service_ids, ServiceType{0});
+          if (!service_ids.empty()) {
+            delete_function(static_cast<GLsizei>(service_ids.size()),
+                            service_ids.data());
+            CheckErrorCallbackState();
+          }
+        });
+  }
+
+  for (GLsizei ii = 0; ii < n; ++ii) {
+    id_map->SetIDMapping(client_ids_copy[ii], service_ids[ii]);
+  }
+
+  return error::kNoError;
+}
+
+template <typename ClientType,
+          typename ServiceType,
+          typename CreateFunction,
+          typename DeleteFunction>
+error::Error GLES2DecoderPassthroughImpl::CreateHelper(
+    ClientType client_id,
+    ClientServiceMap<ClientType, ServiceType>* id_map,
+    CreateFunction create_function,
+    DeleteFunction delete_function) {
+  if (id_map->HasClientID(client_id)) {
+    return error::kInvalidArguments;
+  }
+  if (had_error_callback_ &&
+      base::FeatureList::IsEnabled(kRejectZeroPassthroughServiceIds)) {
+    CheckErrorCallbackState();
+    if (WasContextLost()) {
+      return error::kLostContext;
+    }
+  }
+  ServiceType service_id = create_function();
+  if ((had_error_callback_ || service_id == 0) &&
+      base::FeatureList::IsEnabled(kRejectZeroPassthroughServiceIds)) {
+    return HandleObjectAllocationFailure("Failed to create GL object.", [&]() {
+      if (service_id != 0) {
+        delete_function(service_id);
+        CheckErrorCallbackState();
+      }
+    });
+  }
+  id_map->SetIDMapping(client_id, service_id);
+  return error::kNoError;
+}
+
 // Implementations of commands
 error::Error GLES2DecoderPassthroughImpl::DoActiveTexture(GLenum texture) {
   CheckErrorCallbackState();
@@ -431,8 +527,17 @@ error::Error GLES2DecoderPassthroughImpl::DoBindAttribLocation(
 error::Error GLES2DecoderPassthroughImpl::DoBindBuffer(GLenum target,
                                                        GLuint buffer) {
   CheckErrorCallbackState();
-  api()->glBindBufferFn(target, GetBufferServiceID(api(), buffer, resources_));
+  const GLuint service_id = GetBufferServiceID(api(), buffer, resources_);
+  api()->glBindBufferFn(target, service_id);
   if (CheckErrorCallbackState()) {
+    return error::kNoError;
+  }
+  // If ANGLE already lost the context before this decoder observed it, the
+  // bind call above is a silent no-op and fires no debug callback. Avoid
+  // recording an unmapped client ID as bound.
+  if (buffer != 0 &&
+      service_id == resources_->buffer_id_map.invalid_service_id() &&
+      base::FeatureList::IsEnabled(kRejectZeroPassthroughServiceIds)) {
     return error::kNoError;
   }
 
@@ -449,9 +554,17 @@ error::Error GLES2DecoderPassthroughImpl::DoBindBufferBase(GLenum target,
                                                            GLuint index,
                                                            GLuint buffer) {
   CheckErrorCallbackState();
-  api()->glBindBufferBaseFn(target, index,
-                            GetBufferServiceID(api(), buffer, resources_));
+  const GLuint service_id = GetBufferServiceID(api(), buffer, resources_);
+  api()->glBindBufferBaseFn(target, index, service_id);
   if (CheckErrorCallbackState()) {
+    return error::kNoError;
+  }
+  // If ANGLE already lost the context before this decoder observed it, the
+  // bind call above is a silent no-op and fires no debug callback. Avoid
+  // recording an unmapped client ID as bound.
+  if (buffer != 0 &&
+      service_id == resources_->buffer_id_map.invalid_service_id() &&
+      base::FeatureList::IsEnabled(kRejectZeroPassthroughServiceIds)) {
     return error::kNoError;
   }
 
@@ -470,10 +583,17 @@ error::Error GLES2DecoderPassthroughImpl::DoBindBufferRange(GLenum target,
                                                             GLintptr offset,
                                                             GLsizeiptr size) {
   CheckErrorCallbackState();
-  api()->glBindBufferRangeFn(target, index,
-                             GetBufferServiceID(api(), buffer, resources_),
-                             offset, size);
+  const GLuint service_id = GetBufferServiceID(api(), buffer, resources_);
+  api()->glBindBufferRangeFn(target, index, service_id, offset, size);
   if (CheckErrorCallbackState()) {
+    return error::kNoError;
+  }
+  // If ANGLE already lost the context before this decoder observed it, the
+  // bind call above is a silent no-op and fires no debug callback. Avoid
+  // recording an unmapped client ID as bound.
+  if (buffer != 0 &&
+      service_id == resources_->buffer_id_map.invalid_service_id() &&
+      base::FeatureList::IsEnabled(kRejectZeroPassthroughServiceIds)) {
     return error::kNoError;
   }
 
@@ -490,10 +610,18 @@ error::Error GLES2DecoderPassthroughImpl::DoBindFramebuffer(
     GLenum target,
     GLuint framebuffer) {
   CheckErrorCallbackState();
-  api()->glBindFramebufferEXTFn(
-      target,
-      GetFramebufferServiceID(api(), framebuffer, &framebuffer_id_map_));
+  const GLuint service_id =
+      GetFramebufferServiceID(api(), framebuffer, &framebuffer_id_map_);
+  api()->glBindFramebufferEXTFn(target, service_id);
   if (CheckErrorCallbackState()) {
+    return error::kNoError;
+  }
+  // If ANGLE already lost the context before this decoder observed it, the
+  // bind call above is a silent no-op and fires no debug callback. Avoid
+  // recording an unmapped client ID as bound.
+  if (framebuffer != 0 &&
+      service_id == framebuffer_id_map_.invalid_service_id() &&
+      base::FeatureList::IsEnabled(kRejectZeroPassthroughServiceIds)) {
     return error::kNoError;
   }
 
@@ -543,6 +671,15 @@ error::Error GLES2DecoderPassthroughImpl::DoBindTexture(GLenum target,
 
   // Only update tracking if no error was generated in the bind call
   if (CheckErrorCallbackState()) {
+    return error::kNoError;
+  }
+  // If ANGLE already lost the context before this decoder observed it, the
+  // bind call above is a silent no-op and fires no debug callback. Avoid
+  // recording an unmapped client ID or creating a TexturePassthrough with
+  // invalid_service_id().
+  if (texture != 0 &&
+      service_id == resources_->texture_id_map.invalid_service_id() &&
+      base::FeatureList::IsEnabled(kRejectZeroPassthroughServiceIds)) {
     return error::kNoError;
   }
 
@@ -982,14 +1119,18 @@ error::Error GLES2DecoderPassthroughImpl::DoCopyTexSubImage3D(GLenum target,
 }
 
 error::Error GLES2DecoderPassthroughImpl::DoCreateProgram(GLuint client_id) {
-  return CreateHelper(client_id, &resources_->program_id_map,
-                      [this]() { return api()->glCreateProgramFn(); });
+  return CreateHelper(
+      client_id, &resources_->program_id_map,
+      [this]() { return api()->glCreateProgramFn(); },
+      [this](GLuint program) { api()->glDeleteProgramFn(program); });
 }
 
 error::Error GLES2DecoderPassthroughImpl::DoCreateShader(GLenum type,
                                                          GLuint client_id) {
-  return CreateHelper(client_id, &resources_->shader_id_map,
-                      [this, type]() { return api()->glCreateShaderFn(type); });
+  return CreateHelper(
+      client_id, &resources_->shader_id_map,
+      [this, type]() { return api()->glCreateShaderFn(type); },
+      [this](GLuint shader) { api()->glDeleteShaderFn(shader); });
 }
 
 error::Error GLES2DecoderPassthroughImpl::DoCullFace(GLenum mode) {
@@ -1259,7 +1400,21 @@ error::Error GLES2DecoderPassthroughImpl::DoFenceSync(GLenum condition,
   }
 
   CheckErrorCallbackState();
+  if (WasContextLost() &&
+      base::FeatureList::IsEnabled(kRejectZeroPassthroughServiceIds)) {
+    return error::kLostContext;
+  }
   GLsync service_id = api()->glFenceSyncFn(condition, flags);
+  if ((had_error_callback_ || service_id == nullptr) &&
+      base::FeatureList::IsEnabled(kRejectZeroPassthroughServiceIds)) {
+    return HandleObjectAllocationFailure("Failed to create GL sync object.",
+                                         [&]() {
+                                           if (service_id != nullptr) {
+                                             api()->glDeleteSyncFn(service_id);
+                                             CheckErrorCallbackState();
+                                           }
+                                         });
+  }
   if (CheckErrorCallbackState()) {
     return error::kNoError;
   }
@@ -1391,10 +1546,14 @@ error::Error GLES2DecoderPassthroughImpl::DoFrontFace(GLenum mode) {
 error::Error GLES2DecoderPassthroughImpl::DoGenBuffers(
     GLsizei n,
     volatile GLuint* buffers) {
-  return GenHelper(n, buffers, &resources_->buffer_id_map,
-                   [this](GLsizei n, GLuint* buffers) {
-                     api()->glGenBuffersARBFn(n, buffers);
-                   });
+  return GenHelper(
+      n, buffers, &resources_->buffer_id_map,
+      [this](GLsizei n, GLuint* buffers) {
+        api()->glGenBuffersARBFn(n, buffers);
+      },
+      [this](GLsizei n, GLuint* buffers) {
+        api()->glDeleteBuffersARBFn(n, buffers);
+      });
 }
 
 error::Error GLES2DecoderPassthroughImpl::DoGenerateMipmap(GLenum target) {
@@ -1405,46 +1564,66 @@ error::Error GLES2DecoderPassthroughImpl::DoGenerateMipmap(GLenum target) {
 error::Error GLES2DecoderPassthroughImpl::DoGenFramebuffers(
     GLsizei n,
     volatile GLuint* framebuffers) {
-  return GenHelper(n, framebuffers, &framebuffer_id_map_,
-                   [this](GLsizei n, GLuint* framebuffers) {
-                     api()->glGenFramebuffersEXTFn(n, framebuffers);
-                   });
+  return GenHelper(
+      n, framebuffers, &framebuffer_id_map_,
+      [this](GLsizei n, GLuint* framebuffers) {
+        api()->glGenFramebuffersEXTFn(n, framebuffers);
+      },
+      [this](GLsizei n, GLuint* framebuffers) {
+        api()->glDeleteFramebuffersEXTFn(n, framebuffers);
+      });
 }
 
 error::Error GLES2DecoderPassthroughImpl::DoGenRenderbuffers(
     GLsizei n,
     volatile GLuint* renderbuffers) {
-  return GenHelper(n, renderbuffers, &resources_->renderbuffer_id_map,
-                   [this](GLsizei n, GLuint* renderbuffers) {
-                     api()->glGenRenderbuffersEXTFn(n, renderbuffers);
-                   });
+  return GenHelper(
+      n, renderbuffers, &resources_->renderbuffer_id_map,
+      [this](GLsizei n, GLuint* renderbuffers) {
+        api()->glGenRenderbuffersEXTFn(n, renderbuffers);
+      },
+      [this](GLsizei n, GLuint* renderbuffers) {
+        api()->glDeleteRenderbuffersEXTFn(n, renderbuffers);
+      });
 }
 
 error::Error GLES2DecoderPassthroughImpl::DoGenSamplers(
     GLsizei n,
     volatile GLuint* samplers) {
-  return GenHelper(n, samplers, &resources_->sampler_id_map,
-                   [this](GLsizei n, GLuint* samplers) {
-                     api()->glGenSamplersFn(n, samplers);
-                   });
+  return GenHelper(
+      n, samplers, &resources_->sampler_id_map,
+      [this](GLsizei n, GLuint* samplers) {
+        api()->glGenSamplersFn(n, samplers);
+      },
+      [this](GLsizei n, GLuint* samplers) {
+        api()->glDeleteSamplersFn(n, samplers);
+      });
 }
 
 error::Error GLES2DecoderPassthroughImpl::DoGenTextures(
     GLsizei n,
     volatile GLuint* textures) {
-  return GenHelper(n, textures, &resources_->texture_id_map,
-                   [this](GLsizei n, GLuint* textures) {
-                     api()->glGenTexturesFn(n, textures);
-                   });
+  return GenHelper(
+      n, textures, &resources_->texture_id_map,
+      [this](GLsizei n, GLuint* textures) {
+        api()->glGenTexturesFn(n, textures);
+      },
+      [this](GLsizei n, GLuint* textures) {
+        api()->glDeleteTexturesFn(n, textures);
+      });
 }
 
 error::Error GLES2DecoderPassthroughImpl::DoGenTransformFeedbacks(
     GLsizei n,
     volatile GLuint* ids) {
-  return GenHelper(n, ids, &transform_feedback_id_map_,
-                   [this](GLsizei n, GLuint* transform_feedbacks) {
-                     api()->glGenTransformFeedbacksFn(n, transform_feedbacks);
-                   });
+  return GenHelper(
+      n, ids, &transform_feedback_id_map_,
+      [this](GLsizei n, GLuint* transform_feedbacks) {
+        api()->glGenTransformFeedbacksFn(n, transform_feedbacks);
+      },
+      [this](GLsizei n, GLuint* transform_feedbacks) {
+        api()->glDeleteTransformFeedbacksFn(n, transform_feedbacks);
+      });
 }
 
 error::Error GLES2DecoderPassthroughImpl::DoGetActiveAttrib(GLuint program,
@@ -2750,6 +2929,13 @@ error::Error GLES2DecoderPassthroughImpl::DoReadPixels(GLint x,
                                                        GLsizei* rows,
                                                        void* pixels,
                                                        int32_t* success) {
+  if (bound_buffers_[GL_PIXEL_PACK_BUFFER] == 0 &&
+      ReadPixelsRowPitchTooLarge(width, format, type)) {
+    InsertError(GL_INVALID_VALUE, "glReadPixels row pitch is too large");
+    *success = 0;
+    return error::kNoError;
+  }
+
   if (!CheckReadFramebufferSharedImageAccess(GL_COLOR_BUFFER_BIT,
                                              "glReadPixels")) {
     *success = 0;
@@ -2810,31 +2996,25 @@ error::Error GLES2DecoderPassthroughImpl::DoReadPixelsAsync(
   DCHECK(feature_info_->feature_flags().use_async_readpixels &&
          bound_buffers_[GL_PIXEL_PACK_BUFFER] == 0);
 
+  if (ReadPixelsRowPitchTooLarge(width, format, type)) {
+    InsertError(GL_INVALID_VALUE, "glReadPixels row pitch is too large");
+    return error::kNoError;
+  }
+
   if (!CheckReadFramebufferSharedImageAccess(GL_COLOR_BUFFER_BIT,
                                              "glReadPixels")) {
     return error::kNoError;
   }
 
   CheckErrorCallbackState();
+  if (WasContextLost() &&
+      base::FeatureList::IsEnabled(kRejectZeroPassthroughServiceIds)) {
+    return error::kLostContext;
+  }
   ScopedPackStateButAlignmentReset reset_pack(
       api(), bound_buffers_[GL_PIXEL_PACK_BUFFER] == 0 &&
                  (feature_info_->gl_version_info().is_es3 ||
                   feature_info_->feature_flags().nv_pack_subimage));
-
-  PendingReadPixels pending_read_pixels;
-  pending_read_pixels.pixels_shm_id = pixels_shm_id;
-  pending_read_pixels.pixels_shm_offset = pixels_shm_offset;
-  pending_read_pixels.result_shm_id = result_shm_id;
-  pending_read_pixels.result_shm_offset = result_shm_offset;
-
-  api()->glGenBuffersARBFn(1, &pending_read_pixels.buffer_service_id);
-  api()->glBindBufferFn(GL_PIXEL_PACK_BUFFER,
-                        pending_read_pixels.buffer_service_id);
-
-  // GL_STREAM_READ is not available until ES3.
-  const GLenum usage_hint = feature_info_->gl_version_info().IsAtLeastGLES(3, 0)
-                                ? GL_STREAM_READ
-                                : GL_STATIC_DRAW;
 
   const uint32_t bytes_per_pixel =
       GLES2Util::ComputeImageGroupSize(format, type);
@@ -2848,10 +3028,46 @@ error::Error GLES2DecoderPassthroughImpl::DoReadPixelsAsync(
     return error::kNoError;
   }
 
+  PendingReadPixels pending_read_pixels;
   if (!base::CheckMul(bytes_per_pixel, width, height)
            .AssignIfValid(&pending_read_pixels.pixels_size)) {
     return error::kOutOfBounds;
   }
+  pending_read_pixels.pixels_shm_id = pixels_shm_id;
+  pending_read_pixels.pixels_shm_offset = pixels_shm_offset;
+  pending_read_pixels.result_shm_id = result_shm_id;
+  pending_read_pixels.result_shm_offset = result_shm_offset;
+
+  api()->glGenBuffersARBFn(1, &pending_read_pixels.buffer_service_id);
+  if ((had_error_callback_ || pending_read_pixels.buffer_service_id == 0) &&
+      base::FeatureList::IsEnabled(kRejectZeroPassthroughServiceIds)) {
+    return HandleObjectAllocationFailure(
+        "Failed to generate pixel pack buffer.", [&]() {
+          if (pending_read_pixels.buffer_service_id != 0) {
+            api()->glDeleteBuffersARBFn(1,
+                                        &pending_read_pixels.buffer_service_id);
+            CheckErrorCallbackState();
+          }
+        });
+  }
+
+  base::ScopedClosureRunner delete_pbo_on_error(base::BindOnce(
+      [](GLES2DecoderPassthroughImpl* decoder, GLuint buffer_id) {
+        if (buffer_id != 0 &&
+            base::FeatureList::IsEnabled(kRejectZeroPassthroughServiceIds)) {
+          decoder->api()->glDeleteBuffersARBFn(1, &buffer_id);
+          decoder->CheckErrorCallbackState();
+        }
+      },
+      base::Unretained(this), pending_read_pixels.buffer_service_id));
+
+  api()->glBindBufferFn(GL_PIXEL_PACK_BUFFER,
+                        pending_read_pixels.buffer_service_id);
+
+  // GL_STREAM_READ is not available until ES3.
+  const GLenum usage_hint = feature_info_->gl_version_info().IsAtLeastGLES(3, 0)
+                                ? GL_STREAM_READ
+                                : GL_STATIC_DRAW;
 
   api()->glBufferDataFn(GL_PIXEL_PACK_BUFFER, pending_read_pixels.pixels_size,
                         nullptr, usage_hint);
@@ -2864,11 +3080,13 @@ error::Error GLES2DecoderPassthroughImpl::DoReadPixelsAsync(
 
   // Test for errors now before creating a fence
   if (CheckErrorCallbackState()) {
-    return error::kNoError;
+    delete_pbo_on_error.RunAndReset();
+    return WasContextLost() ? error::kLostContext : error::kNoError;
   }
 
   pending_read_pixels.fence = gl::GLFence::Create();
   if (!pending_read_pixels.fence) {
+    delete_pbo_on_error.RunAndReset();
     InsertError(GL_INVALID_OPERATION, "gl::GLFence::Create() failed.");
     MarkContextLost(error::kUnknown);
     group_->LoseContexts(error::kUnknown);
@@ -2876,9 +3094,11 @@ error::Error GLES2DecoderPassthroughImpl::DoReadPixelsAsync(
   }
 
   if (CheckErrorCallbackState()) {
-    return error::kNoError;
+    delete_pbo_on_error.RunAndReset();
+    return WasContextLost() ? error::kLostContext : error::kNoError;
   }
 
+  delete_pbo_on_error.ReplaceClosure(base::DoNothing());
   pending_read_pixels_.push_back(std::move(pending_read_pixels));
   return error::kNoError;
 }
@@ -3784,18 +4004,30 @@ error::Error GLES2DecoderPassthroughImpl::DoTexStorage2DEXT(
 error::Error GLES2DecoderPassthroughImpl::DoGenQueriesEXT(
     GLsizei n,
     volatile GLuint* queries) {
+  if (!feature_info_->feature_flags().occlusion_query_boolean) {
+    // glGenQueries is not loaded unless GL_EXT_occlusion_query_boolean is
+    // present. All queries must be emulated so they don't need to be generated.
+    DCHECK(n >= 0);
+    std::vector<GLuint> queries_copy(queries, UNSAFE_TODO(queries + n));
+    for (GLsizei ii = 0; ii < n; ++ii) {
+      if (query_id_map_.HasClientID(queries_copy[ii])) {
+        return error::kInvalidArguments;
+      }
+    }
+    if (!CheckUniqueAndNonNullIds(n, queries_copy.data())) {
+      return error::kInvalidArguments;
+    }
+    for (GLsizei ii = 0; ii < n; ++ii) {
+      query_id_map_.SetIDMapping(queries_copy[ii], 0);
+    }
+    return error::kNoError;
+  }
+
   return GenHelper(
-      n, queries, &query_id_map_, [this](GLsizei n, GLuint* queries) {
-        if (feature_info_->feature_flags().occlusion_query_boolean) {
-          // glGenQueries is not loaded unless GL_EXT_occlusion_query_boolean is
-          // present. All queries must be emulated so they don't need to be
-          // generated.
-          api()->glGenQueriesFn(n, queries);
-        } else {
-          for (GLsizei i = 0; i < n; i++) {
-            UNSAFE_TODO(queries[i]) = 0;
-          }
-        }
+      n, queries, &query_id_map_,
+      [this](GLsizei n, GLuint* queries) { api()->glGenQueriesFn(n, queries); },
+      [this](GLsizei n, GLuint* queries) {
+        api()->glDeleteQueriesFn(n, queries);
       });
 }
 
@@ -4105,10 +4337,14 @@ error::Error GLES2DecoderPassthroughImpl::DoPopGroupMarkerEXT() {
 error::Error GLES2DecoderPassthroughImpl::DoGenVertexArraysOES(
     GLsizei n,
     volatile GLuint* arrays) {
-  return GenHelper(n, arrays, &vertex_array_id_map_,
-                   [this](GLsizei n, GLuint* arrays) {
-                     api()->glGenVertexArraysOESFn(n, arrays);
-                   });
+  return GenHelper(
+      n, arrays, &vertex_array_id_map_,
+      [this](GLsizei n, GLuint* arrays) {
+        api()->glGenVertexArraysOESFn(n, arrays);
+      },
+      [this](GLsizei n, GLuint* arrays) {
+        api()->glDeleteVertexArraysOESFn(n, arrays);
+      });
 }
 
 error::Error GLES2DecoderPassthroughImpl::DoDeleteVertexArraysOES(
@@ -4220,11 +4456,10 @@ error::Error GLES2DecoderPassthroughImpl::DoGetProgramInfoCHROMIUM(
   GLint link_status = 0;
   api()->glGetProgramivFn(service_program, GL_LINK_STATUS, &link_status);
 
-  ProgramInfoHeader header;
+  ProgramInfoHeader header = {};
   header.link_status = link_status;
   header.num_attribs = num_attributes;
   header.num_uniforms = num_uniforms;
-  InsertValueIntoBuffer(data, header, 0);
 
   GLint active_attribute_max_length = 0;
   api()->glGetProgramivFn(service_program, GL_ACTIVE_ATTRIBUTE_MAX_LENGTH,
@@ -4300,6 +4535,34 @@ error::Error GLES2DecoderPassthroughImpl::DoGetProgramInfoCHROMIUM(
                            (buffer_block_size * uniform_index))
                               .ValueOrDie());
   }
+
+  // Include the program info log (up to kMaxCachedProgramInfoLogLength bytes)
+  // so clients can serve glGetProgramiv(GL_INFO_LOG_LENGTH) and
+  // glGetProgramInfoLog() without extra synchronous GPU round-trips.
+  GLint info_log_len = 0;
+  api()->glGetProgramivFn(service_program, GL_INFO_LOG_LENGTH, &info_log_len);
+  if (info_log_len == 0) {
+    header.info_log_offset = base::checked_cast<uint32_t>(data->size());
+    header.info_log_length = 0;
+  } else if (info_log_len > 0 && static_cast<uint32_t>(info_log_len) <=
+                                     kMaxCachedProgramInfoLogLength + 1) {
+    std::vector<char> info_log_buf(info_log_len, 0);
+    GLsizei written_len = 0;
+    api()->glGetProgramInfoLogFn(service_program, info_log_len, &written_len,
+                                 info_log_buf.data());
+    DCHECK_LE(written_len, info_log_len);
+    const uint32_t log_bytes =
+        written_len > 0 ? static_cast<uint32_t>(written_len) : 0u;
+    if (log_bytes <= kMaxCachedProgramInfoLogLength) {
+      header.info_log_offset = base::checked_cast<uint32_t>(data->size());
+      header.info_log_length = log_bytes;
+      if (log_bytes > 0) {
+        AppendStringToBuffer(data, info_log_buf.data(), log_bytes);
+      }
+    }
+  }
+
+  InsertValueIntoBuffer(data, header, 0);
 
   return error::kNoError;
 }
@@ -4574,7 +4837,8 @@ error::Error GLES2DecoderPassthroughImpl::DoCopyTextureCHROMIUM(
     GLboolean unpack_flip_y,
     GLboolean unpack_premultiply_alpha,
     GLboolean unpack_unmultiply_alpha) {
-  if (!CheckSharedImageTextureReadAccess(source_id, "glCopyTextureCHROMIUM")) {
+  if (!CheckSharedImageTextureReadAccess(source_id, "glCopyTextureCHROMIUM") ||
+      !CheckSharedImageTextureWriteUsage(dest_id, "glCopyTextureCHROMIUM")) {
     return error::kNoError;
   }
   gl::ScopedEnableTextureRectangleInShaderCompiler enable(
@@ -4606,7 +4870,8 @@ error::Error GLES2DecoderPassthroughImpl::DoCopySubTextureCHROMIUM(
     GLboolean unpack_premultiply_alpha,
     GLboolean unpack_unmultiply_alpha) {
   if (!CheckSharedImageTextureReadAccess(source_id,
-                                         "glCopySubTextureCHROMIUM")) {
+                                         "glCopySubTextureCHROMIUM") ||
+      !CheckSharedImageTextureWriteUsage(dest_id, "glCopySubTextureCHROMIUM")) {
     return error::kNoError;
   }
   gl::ScopedEnableTextureRectangleInShaderCompiler enable(
@@ -4882,7 +5147,9 @@ GLES2DecoderPassthroughImpl::DoSetReadbackBufferShadowAllocationINTERNAL(
   update.size = size;
 
   GLuint buffer_service_id = 0;
-  if (!resources_->buffer_id_map.GetServiceID(buffer_id, &buffer_service_id)) {
+  if (!resources_->buffer_id_map.GetServiceID(buffer_id, &buffer_service_id) ||
+      ((buffer_id == 0 || buffer_service_id == 0) &&
+       base::FeatureList::IsEnabled(kRejectZeroPassthroughServiceIds))) {
     InsertError(GL_INVALID_OPERATION, "Invalid buffer ID");
     return error::kNoError;
   }
@@ -4922,25 +5189,45 @@ GLES2DecoderPassthroughImpl::DoCreateAndTexStorage2DSharedImageINTERNAL(
   if (shared_image == nullptr) {
     // Create texture to handle invalid mailbox (see http://crbug.com/472465 and
     // http://crbug.com/851878).
-    DoGenTextures(1, &texture_client_id);
+    error::Error error = DoGenTextures(1, &texture_client_id);
+    if (error != error::kNoError) {
+      return error;
+    }
     InsertError(GL_INVALID_OPERATION, "invalid mailbox name.");
     return error::kNoError;
   }
 
   PassthroughResources::SharedImageData shared_image_data(
       this, std::move(shared_image));
+  if (WasContextLost() &&
+      base::FeatureList::IsEnabled(kRejectZeroPassthroughServiceIds)) {
+    return error::kLostContext;
+  }
   if ((!shared_image_data.representation()->IsCleared() ||
        !shared_image_data.representation()->IsBackingCleared()) &&
       base::FeatureList::IsEnabled(kRejectUnclearedSharedImageOnClearFailure)) {
     // Create a placeholder texture (see http://crbug.com/472465 and
     // http://crbug.com/851878) and do not expose the uncleared shared image.
-    DoGenTextures(1, &texture_client_id);
+    error::Error error = DoGenTextures(1, &texture_client_id);
+    if (error != error::kNoError) {
+      return error;
+    }
     InsertError(GL_INVALID_OPERATION,
                 "shared image could not be initialized before use");
     return error::kNoError;
   }
 
   auto texture = shared_image_data.representation()->GetTexturePassthrough();
+  if ((!texture || texture->service_id() == 0) &&
+      base::FeatureList::IsEnabled(kRejectZeroPassthroughServiceIds)) {
+    error::Error error = DoGenTextures(1, &texture_client_id);
+    if (error != error::kNoError) {
+      return error;
+    }
+    InsertError(GL_INVALID_OPERATION,
+                "shared image could not be initialized before use");
+    return error::kNoError;
+  }
 
   // Update id mappings
   resources_->texture_id_map.RemoveClientID(texture_client_id);
@@ -5121,6 +5408,13 @@ GLES2DecoderPassthroughImpl::DoFramebufferTexturePixelLocalStorageANGLE(
     GLbitfield usage) {
   if (IsEmulatedFramebufferBound(GL_DRAW_FRAMEBUFFER)) {
     InsertError(GL_INVALID_OPERATION, kPLSDefaultFramebufferBound);
+    return error::kNoError;
+  }
+  if (backingtexture != 0 &&
+      resources_->texture_shared_image_map.contains(backingtexture)) {
+    InsertError(GL_INVALID_OPERATION,
+                "glFramebufferTexturePixelLocalStorageANGLE: shared image "
+                "textures cannot be bound to pixel local storage");
     return error::kNoError;
   }
   api()->glFramebufferTexturePixelLocalStorageANGLEFn(
@@ -5367,5 +5661,4 @@ error::Error GLES2DecoderPassthroughImpl::DoPolygonOffsetClampEXT(
   return error::kNoError;
 }
 
-}  // namespace gles2
-}  // namespace gpu
+}  // namespace gpu::gles2

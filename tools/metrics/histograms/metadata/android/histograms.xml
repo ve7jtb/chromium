@@ -292,6 +292,8 @@ chromium-metrics-reviews@google.com.
   <variant name="Glic" summary="Glic"/>
 </variants>
 
+<!-- LINT.IfChange(TabLaunchType) -->
+
 <variants name="TabLaunchType">
   <variant name="AppWidget" summary="tabs opened from an app widget"/>
   <variant name="AutoToplevel"
@@ -305,7 +307,7 @@ chromium-metrics-reviews@google.com.
   <variant name="CollaborationBackgroundInGroup"
       summary="tabs opened from collaboration protection mechanism"/>
   <variant name="ExternalApp" summary="tabs opened from an external app"/>
-  <variant name="HistoryNavigationBackground"
+  <variant name="HistoryNavigationBackgroundOnly"
       summary="tabs opened in background from back/forward history navigation"/>
   <variant name="HistoryNavigationForeground"
       summary="tabs opened in foreground from back/forward history navigation"/>
@@ -345,6 +347,9 @@ chromium-metrics-reviews@google.com.
       summary="tabs opened in background from changing windows"/>
   <variant name="Restore" summary="tabs opened from restores"/>
   <variant name="RestoreTabsUI" summary="tabs opened from restore tabs UI"/>
+  <variant name="SessionStartupWithUrlsPref"
+      summary="tabs opened to load the first URL specified in the session
+               startup URLs user preference"/>
   <variant name="SpeculativeBackgroundCreation"
       summary="tabs opened from CCT in the background"/>
   <variant name="StartSurface" summary="tabs opened from the start surface"/>
@@ -354,6 +359,8 @@ chromium-metrics-reviews@google.com.
   <variant name="TabGroupUI" summary="tabs opened from Tab group UI"/>
   <variant name="TabListInterface"
       summary="tabs opened from tab list interface"/>
+  <variant name="TabListInterfaceBackground"
+      summary="tabs opened from tab list interface in the background"/>
   <variant name="TabSwitcherUI" summary="tabs opened from Tab Switcher UI"/>
   <variant name="TipsNotifications"
       summary="tabs opened from Tips Notifications"/>
@@ -363,6 +370,8 @@ chromium-metrics-reviews@google.com.
       summary="tabs restored in the background by undoing their closure"/>
   <variant name="Unset" summary="pre-warmed tabs without creation reason"/>
 </variants>
+
+<!-- LINT.ThenChange(//chrome/browser/tab/java/src/org/chromium/chrome/browser/tab/TabLaunchTypeUtils.java:TabLaunchTypeHistogramKey) -->
 
 <variants name="TabObjectType">
   <variant name=".MultiTab" summary="multi-tab"/>
@@ -388,7 +397,7 @@ chromium-metrics-reviews@google.com.
   <variant name="DownloadCleanup" summary="DownloadCleanup"/>
   <variant name="DownloadLater" summary="DownloadLater"/>
   <variant name="DownloadService" summary="DownloadService"/>
-  <variant name="DwaUpload" summary="DwaUpload"/>
+  <variant name="DwaUpload" summary="DwaUpload (deprecated)"/>
   <variant name="ExploreSitesRefresh" summary="ExploreSitesRefresh"/>
   <variant name="FeedRefresh" summary="FeedRefresh"/>
   <variant name="FeedV2Refresh" summary="FeedV2Refresh"/>
@@ -403,7 +412,7 @@ chromium-metrics-reviews@google.com.
   <variant name="Omaha" summary="Omaha"/>
   <variant name="PeriodicBackgroundSyncChromeWakeup"
       summary="PeriodicBackgroundSyncChromeWakeup"/>
-  <variant name="PumaUpload" summary="PumaUpload"/>
+  <variant name="PumaUpload" summary="PumaUpload (deprecated)"/>
   <variant name="QueryTile" summary="QueryTile"/>
   <variant name="SafetyHub" summary="SafetyHub"/>
   <variant name="StructuredMetricsUpload" summary="StructuredMetricsUpload"/>
@@ -512,7 +521,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.ActivityStop.PercentageOfTabsUsed" units="%"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>gauravjj@google.com</owner>
   <owner>skavuluru@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
@@ -1026,8 +1035,9 @@ chromium-metrics-reviews@google.com.
   <summary>
     Records that a specific background task has been canceled.
 
-    Cached to SharedPreferences to be recorded in the next ChromeActivity start
-    instead of recorded immediately on background.
+    Recorded immediately if ChromeActivity deferred startup has already flushed
+    cached stats; otherwise cached to SharedPreferences to be recorded on the
+    next ChromeActivity start.
   </summary>
 </histogram>
 
@@ -1052,8 +1062,9 @@ chromium-metrics-reviews@google.com.
   <summary>
     Records that a specific background task has finished.
 
-    Cached to SharedPreferences to be recorded in the next ChromeActivity start
-    instead of recorded immediately on background.
+    Recorded immediately if ChromeActivity deferred startup has already flushed
+    cached stats; otherwise cached to SharedPreferences to be recorded on the
+    next ChromeActivity start.
 
     Differs from &quot;TaskFinished&quot; in that it is recorded in the same
     session as &quot;TaskStarted&quot;, making them comparable for success rate
@@ -1070,8 +1081,9 @@ chromium-metrics-reviews@google.com.
     Records that a task extending a NativeBackgroundTask started loading the
     native portion of Chrome.
 
-    Cached to SharedPreferences to be recorded in the next ChromeActivity start
-    instead of recorded immediately on background.
+    Recorded immediately if ChromeActivity deferred startup has already flushed
+    cached stats; otherwise cached to SharedPreferences to be recorded on the
+    next ChromeActivity start.
   </summary>
 </histogram>
 
@@ -1082,8 +1094,9 @@ chromium-metrics-reviews@google.com.
   <summary>
     Records that a specific background task has failed to be scheduled.
 
-    Cached to SharedPreferences to be recorded in the next ChromeActivity start
-    instead of recorded immediately on background.
+    Recorded immediately if ChromeActivity deferred startup has already flushed
+    cached stats; otherwise cached to SharedPreferences to be recorded on the
+    next ChromeActivity start.
   </summary>
 </histogram>
 
@@ -1094,8 +1107,9 @@ chromium-metrics-reviews@google.com.
   <summary>
     Records that a specific background task has been successfully scheduled.
 
-    Cached to SharedPreferences to be recorded in the next ChromeActivity start
-    instead of recorded immediately on background.
+    Recorded immediately if ChromeActivity deferred startup has already flushed
+    cached stats; otherwise cached to SharedPreferences to be recorded on the
+    next ChromeActivity start.
   </summary>
 </histogram>
 
@@ -1106,8 +1120,9 @@ chromium-metrics-reviews@google.com.
   <summary>
     Records that a specific background task has been started.
 
-    Cached to SharedPreferences to be recorded in the next ChromeActivity start
-    instead of recorded immediately on background.
+    Recorded immediately if ChromeActivity deferred startup has already flushed
+    cached stats; otherwise cached to SharedPreferences to be recorded on the
+    next ChromeActivity start.
   </summary>
 </histogram>
 
@@ -1119,8 +1134,9 @@ chromium-metrics-reviews@google.com.
     Records that a specific background task has been stopped by Background Task
     Scheduler before it was able to complete itself.
 
-    Cached to SharedPreferences to be recorded in the next ChromeActivity start
-    instead of recorded immediately on background.
+    Recorded immediately if ChromeActivity deferred startup has already flushed
+    cached stats; otherwise cached to SharedPreferences to be recorded on the
+    next ChromeActivity start.
   </summary>
 </histogram>
 
@@ -1440,10 +1456,12 @@ chromium-metrics-reviews@google.com.
   <summary>
     Recorded when the {IPHType} In-Product Help (IPH) in the Android Bottom Bar
     triggers. Glic, NewTab and TabSwitcher come from the education tour
-    tooltips, which record only Shown and Dismissed. MovedToBottom applies to
-    the AddressBar IPH only. Until the standalone Glic and New Tab IPHs were
-    removed (crbug.com/574563293), they also recorded Glic and NewTab, but only
-    while education was off.
+    tooltips, which record only Shown and Dismissed. Glic is also recorded when
+    the standalone Gemini tooltip (IPH_AndroidBottomBarGlicStandalone) shows
+    after onboarding. MovedToBottom applies to the AddressBar IPH only. Until
+    the legacy standalone Glic and New Tab IPHs were removed
+    (crbug.com/574563293), they also recorded Glic and NewTab, but only while
+    education was off.
   </summary>
 <!-- LINT.IfChange(AndroidBottomBarIphFeature) -->
 
@@ -1645,6 +1663,37 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram
+    name="Android.BrowserWindow.TopActivityFocusAndTopResumedSplit.Duration"
+    units="ms" expires_after="2027-05-18">
+  <owner>kije@google.com</owner>
+  <owner>clank-large-form-factors@google.com</owner>
+  <summary>
+    Records how long the top Activity of one Chrome window had window focus
+    while the top Activity of a different Chrome window on the same display was
+    the top-resumed Activity. Android expects the top-resumed Activity to be the
+    focused app. Brief splits can happen during normal window switches; long
+    splits indicate that the OS failed to move the top-resumed state to the
+    focused window (crbug.com/585677760). Recorded when the split ends, so
+    splits that last until the process dies are not recorded; compare with
+    Android.BrowserWindow.TopActivityFocusAndTopResumedSplit.Started.
+  </summary>
+</histogram>
+
+<histogram
+    name="Android.BrowserWindow.TopActivityFocusAndTopResumedSplit.Started"
+    enum="BooleanHit" expires_after="2027-05-18">
+  <owner>kije@google.com</owner>
+  <owner>clank-large-form-factors@google.com</owner>
+  <summary>
+    Recorded when the top Activity of one Chrome window gets window focus while
+    the top Activity of a different Chrome window on the same display is the
+    top-resumed Activity, or vice versa (see
+    Android.BrowserWindow.TopActivityFocusAndTopResumedSplit.Duration). Only the
+    &quot;Hit&quot; bucket is recorded. See crbug.com/585677760.
+  </summary>
+</histogram>
+
 <histogram name="Android.BrowsingDataModel.ModelDestructionTime" units="ms"
     expires_after="2027-04-20">
   <owner>alimariam@google.com</owner>
@@ -1689,7 +1738,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.ChildProcessBinding.BatchScopeDurationOnMainThread"
-    units="ms" expires_after="2027-01-10">
+    units="ms" expires_after="2027-12-09">
   <owner>kawasin@google.com</owner>
   <owner>yfriedman@chromium.org</owner>
   <summary>
@@ -1698,16 +1747,6 @@ chromium-metrics-reviews@google.com.
     is recorded regardless of whether the service binding batching feature is
     enabled. ScopedServiceBindingBatch can be nested. This metrics measures the
     duration of the outermost batching scope.
-  </summary>
-</histogram>
-
-<histogram name="Android.ChildProcessBinding.BinderIPC.Count" units="calls"
-    expires_after="2026-09-27">
-  <owner>kawasin@google.com</owner>
-  <owner>yfriedman@chromium.org</owner>
-  <summary>
-    Records the number of BindService.doBindService() calls. This is emitted
-    every 5 minutes on Chrome on Android while in the foreground.
   </summary>
 </histogram>
 
@@ -1781,7 +1820,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Android.ChildProcessBinding.{ChildProcessConnectionMetricsBindingState}Connections"
-    units="connections" expires_after="2027-04-04">
+    units="connections" expires_after="2027-06-06">
   <owner>ckitagawa@chromium.org</owner>
   <owner>yfriedman@chromium.org</owner>
   <summary>
@@ -1845,7 +1884,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.ChildProcessRanking.{RankType}.Count" units="count"
-    expires_after="2026-12-06">
+    expires_after="2027-12-09">
   <owner>kawasin@google.com</owner>
   <owner>clank-performance-team@google.com</owner>
   <summary>
@@ -2424,7 +2463,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.DragDrop.Image.OpenFileTime.FirstAttempt" units="ms"
-    expires_after="2027-01-17">
+    expires_after="2027-07-26">
   <owner>shuyng@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -2438,7 +2477,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.DragDrop.Image.OpenFileTime.FirstExpired" units="ms"
-    expires_after="2027-01-17">
+    expires_after="2027-07-26">
   <owner>shuyng@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -2455,7 +2494,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.DragDrop.Image.OpenFileTime.LastAttempt" units="ms"
-    expires_after="2027-01-17">
+    expires_after="2027-07-26">
   <owner>shuyng@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -2564,7 +2603,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.EdgeToEdge.BackupNavbarInsets.EdgeToEdgeController"
-    enum="BackupNavbarInsetsSource" expires_after="2026-10-11">
+    enum="BackupNavbarInsetsSource" expires_after="2027-03-31">
   <owner>clhager@google.com</owner>
   <owner>wenyufu@chromium.org</owner>
   <owner>edge-to-edge@chromium.org</owner>
@@ -2577,7 +2616,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.EdgeToEdge.Debugging.ConfigurationSwitchOutcome"
-    enum="EdgeToEdgeConfigurationSwitchOutcome" expires_after="2026-05-31">
+    enum="EdgeToEdgeConfigurationSwitchOutcome" expires_after="2027-03-31">
   <owner>clhager@google.com</owner>
   <owner>wenyufu@chromium.org</owner>
   <owner>edge-to-edge@chromium.org</owner>
@@ -2591,7 +2630,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Android.EdgeToEdge.Debugging.SupportedConfigurationStrangeInsets"
-    enum="SupportedConfigurationStrangeInsetsState" expires_after="2025-12-01">
+    enum="SupportedConfigurationStrangeInsetsState" expires_after="2027-03-31">
   <owner>clhager@google.com</owner>
   <owner>wenyufu@chromium.org</owner>
   <owner>edge-to-edge@chromium.org</owner>
@@ -2603,7 +2642,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.EdgeToEdge.DrawToEdgeInUnsupportedConfiguration"
-    enum="Boolean" expires_after="2026-05-31">
+    enum="Boolean" expires_after="2027-03-31">
   <owner>clhager@google.com</owner>
   <owner>wenyufu@chromium.org</owner>
   <owner>edge-to-edge@chromium.org</owner>
@@ -2625,7 +2664,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.EdgeToEdge.Eligible2.OnCreateController"
-    enum="Boolean" expires_after="2026-11-15">
+    enum="Boolean" expires_after="2027-03-31">
   <owner>clhager@google.com</owner>
   <owner>edge-to-edge@chromium.org</owner>
   <summary>
@@ -2647,7 +2686,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.EdgeToEdge.IneligibilityReason2.OnCreateController"
-    enum="IneligibilityReason" expires_after="2026-11-15">
+    enum="IneligibilityReason" expires_after="2027-03-31">
   <owner>clhager@google.com</owner>
   <owner>edge-to-edge@chromium.org</owner>
   <summary>
@@ -2658,7 +2697,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.EdgeToEdge.MissingNavbarInsets2"
-    enum="MissingNavbarInsetsReason" expires_after="2025-12-01">
+    enum="MissingNavbarInsetsReason" expires_after="2027-03-31">
   <owner>clhager@google.com</owner>
   <owner>wenyufu@chromium.org</owner>
   <owner>edge-to-edge@chromium.org</owner>
@@ -2670,7 +2709,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.EdgeToEdge.NavigationBarMandatoryGesturesMismatch"
-    enum="HasSeenNonZeroNavBarState" expires_after="2026-10-11">
+    enum="HasSeenNonZeroNavBarState" expires_after="2027-03-31">
   <owner>clhager@google.com</owner>
   <owner>wenyufu@chromium.org</owner>
   <owner>edge-to-edge@chromium.org</owner>
@@ -2688,7 +2727,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.EdgeToEdge.SupportedConfigurationSwitch2"
-    enum="SupportedConfigurationSwitch" expires_after="2026-06-07">
+    enum="SupportedConfigurationSwitch" expires_after="2027-03-31">
   <owner>clhager@google.com</owner>
   <owner>wenyufu@chromium.org</owner>
   <owner>edge-to-edge@chromium.org</owner>
@@ -3098,7 +3137,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.InAppUpdate.AppMenu.Action"
-    enum="InAppUpdateAppMenuAction" expires_after="2027-03-10">
+    enum="InAppUpdateAppMenuAction" expires_after="2027-06-06">
   <owner>vakh@chromium.org</owner>
   <owner>chrome-counter-abuse-alerts@google.com</owner>
   <summary>
@@ -3187,7 +3226,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.InAppUpdate.Download.Result"
-    enum="InAppUpdateDownloadResult" expires_after="2027-03-10">
+    enum="InAppUpdateDownloadResult" expires_after="2027-06-06">
   <owner>vakh@chromium.org</owner>
   <owner>chrome-counter-abuse-alerts@google.com</owner>
   <summary>
@@ -3723,19 +3762,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram
-    name="Android.IsolatedSplits.PreloadWaitTime.{AndroidFeatureModuleName}"
-    units="ms" expires_after="2025-12-07">
-  <owner>cduvall@chromium.org</owner>
-  <owner>agrieve@chromium.org</owner>
-  <owner>smaier@google.com</owner>
-  <summary>
-    Amount of time spent waiting for a split preload task to finish. This will
-    only be recorded if isolated splits are enabled. This histogram was expired
-    between 2023-11-12 and 2024-08-23. {AndroidFeatureModuleName}
-  </summary>
-</histogram>
-
 <histogram name="Android.KernelVersion" enum="AndroidKernelVersion"
     expires_after="2027-05-23">
   <owner>rsesek@chromium.org</owner>
@@ -3980,7 +4006,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.MinidumpUploader.MinidumpLossReason"
-    enum="AndroidMinidumpLossReason" expires_after="2027-04-01">
+    enum="AndroidMinidumpLossReason" expires_after="2027-06-06">
   <owner>alexmitra@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
   <owner>src/components/minidump_uploader/OWNERS</owner>
@@ -4174,7 +4200,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.MultiWindow.Occlusion.CalculateDuration" units="ms"
-    expires_after="2027-04-02">
+    expires_after="2027-06-06">
   <owner>kalutes@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -4185,7 +4211,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.MultiWindow.Occlusion.CalculateResult"
-    enum="WindowOcclusionCalculateResult" expires_after="2027-04-02">
+    enum="WindowOcclusionCalculateResult" expires_after="2027-06-06">
   <owner>kalutes@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -4207,7 +4233,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.MultiWindow.Occlusion.TrackResult" enum="Boolean"
-    expires_after="2027-04-02">
+    expires_after="2027-06-06">
   <owner>kalutes@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -4218,7 +4244,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.MultiWindow.Occlusion.UntrackResult" enum="Boolean"
-    expires_after="2027-04-02">
+    expires_after="2027-06-06">
   <owner>kalutes@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -4353,7 +4379,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Android.MultiWindowMode.AssertIndicesMatch{ActivityIndexMismatchAssignmentState}"
-    enum="PreAssignedActivityState" expires_after="2027-04-04">
+    enum="PreAssignedActivityState" expires_after="2027-06-06">
   <owner>wenyufu@chromium.org</owner>
   <owner>aishwaryarj@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
@@ -4415,6 +4441,26 @@ chromium-metrics-reviews@google.com.
   <summary>
     Records the source of inactive instance restoration in a new activity.
   </summary>
+</histogram>
+
+<histogram name="Android.MultiWindowMode.MoveToWindow.Result{TabObjectType}"
+    enum="MoveToWindowResult" expires_after="2027-06-09">
+  <owner>ckitagawa@chromium.org</owner>
+  <owner>aishwaryarj@google.com</owner>
+  <owner>clank-large-form-factors@google.com</owner>
+  <summary>
+    Records the terminal outcome of moving a {TabObjectType} to another Chrome
+    window across all move entry points routed through MultiInstanceOrchestrator
+    (including app menu, tab/group context menus, drag-and-drop, keyboard
+    shortcuts, toolbar/strip actions, Recent Tabs restore, and DevTools). Note
+    that drag tear-out launches into newly created windows invoke
+    move*ToWindowByIdChecked on the newly launched activity's window ID and
+    therefore record EXISTING_ACTIVE_WINDOW (tear-outs are separately tracked by
+    drag-and-drop histograms). Does not record pre-API 31 tab-group no-ops or
+    drag-and-drop rejections before reaching MultiInstanceOrchestrator (such as
+    instance-limit rejections during drag start).
+  </summary>
+  <token key="TabObjectType" variants="TabObjectType"/>
 </histogram>
 
 <histogram name="Android.MultiWindowMode.NewWindow.AppSource4"
@@ -4541,12 +4587,14 @@ chromium-metrics-reviews@google.com.
   <summary>
     Counts impressions of the NTP on Android. It also counts potential
     impressions. A potential impression is a place where it would make sense to
-    open the NTP instead of the current view. E.g. the no-tab view is counted as
-    a potential impression since this view could be replaced with the NTP. For
-    better comparison regular impressions are also counted. The no-tab view
-    counting happens right after the user closed the last tab and the regular
-    impression counting happens at construction time of the NTP (=whenever a new
-    tab is opened).
+    open the NTP instead of the current view, e.g. the no-tab view, since this
+    view could be replaced with the NTP. NTP_IMPRESSION_REGULAR is recorded in
+    NewTabPageManagerImpl.onLoadingComplete() once both the NTP view has been
+    shown and tiles have loaded (not at NTP construction time).
+    NTP_IMPRESSION_POTENTIAL_NO_TAB is recorded in ChromeTabbedActivity
+    (onTabClosePending calling closeIfNoTabsAndHomepageEnabled) when pending
+    closure leaves totalTabCount == 0 without closing the window or finishing
+    Chrome for homepage.
   </summary>
 </histogram>
 
@@ -5622,7 +5670,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Pdf.AssistContent.IsWorkProfile" enum="Boolean"
-    expires_after="2027-01-17">
+    expires_after="2027-07-26">
   <owner>shuyng@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -5965,7 +6013,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Android.RequestDesktopSite.UserSwitchToDesktop.DomainSettingAdded"
-    enum="Boolean" expires_after="2027-01-17">
+    enum="Boolean" expires_after="2027-07-26">
   <owner>shuyng@google.com</owner>
   <owner>twellington@chromium.org</owner>
   <summary>
@@ -6046,7 +6094,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.RestoreTabsOnFRE.RestoredTabsResult"
-    enum="RestoreTabsOnFRERestoredTabsResult" expires_after="2027-04-01">
+    enum="RestoreTabsOnFRERestoredTabsResult" expires_after="2027-06-06">
   <owner>ckitagawa@chromium.org</owner>
   <owner>bjfong@google.com</owner>
   <owner>fredmello@chromium.org</owner>
@@ -6399,18 +6447,18 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="Android.SpareChildConnection.TimeFromConsumedToDeath"
+<histogram name="Android.SpareChildConnection.TimeFromConsumedToDeath2"
     units="ms" expires_after="2027-11-23">
   <owner>colibie@chromium.org</owner>
   <owner>src/content/public/android/OWNERS</owner>
   <summary>
     Time from a renderer launch consuming the warmed-up renderer connection to
-    that renderer process dying, for launches that finished. Deaths shortly
-    after the launch suggest the process was killed before its raised binding
-    took effect. Only deaths the browser didn't cause (a crash or the OS killing
-    the process) are recorded, not normal shutdowns or intentional kills. Deaths
-    after 3 minutes are recorded in one bucket, which is fine since only early
-    deaths matter here. Recorded by both Chrome and WebView.
+    that renderer process dying, for launches that finished and died within 3
+    minutes of consumption. Deaths shortly after consumption suggest the process
+    was killed before its raised binding took effect. Only deaths the browser
+    didn't cause (a crash or the OS killing the process) are recorded. Deaths at
+    or after 3 minutes are not recorded since only early deaths matter here.
+    Recorded by both Chrome and WebView.
   </summary>
 </histogram>
 
@@ -6508,7 +6556,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Tab.CreateNewTabDuration.{TabLaunchType}2" units="ms"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>sreejakshetty@chromium.org</owner>
   <owner>spelchat@chromium.org</owner>
   <owner>chrome-brapp-loading@google.com</owner>
@@ -7024,7 +7072,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.TabStrip.NewTabButton.ActivityCreationToFirstPaint"
-    units="ms" expires_after="2027-04-05">
+    units="ms" expires_after="2027-06-06">
   <owner>acondor@chromium.org</owner>
   <owner>clank-performance-team@google.com</owner>
   <summary>
@@ -7034,7 +7082,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.TabStrip.NewTabButton.InteractionToNewTab" units="ms"
-    expires_after="2027-04-05">
+    expires_after="2027-06-06">
   <owner>acondor@chromium.org</owner>
   <owner>clank-performance-team@google.com</owner>
   <summary>
@@ -7060,7 +7108,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.TabStrip.NewTabButton.WebUI.{Phase}" units="ms"
-    expires_after="2027-04-05">
+    expires_after="2027-06-06">
   <owner>acondor@chromium.org</owner>
   <owner>clank-performance-team@google.com</owner>
   <summary>
@@ -7074,7 +7122,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Android.TabStrip.NewTabButton.{ExistingWindow}.ActivityCreationToFirstPaint"
-    units="ms" expires_after="2027-04-05">
+    units="ms" expires_after="2027-06-06">
   <owner>acondor@chromium.org</owner>
   <owner>clank-performance-team@google.com</owner>
   <summary>
@@ -7236,6 +7284,36 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="Android.ThumbnailCache.Disk.OrphanFileCount" units="files"
+    expires_after="2027-12-01">
+  <owner>hitarthkothari@google.com</owner>
+  <owner>clank-tab-dev@google.com</owner>
+  <summary>
+    Records the number of orphaned tab thumbnail files (both ETC1 and JPEG)
+    eligible for deletion whenever TabbedModeTabPersistencePolicy runs
+    persistent-data cleanup (on startup tab-restore completion and permanent
+    window deletion via cleanupInstanceState()) with an initialized,
+    non-destroyed TabContentManager attached. Recorded only when
+    TabWindowManager#isCleanupReady() is true (archived and window tab model
+    selectors initialized and no window recreation pending).
+  </summary>
+</histogram>
+
+<histogram name="Android.ThumbnailCache.Disk.TotalFileCount" units="files"
+    expires_after="2027-12-01">
+  <owner>hitarthkothari@google.com</owner>
+  <owner>clank-tab-dev@google.com</owner>
+  <summary>
+    Records the total number of tab thumbnail files (both ETC1 and JPEG) found
+    on disk whenever TabbedModeTabPersistencePolicy runs persistent-data cleanup
+    (on startup tab-restore completion and permanent window deletion via
+    cleanupInstanceState()) with an initialized, non-destroyed TabContentManager
+    attached. Recorded only when TabWindowManager#isCleanupReady() is true
+    (archived and window tab model selectors initialized and no window
+    recreation pending).
+  </summary>
+</histogram>
+
 <histogram name="Android.ThumbnailCache.InMemoryCacheEntries"
     units="thumbnails" expires_after="2027-07-07">
   <owner>ckitagawa@chromium.org</owner>
@@ -7256,6 +7334,18 @@ chromium-metrics-reviews@google.com.
     on a Poisson distributed frequency with a mean of 5 minutes starting 1
     minute after TabContentManager native initialization. Note that this memory
     may be distributed across the GPU process and Browser process.
+  </summary>
+</histogram>
+
+<histogram name="Android.ThumbnailCache.UndoRemapResult" enum="BooleanSuccess"
+    expires_after="2027-12-01">
+  <owner>hitarthkothari@google.com</owner>
+  <owner>clank-tab-dev@google.com</owner>
+  <summary>
+    Records whether renaming the cached JPEG thumbnail file from the pre-closure
+    tab ID to the restored tab ID succeeded when ThumbnailCache::Remap runs with
+    JPEG thumbnails enabled. Tabs with no pre-existing JPEG thumbnail on disk
+    also record false.
   </summary>
 </histogram>
 
@@ -8205,7 +8295,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.WebView.Callback.Counts" enum="WebViewCallbackType"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>ntfschr@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
   <summary>
@@ -8235,7 +8325,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.WebView.ComponentUpdater.GetFilesDuration" units="ms"
-    expires_after="2027-04-01">
+    expires_after="2027-06-06">
   <owner>pbirk@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
   <summary>
@@ -8279,7 +8369,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.WebView.ComponentUpdater.UpdateJobDuration" units="ms"
-    expires_after="2027-04-01">
+    expires_after="2027-06-06">
   <owner>pbirk@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
   <summary>
@@ -8813,7 +8903,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.WebView.HttpCacheSizeLimit" units="MiB"
-    expires_after="2027-01-10">
+    expires_after="2027-07-10">
   <owner>abhijithnair@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
   <summary>
@@ -9740,7 +9830,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.WebView.SecureCookieAction" enum="SecureCookieAction"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>ntfschr@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
   <summary>
@@ -10505,7 +10595,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.WebView.TracingInit.BackgroundInitMainThreadWaitTime"
-    units="ms" expires_after="2027-04-01">
+    units="ms" expires_after="2027-06-06">
   <owner>pbirk@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
   <summary>
@@ -10777,7 +10867,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Window.OcclusionExperimental.Duration" units="ms"
-    expires_after="2027-04-02">
+    expires_after="2027-06-06">
   <owner>kalutes@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -10788,7 +10878,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Android.Window.OcclusionExperimental.MaxOfMinVisibleRectsDuration.{DimensionBucket}"
-    units="ms" expires_after="2027-04-02">
+    units="ms" expires_after="2027-06-06">
   <owner>kalutes@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -10819,7 +10909,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Window.OcclusionExperimental.OccludedCount"
-    units="count" expires_after="2027-04-02">
+    units="count" expires_after="2027-06-06">
   <owner>kalutes@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -10829,7 +10919,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Window.OcclusionExperimental.OccludedTimePercent"
-    units="%" expires_after="2027-04-02">
+    units="%" expires_after="2027-06-06">
   <owner>kalutes@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -10840,7 +10930,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Android.Window.OcclusionExperimental.SavedRenderingPer5Minutes"
-    units="MP*s" expires_after="2027-04-02">
+    units="MP*s" expires_after="2027-06-06">
   <owner>kalutes@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -10851,7 +10941,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Window.OcclusionExperimental.TotalOccludedMegapixels"
-    units="MP" expires_after="2027-04-02">
+    units="MP" expires_after="2027-06-06">
   <owner>kalutes@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -10974,7 +11064,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ContextMenu.LensSupportStatus" enum="LensSupportStatus"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>benwgold@google.com</owner>
   <owner>lens-chrome@google.com</owner>
   <summary>
@@ -11082,7 +11172,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="GridTabSwitcher.FramePerSecond.{GridTabSwitcherAnimationType}"
-    units="frame/sec" expires_after="2027-04-01">
+    units="frame/sec" expires_after="2027-06-06">
   <owner>ckitagawa@chromium.org</owner>
   <owner>meiliang@chromium.org</owner>
   <summary>
@@ -11093,7 +11183,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="GridTabSwitcher.MaxFrameInterval.{GridTabSwitcherAnimationType}"
-    units="ms" expires_after="2027-04-01">
+    units="ms" expires_after="2027-06-06">
   <owner>ckitagawa@chromium.org</owner>
   <owner>meiliang@chromium.org</owner>
   <summary>

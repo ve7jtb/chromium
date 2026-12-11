@@ -349,6 +349,7 @@ bool InputMethodAuraLinux::UpdateCompositionIfChanged(bool text_committed) {
 void InputMethodAuraLinux::UpdateContextFocusState() {
   surrounding_text_.reset();
   text_range_ = gfx::Range::InvalidRange();
+  composition_range_ = gfx::Range::InvalidRange();
   selection_range_ = gfx::Range::InvalidRange();
 
   auto old_text_input_type = text_input_type_;
@@ -386,6 +387,11 @@ void InputMethodAuraLinux::OnCaretBoundsChanged(const TextInputClient* client) {
   NotifyTextInputCaretBoundsChanged(client);
   context_->SetCursorLocation(GetTextInputClient()->GetCaretBounds());
 
+  const TextInputType type = GetTextInputType();
+  if (type == TEXT_INPUT_TYPE_NONE || type == TEXT_INPUT_TYPE_PASSWORD) {
+    return;
+  }
+
   gfx::Range text_range, composition_range, selection_range;
   std::u16string text;
   if (client->GetTextRange(&text_range) &&
@@ -397,9 +403,11 @@ void InputMethodAuraLinux::OnCaretBoundsChanged(const TextInputClient* client) {
       composition_range = gfx::Range::InvalidRange();
     }
     if (surrounding_text_ != text || text_range_ != text_range ||
+        composition_range_ != composition_range ||
         selection_range_ != selection_range) {
       surrounding_text_ = text;
       text_range_ = text_range;
+      composition_range_ = composition_range;
       selection_range_ = selection_range;
       context_->SetSurroundingText(text, text_range, composition_range,
                                    selection_range);

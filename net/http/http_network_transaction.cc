@@ -8,6 +8,8 @@
 #include <optional>
 #include <queue>
 #include <set>
+#include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -399,22 +401,7 @@ HttpNetworkTransaction::~HttpNetworkTransaction() {
     RecordStreamRequestResult(ERR_ABORTED);
   }
 
-  if (stream_.get()) {
-    // TODO(mbelshe): The stream_ should be able to compute whether or not the
-    //                stream should be kept alive.  No reason to compute here
-    //                and pass it in.
-    if (!stream_->CanReuseConnection() || next_state_ != STATE_NONE ||
-        close_connection_on_destruction_) {
-      stream_->Close(true /* not reusable */);
-    } else if (stream_->IsResponseBodyComplete()) {
-      // If the response body is complete, we can just reuse the socket.
-      stream_->Close(false /* reusable */);
-    } else {
-      // Otherwise, we try to drain the response body.
-      HttpStream* stream = stream_.release();
-      stream->Drain(session_);
-    }
-  }
+  SetStream(nullptr);
   if (request_ && request_->upload_data_stream)
     request_->upload_data_stream->Reset();  // Invalidate pending callbacks.
 }
@@ -442,6 +429,8 @@ int HttpNetworkTransaction::Start(const HttpRequestInfo* request_info,
   url_ = request_->url;
   network_anonymization_key_ = request_->network_anonymization_key;
   start_timeticks_ = base::TimeTicks::Now();
+  first_start_timeticks_ = start_timeticks_;
+  attempt_start_timeticks_ = start_timeticks_;
 #if BUILDFLAG(ENABLE_REPORTING)
   // Store values for later use in NEL report generation.
   request_method_ = request_->method;
@@ -487,7 +476,9 @@ int HttpNetworkTransaction::Start(const HttpRequestInfo* request_info,
 
 int HttpNetworkTransaction::RestartIgnoringLastError(
     CompletionOnceCallback callback) {
-  DCHECK(!stream_.get());
+  // Errors that can be ignored only come from establishing a connection, so
+  // there should be no stream.
+  CHECK(!stream_);
   DCHECK(!stream_request_.get());
   DCHECK_EQ(STATE_NONE, next_state_);
 
@@ -498,6 +489,7 @@ int HttpNetworkTransaction::RestartIgnoringLastError(
     return ERR_TOO_MANY_RETRIES;
 
   terminal_state_ = TerminalState::kAborted;
+  attempt_start_timeticks_ = base::TimeTicks::Now();
   next_state_ = STATE_CREATE_STREAM;
 
   int rv = DoLoop(OK);
@@ -517,8 +509,8 @@ int HttpNetworkTransaction::RestartWithCertificate(
     CompletionOnceCallback callback) {
   // When we receive ERR_SSL_CLIENT_AUTH_CERT_NEEDED, we always tear down
   // existing streams and stream requests to force a new connection.
+  CHECK(!stream_);
   DCHECK(!stream_request_.get());
-  DCHECK(!stream_.get());
   DCHECK_EQ(STATE_NONE, next_state_);
 
   TRACE_EVENT("net", "HttpNetworkTransaction::RestartWithCertificate",
@@ -657,7 +649,7 @@ void HttpNetworkTransaction::DidDrainBodyForAuthRestart(bool keep_alive) {
       DCHECK_EQ(base::ByteSize(0), new_stream->GetTotalSentBytes());
       next_state_ = STATE_CONNECTED_CALLBACK;
     }
-    stream_ = std::move(new_stream);
+    SetStream(std::move(new_stream));
   }
 
   // Reset the other member variables.
@@ -938,7 +930,7 @@ void HttpNetworkTransaction::OnStreamReady(const ProxyInfo& used_proxy_info,
     total_received_bytes_ += stream_->GetTotalReceivedBytes();
     total_sent_bytes_ += stream_->GetTotalSentBytes();
   }
-  stream_ = std::move(stream);
+  SetStream(std::move(stream));
   stream_->SetRequestHeadersCallback(request_headers_callback_);
   negotiated_protocol_ = stream_request_->negotiated_protocol();
   // TODO(crbug.com/40473589): Remove `was_alpn_negotiated` when we remove
@@ -1446,7 +1438,7 @@ int HttpNetworkTransaction::DoInitStreamComplete(int result) {
       total_received_bytes_ += stream_->GetTotalReceivedBytes();
       total_sent_bytes_ += stream_->GetTotalSentBytes();
     }
-    CacheNetErrorDetailsAndResetStream();
+    SetStream(nullptr);
 
     return result;
   }
@@ -1689,7 +1681,7 @@ int HttpNetworkTransaction::DoReadHeadersComplete(int result) {
     total_received_bytes_ += stream_->GetTotalReceivedBytes();
     total_sent_bytes_ += stream_->GetTotalSentBytes();
     stream_->Close(true);
-    CacheNetErrorDetailsAndResetStream();
+    SetStream(nullptr);
   }
 
   if (result == ERR_HTTP_1_1_REQUIRED ||
@@ -1867,6 +1859,8 @@ int HttpNetworkTransaction::DoReadHeadersComplete(int result) {
     GenerateNetworkErrorLoggingReport(OK);
   }
 #endif  // BUILDFLAG(ENABLE_REPORTING)
+
+  MaybeRecordTimeToResponseHeaders();
 
   headers_valid_ = true;
 
@@ -2241,6 +2235,21 @@ HttpNetworkTransaction::GetRetryReasonForIOError(int error) {
   return std::nullopt;
 }
 
+// static
+std::string_view HttpNetworkTransaction::RetryReasonToHistogramSuffix(
+    RetryReason retry_reason) {
+  switch (retry_reason) {
+    case RetryReason::kQuicHandshakeFailed:
+      return "QuicHandshakeFailed";
+    case RetryReason::kQuicProtocolError:
+      return "QuicProtocolError";
+    case RetryReason::kQuicGoawayRequestCanBeRetried:
+      return "QuicGoawayRequestCanBeRetried";
+    default:
+      return "Other";
+  }
+}
+
 // This method determines whether it is safe to resend the request after an
 // IO error. It should only be called in response to errors received before
 // final set of response headers have been successfully parsed, that the
@@ -2434,12 +2443,8 @@ int HttpNetworkTransaction::HandleIOError(int error) {
 }
 
 void HttpNetworkTransaction::ResetStateForRestart() {
+  CHECK(!stream_);
   ResetStateForAuthRestart();
-  if (stream_) {
-    total_received_bytes_ += stream_->GetTotalReceivedBytes();
-    total_sent_bytes_ += stream_->GetTotalSentBytes();
-  }
-  CacheNetErrorDetailsAndResetStream();
 }
 
 void HttpNetworkTransaction::ResetStateForAuthRestart() {
@@ -2459,17 +2464,32 @@ void HttpNetworkTransaction::ResetStateForAuthRestart() {
   net_error_details_.quic_broken = false;
   net_error_details_.quic_connection_error = quic::QUIC_NO_ERROR;
   terminal_state_ = TerminalState::kAborted;
+  attempt_start_timeticks_ = base::TimeTicks::Now();
 #if BUILDFLAG(ENABLE_REPORTING)
   network_error_logging_report_generated_ = false;
   network_error_logging_report_deferred_ = false;
-  start_timeticks_ = base::TimeTicks::Now();
+  start_timeticks_ = attempt_start_timeticks_;
 #endif  // BUILDFLAG(ENABLE_REPORTING)
 }
 
-void HttpNetworkTransaction::CacheNetErrorDetailsAndResetStream() {
-  if (stream_)
+void HttpNetworkTransaction::SetStream(std::unique_ptr<HttpStream> new_stream) {
+  if (stream_) {
     stream_->PopulateNetErrorDetails(&net_error_details_);
-  stream_.reset();
+    // TODO(mbelshe): The stream_ should be able to compute whether or not the
+    //                stream should be kept alive.  No reason to compute here
+    //                and pass it in.
+    if (!stream_->CanReuseConnection() || next_state_ != STATE_NONE ||
+        close_connection_on_destruction_) {
+      stream_->Close(/*not_reusable=*/true);
+    } else if (stream_->IsResponseBodyComplete()) {
+      // If the response body is complete, we can just reuse the socket.
+      stream_->Close(/*not_reusable=*/false);
+    } else {
+      // Otherwise, we try to drain the response body.
+      stream_.release()->Drain(session_);
+    }
+  }
+  stream_ = std::move(new_stream);
 }
 
 HttpResponseHeaders* HttpNetworkTransaction::GetResponseHeaders() const {
@@ -2506,15 +2526,27 @@ void HttpNetworkTransaction::ResetConnectionAndRequestForResend(
 
   // TODO:(crbug.com/1495705): Remove this CHECK after fixing the bug.
   CHECK(request_);
+  const bool is_google_host = IsGoogleHostWithAlpnH3(url_.host());
   base::UmaHistogramEnumeration(
-      IsGoogleHostWithAlpnH3(url_.host())
-          ? "Net.NetworkTransactionH3SupportedGoogleHost.RetryReason"
-          : "Net.NetworkTransaction.RetryReason",
+      is_google_host ? "Net.NetworkTransactionH3SupportedGoogleHost.RetryReason"
+                     : "Net.NetworkTransaction.RetryReason",
       retry_reason);
 
+  // `attempt_start_timeticks_` is reset by `ResetStateForRestart()` below.
+  base::UmaHistogramMediumTimes(
+      base::StrCat(
+          {is_google_host ? "Net.NetworkTransactionH3SupportedGoogleHost"
+                          : "Net.NetworkTransaction",
+           ".TimeBeforeRetry.", RetryReasonToHistogramSuffix(retry_reason)}),
+      base::TimeTicks::Now() - attempt_start_timeticks_);
+  has_resent_request_ = true;
+
   if (stream_.get()) {
-    stream_->Close(true);
-    CacheNetErrorDetailsAndResetStream();
+    // Explicitly close the stream as not reusable. SetStream() would otherwise
+    // reuse the connection if it considers it reusable, e.g., after a complete
+    // 408 response.
+    stream_->Close(/*not_reusable=*/true);
+    SetStream(nullptr);
   }
 
   // We need to clear request_headers_ because it contains the real request
@@ -2851,6 +2883,25 @@ void HttpNetworkTransaction::RecordStreamRequestResult(int result) {
   } else {
     base::UmaHistogramSparse("Net.NetworkTransaction.StreamRequestErrorCode4",
                              -result);
+  }
+}
+
+void HttpNetworkTransaction::MaybeRecordTimeToResponseHeaders() {
+  if (recorded_time_to_response_headers_ ||
+      !request_->is_main_frame_navigation) {
+    return;
+  }
+  recorded_time_to_response_headers_ = true;
+
+  const std::string histogram_name = base::StrCat(
+      {"Net.NetworkTransaction.TimeToResponseHeaders.",
+       IsGoogleHostWithAlpnH3(url_.host()) ? "GoogleHost." : "", "MainFrame"});
+  const base::TimeDelta elapsed =
+      base::TimeTicks::Now() - first_start_timeticks_;
+  base::UmaHistogramMediumTimes(histogram_name, elapsed);
+  if (has_resent_request_) {
+    base::UmaHistogramMediumTimes(base::StrCat({histogram_name, ".WithRetry"}),
+                                  elapsed);
   }
 }
 

@@ -93,6 +93,7 @@
 
 #if BUILDFLAG(IS_WIN)
 #include "base/file_version_info_win.h"
+#include "base/process/process_handle.h"
 #include "base/win/elevation_util.h"
 #include "base/win/registry.h"
 #include "chrome/updater/util/win_util.h"
@@ -1905,14 +1906,13 @@ bool VersionProcessFilter::Includes(const base::ProcessEntry& entry) const {
     return false;
   }
 
-  wchar_t path[MAX_PATH] = {};
-  DWORD path_len = std::size(path);
-  if (!::QueryFullProcessImageName(process.Handle(), 0, path, &path_len)) {
+  const base::FilePath path = base::GetProcessExecutablePath(process.Handle());
+  if (path.empty()) {
     return false;
   }
 
   const std::unique_ptr<FileVersionInfoWin> version_info =
-      FileVersionInfoWin::CreateFileVersionInfoWin(base::FilePath(path));
+      FileVersionInfoWin::CreateFileVersionInfoWin(path);
   if (!version_info) {
     return false;
   }

@@ -94,6 +94,7 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/site_instance.h"
+#include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
 #include "content/public/common/content_switches.h"
@@ -106,6 +107,7 @@
 #include "third_party/omnibox_proto/chrome_aim_entry_point.pb.h"
 #include "ui/base/mojom/window_open_disposition.mojom.h"
 #include "ui/base/page_transition_types.h"
+#include "ui/gfx/geometry/size.h"
 #include "url/origin.h"
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -299,7 +301,6 @@ EntrypointSource ConvertContextualSearchSourceToEntrypointSource(
       return EntrypointSource::kFromNewTabPage;
     case contextual_search::ContextualSearchSource::kLens:
       return EntrypointSource::kFromLens;
-    case contextual_search::ContextualSearchSource::kContextualCue:
     case contextual_search::ContextualSearchSource::kContextualTasks:
       // This shouldn't happen but is it does - just fall through to say it's
       // from web.
@@ -331,6 +332,30 @@ bool ShouldResetZeroStateForAskGoogleEntryPoint(
 
   return (is_omnibox_action || is_updated_entry_point) &&
          ContextualTasksUI::IsZeroState(url, service);
+}
+
+// Returns the content viewport size in DIPs for `source_contents`. For
+// non-tab `WebContents`, queries `ContextualTasksPanelController` first so
+// initial loads have dimensions before layout, then falls back to
+// `WebContents::GetSize()`.
+gfx::Size GetViewportSizeForCommonSearchParams(
+    content::WebContents* source_contents) {
+  if (!source_contents) {
+    return gfx::Size();
+  }
+  if (tabs::TabInterface::MaybeGetFromContents(source_contents) == nullptr) {
+    if (BrowserWindowInterface* browser_window =
+            webui::GetBrowserWindowInterface(source_contents)) {
+      if (auto* controller =
+              ContextualTasksPanelController::From(browser_window)) {
+        const gfx::Size panel_size = controller->GetContentViewportSize();
+        if (!panel_size.IsEmpty()) {
+          return panel_size;
+        }
+      }
+    }
+  }
+  return source_contents->GetSize();
 }
 
 void LoadUrlInSidePanel(content::WebContents* web_contents, const GURL& url) {
@@ -1547,6 +1572,12 @@ void ContextualTasksUiService::AddPendingSessionHandleForTesting(  // IN-TEST
   }
 }
 
+// static
+bool ContextualTasksUiService::IsAllowedWindowOpenTargetUrl(const GURL& url) {
+  return url.is_empty() || url.SchemeIsHTTPOrHTTPS() || url.IsAboutBlank() ||
+         url.SchemeIsBlob();
+}
+
 bool ContextualTasksUiService::HandleNavigation(
     content::OpenURLParams url_params,
     content::WebContents* source_contents,
@@ -1593,6 +1624,55 @@ bool ContextualTasksUiService::HandleNavigationImplPostRearchitecture(
   if (!IsWebContentsInSidePanel(source_contents)) {
     return false;
   }
+
+#if !BUILDFLAG(IS_ANDROID)
+  // TODO(crbug.com/595190491): Replace this short-term `window.open()` path
+  // with full opener-navigation hardening and `opener_suppressed` plumbing.
+  // Allow desktop rearchitected side-panel `CanCreateWindow` requests with a
+  // user gesture to create a `WebContents` natively so `window.open()` returns
+  // a valid `Window` handle and inserts it via
+  // `ContextualTasksWebView::AddNewContents`. Citation links continue through
+  // `HandleCitationClick`.
+  if (from_can_create_window &&
+      IsContextualTasksSidePanelAllowWindowOpenEnabled()) {
+    if (source_contents->GetVisibility() == content::Visibility::HIDDEN ||
+        url_params.disposition ==
+            ui::mojom::WindowOpenDisposition::kNewPictureInPicture ||
+        !IsAllowedWindowOpenTargetUrl(url_params.url) ||
+        !url_params.user_gesture) {
+      return true;
+    }
+    if (!ShouldHandleCitationClick(url_params.url, source_contents)) {
+      return false;
+    }
+  }
+
+  // Block cross-WebContents renderer-initiated navigations targeting the side
+  // panel (such as `window.opener.location = ...` from a child tab opened via
+  // `window.open()`). Fail closed if the initiator frame is gone and its
+  // origin differs from the side panel's committed origin (e.g.
+  // `window.opener.location = ...; window.close();`).
+  // TODO(crbug.com/595190491): Also block `about:blank` commit-without-loader
+  // opener navigations in the full hardening follow-up.
+  if (!from_can_create_window && url_params.is_renderer_initiated &&
+      IsContextualTasksSidePanelAllowWindowOpenEnabled() &&
+      initiator_frame_token.has_value()) {
+    if (content::RenderFrameHost* initiator_rfh =
+            content::RenderFrameHost::FromFrameToken(*initiator_frame_token)) {
+      content::WebContents* initiator_contents =
+          content::WebContents::FromRenderFrameHost(initiator_rfh);
+      if (initiator_contents &&
+          initiator_contents->GetResponsibleWebContents() != source_contents) {
+        return true;
+      }
+    } else if (!initiator_origin.has_value() ||
+               !initiator_origin->IsSameOriginWith(
+                   source_contents->GetPrimaryMainFrame()
+                       ->GetLastCommittedOrigin())) {
+      return true;
+    }
+  }
+#endif  // !BUILDFLAG(IS_ANDROID)
 
   // Check if the navigation originates from the side panel WebContents and
   // requires URL changes (e.g. forced host override, missing parameters) to be
@@ -2239,8 +2319,11 @@ ContextualTasksUiService::GetCommonSearchParamsMapForContextualTasks(
     country_code = "US";
   }
 
-  auto params = lens::GetCommonSearchParametersMap(country_code, is_dark_mode,
-                                                   is_side_panel);
+  const gfx::Size viewport_size =
+      is_side_panel ? GetViewportSizeForCommonSearchParams(source_contents)
+                    : gfx::Size();
+  auto params = lens::GetCommonSearchParametersMap(
+      country_code, is_dark_mode, is_side_panel, viewport_size);
   if (contextual_tasks::ShouldForceCountryCodeUS()) {
     params["gl"] = "us";
   }
@@ -4228,6 +4311,11 @@ bool ContextualTasksUiService::IsValidSearchResultsPage(const GURL& url) {
           !value.empty()) ||
          (net::GetValueForKeyInQuery(url, kLensModeKey, &value) &&
           !value.empty());
+}
+
+bool ContextualTasksUiService::CanUrlCommitInSidePanel(const GURL& url) {
+  return IsAllowedSidePanelUrl(url) &&
+         shared_highlighting::ExtractTextFragments(url.GetRef()).empty();
 }
 
 bool ContextualTasksUiService::IsRestorableSidePanelUrl(const GURL& url) {

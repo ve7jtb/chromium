@@ -6,6 +6,7 @@
 
 #import <memory>
 #import <optional>
+#import <string>
 #import <utility>
 
 #import "base/apple/bundle_locations.h"
@@ -927,9 +928,10 @@ std::string GetProfileNameForChoice(ProfileChoice choice,
   // The documentation says that if the application is not running when the OS
   // decides to discard the sessions, then it will call this method the next
   // time the application starts up. As seen by crbug.com/1292641, this call
-  // happens before the first scene connects, which means that it can happen
-  // before Chrome has properly initialized. In that case, record the list of
-  // sessions to discard and clean them once Chrome is initialized.
+  // happens before -[UIApplicationDelegate sceneWillConnect:] which means
+  // that it can happen before Chrome has properly initialized. In that case,
+  // record the list of sessions to discard and clean them once Chrome is
+  // initialized.
   ApplicationContext* applicationContext = GetApplicationContext();
   if (!applicationContext) {
     if (!_sceneSessionsToDiscard) {
@@ -1754,6 +1756,8 @@ std::string GetProfileNameForChoice(ProfileChoice choice,
   // If the SceneState is not associated with the correct profile, then
   // perform the necessary work to switch the profile used for the scene.
   if (profileName != storage->GetProfileNameForSceneID(sceneStateID)) {
+    [self.appState recordProfileSwitch];
+
     // The UI has to be destroyed, start animating.
     [animator startAnimation];
 
@@ -1765,9 +1769,7 @@ std::string GetProfileNameForChoice(ProfileChoice choice,
     ChromeConnectionOptions* savedOptions = sceneState.connectionOptions;
     NSArray<TaskRequest*>* pendingTasks = sceneState.pendingTasks;
 
-    // Disconnect the old SceneState and reconnect the scene with
-    // the saved options. This will attach a profile based on the
-    // information stored in the ProfileAttributesStorageIOS.
+    // Destroy the old SceneState and recreate it.
     [sceneDelegate sceneDidDisconnect:scene];
     [sceneDelegate scene:scene
         willConnectToSession:scene.session
@@ -1775,6 +1777,12 @@ std::string GetProfileNameForChoice(ProfileChoice choice,
 
     sceneState = sceneDelegate.sceneState;
     DCHECK(sceneState);
+
+    // Reconnect the scene. This will attach a profile automatically based
+    // on the information stored in the ProfileAttributesStorageIOS.
+    [[NSNotificationCenter defaultCenter]
+        postNotificationName:UISceneWillConnectNotification
+                      object:scene];
     DCHECK(sceneState.profileState);
 
     for (TaskRequest* task in pendingTasks) {
@@ -1889,7 +1897,15 @@ std::string GetProfileNameForChoice(ProfileChoice choice,
 
   // If the mapping has changed, update the mapping so that it is accessible
   // the next time the window is open.
-  if (profileName != storage->GetProfileNameForSceneID(sceneStateID)) {
+  const std::string& previousProfileName =
+      storage->GetProfileNameForSceneID(sceneStateID);
+  if (profileName != previousProfileName) {
+    // A non-empty mapping is only overridden by `kProfileFromTask` (e.g. at
+    // cold start from a widget or the share extension), which switches the
+    // profile without `-changeProfile:forScene:reason:continuation:`.
+    if (!previousProfileName.empty()) {
+      [self.appState recordProfileSwitch];
+    }
     storage->SetProfileNameForSceneID(sceneStateID, profileName);
   }
 

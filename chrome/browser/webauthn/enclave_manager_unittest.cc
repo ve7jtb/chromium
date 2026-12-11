@@ -19,7 +19,6 @@
 #include "base/check.h"
 #include "base/command_line.h"
 #include "base/containers/flat_set.h"
-#include "base/feature_list.h"
 #include "base/files/file_path.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
@@ -57,6 +56,7 @@
 #include "components/signin/public/base/consent_level.h"
 #include "components/signin/public/identity_manager/account_info.h"
 #include "components/signin/public/identity_manager/identity_test_environment.h"
+#include "components/signin/public/identity_manager/identity_test_utils.h"
 #include "components/sync/protocol/webauthn_credential_specifics.pb.h"
 #include "components/trusted_vault/command_line_switches.h"
 #include "components/trusted_vault/proto/vault.pb.h"
@@ -77,7 +77,6 @@
 #include "device/fido/enclave/types.h"
 #include "device/fido/fido_authenticator.h"
 #include "device/fido/json_request.h"
-#include "device/fido/public/features.h"
 #include "device/fido/public/fido_constants.h"
 #include "device/fido/public/fido_types.h"
 #include "device/fido/public/public_key_credential_descriptor.h"
@@ -101,8 +100,6 @@
 #include "components/trusted_vault/trusted_vault_server_constants.h"
 #include "crypto/apple/scoped_fake_keychain_v2.h"
 #include "device/fido/mac/scoped_touch_id_test_environment.h"
-#include "third_party/boringssl/src/include/openssl/hmac.h"
-#include "third_party/boringssl/src/include/openssl/sha.h"
 #endif  // BUILDFLAG(IS_MAC)
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
@@ -524,13 +521,11 @@ class EnclaveManagerTest : public testing::Test, EnclaveManager::Observer {
                        {trusted_vault::TrustedVaultKeyAndVersion(
                            std::move(key), last_key_version)},
                        std::nullopt);
-    if (manager->IsStoringKeysFromOutOfContextRetrievalEnabled()) {
-      histogram_tester.ExpectBucketCount(
-          "WebAuthentication.GPM.RecoveryEvent",
-          webauthn::metrics::WebAuthenticationGPMRecoveryEvent::
-              kStoreKeysFromExplicitFlowStarted,
-          1);
-    }
+    histogram_tester.ExpectBucketCount(
+        "WebAuthentication.GPM.RecoveryEvent",
+        webauthn::metrics::WebAuthenticationGPMRecoveryEvent::
+            kStoreKeysFromExplicitFlowStarted,
+        1);
   }
 
   base::test::TaskEnvironment task_env_;
@@ -792,6 +787,7 @@ TEST_F(EnclaveManagerTest, GetAccessTokenErrorMetric_Failure) {
       GoogleServiceAuthError::State::INVALID_GAIA_CREDENTIALS, 1);
 }
 
+#if !BUILDFLAG(IS_CHROMEOS)
 TEST_F(EnclaveManagerTest, IsRegisteredForAccount) {
   auto is_registered_for_account = [this](const GaiaId& gaia_id) {
     BoolFuture future;
@@ -811,6 +807,7 @@ TEST_F(EnclaveManagerTest, IsRegisteredForAccount) {
 
   // After switching to a different, unregistered primary account, the
   // registration of the first account is still reported.
+  identity_test_env_.ClearPrimaryAccount();
   identity_test_env_.MakePrimaryAccountAvailable("test2@gmail.com",
                                                  signin::ConsentLevel::kSignin);
   const GaiaId gaia2 =
@@ -830,6 +827,7 @@ TEST_F(EnclaveManagerTest, IsRegisteredForAccount) {
   EXPECT_TRUE(is_registered_for_account(gaia1));
   EXPECT_TRUE(manager_.IsLoaded());
 }
+#endif  // !BUILDFLAG(IS_CHROMEOS)
 
 TEST_F(EnclaveManagerTest, HasStoreKeysLock) {
   EXPECT_FALSE(manager_.has_store_keys_lock());
@@ -845,6 +843,7 @@ TEST_F(EnclaveManagerTest, HasStoreKeysLock) {
   EXPECT_FALSE(manager_.has_store_keys_lock());
 }
 
+#if !BUILDFLAG(IS_CHROMEOS)
 TEST_F(EnclaveManagerTest, PrimaryUserChange) {
   const std::string gaia1 =
       identity_test_env_.identity_manager()
@@ -859,6 +858,7 @@ TEST_F(EnclaveManagerTest, PrimaryUserChange) {
   ASSERT_TRUE(manager_.IsRegistered());
   EXPECT_THAT(GaiaAccountsInState(), testing::UnorderedElementsAre(gaia1));
 
+  identity_test_env_.ClearPrimaryAccount();
   identity_test_env_.MakePrimaryAccountAvailable("test2@gmail.com",
                                                  signin::ConsentLevel::kSignin);
   const std::string gaia2 =
@@ -878,32 +878,25 @@ TEST_F(EnclaveManagerTest, PrimaryUserChange) {
   // Remove all accounts from the cookie jar. The primary account should be
   // retained.
   identity_test_env_.SetCookieAccounts({});
-  if (base::FeatureList::IsEnabled(
-          device::
-              kWebAuthnDoNotAlwaysTerminateStateMachineDuringIdentityChange)) {
-    // Removal of accounts from cookie jar leads to scheduling enclave manager's
-    // state machine operation for updating the local state. So we need to wait
-    // for completion of that operation.
-    base::test::RunUntil([this]() { return manager_.is_idle(); });
-  }
+  // Removal of accounts from cookie jar leads to scheduling enclave manager's
+  // state machine operation for updating the local state. So we need to wait
+  // for completion of that operation.
+  base::test::RunUntil([this]() { return manager_.is_idle(); });
   EXPECT_THAT(GaiaAccountsInState(), testing::UnorderedElementsAre(gaia2));
 
   // When the primary account changes, the second account should be dropped
   // because it was removed from the cookie jar.
+  identity_test_env_.ClearPrimaryAccount();
   identity_test_env_.MakePrimaryAccountAvailable("test3@gmail.com",
                                                  signin::ConsentLevel::kSignin);
   const std::string gaia3 =
       identity_test_env_.identity_manager()
           ->GetPrimaryAccountInfo(signin::ConsentLevel::kSignin)
           .gaia.ToString();
-  if (base::FeatureList::IsEnabled(
-          device::
-              kWebAuthnDoNotAlwaysTerminateStateMachineDuringIdentityChange)) {
-    // Changing accounts leads to scheduling enclave manager's state machine
-    // operation for updating the local state. So we need to wait for completion
-    // of that operation.
-    base::test::RunUntil([this]() { return manager_.is_idle(); });
-  }
+  // Changing accounts leads to scheduling enclave manager's state machine
+  // operation for updating the local state. So we need to wait for completion
+  // of that operation.
+  base::test::RunUntil([this]() { return manager_.is_idle(); });
   EXPECT_THAT(GaiaAccountsInState(), testing::UnorderedElementsAre(gaia3));
 }
 
@@ -923,9 +916,10 @@ TEST_F(EnclaveManagerTest, PrimaryUserChangeDiscardsActions) {
   BoolFuture register_future2;
   manager_.RegisterIfNeeded(register_future2.GetCallback());
 
+  identity_test_env_.ClearPrimaryAccount();
   identity_test_env_.MakePrimaryAccountAvailable("test2@gmail.com",
                                                  signin::ConsentLevel::kSignin);
-  // `MakePrimaryAccountAvailable` should have canceled any actions.
+  // Switching the primary account should have canceled any actions.
   ASSERT_TRUE(manager_.is_idle());
   ASSERT_FALSE(manager_.has_pending_keys());
   ASSERT_FALSE(manager_.IsRegistered());
@@ -936,12 +930,9 @@ TEST_F(EnclaveManagerTest, PrimaryUserChangeDiscardsActions) {
   EXPECT_TRUE(register_future2.Wait());
   ASSERT_FALSE(register_future2.Get());
 }
+#endif  // !BUILDFLAG(IS_CHROMEOS)
 
 TEST_F(EnclaveManagerTest, CookieJarChangeDoesNotDiscardActions) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndEnableFeature(
-      device::kWebAuthnDoNotAlwaysTerminateStateMachineDuringIdentityChange);
-
   security_domain_service_->pretend_there_are_members();
   const CoreAccountInfo account =
       identity_test_env_.identity_manager()->GetPrimaryAccountInfo(
@@ -952,10 +943,12 @@ TEST_F(EnclaveManagerTest, CookieJarChangeDoesNotDiscardActions) {
   EXPECT_TRUE(loaded_future.Wait());
 
   // Simulating the presence of multiple accounts in the cookie jar.
-  identity_test_env_.MakePrimaryAccountAvailable("test2@gmail.com",
-                                                 signin::ConsentLevel::kSignin);
-  identity_test_env_.MakePrimaryAccountAvailable("test3@gmail.com",
-                                                 signin::ConsentLevel::kSignin);
+  identity_test_env_.SetCookieAccounts(
+      {{.email = account.email, .gaia_id = account.gaia},
+       {.email = "test2@gmail.com",
+        .gaia_id = signin::GetTestGaiaIdForEmail("test2@gmail.com")},
+       {.email = "test3@gmail.com",
+        .gaia_id = signin::GetTestGaiaIdForEmail("test3@gmail.com")}});
   identity_test_env_.MakePrimaryAccountAvailable(account.email,
                                                  signin::ConsentLevel::kSync);
 
@@ -973,10 +966,6 @@ TEST_F(EnclaveManagerTest, CookieJarChangeDoesNotDiscardActions) {
 
 TEST_F(EnclaveManagerTest,
        PrimaryUserRemainsTheSame_SyncConsentChanges_DoesNotDiscardActions) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndEnableFeature(
-      device::kWebAuthnDoNotAlwaysTerminateStateMachineDuringIdentityChange);
-
   security_domain_service_->pretend_there_are_members();
   const CoreAccountInfo account =
       identity_test_env_.identity_manager()->GetPrimaryAccountInfo(
@@ -2531,6 +2520,7 @@ TEST_P(EnclaveManagerICloudRecoveryTest,
   manager_.RecoverWithICloudKeychain(std::move(account_state),
                                      std::move(account_state_gaia_id),
                                      recovery_future.GetCallback());
+  identity_test_env_.ClearPrimaryAccount();
   identity_test_env_.MakePrimaryAccountAvailable("other@gmail.com",
                                                  signin::ConsentLevel::kSignin);
   ASSERT_TRUE(recovery_future.Wait());
@@ -2662,6 +2652,7 @@ TEST_F(EnclaveManagerTest,
   // Changing the primary account while `EnclaveManager` is still loading from
   // disk does not cancel queued actions, so the state machine runs with the new
   // primary account and must discard the state passed for `gaia_id_`.
+  identity_test_env_.ClearPrimaryAccount();
   identity_test_env_.MakePrimaryAccountAvailable("other@gmail.com",
                                                  signin::ConsentLevel::kSignin);
   ASSERT_TRUE(recovery_future.Wait());
@@ -3092,6 +3083,7 @@ TEST_F(EnclaveManagerTest, CheckGpmPinAvailabilityWhenPinIsNotAvailable) {
   EXPECT_EQ(future.Get<1>(), gaia_id_);
 }
 
+#if !BUILDFLAG(IS_CHROMEOS)
 TEST_F(EnclaveManagerTest,
        DownloadAccountStateReportsGaiaIdOfRequestedAccount) {
   ASSERT_TRUE(Register());
@@ -3100,6 +3092,7 @@ TEST_F(EnclaveManagerTest,
       GaiaId>
       future;
   auto request = manager_.DownloadAccountState(future.GetCallback());
+  identity_test_env_.ClearPrimaryAccount();
   identity_test_env_.MakePrimaryAccountAvailable("other@example.com",
                                                  signin::ConsentLevel::kSignin);
   ASSERT_TRUE(future.Wait());
@@ -3107,13 +3100,6 @@ TEST_F(EnclaveManagerTest,
   // Don't check the state: it may be an error after the account switch.
 }
 
-class OpportunisticKeyRetrievalEnclaveManagerTest : public EnclaveManagerTest {
- private:
-  base::test::ScopedFeatureList scoped_feature_list_{
-      device::kWebAuthnDoNotAlwaysTerminateStateMachineDuringIdentityChange};
-};
-
-#if !BUILDFLAG(IS_CHROMEOS)
 // This test verifies the following scenario:
 // - The system UV is not available.
 // - Imagine that there is an account "Account 1".
@@ -3130,7 +3116,7 @@ class OpportunisticKeyRetrievalEnclaveManagerTest : public EnclaveManagerTest {
 //   "Account 1".
 //  - Since "Account 1" has a GPM PIN knowledge factor, the opportunistically
 //    retrieved passkey secret will be successfully stored.
-TEST_F(OpportunisticKeyRetrievalEnclaveManagerTest,
+TEST_F(EnclaveManagerTest,
        StoringOpportunisticallyRetrievedKeyAfterSignInOfMatchingAccount) {
   // Simulating the absence of system UV.
   auto disabled_uv = crypto::ScopedNullUserVerifyingKeyProvider();
@@ -3153,6 +3139,7 @@ TEST_F(OpportunisticKeyRetrievalEnclaveManagerTest,
   EXPECT_EQ(manager_.store_keys_count(), 0u);
 
   // Signing-in with another primary account (let's call it "Account 2").
+  identity_test_env_.ClearPrimaryAccount();
   identity_test_env_.MakePrimaryAccountAvailable("test2@gmail.com",
                                                  signin::ConsentLevel::kSignin);
   const CoreAccountInfo account_2 =
@@ -3185,6 +3172,7 @@ TEST_F(OpportunisticKeyRetrievalEnclaveManagerTest,
   // The call to `identity_test_env_.MakePrimaryAccountAvailable(...)` triggers
   // `EnclaveManager::HandleIdentityChange`, which should start storing the
   // opportunistically retrieved key.
+  identity_test_env_.ClearPrimaryAccount();
   identity_test_env_.MakePrimaryAccountAvailable(account_1.email,
                                                  signin::ConsentLevel::kSignin);
   // Another call to `identity_test_env_.MakePrimaryAccountAvailable(...)`
@@ -3233,15 +3221,8 @@ class EnclaveManagerMockTimeTest : public EnclaveManagerTest {
   }
 };
 
-class OpportunisticKeyRetrievalEnclaveManagerMockTimeTest
-    : public EnclaveManagerMockTimeTest {
- private:
-  base::test::ScopedFeatureList scoped_feature_list_{
-      device::kWebAuthnDoNotAlwaysTerminateStateMachineDuringIdentityChange};
-};
-
 #if !BUILDFLAG(IS_CHROMEOS)
-TEST_F(OpportunisticKeyRetrievalEnclaveManagerMockTimeTest,
+TEST_F(EnclaveManagerMockTimeTest,
        DiscardingOpportunisticallyRetrievedKeyAfterTimeout) {
   // Trying to store the opportunistically retrieved key of some other account.
   std::vector<uint8_t> key(kTestKey.begin(), kTestKey.end());
@@ -3280,7 +3261,7 @@ TEST_F(OpportunisticKeyRetrievalEnclaveManagerMockTimeTest,
       1);
 }
 
-TEST_F(OpportunisticKeyRetrievalEnclaveManagerMockTimeTest,
+TEST_F(EnclaveManagerMockTimeTest,
        OverwritingAndDiscardingOpportunisticallyRetrievedKey) {
   // Trying to store the opportunistically retrieved key of some other account.
   std::vector<uint8_t> key_1(kTestKey.begin(), kTestKey.end());
@@ -3620,13 +3601,7 @@ TEST_F(EnclaveUVTest, UserVerifyingKeyUseExisting) {
             EnclaveManager::UvKeyState::kUsesSystemUI);
 }
 
-class OpportunisticKeyRetrievalEnclaveUVTest : public EnclaveUVTest {
- private:
-  base::test::ScopedFeatureList scoped_feature_list_{
-      device::kWebAuthnDoNotAlwaysTerminateStateMachineDuringIdentityChange};
-};
-
-TEST_F(OpportunisticKeyRetrievalEnclaveUVTest, OpportunisticStoreKeys) {
+TEST_F(EnclaveUVTest, OpportunisticStoreKeys) {
   security_domain_service_->pretend_there_are_members();
   ASSERT_FALSE(manager_.IsRegistered());
   EXPECT_EQ(manager_.store_keys_count(), 0u);
@@ -3670,7 +3645,7 @@ TEST_F(OpportunisticKeyRetrievalEnclaveUVTest, OpportunisticStoreKeys) {
       EnclaveManager::ActionOutcome::kSuccess, 1);
 }
 
-TEST_F(OpportunisticKeyRetrievalEnclaveUVTest,
+TEST_F(EnclaveUVTest,
        OpportunisticStoreKeysFailedDueToTrustedVaultRegistrationError) {
   security_domain_service_->pretend_there_are_members();
   security_domain_service_->fail_all_requests();
@@ -3707,8 +3682,7 @@ TEST_F(OpportunisticKeyRetrievalEnclaveUVTest,
       1);
 }
 
-TEST_F(OpportunisticKeyRetrievalEnclaveUVTest,
-       OpportunisticStoreKeysRedundant) {
+TEST_F(EnclaveUVTest, OpportunisticStoreKeysRedundant) {
   ASSERT_FALSE(manager_.IsRegistered());
   EXPECT_EQ(manager_.store_keys_count(), 0u);
 
@@ -3749,8 +3723,7 @@ TEST_F(OpportunisticKeyRetrievalEnclaveUVTest,
 // Regression test for https://crbug.com/573735417.
 // Ensure redundant keys from opportunistic retrieval before enclave load are
 // ignored.
-TEST_F(OpportunisticKeyRetrievalEnclaveUVTest,
-       OpportunisticStoreKeysRedundantBeforeLoad) {
+TEST_F(EnclaveUVTest, OpportunisticStoreKeysRedundantBeforeLoad) {
   security_domain_service_->pretend_there_are_members();
   {
     EnclaveKeysWaiter enclave_keys_waiter(&manager_);
@@ -3800,8 +3773,7 @@ TEST_F(OpportunisticKeyRetrievalEnclaveUVTest,
 // On Chrome OS, `AreUserVerifyingKeysSupported` always returns true, thus this
 // test cannot establish its preconditions.
 
-TEST_F(OpportunisticKeyRetrievalEnclaveUVTest,
-       OpportunisticStoreKeysNoUVButHasUsableGpmPin) {
+TEST_F(EnclaveUVTest, OpportunisticStoreKeysNoUVButHasUsableGpmPin) {
   const std::string pin = "123456";
   BoolFuture setup_future;
   manager_.SetupWithPIN(pin, setup_future.GetCallback());
@@ -3850,8 +3822,7 @@ TEST_F(OpportunisticKeyRetrievalEnclaveUVTest,
       EnclaveManager::ActionOutcome::kSuccess, 1);
 }
 
-TEST_F(OpportunisticKeyRetrievalEnclaveUVTest,
-       OpportunisticStoreKeysNoUVNoGpmPin) {
+TEST_F(EnclaveUVTest, OpportunisticStoreKeysNoUVNoGpmPin) {
   ASSERT_FALSE(manager_.IsRegistered());
   EXPECT_EQ(manager_.store_keys_count(), 0u);
   DisableUVKeySupport();

@@ -38,18 +38,21 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.mockito.quality.Strictness;
 import org.robolectric.Robolectric;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowPackageManager;
 
+import org.chromium.base.ActivityState;
+import org.chromium.base.ApplicationStatus;
+import org.chromium.base.ServiceLoaderUtil;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Feature;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
-import org.chromium.chrome.browser.IntentHandler;
 import org.chromium.chrome.browser.IntentRecordingActivity;
 import org.chromium.chrome.browser.app.tabmodel.AsyncTabParamsManagerSingleton;
 import org.chromium.chrome.browser.browserservices.intents.BrowserServicesIntentDataProvider.CustomTabsUiType;
@@ -57,7 +60,10 @@ import org.chromium.chrome.browser.customtabs.CustomTabIntentDataProvider;
 import org.chromium.chrome.browser.document.ChromeLauncherActivity;
 import org.chromium.chrome.browser.download.DownloadMetrics.DownloadOpenTarget;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.intents.BrowserIntentUtils;
 import org.chromium.chrome.browser.profiles.OtrProfileId;
+import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.util.BrowserUiUtils;
 import org.chromium.components.embedder_support.util.UrlConstants;
 import org.chromium.components.offline_items_collection.LegacyHelpers;
@@ -84,9 +90,13 @@ public class DownloadUtilsUnitTest {
     private static final String CHROME_TABBED_ACTIVITY_CLASS =
             "org.chromium.chrome.browser.ChromeTabbedActivity";
 
-    @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
+    @Rule
+    public final MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
 
     @Mock private DownloadManagerService mMockDownloadManagerService;
+    @Mock private DownloadActivityTabHelper mMockActivityTabHelper;
+    @Mock private Tab mMockTab;
+    @Mock private Profile mMockProfile;
 
     private Context mContext;
     private ShadowPackageManager mShadowPackageManager;
@@ -522,7 +532,8 @@ public class DownloadUtilsUnitTest {
             assertTrue(
                     mimeType,
                     startedIntent.getBooleanExtra(
-                            IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_TAB, /* defaultValue= */ false));
+                            BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB,
+                            /* defaultValue= */ false));
         }
     }
 
@@ -551,7 +562,8 @@ public class DownloadUtilsUnitTest {
                         CustomTabIntentDataProvider.EXTRA_UI_TYPE, CustomTabsUiType.DEFAULT));
         assertFalse(
                 startedIntent.getBooleanExtra(
-                        IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_TAB, /* defaultValue= */ false));
+                        BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB,
+                        /* defaultValue= */ false));
     }
 
     @Test
@@ -638,5 +650,66 @@ public class DownloadUtilsUnitTest {
         Intent intent = activity.getStartedIntents().get(0);
         assertEquals(ChromeLauncherActivity.class.getName(), intent.getComponent().getClassName());
         assertEquals(UrlConstants.DOWNLOADS_URL, intent.getDataString());
+    }
+
+    @Test
+    @Feature({"Download"})
+    public void testShowDownloadManager_DelegatesToActivityTabHelper() {
+        IntentRecordingActivity activity =
+                Robolectric.buildActivity(IntentRecordingActivity.class).setup().get();
+        when(mMockActivityTabHelper.isTabbedActivity(activity)).thenReturn(true);
+        when(mMockActivityTabHelper.getActivityTab(activity)).thenReturn(mMockTab);
+        when(mMockActivityTabHelper.isTablet(activity)).thenReturn(true);
+        when(mMockTab.getProfile()).thenReturn(mMockProfile);
+        when(mMockProfile.getOtrProfileId()).thenReturn(null);
+        ServiceLoaderUtil.setInstanceForTesting(
+                DownloadActivityTabHelper.class, mMockActivityTabHelper);
+
+        assertTrue(
+                DownloadUtils.showDownloadManager(
+                        activity,
+                        /* tab= */ null,
+                        /* otrProfileId= */ null,
+                        DownloadOpenSource.MENU,
+                        /* showPrefetchedContent= */ false));
+
+        verify(mMockActivityTabHelper).isTabbedActivity(activity);
+        verify(mMockActivityTabHelper).getActivityTab(activity);
+        verify(mMockActivityTabHelper).isTablet(activity);
+        assertEquals(1, activity.getStartedIntents().size());
+        Intent intent = activity.getStartedIntents().get(0);
+        assertEquals(ChromeLauncherActivity.class.getName(), intent.getComponent().getClassName());
+        assertEquals(UrlConstants.DOWNLOADS_URL, intent.getDataString());
+    }
+
+    @Test
+    @Feature({"Download"})
+    @DisableFeatures({ChromeFeatureList.OPEN_DOWNLOAD_IN_PREFERRED_APP})
+    public void testOpenDownload_DelegatesToActivityTabHelperForTabProfile() {
+        IntentRecordingActivity activity =
+                Robolectric.buildActivity(IntentRecordingActivity.class).setup().get();
+        OtrProfileId primaryOtrProfileId = OtrProfileId.getPrimaryOtrProfileId();
+        when(mMockActivityTabHelper.getActivityTab(activity)).thenReturn(mMockTab);
+        when(mMockTab.getProfile()).thenReturn(mMockProfile);
+        when(mMockProfile.getOtrProfileId()).thenReturn(primaryOtrProfileId);
+        when(mMockDownloadManagerService.isDownloadOpenableInBrowser(any(), anyBoolean()))
+                .thenReturn(true);
+        ServiceLoaderUtil.setInstanceForTesting(
+                DownloadActivityTabHelper.class, mMockActivityTabHelper);
+
+        ApplicationStatus.onStateChangeForTesting(activity, ActivityState.RESUMED);
+        DownloadUtils.openDownload(
+                "content://media/external/images/media/1",
+                "image/png",
+                TEST_GUID,
+                /* otrProfileId= */ null,
+                TEST_ORIGINAL_URL,
+                TEST_REFERRER,
+                DownloadOpenSource.UNKNOWN,
+                "image.png");
+
+        verify(mMockActivityTabHelper).getActivityTab(activity);
+        verify(mMockDownloadManagerService)
+                .updateLastAccessTime(eq(TEST_GUID), eq(primaryOtrProfileId));
     }
 }

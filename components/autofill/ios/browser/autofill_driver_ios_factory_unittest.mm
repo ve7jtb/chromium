@@ -15,6 +15,7 @@
 #import "components/autofill/ios/browser/autofill_java_script_feature.h"
 #import "components/autofill/ios/browser/test_autofill_client_ios.h"
 #import "ios/web/public/test/fakes/fake_browser_state.h"
+#import "ios/web/public/test/fakes/fake_navigation_context.h"
 #import "ios/web/public/test/fakes/fake_web_frame.h"
 #import "ios/web/public/test/fakes/fake_web_frames_manager.h"
 #import "ios/web/public/test/fakes/fake_web_state.h"
@@ -116,9 +117,11 @@ class AutofillDriverIOSFactoryTest : public web::WebTest {
     web_frames_manager().RemoveObserver(&post_factory_);
   }
 
-  std::unique_ptr<web::FakeWebFrame> CreateFrame(bool is_main_frame) {
-    std::unique_ptr<web::FakeWebFrame> frame = web::FakeWebFrame::Create(
-        test::MakeLocalFrameToken().ToString(), is_main_frame);
+  std::unique_ptr<web::FakeWebFrame> CreateFrame(
+      bool is_main_frame,
+      const std::string& frame_id = test::MakeLocalFrameToken().ToString()) {
+    std::unique_ptr<web::FakeWebFrame> frame =
+        web::FakeWebFrame::Create(frame_id, is_main_frame);
     frame->set_browser_state(GetBrowserState());
     return frame;
   }
@@ -127,8 +130,9 @@ class AutofillDriverIOSFactoryTest : public web::WebTest {
     return CreateFrame(/*is_main_frame=*/true);
   }
 
-  std::unique_ptr<web::FakeWebFrame> CreateChildFrame() {
-    return CreateFrame(/*is_main_frame=*/false);
+  std::unique_ptr<web::FakeWebFrame> CreateChildFrame(
+      const std::string& frame_id = test::MakeLocalFrameToken().ToString()) {
+    return CreateFrame(/*is_main_frame=*/false, frame_id);
   }
 
   web::WebFrame* AddFrame(std::unique_ptr<web::WebFrame> frame) {
@@ -146,6 +150,8 @@ class AutofillDriverIOSFactoryTest : public web::WebTest {
   }
 
   TestAutofillClientIOS& client() { return *client_; }
+
+  web::FakeWebState& web_state() { return web_state_; }
 
   MockWebFramesManagerObserver& pre_factory() { return pre_factory_; }
 
@@ -512,6 +518,134 @@ TEST_F(AutofillDriverIOSFactoryTest, GetAutofillManagerForPrimaryMainFrame) {
 
   RemoveFrame(raw_main_frame->GetFrameId());
   EXPECT_EQ(client().GetAutofillManagerForPrimaryMainFrame(), nullptr);
+}
+
+// Tests that a cross-document navigation is in progress from its start until it
+// finishes, regardless of whether it commits.
+TEST_F(AutofillDriverIOSFactoryTest, CrossDocumentNavigationInProgress) {
+  web::FakeNavigationContext aborted_navigation;
+  web::FakeNavigationContext committed_navigation;
+  committed_navigation.SetHasCommitted(true);
+  EXPECT_FALSE(test_api(factory()).IsCrossDocumentNavigationInProgress());
+
+  web_state().OnNavigationStarted(&aborted_navigation);
+  EXPECT_TRUE(test_api(factory()).IsCrossDocumentNavigationInProgress());
+  web_state().OnNavigationFinished(&aborted_navigation);
+  EXPECT_FALSE(test_api(factory()).IsCrossDocumentNavigationInProgress());
+
+  web_state().OnNavigationStarted(&committed_navigation);
+  EXPECT_TRUE(test_api(factory()).IsCrossDocumentNavigationInProgress());
+  web_state().OnNavigationFinished(&committed_navigation);
+  EXPECT_FALSE(test_api(factory()).IsCrossDocumentNavigationInProgress());
+}
+
+// Tests that a same-document navigation is not a cross-document navigation in
+// progress.
+TEST_F(AutofillDriverIOSFactoryTest, SameDocumentNavigationNotInProgress) {
+  web::FakeNavigationContext navigation;
+  navigation.SetIsSameDocument(true);
+
+  web_state().OnNavigationStarted(&navigation);
+  EXPECT_FALSE(test_api(factory()).IsCrossDocumentNavigationInProgress());
+}
+
+// Tests that a same-document navigation during a cross-document navigation does
+// not end the cross-document navigation.
+TEST_F(AutofillDriverIOSFactoryTest,
+       SameDocumentNavigationDuringCrossDocumentNavigation) {
+  web::FakeNavigationContext cross_document_navigation;
+  web::FakeNavigationContext same_document_navigation;
+  same_document_navigation.SetIsSameDocument(true);
+
+  web_state().OnNavigationStarted(&cross_document_navigation);
+  web_state().OnNavigationStarted(&same_document_navigation);
+  web_state().OnNavigationFinished(&same_document_navigation);
+  EXPECT_TRUE(test_api(factory()).IsCrossDocumentNavigationInProgress());
+
+  web_state().OnNavigationFinished(&cross_document_navigation);
+  EXPECT_FALSE(test_api(factory()).IsCrossDocumentNavigationInProgress());
+}
+
+// Tests that a cross-document navigation ends when it finishes, even if iOS
+// reports its start again as a same-document navigation before it finishes.
+TEST_F(AutofillDriverIOSFactoryTest, NavigationRestartedAsSameDocument) {
+  web::FakeNavigationContext navigation;
+
+  web_state().OnNavigationStarted(&navigation);
+  navigation.SetIsSameDocument(true);
+  web_state().OnNavigationStarted(&navigation);
+  web_state().OnNavigationFinished(&navigation);
+  EXPECT_FALSE(test_api(factory()).IsCrossDocumentNavigationInProgress());
+}
+
+// Tests that a replaced navigation that finishes after its replacement started
+// does not end the replacement.
+TEST_F(AutofillDriverIOSFactoryTest, ReplacedNavigationFinishesLate) {
+  web::FakeNavigationContext replaced_navigation;
+  web::FakeNavigationContext navigation;
+
+  web_state().OnNavigationStarted(&replaced_navigation);
+  web_state().OnNavigationStarted(&navigation);
+  web_state().OnNavigationFinished(&replaced_navigation);
+  EXPECT_TRUE(test_api(factory()).IsCrossDocumentNavigationInProgress());
+
+  web_state().OnNavigationFinished(&navigation);
+  EXPECT_FALSE(test_api(factory()).IsCrossDocumentNavigationInProgress());
+}
+
+// Tests that a replaced navigation that never finishes does not keep a
+// cross-document navigation in progress.
+TEST_F(AutofillDriverIOSFactoryTest, ReplacedNavigationNeverFinishes) {
+  web::FakeNavigationContext replaced_navigation;
+  web::FakeNavigationContext navigation;
+
+  web_state().OnNavigationStarted(&replaced_navigation);
+  web_state().OnNavigationStarted(&navigation);
+  web_state().OnNavigationFinished(&navigation);
+  EXPECT_FALSE(test_api(factory()).IsCrossDocumentNavigationInProgress());
+}
+
+// Tests that `DeleteDriver()` deletes the driver and blocks recreating it
+// (including after remove and re-add) until a committed cross-document
+// main-frame navigation.
+TEST_F(AutofillDriverIOSFactoryTest, DeleteDriver) {
+  web::WebFrame* frame = AddFrame(CreateChildFrame());
+  const std::string frame_id = frame->GetFrameId();
+  AutofillDriverIOS* driver = factory().DriverForFrame(frame);
+  ASSERT_TRUE(driver);
+
+  EXPECT_CALL(factory_observer(),
+              OnAutofillDriverIOSStateChanged(Ref(factory()), Ref(*driver),
+                                              kActive, kPendingDeletion));
+  factory().DeleteDriver(frame_id);
+  EXPECT_EQ(test_api(factory()).num_drivers(), 0u);
+  EXPECT_EQ(factory().DriverForFrame(frame), nullptr);
+
+  // Removing and re-adding the frame with the same ID stays blocked and does
+  // not re-notify observers.
+  RemoveFrame(frame_id);
+  testing::Mock::VerifyAndClearExpectations(&factory_observer());
+  web::WebFrame* readded = AddFrame(CreateChildFrame(frame_id));
+  EXPECT_EQ(factory().DriverForFrame(readded), nullptr);
+
+  // Only a committed cross-document navigation clears the block.
+  auto finish_nav = [&](bool committed, bool same_doc) {
+    web::FakeNavigationContext nav;
+    nav.SetHasCommitted(committed);
+    nav.SetIsSameDocument(same_doc);
+    web_state().OnNavigationFinished(&nav);
+  };
+  finish_nav(/*committed=*/true, /*same_doc=*/true);
+  EXPECT_EQ(factory().DriverForFrame(readded), nullptr);
+  finish_nav(/*committed=*/false, /*same_doc=*/false);
+  EXPECT_EQ(factory().DriverForFrame(readded), nullptr);
+  finish_nav(/*committed=*/true, /*same_doc=*/false);
+  EXPECT_NE(factory().DriverForFrame(readded), nullptr);
+
+  // Deleting before a driver exists also blocks creation.
+  web::WebFrame* unused_frame = AddFrame(CreateChildFrame());
+  factory().DeleteDriver(unused_frame->GetFrameId());
+  EXPECT_EQ(factory().DriverForFrame(unused_frame), nullptr);
 }
 
 }  // namespace

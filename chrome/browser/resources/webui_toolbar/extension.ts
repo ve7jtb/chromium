@@ -14,7 +14,7 @@ import {getExtensionActionKey, isExtensionAction, isExtensionsMenuButton, isRequ
 import {FlatEdge} from '/shared/extensions_bar_data_model.mojom-webui.js';
 import type {ExtensionActionInfo} from '/shared/extensions_bar_data_model.mojom-webui.js';
 import {HelpBubbleRegistrationTracker} from '/shared/help_bubble_registration_tracker.js';
-import {getContextMenuSourceType} from '/shared/toolbar_button.js';
+import {BUTTON_RIGHT, getContextMenuSourceType, HighlightTracker} from '/shared/toolbar_button.js';
 import type {OverflowMenuItem} from '/shared/toolbar_ui_api.mojom-webui.js';
 
 import {BrowserProxyImpl} from './browser_proxy.js';
@@ -32,7 +32,7 @@ const initialState: ExtensionActionInfo = {
   forceVisible: false,
   icon: {handleId: 0n},
   isPinnedByDefaultIphAnchor: false,
-  highlighted: false,
+  isContextMenuVisible: false,
   text: '',
   flatEdge: FlatEdge.kNone,
 };
@@ -69,25 +69,29 @@ export class ExtensionElement extends ExtensionElementBase {
   // pinned-by-default IPH to the inner button instead.
   private pinnedByDefaultIphTracker_ = new HelpBubbleRegistrationTracker(this, {
     getAnchor: () => this.$.button,
-    getOptions: () => ({
-      secondaryId: this.getSecondaryElementId(),
-      onHelpBubbleShown:
-          () => {
-            this.hasHelpBubble = true;
-          },
-      // Another anchor registered on `this` (ToolbarActionMixin) may still have
-      // an open help bubble.
-      onHelpBubbleHidden:
-          () => {
-            this.hasHelpBubble = this.isHelpBubbleShowing();
-          },
-    }),
+    getOptions:
+        () => {
+          return {
+            secondaryId: this.getSecondaryElementId(),
+            onHelpBubbleShown: () => {
+              this.hasHelpBubble = true;
+            },
+            // Another anchor registered on `this` (ToolbarActionMixin) may
+            // still have an open help bubble.
+            onHelpBubbleHidden: () => {
+              this.hasHelpBubble = this.isHelpBubbleShowing();
+            },
+          };
+        },
     onReset:
         () => {
           this.hasHelpBubble = this.isHelpBubbleShowing();
           this.classList.toggle('help-anchor-highlight', this.hasHelpBubble);
         },
   });
+
+  // Tracks whether this action's context menu is showing.
+  contextMenuTracker: HighlightTracker = new HighlightTracker(BUTTON_RIGHT);
 
   override connectedCallback() {
     super.connectedCallback();
@@ -104,6 +108,11 @@ export class ExtensionElement extends ExtensionElementBase {
 
   override willUpdate(changedProperties: PropertyValues<this>) {
     super.willUpdate(changedProperties);
+
+    if (changedProperties.has('state')) {
+      this.contextMenuTracker.onHighlightChanged(
+          this.state.isContextMenuVisible);
+    }
 
     if (changedProperties.has('state') ||
         changedProperties.has('trackedHighlighted')) {
@@ -158,6 +167,11 @@ export class ExtensionElement extends ExtensionElementBase {
     return 'ext:' + getExtensionActionKey(this.state.id);
   }
 
+  protected onPointerdown_(e: PointerEvent) {
+    this.highlightTracker.onPointerdown(e);
+    this.contextMenuTracker.onPointerdown(e);
+  }
+
   protected onClick_(e: PointerEvent) {
     if (this.highlightTracker.shouldSkipClick(e)) {
       return;
@@ -196,8 +210,11 @@ export class ExtensionElement extends ExtensionElementBase {
     super.onKeydown(e);
   }
 
-  protected onContextmenu_(e: Event) {
+  protected onContextmenu_(e: PointerEvent) {
     e.preventDefault();
+    if (this.contextMenuTracker.shouldSkipClick(e)) {
+      return;
+    }
     if (!isExtensionAction(this.state.id)) {
       return;
     }

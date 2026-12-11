@@ -86,6 +86,7 @@
 #include "third_party/blink/public/common/tokens/tokens.h"
 #include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
 #include "third_party/blink/public/mojom/ai/ai_manager.mojom-forward.h"
+#include "third_party/blink/public/mojom/choosers/file_chooser.mojom-forward.h"
 #include "third_party/blink/public/mojom/file_system_access/file_system_access_cloud_identifier.mojom-forward.h"
 #include "third_party/blink/public/mojom/file_system_access/file_system_access_error.mojom-forward.h"
 #include "third_party/blink/public/mojom/navigation/navigation_params.mojom-forward.h"
@@ -95,8 +96,8 @@
 #include "third_party/blink/public/mojom/worker/shared_worker_info.mojom.h"
 #include "third_party/blink/public/public_buildflags.h"
 #include "ui/base/clipboard/clipboard_metadata.h"
+#include "ui/base/mojom/window_open_disposition.mojom-forward.h"
 #include "ui/base/page_transition_types.h"
-#include "ui/base/window_open_disposition.h"
 #include "ui/color/color_provider_key.h"
 
 #if (BUILDFLAG(IS_POSIX) && !BUILDFLAG(IS_MAC)) || BUILDFLAG(IS_FUCHSIA)
@@ -339,6 +340,11 @@ class CONTENT_EXPORT ContentBrowserClient {
       base::OnceCallback<void(const ui::ClipboardFormatType& type,
                               const ClipboardPasteData& data,
                               std::optional<std::u16string> replacement_data)>;
+
+  // Callback used with `CheckFileChooserFilesAllowedByPolicy()`, receiving the
+  // subset of selected files allowed by policy (empty if no files are allowed).
+  using CheckFileChooserFilesAllowedCallback = base::OnceCallback<void(
+      std::vector<blink::mojom::FileChooserFileInfoPtr> files)>;
 
   // Checks if the drag operation initiated by the renderer is allowed by
   // enterprise policies. This mirrors `IsClipboardCopyAllowedByPolicy` but
@@ -856,10 +862,6 @@ class CONTENT_EXPORT ContentBrowserClient {
       BrowserContext* browser_context,
       const GURL& url);
 
-  // Returns true if the given |url| is for the initial WebUI scheme used
-  // by features like the WebUI reload button.
-  virtual bool IsInitialWebUIURL(const GURL& url);
-
   // Returns true if `url` is a Top Chrome WebUI, i.e. a WebUI that is part of
   // the embedder's browser UI rather than web content (e.g. Tab Search in
   // Chrome). A renderer process created for such a WebUI is treated specially;
@@ -1312,7 +1314,7 @@ class CONTENT_EXPORT ContentBrowserClient {
       const GURL& target_url,
       const Referrer& referrer,
       const std::string& frame_name,
-      WindowOpenDisposition disposition,
+      ui::mojom::WindowOpenDisposition disposition,
       const blink::mojom::WindowFeatures& features,
       bool user_gesture,
       bool opener_suppressed,
@@ -2791,6 +2793,20 @@ class CONTENT_EXPORT ContentBrowserClient {
       const ui::ClipboardMetadata& metadata,
       const ClipboardPasteData& data,
       IsClipboardCopyAllowedCallback callback);
+
+  // Determines which files selected via a file chooser are allowed by
+  // enterprise policies before read permissions are granted to the renderer.
+  // `render_frame_host` must be non-null. The implementation may show UX to the
+  // user and must always invoke `callback` (synchronously or asynchronously)
+  // with the allowed subset of `files` (or an empty vector if no files are
+  // allowed). When `mode` is `kUploadFolder`, a blocked file may cause the
+  // entire folder upload to be blocked (an empty vector). The default
+  // implementation allows all `files`.
+  virtual void CheckFileChooserFilesAllowedByPolicy(
+      RenderFrameHost* render_frame_host,
+      std::vector<blink::mojom::FileChooserFileInfoPtr> files,
+      blink::mojom::FileChooserParams_Mode mode,
+      CheckFileChooserFilesAllowedCallback callback);
 
 #if BUILDFLAG(ENABLE_VR)
   // Allows the embedder to provide mechanisms to integrate with WebXR

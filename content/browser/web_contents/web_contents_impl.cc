@@ -26,6 +26,7 @@
 #include "base/feature_list.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/lazy_instance.h"
 #include "base/location.h"
@@ -76,6 +77,7 @@
 #include "content/browser/compositor/surface_utils.h"
 #include "content/browser/declarative_performance_observer/declarative_performance_observer_coordinator.h"
 #include "content/browser/device_posture/device_posture_provider_impl.h"
+#include "content/browser/devtools/devtools_instrumentation.h"
 #include "content/browser/devtools/protocol/page_handler.h"
 #include "content/browser/devtools/render_frame_devtools_agent_host.h"
 #include "content/browser/display_cutout/display_cutout_host_impl.h"
@@ -179,7 +181,6 @@
 #include "content/public/browser/web_ui_controller.h"
 #include "content/public/browser/webid/federated_embedder_login_request.h"
 #include "content/public/browser/webid/identity_credential_source.h"
-#include "content/public/browser/webui_config.h"
 #include "content/public/browser/webui_config_map.h"
 #include "content/public/common/content_client.h"
 #include "content/public/common/content_features.h"
@@ -289,6 +290,11 @@
 namespace content {
 
 namespace {
+
+// Killswitch for forbidding synchronous WebContents destruction while canceling
+// dialogs.
+BASE_FEATURE(kPreventWebContentsDestructionDuringDialogCancel,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // These values are persisted to logs. Entries should not be renumbered and
 // numeric values should never be reused.
@@ -2167,6 +2173,13 @@ WebContentsImpl::GetOutermostMainFramesForViewChange() {
                                   ->speculative_frame_host()) {
     result.push_back(speculative_rfh);
   }
+  if (auto* prewarmed_speculative_rfh =
+          GetPrimaryFrameTree()
+              .root()
+              ->render_manager()
+              ->prewarmed_speculative_frame_host()) {
+    result.push_back(prewarmed_speculative_rfh);
+  }
 
   for (FrameTree* prerender_frame_tree :
        GetPrerenderHostRegistry()->GetPrerenderFrameTrees()) {
@@ -2213,6 +2226,13 @@ RenderViewHostImpl* WebContentsImpl::GetRenderViewHost() {
 void WebContentsImpl::CancelActiveAndPendingDialogs() {
   OPTIONAL_TRACE_EVENT0("content",
                         "WebContentsImpl::CancelActiveAndPendingDialogs");
+  // Callers keep using `this` after canceling dialogs (including guest
+  // dialogs), so `this` must not be destroyed synchronously here.
+  std::optional<base::AutoReset<bool>> scope;
+  if (base::FeatureList::IsEnabled(
+          kPreventWebContentsDestructionDuringDialogCancel)) {
+    scope.emplace(&prevent_destruction_, true);
+  }
   CancelDialogManagerDialogs(/*reset_state=*/false);
   if (browser_plugin_embedder_) {
     browser_plugin_embedder_->CancelGuestDialogs();
@@ -2931,6 +2951,17 @@ bool WebContentsImpl::IsBeingVisiblyCaptured() {
   return visible_capturer_count_ > 0;
 }
 
+base::ScopedClosureRunner WebContentsImpl::KeepPageVisible() {
+  OPTIONAL_TRACE_EVENT0("content", "WebContentsImpl::KeepPageVisible");
+  DCHECK(!IsBeingDestroyed());
+  ++keep_page_visible_count_;
+  if (visibility_ != Visibility::VISIBLE) {
+    UpdateVisibilityAndNotifyPageAndView(visibility_, /*is_activity=*/false);
+  }
+  return base::ScopedClosureRunner(base::BindOnce(
+      &WebContentsImpl::ReleaseKeepPageVisible, weak_factory_.GetWeakPtr()));
+}
+
 void WebContentsImpl::OnCapturerCountChanged() {
   view_->OnCapturerCountChanged();
   if (surface_embed_connector_) {
@@ -3528,6 +3559,7 @@ void WebContentsImpl::AttachInnerWebContentsImpl(
 
   RenderFrameHostManager* inner_render_manager =
       inner_web_contents_impl->GetRenderManager();
+  inner_render_manager->DiscardPrewarmedSpeculativeRFH();
   RenderFrameHostImpl* inner_main_frame =
       inner_render_manager->current_frame_host();
   auto* outer_render_manager =
@@ -3721,6 +3753,7 @@ void WebContentsImpl::SetSurfaceEmbedConnector(
   CHECK(connector);
   // Can't attach an inner WebContents into SurfaceEmbed.
   CHECK(!node_.outer_web_contents());
+  GetRenderManager()->DiscardPrewarmedSpeculativeRFH();
 
   // Replace view with a WebContentsViewChildFrame view for the WebContents
   // being embedded. The WebContentsViewChildFrame will connect visual to the
@@ -4340,6 +4373,13 @@ void WebContentsImpl::OnWebPreferencesChanged() {
         }
       }
     }
+    if (auto* prewarmed_rfh = primary_frame_tree_.root()
+                                  ->render_manager()
+                                  ->prewarmed_speculative_frame_host()) {
+      if (auto* rwh = prewarmed_rfh->GetRenderWidgetHost()) {
+        rwh->SetForceEnableZoom(force_enable_zoom_);
+      }
+    }
   }
 
   const bool enable_touchpad_overscroll_history_navigation_changed =
@@ -4352,6 +4392,14 @@ void WebContentsImpl::OnWebPreferencesChanged() {
       static_cast<RenderWidgetHostViewBase*>(rwhv)
           ->SetTouchpadOverscrollHistoryNavigation(
               enable_touchpad_overscroll_history_navigation_);
+    }
+    if (auto* prewarmed_rfh = primary_frame_tree_.root()
+                                  ->render_manager()
+                                  ->prewarmed_speculative_frame_host()) {
+      if (auto* rwhv = prewarmed_rfh->GetView()) {
+        rwhv->SetTouchpadOverscrollHistoryNavigation(
+            enable_touchpad_overscroll_history_navigation_);
+      }
     }
   }
 #endif
@@ -4590,6 +4638,15 @@ void WebContentsImpl::Init(const WebContents::CreateParams& params,
 
   scoped_refptr<SiteInstanceImpl> site_instance =
       static_cast<SiteInstanceImpl*>(params.site_instance.get());
+  if (is_for_initial_webui_) {
+    // An initial WebUI `WebContents` must be created for one specific initial
+    // WebUI (which `GetInitialWebUIConfig()` also CHECKs supports in-process
+    // resource loading V2).
+    CHECK(site_instance);
+    CHECK(site_instance->HasSite());
+    CHECK(WebUIConfigMap::GetInstance().GetInitialWebUIConfig(
+        params.browser_context, site_instance->GetSiteInfo().site_url()));
+  }
   if (!site_instance) {
     site_instance = SiteInstanceImpl::Create(params.browser_context);
   }
@@ -4616,6 +4673,34 @@ void WebContentsImpl::Init(const WebContents::CreateParams& params,
       site_instance.get(), params.renderer_initiated_creation,
       params.main_frame_name, GetOpener(), primary_main_frame_policy,
       base::UnguessableToken::Create());
+
+  // If this WebContents joined an existing BrowsingInstance (e.g., via
+  // window.open() or Clone()), immediately discard any idle prewarmed
+  // speculative RFH on related tabs before opener/named-frame proxies are
+  // created for the new window. Collect WeakPtrs first so `GetAllWebContents()`
+  // is destroyed before `RenderFrameDeleted()` observers run.
+  if (base::FeatureList::IsEnabled(
+          features::kPrewarmNonPrerenderSpeculativeRFH) &&
+      site_instance->GetRelatedActiveContentsCount() > 1u) {
+    std::vector<base::WeakPtr<WebContentsImpl>> related_with_prewarm;
+    for (WebContentsImpl* web_contents : GetAllWebContents()) {
+      if (web_contents != this && web_contents->GetPrimaryMainFrame() &&
+          web_contents->GetRenderManager()
+              ->prewarmed_speculative_frame_host() &&
+          web_contents->GetPrimaryMainFrame()
+              ->GetSiteInstance()
+              ->IsRelatedSiteInstance(site_instance.get())) {
+        related_with_prewarm.push_back(
+            web_contents->weak_factory_.GetWeakPtr());
+      }
+    }
+    for (const base::WeakPtr<WebContentsImpl>& web_contents :
+         related_with_prewarm) {
+      if (web_contents) {
+        web_contents->GetRenderManager()->DiscardPrewarmedSpeculativeRFH();
+      }
+    }
+  }
 
   std::unique_ptr<WebContentsViewDelegate> delegate =
       GetContentClient()->browser()->GetWebContentsViewDelegate(this);
@@ -4792,9 +4877,15 @@ WebContentsImpl::GetRenderWidgetHostViewsInWebContentsTree() {
   // attached/detached.
   auto* speculative_main_frame =
       GetPrimaryFrameTree().root()->render_manager()->speculative_frame_host();
+  auto* prewarmed_speculative_main_frame =
+      GetPrimaryFrameTree()
+          .root()
+          ->render_manager()
+          ->prewarmed_speculative_frame_host();
   for (auto* main_frame : GetOutermostMainFramesForViewChange()) {
-    if (main_frame == speculative_main_frame) {
-      // Skip speculative main frame host as it will be handled by
+    if (main_frame == speculative_main_frame ||
+        main_frame == prewarmed_speculative_main_frame) {
+      // Skip speculative main frame hosts as they will be handled by
       // main_frame->ForEachRenderFrameHostImplIncludingSpeculative.
       continue;
     }
@@ -5366,7 +5457,7 @@ PageVisibilityState WebContentsImpl::CalculatePageVisibilityState(
   // and possibly other elements on the page like canvas, to keep the picture in
   // picture window up to date.
   if (visibility == Visibility::VISIBLE || visible_capturer_count_ > 0 ||
-      web_contents_visible_in_vr) {
+      keep_page_visible_count_ > 0 || web_contents_visible_in_vr) {
     return PageVisibilityState::kVisible;
   } else if ((!did_first_set_visible_ && initially_hidden_but_painting_) ||
              hidden_capturer_count_ > 0 || has_picture_in_picture_video_ ||
@@ -5812,10 +5903,11 @@ FrameTree* WebContentsImpl::CreateNewWindow(
     return nullptr;
   }
 
-  if (active_file_chooser_) {
-    // Do not allow opening a new window or tab while a file select is active
-    // file chooser to avoid user confusion over which tab triggered the file
-    // chooser.
+  if (active_file_chooser_ &&
+      !active_file_chooser_->is_intercepted_by_devtools()) {
+    // Do not allow opening a new window or tab while a native file chooser
+    // dialog is active to avoid user confusion over which tab triggered the
+    // file chooser.
     opener->AddMessageToConsole(
         blink::mojom::ConsoleMessageLevel::kWarning,
         "window.open blocked due to active file chooser.");
@@ -6222,10 +6314,11 @@ WebContents* WebContentsImpl::ShowCreatedWindow(
     return nullptr;
   }
 
-  if (active_file_chooser_) {
-    // Do not allow opening a new window or tab while a file select is active
-    // file chooser to avoid user confusion over which tab triggered the file
-    // chooser.
+  if (active_file_chooser_ &&
+      !active_file_chooser_->is_intercepted_by_devtools()) {
+    // Do not allow opening a new window or tab while a native file chooser
+    // dialog is active to avoid user confusion over which tab triggered the
+    // file chooser.
     opener->AddMessageToConsole(
         blink::mojom::ConsoleMessageLevel::kWarning,
         "window.open blocked due to active file chooser.");
@@ -7071,8 +7164,9 @@ const std::optional<gfx::Rect> WebContentsImpl::GetTextSelectionBounds(
         // unclamped, because consumers such as ClipboardHistory rely on it to
         // describe the full extent of the selection even when that extent is
         // larger than the viewport. Callers of this method instead use the
-        // result to position UI, so clamp it to the outermost view here.
-        bounds.AdjustToFit(gfx::Rect(root_view->GetVisibleViewportSize()));
+        // result to position UI, so intersect it with the outermost view here
+        // (returning nullopt when the selection is scrolled offscreen).
+        bounds.Intersect(gfx::Rect(root_view->GetVisibleViewportSize()));
         if (!bounds.IsEmpty()) {
           gfx::Point origin = bounds.origin();
           origin += root_view->GetViewBounds().OffsetFromOrigin();
@@ -8733,7 +8827,7 @@ void WebContentsImpl::CancelAutoscroll(input::RenderWidgetHostViewInput* view) {
   auto* view_base = static_cast<RenderWidgetHostViewBase*>(view);
   auto* rwhi = RenderWidgetHostImpl::From(view_base->GetRenderWidgetHost());
   if (rwhi) {
-    rwhi->AutoscrollEnd();
+    rwhi->CancelAutoscroll();
   }
 }
 
@@ -9869,7 +9963,7 @@ void WebContentsImpl::ShowContextMenu(
                         "render_frame_host", render_frame_host);
   // If a renderer fires off a second command to show a context menu before the
   // first context menu is closed, just ignore it. https://crbug.com/707534
-  if (showing_context_menu_) {
+  if (IsShowingContextMenuOnPage()) {
     return;
   }
 
@@ -10174,16 +10268,37 @@ void WebContentsImpl::RunFileChooser(
   absl::Cleanup cancel_chooser = [&listener] {
     listener->FileSelectionCanceled();
   };
+  if (active_file_chooser_) {
+    // Only allow one active file chooser at one time.
+    return;
+  }
+
+  if (file_chooser && render_frame_host && render_frame_host->IsActive()) {
+    // Allow DevTools to intercept before visibility, active-tab, and fullscreen
+    // checks so automation works in background tabs without showing native UI,
+    // matching legacy Blink-side interception.
+    active_file_chooser_ = file_chooser;
+    if (std::optional<base::OnceClosure> cancel_devtools =
+            devtools_instrumentation::MaybeInterceptFileChooser(
+                *render_frame_host, params, listener)) {
+      if (file_chooser) {
+        file_chooser->SetCancelDevToolsInterception(
+            std::move(*cancel_devtools));
+      } else if (*cancel_devtools) {
+        std::move(*cancel_devtools).Run();
+      }
+      std::move(cancel_chooser).Cancel();
+      return;
+    }
+    active_file_chooser_.reset();
+  }
+
   if (visibility_ != Visibility::VISIBLE) {
     // Do not allow background or occluded tab to open file chooser.
     return;
   }
   if (delegate_ && !delegate_->IsContentsActive(this)) {
     // Do not allow inactive tabs to open file chooser.
-    return;
-  }
-  if (active_file_chooser_) {
-    // Only allow one active file chooser at one time.
     return;
   }
 
@@ -10202,6 +10317,12 @@ void WebContentsImpl::RunFileChooser(
     active_file_chooser_ = std::move(file_chooser);
     delegate_->RunFileChooser(weak_rfh.get(), std::move(listener), params);
     std::move(cancel_chooser).Cancel();
+  }
+}
+
+void WebContentsImpl::ClearActiveFileChooser(FileChooserImpl* file_chooser) {
+  if (active_file_chooser_.get() == file_chooser) {
+    active_file_chooser_.reset();
   }
 }
 
@@ -11766,6 +11887,15 @@ void WebContentsImpl::CancelDialogManagerDialogs(bool reset_state) {
   if (!delegate_) {
     return;
   }
+  // Callers (e.g. RenderFrameHostManager::CommitPending(),
+  // DidNavigateAnyFramePostCommit(), RenderViewTerminated()) keep using `this`
+  // and its FrameTree after canceling dialogs, so `this` must not be destroyed
+  // synchronously while calling out to the dialog manager.
+  std::optional<base::AutoReset<bool>> scope;
+  if (base::FeatureList::IsEnabled(
+          kPreventWebContentsDestructionDuringDialogCancel)) {
+    scope.emplace(&prevent_destruction_, true);
+  }
   JavaScriptDialogManager* dialog_manager =
       delegate_->GetJavaScriptDialogManager(this);
   if (!dialog_manager) {
@@ -12987,18 +13117,6 @@ void WebContentsImpl::UpdateWebContentsVisibility(Visibility visibility) {
                         "WebContentsImpl::UpdateWebContentsVisibility",
                         "visibility", visibility);
 
-  // For opt-in WebUIs, the WebContents's visibility will be kept VISIBLE until
-  // the first visually non-empty paint has occurred.
-  // This is an optimization to prevent the occlusion calculation from blocking
-  // the first visually non-empty paint.
-  WebUI* web_ui = GetWebUI();
-  WebUIConfig* webui_config = web_ui ? web_ui->GetWebUIConfig() : nullptr;
-  if (webui_config &&
-      webui_config->ShouldKeepVisibleUntilFirstVisuallyNonEmptyPaint() &&
-      !CompletedFirstVisuallyNonEmptyPaint()) {
-    visibility = Visibility::VISIBLE;
-  }
-
   // Occlusion is disabled when
   // |switches::kDisableBackgroundingOccludedWindowsForTesting| is specified on
   // the command line (to avoid flakiness in browser tests).
@@ -13072,6 +13190,15 @@ void WebContentsImpl::ShowInsecureLocalhostWarningIfNeeded(PageImpl& page) {
 }
 
 bool WebContentsImpl::IsShowingContextMenuOnPage() const {
+#if BUILDFLAG(IS_ANDROID)
+  // WebContentsViewChildFrame forwards Android context menus to its embedder.
+  const WebContentsImpl* parent =
+      surface_embed_connector_ ? surface_embed_connector_->parent_web_contents()
+                               : node_.outer_web_contents();
+  if (parent) {
+    return showing_context_menu_ || parent->IsShowingContextMenuOnPage();
+  }
+#endif
   return showing_context_menu_;
 }
 
@@ -13151,14 +13278,20 @@ void WebContentsImpl::HandleColorRelatedStateChanges() {
     return;
   }
 
-  if (const auto* const theme = ui::NativeTheme::GetInstanceForWeb();
-      prefers_reduced_transparency_ != theme->prefers_reduced_transparency() ||
-      inverted_colors_ != theme->inverted_colors() ||
-      GetContentClient()
-          ->browser()
-          ->WebPreferencesNeedUpdateForColorRelatedStateChanges(
-              *this, *GetPrimaryMainFrame()->GetSiteInstance())) {
-    NotifyPreferencesChanged();
+  // If `web_preferences_` has not been computed yet, no cached preferences can
+  // be stale; the first GetOrCreateWebPreferences() call will compute them
+  // lazily with the current color state.
+  if (web_preferences_) {
+    if (const auto* const theme = ui::NativeTheme::GetInstanceForWeb();
+        prefers_reduced_transparency_ !=
+            theme->prefers_reduced_transparency() ||
+        inverted_colors_ != theme->inverted_colors() ||
+        GetContentClient()
+            ->browser()
+            ->WebPreferencesNeedUpdateForColorRelatedStateChanges(
+                *this, *GetPrimaryMainFrame()->GetSiteInstance())) {
+      NotifyPreferencesChanged();
+    }
   }
 
   // Update color providers after applying any pending WebPreferences changes.
@@ -13421,6 +13554,17 @@ void WebContentsImpl::DecrementCapturerCount(bool stay_hidden,
   }
 
   UpdateVisibilityAndNotifyPageAndView(GetVisibility(), is_activity);
+}
+
+void WebContentsImpl::ReleaseKeepPageVisible() {
+  OPTIONAL_TRACE_EVENT0("content", "WebContentsImpl::ReleaseKeepPageVisible");
+  CHECK_GT(keep_page_visible_count_, 0);
+  --keep_page_visible_count_;
+  if (IsBeingDestroyed() || keep_page_visible_count_ > 0 ||
+      visibility_ == Visibility::VISIBLE) {
+    return;
+  }
+  UpdateVisibilityAndNotifyPageAndView(visibility_, /*is_activity=*/false);
 }
 
 void WebContentsImpl::NotifyPrimaryMainFrameProcessIsAlive() {

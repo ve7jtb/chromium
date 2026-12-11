@@ -27,6 +27,12 @@ BASE_FEATURE(kImmersiveFullscreenOverlayWindowDebug,
 // in and out with the menu bar.
 BASE_FEATURE(kMacImmersiveFullscreenV2, base::FEATURE_DISABLED_BY_DEFAULT);
 
+// Kill switch for macOS cross-display tab-dragging / move-loop handling:
+// suppresses AppKit frame adjustment callbacks during an active move loop,
+// uses custom top-edge-only menu bar constraining, resizes and re-anchors
+// dragged windows across display boundaries, and places detached windows via
+// SetBounds instead of SetBoundsConstrained. Does not gate unrelated headless
+// or live-resize frame adjustment suppression.
 BASE_FEATURE(kSuppressAppKitFrameAdjustmentsDuringMoveLoop,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -57,5 +63,11 @@ BASE_FEATURE(kTrackAllTopLevelWindowsForOcclusion,
 // opted-in child window (such as the Full WebUI omnibox popup) is the key
 // window.
 BASE_FEATURE(kMacCursorUpdatesUnderKeyChildWindow,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+// When enabled, `OrderChildWindow()` skips `NSToolbarFullScreenWindow` so it
+// stays attached and keeps responder sharing with the browser window in
+// immersive fullscreen. Kill switch for b/592703950.
+BASE_FEATURE(kKeepToolbarFullScreenWindowAttachedOnReorder,
              base::FEATURE_ENABLED_BY_DEFAULT);
 }  // namespace remote_cocoa::features

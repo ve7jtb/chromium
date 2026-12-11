@@ -160,4 +160,57 @@ TEST_F(MaterialNewTabPageColorMixerTest, LaunchpadSuccessColors) {
   }
 }
 
+TEST_F(MaterialNewTabPageColorMixerTest, OnboardingBannerColors) {
+  for (bool dark_mode : {false, true}) {
+    ui::ColorProvider provider;
+    ui::ColorProviderKey key;
+    if (dark_mode) {
+      key.color_mode = ui::ColorProviderKey::ColorMode::kDark;
+    }
+    AddColorMixers(&provider, key);
+    AddChromeColorMixers(&provider, key);
+
+    EXPECT_EQ(provider.GetColor(kColorNewTabPageOnboardingBannerBackground),
+              provider.GetColor(ui::kColorSysBaseContainer));
+    EXPECT_EQ(provider.GetColor(kColorNewTabPageOnboardingBannerCardBackground),
+              provider.GetColor(ui::kColorSysSurface));
+    EXPECT_EQ(
+        provider.GetColor(kColorNewTabPageOnboardingBannerPrimaryForeground),
+        provider.GetColor(ui::kColorSysOnSurface));
+    EXPECT_EQ(
+        provider.GetColor(kColorNewTabPageOnboardingBannerSecondaryForeground),
+        provider.GetColor(ui::kColorSysOnSurfaceSubtle));
+    EXPECT_EQ(provider.GetColor(kColorNewTabPageOnboardingBannerAccent),
+              provider.GetColor(ui::kColorSysPrimary));
+    EXPECT_EQ(provider.GetColor(kColorNewTabPageOnboardingBannerOutline),
+              provider.GetColor(ui::kColorSysTonalOutline));
+    EXPECT_EQ(provider.GetColor(
+                  kColorNewTabPageOnboardingBannerPrimaryButtonForeground),
+              provider.GetColor(ui::kColorSysOnPrimary));
+    EXPECT_EQ(provider.GetColor(
+                  kColorNewTabPageOnboardingBannerPrimaryButtonHoverBackground),
+              provider.GetColor(ui::kColorSysStateHoverOnProminent));
+  }
+}
+
+TEST_F(MaterialNewTabPageColorMixerTest, LaunchpadErrorColors) {
+  for (bool dark_mode : {false, true}) {
+    ui::ColorProvider provider;
+    ui::ColorProviderKey key;
+    if (dark_mode) {
+      key.color_mode = ui::ColorProviderKey::ColorMode::kDark;
+    }
+    AddColorMixers(&provider, key);
+    AddChromeColorMixers(&provider, key);
+
+    const SkColor module_bg =
+        provider.GetColor(kColorNewTabPageModuleBackground);
+    const SkColor error_fg =
+        provider.GetColor(kColorNewTabPageModuleLaunchpadErrorForeground);
+    EXPECT_EQ(error_fg, provider.GetColor(ui::kColorSysError));
+    EXPECT_GE(color_utils::GetContrastRatio(error_fg, module_bg),
+              color_utils::kMinimumReadableContrastRatio);
+  }
+}
+
 }  // namespace

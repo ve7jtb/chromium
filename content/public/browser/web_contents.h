@@ -58,6 +58,7 @@
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/accessibility/ax_node_id_forward.h"
 #include "ui/accessibility/platform/inspect/ax_api_type.h"
+#include "ui/base/mojom/window_open_disposition.mojom-forward.h"
 #include "ui/color/color_provider_key.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/gfx/native_ui_types.h"
@@ -375,15 +376,17 @@ class WebContents : public PageNavigator, public base::SupportsUserData {
     // See PrivilegedParams. Unset for ordinary WebContents.
     std::optional<PrivilegedParams> privileged_params;
 
-    // True if the WebContents is for the initial WebUI, i.e. the WebUI that
-    // renders the browser's own UI (see
-    // `ContentBrowserClient::IsInitialWebUIURL()`). A navigation is treated as
-    // an initial WebUI navigation (see
-    // `NavigationHandle::IsInitialWebUINavigation()`) only if it targets an
-    // initial WebUI URL in such a WebContents. In any other WebContents (e.g. a
-    // tab), a navigation to an initial WebUI URL is a regular navigation.
-    // Tests that create a WebContents to exercise initial WebUI navigations
-    // must set this as well.
+    // True if the `WebContents` is created for one specific initial WebUI (see
+    // `WebUIConfig::IsInitialWebUI()` and
+    // `NavigationHandle::IsInitialWebUINavigation()`). When true,
+    // `site_instance` must be set to a `SiteInstance` with a site URL for that
+    // initial WebUI; `WebContents::Create()` CHECKs these preconditions. Only
+    // loads or reloads of that initial WebUI are initial WebUI navigations, and
+    // other navigations in this `WebContents` are cancelled (except
+    // `about:blank` when `features::kDebugTopChromeWebUI` is enabled). In any
+    // other `WebContents` (e.g. a tab), navigating to the same URL is a regular
+    // navigation. Tests that create a `WebContents` to exercise initial WebUI
+    // navigations must set this and `site_instance` as well.
     bool is_for_initial_webui = false;
   };
 
@@ -937,6 +940,17 @@ class WebContents : public PageNavigator, public base::SupportsUserData {
   // calls to IncrementCapturerCount().
   virtual bool IsBeingVisiblyCaptured() = 0;
 
+  // Tells this WebContents's renderers that they are visible, so the page and
+  // its view keep rendering and producing compositor frames even while
+  // GetVisibility() is OCCLUDED or HIDDEN, for the lifetime of the returned
+  // ScopedClosureRunner. Use it only for short periods, such as waiting for
+  // the first paint of a page whose window opened occluded; callers should
+  // not hold it indefinitely. Unlike IncrementCapturerCount(), this does not
+  // change GetVisibility(), IsBeingCaptured(), or the last active time.
+  // Nested calls are allowed; once all returned runners have run or been
+  // destroyed, the renderers get the current GetVisibility() state again.
+  [[nodiscard]] virtual base::ScopedClosureRunner KeepPageVisible() = 0;
+
 #if BUILDFLAG(IS_MAC) && BUILDFLAG(USE_EXTERNAL_POPUP_MENU)
   // Temporarily forbids this WebContents from using external popup menus for
   // the lifetime of the returned ScopedClosureRunner. Nested calls are allowed.
@@ -1217,8 +1231,9 @@ class WebContents : public PageNavigator, public base::SupportsUserData {
                                                 int end_adjust,
                                                 bool show_selection_menu) = 0;
 
-  // Returns the bounds of the text selection in global screen coordinates in
-  // DIPs.
+  // Returns the bounds of the text selection clipped to the visible viewport in
+  // global screen coordinates in DIPs, or `std::nullopt` if there is no
+  // selection or it falls outside the visible viewport.
   virtual const std::optional<gfx::Rect> GetTextSelectionBounds(
       RenderFrameHost* render_frame_host) const = 0;
 
@@ -1928,8 +1943,9 @@ class WebContents : public PageNavigator, public base::SupportsUserData {
   // (e.g. they're hovering over a back button). `disposition` indicates where
   // the navigation is predicted to happen (which could differ from where the
   // navigation actually happens).
-  virtual void BackNavigationLikely(PreloadingPredictor predictor,
-                                    WindowOpenDisposition disposition) = 0;
+  virtual void BackNavigationLikely(
+      PreloadingPredictor predictor,
+      ui::mojom::WindowOpenDisposition disposition) = 0;
 
   // Returns a scope object that needs to be owned by caller in order to
   // disallow custom cursors. Custom cursors whose width or height are larger
@@ -1971,7 +1987,13 @@ class WebContents : public PageNavigator, public base::SupportsUserData {
   // a popup, etc.). This value is determined at the point of
   // creation, such as during a navigation that results in a new WebContents
   // (e.g., from a link click with `target="_blank"`, `window.open()`).
-  virtual WindowOpenDisposition GetOriginalWindowOpenDisposition() const = 0;
+  virtual ui::mojom::WindowOpenDisposition GetOriginalWindowOpenDisposition()
+      const = 0;
+
+  // Returns true if this WebContents was created for an initial WebUI (see
+  // `CreateParams::is_for_initial_webui`). Immutable for the lifetime of the
+  // WebContents.
+  virtual bool IsForInitialWebUI() const = 0;
 
  private:
   // This interface should only be implemented inside content.

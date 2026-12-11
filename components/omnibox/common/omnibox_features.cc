@@ -11,6 +11,7 @@
 #if BUILDFLAG(IS_ANDROID)
 #include "base/android/feature_map.h"
 #include "base/no_destructor.h"
+#include "components/omnibox/common/composebox_features.h"  // nogncheck
 #include "components/omnibox/common/jni_headers/OmniboxFeatureMap_jni.h"
 #endif
 
@@ -204,6 +205,8 @@ BASE_FEATURE(kOmniboxDisableTabsForCanvas, ENABLED);
 // in a new tab instead of navigating away from the current page.
 BASE_FEATURE(kOmniboxAimOpenInNewTab, DISABLED);
 
+BASE_FEATURE(kMobileContextualSuggestions, DISABLED);
+
 // Enables the AIM entrypoint for third party search engines.
 BASE_FEATURE(kAim3pEntrypoint, ENABLED);
 const base::FeatureParam<bool> kAim3pEntrypointDebug{
@@ -222,18 +225,22 @@ BASE_FEATURE(kOmniboxAimDeferShowUntilVisualStateReady, ENABLED);
 // adds latency. See `omnibox::ShouldDeferAimShowUntilVisualStateReady()`.
 BASE_FEATURE(kOmniboxAimDeferShowUntilVisualStateReadyWithFullWebUI, DISABLED);
 // When enabled, the AIM WebUI popup does not create its WebUI content (and so
-// its WebContents and renderer) while the browser window is built. It creates
-// it after the browser window's first presentation, or earlier if the popup is
+// its WebContents and renderer) while the browser window is built. Instead, it
+// prewarms after the browser window's first presentation (and optionally after
+// the active tab's first paint), or creates the content earlier if the popup is
 // shown or another caller needs the AIM WebContents. See
-// `OmniboxPopupAimPresenter` and `kOmniboxAimPopupCreateOnFirstPresentation`.
+// `OmniboxPopupAimPresenter`, `kOmniboxAimPopupCreateOnFirstPresentation`, and
+// `kOmniboxAimPopupDeferUntilFirstTabPaint`.
 // Enabled on ChromeOS, where session restore at login creates every restored
 // window at once.
 BASE_FEATURE(kOmniboxAimPopupDeferCreation, enable_if(IS_CHROMEOS));
 // When enabled, the WebUI omnibox popup that shows suggestions does not create
 // its WebUI content (and so its WebContents and renderer) while the browser
-// window is built. It creates it after the browser window's first
-// presentation, or earlier if the popup is shown. See `OmniboxPopupPresenter`
-// and `kOmniboxWebUIPopupCreateOnFocus`.
+// window is built. Instead, it prewarms after the browser window's first
+// presentation (and optionally after the active tab's first paint and/or
+// omnibox focus), or creates the content earlier if the popup is shown. See
+// `OmniboxPopupPresenter`, `kOmniboxWebUIPopupCreateOnFocus`, and
+// `kOmniboxWebUIPopupDeferUntilFirstTabPaint`.
 // Enabled on ChromeOS, like `kOmniboxAimPopupDeferCreation`.
 BASE_FEATURE(kOmniboxWebUIPopupDeferCreation, enable_if(IS_CHROMEOS));
 // When enabled, the Omnibox WebUI popup will defer showing until the WebUI has
@@ -423,7 +430,7 @@ BASE_FEATURE(kOmniboxTouchDownTriggerForPrefetch, enable_if(IS_ANDROID));
 BASE_FEATURE(kOmniboxPrefetchSelectedSuggestionsOmtAndroid, DISABLED);
 
 // Enables simultaneous prefetch and navigation on Enter KeyDown in Omnibox.
-BASE_FEATURE(kOmniboxSearchPrefetchOnEnterKeyDown, DISABLED);
+BASE_FEATURE(kOmniboxSearchPrefetchOnEnterKeyDown, enable_if(IS_ANDROID));
 
 // Enables search prefetch when the soft keyboard (IME) signals a touch-down on
 // its Search/Go action key, ahead of the key release.
@@ -705,6 +712,9 @@ BASE_FEATURE(kOmniboxSessionlessVoiceSearch, ENABLED);
 // Kill switch for suppressing status icon during HTTP/HTTPS navigation.
 BASE_FEATURE(kSuppressStatusIconDuringHttpNavigation, ENABLED);
 
+// Kill switch for displaying security-oriented URLs in Omnibox suggestions.
+BASE_FEATURE(kOmniboxSuggestSecureUrls, ENABLED);
+
 // Kill switch for computing and probing alternative navigation matches for
 // intranet redirects on Android.
 BASE_FEATURE(kOmniboxAndroidIntranetRedirect, ENABLED);
@@ -763,14 +773,18 @@ static int64_t JNI_OmniboxFeatureMap_GetNativeMap(JNIEnv* env) {
       &kOmniboxDebounceKeyboardVisibility,
       &kOmniboxDisableTabsForCanvas,
       &kOmniboxAimOpenInNewTab,
+      &kMobileContextualSuggestions,
       &kOmniboxSessionlessVoiceSearch,
       &kSuppressStatusIconDuringHttpNavigation,
+      &kOmniboxSuggestSecureUrls,
       &kZeroSuggestPrefetchOnPageLoadAndTabSwitch,
       &kAndroidTabSearchCloseTabButton,
       &kOmniboxVoicePlateIntent,
       &kOmniboxNativeVectorIcons,
       &kOmniboxFuseboxNativeIcons,
-      &kOmniboxStatefulAiModeButton};
+      &kOmniboxStatefulAiModeButton,
+      &kDynamicAimFulfillment,
+      &kDynamicAimFulfillmentAndroidOmnibox};
   static base::NoDestructor<base::android::FeatureMap> kFeatureMap(
       kFeaturesExposedToJava);
   return reinterpret_cast<int64_t>(kFeatureMap.get());

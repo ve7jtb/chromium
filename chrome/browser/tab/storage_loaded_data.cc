@@ -179,10 +179,16 @@ void StorageLoadedData::Builder::AddDivergentNode(
   }
 }
 
+void StorageLoadedData::Builder::AddWarning(
+    StorageLoadWarningCode code,
+    std::string message,
+    base::PassKey<TabStateStorageDatabase>) {
+  context_.AddWarning(code, std::move(message));
+}
+
 void StorageLoadedData::Builder::ReconcileDivergentNodes(
-    base::PassKey<Builder> builder_passkey,
     TabStateStorageDatabase* database) {
-  if (divergent_children_map_.empty()) {
+  if (divergent_children_map_.empty() || !database) {
     return;
   }
 
@@ -214,7 +220,7 @@ void StorageLoadedData::Builder::ReconcileDivergentNodes(
     }
 
     // The reconciled children vector is now canonical. Save it to the database.
-    if (!transaction->HasFailed() &&
+    if (transaction && !transaction->HasFailed() &&
         !database->SaveNodeChildren(transaction, id,
                                     SerializeChildren(reconciled_children))) {
       transaction->MarkFailed();
@@ -244,7 +250,7 @@ void StorageLoadedData::Builder::ReconcileDivergentNodes(
       continue;
     }
 
-    if (!transaction->HasFailed() &&
+    if (transaction && !transaction->HasFailed() &&
         !database->SaveNodeChildren(transaction, id,
                                     SerializeChildren(filtered_children))) {
       transaction->MarkFailed();
@@ -254,13 +260,15 @@ void StorageLoadedData::Builder::ReconcileDivergentNodes(
 
   // Clear the divergent window from the database now that we have reconciled
   // the divergent data.
-  if (!transaction->HasFailed() &&
-      !database->ClearDivergentNodesForWindow(transaction, window_tag_,
-                                              is_off_the_record_)) {
-    transaction->MarkFailed();
-  }
+  if (transaction) {
+    if (!transaction->HasFailed() &&
+        !database->ClearDivergentNodesForWindow(transaction, window_tag_,
+                                                is_off_the_record_)) {
+      transaction->MarkFailed();
+    }
 
-  database->CloseTransaction(transaction);
+    database->CloseTransaction(transaction);
+  }
 }
 
 absl::flat_hash_set<StorageId>
@@ -302,7 +310,7 @@ std::optional<tabs_pb::Children> StorageLoadedData::Builder::ParseChildren(
 std::unique_ptr<StorageLoadedData> StorageLoadedData::Builder::Build(
     base::PassKey<TabStateStorageDatabase> passkey,
     TabStateStorageDatabase* database) {
-  ReconcileDivergentNodes(base::PassKey<Builder>(), database);
+  ReconcileDivergentNodes(database);
 
   std::vector<tabs_pb::TabState> loaded_tabs;
   loaded_tabs.reserve(loaded_tabs_map_.size());
@@ -314,17 +322,27 @@ std::unique_ptr<StorageLoadedData> StorageLoadedData::Builder::Build(
     SortTabsInOrder(root_storage_id_.value(), active_tab_storage_id_,
                     children_map_, loaded_tabs_map_, loaded_tabs,
                     active_tab_index, &context_);
-  } else {
-    if (!loaded_tabs_map_.empty()) {
+  }
+  if (!loaded_tabs_map_.empty()) {
+    if (root_storage_id_.has_value()) {
+      context_.AddWarning(
+          StorageLoadWarningCode::kOrphanedTabs,
+          "Tabs present that are not reachable from the root node.");
+    } else {
       context_.AddWarning(StorageLoadWarningCode::kMissingRootNodeWithTabs,
                           "Root node missing but tabs are present.");
     }
-    // Temporarily fallback to just loading the tabs in a random order. It is
-    // not possible to determine the `active_tab_index` as
-    // `active_tab_storage_id` is not set if `root_storage_id` is not set.
+    // Drain any remaining unreachable tabs in arbitrary order. When
+    // `root_storage_id_` is absent, `active_tab_storage_id_` is unset so
+    // `active_tab_index` remains `std::nullopt`.
     for (auto& [storage_id, tab] : loaded_tabs_map_) {
+      if (!active_tab_index.has_value() && active_tab_storage_id_.has_value() &&
+          active_tab_storage_id_.value() == storage_id) {
+        active_tab_index = loaded_tabs.size();
+      }
       loaded_tabs.emplace_back(std::move(tab));
     }
+    loaded_tabs_map_.clear();
   }
 
   // TODO(crbug.com/460490530): CHECK that every tab row was found in the

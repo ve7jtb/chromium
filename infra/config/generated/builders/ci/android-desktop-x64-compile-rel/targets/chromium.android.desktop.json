@@ -87,7 +87,9 @@
         "precommit_args": [
           "--gerrit-issue=${patch_issue}",
           "--gerrit-patchset=${patch_set}",
-          "--buildbucket-id=${buildbucket_build_id}"
+          "--buildbucket-id=${buildbucket_build_id}",
+          "--code-review-system=${patch_host}",
+          "--continuous-integration-system=${ci_system}"
         ],
         "resultdb": {
           "enable": true,
@@ -146,7 +148,9 @@
         "precommit_args": [
           "--gerrit-issue=${patch_issue}",
           "--gerrit-patchset=${patch_set}",
-          "--buildbucket-id=${buildbucket_build_id}"
+          "--buildbucket-id=${buildbucket_build_id}",
+          "--code-review-system=${patch_host}",
+          "--continuous-integration-system=${ci_system}"
         ],
         "resultdb": {
           "enable": true,
@@ -205,7 +209,9 @@
         "precommit_args": [
           "--gerrit-issue=${patch_issue}",
           "--gerrit-patchset=${patch_set}",
-          "--buildbucket-id=${buildbucket_build_id}"
+          "--buildbucket-id=${buildbucket_build_id}",
+          "--code-review-system=${patch_host}",
+          "--continuous-integration-system=${ci_system}"
         ],
         "resultdb": {
           "enable": true,
@@ -574,7 +580,7 @@
             }
           },
           "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com",
-          "shards": 30
+          "shards": 50
         },
         "test": "android_browsertests",
         "test_id_prefix": "ninja://chrome/test:android_browsertests/"
@@ -607,7 +613,9 @@
         "precommit_args": [
           "--gerrit-issue=${patch_issue}",
           "--gerrit-patchset=${patch_set}",
-          "--buildbucket-id=${buildbucket_build_id}"
+          "--buildbucket-id=${buildbucket_build_id}",
+          "--code-review-system=${patch_host}",
+          "--continuous-integration-system=${ci_system}"
         ],
         "resultdb": {
           "enable": true,
@@ -634,7 +642,7 @@
             }
           },
           "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com",
-          "shards": 40
+          "shards": 50
         },
         "test": "chrome_public_test_apk",
         "test_id_prefix": "ninja://chrome/android:chrome_public_test_apk/"
@@ -667,7 +675,9 @@
         "precommit_args": [
           "--gerrit-issue=${patch_issue}",
           "--gerrit-patchset=${patch_set}",
-          "--buildbucket-id=${buildbucket_build_id}"
+          "--buildbucket-id=${buildbucket_build_id}",
+          "--code-review-system=${patch_host}",
+          "--continuous-integration-system=${ci_system}"
         ],
         "resultdb": {
           "enable": true,
@@ -725,7 +735,9 @@
         "precommit_args": [
           "--gerrit-issue=${patch_issue}",
           "--gerrit-patchset=${patch_set}",
-          "--buildbucket-id=${buildbucket_build_id}"
+          "--buildbucket-id=${buildbucket_build_id}",
+          "--code-review-system=${patch_host}",
+          "--continuous-integration-system=${ci_system}"
         ],
         "resultdb": {
           "enable": true,

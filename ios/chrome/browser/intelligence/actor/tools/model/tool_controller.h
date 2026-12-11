@@ -10,6 +10,7 @@
 #import <string>
 
 #import "base/functional/callback.h"
+#import "base/location.h"
 #import "base/memory/raw_ptr.h"
 #import "base/memory/weak_ptr.h"
 #import "base/notimplemented.h"
@@ -68,7 +69,9 @@ class ToolController {
   // Posts `task` on behalf of the currently executing tool. Ignored unless the
   // tool is executing. `task` is dropped if the tool completes, fails or is
   // cancelled before it runs.
-  void PostTaskForActiveTool(base::OnceClosure task);
+  void PostTaskForActiveTool(
+      base::OnceClosure task,
+      const base::Location& location = base::Location::Current());
 
   // Pauses any in-flight tool timer while the task is waiting on the user.
   void Pause();
@@ -107,12 +110,18 @@ class ToolController {
 
   // Posts `callback` with `result`, then moves to `state`. The posted result is
   // dropped if the controller is cancelled or destroyed first.
-  void ReplyAndSetState(ResultCallback callback,
-                        ToolExecutionResult result,
-                        State state);
+  void ReplyAndSetState(
+      ResultCallback callback,
+      ToolExecutionResult result,
+      State state,
+      const base::Location& location = base::Location::Current());
 
   // Called when the tool itself finishes its execution.
   void DidFinishToolExecution(ToolExecutionResult result);
+
+  // Returns true if the controller is in an active invocation state
+  // (`kPreInvoke` or `kInvoking`).
+  bool IsActiveInvocation() const;
 
   // Applies a failure posted by `FailCurrentTool()`.
   void DoFailCurrentTool(mojom::ActionResultCode code);
@@ -121,13 +130,17 @@ class ToolController {
   void RunTaskForActiveTool(base::OnceClosure task);
 
   // Clears the current tool invocation and returns the result.
-  void CompleteToolRequest(ToolExecutionResult result);
+  void CompleteToolRequest(
+      ToolExecutionResult result,
+      const base::Location& location = base::Location::Current());
 
   // Cancels and destroys the active tool and its observation delayer.
   void ResetActiveTool();
 
   void PostValidate(ToolExecutionResult result);
   void PostUpdateTask(ToolExecutionResult result);
+  void PostTimeOfUseValidation(ToolExecutionResult result);
+  void FailTimeOfUseValidation(ToolExecutionResult result);
   void PostInvokeTool(ToolExecutionResult result);
   void WaitForObservation(ToolExecutionResult result);
   void ObservationDelayComplete(

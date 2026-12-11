@@ -7,12 +7,12 @@ import {VisualBrowserProxyImpl} from '../app/visual_browser_proxy.js';
 import type {AudioBrowserProxy} from '../read_aloud/audio_browser_proxy.js';
 import {AudioBrowserProxyImpl} from '../read_aloud/audio_browser_proxy.js';
 import {hasEspeakIdentifier, hasNaturalIdentifier} from '../read_aloud/voice_language_conversions.js';
-import {ReadAnythingPresentationState} from '../read_anything_webui_enums.mojom-webui.js';
+import {ReadAnythingWebUiOwner} from '../read_anything_webui_enums.mojom-webui.js';
 import type {HighlightGranularity} from '../read_anything_webui_enums.mojom-webui.js';
 
 import {isDistilledByReadability} from './common.js';
 import {MetricsBrowserProxyImpl, ReadAnythingMathMlDistillationStatus, ReadAnythingSpeechError, ReadAnythingVoiceType, UmaName} from './metrics_browser_proxy.js';
-import type {MetricsBrowserProxy, ReadAloudSettingsChange, ReadAnythingSettingsAction, ReadAnythingSettingsChange} from './metrics_browser_proxy.js';
+import type {MetricsBrowserProxy, ReadAloudSettingsChange, ReadAnythingAiPlaybackFeedbackDialogOutcome, ReadAnythingSettingsAction, ReadAnythingSettingsChange} from './metrics_browser_proxy.js';
 
 export enum TimeFrom {
   APP = 'App',
@@ -80,6 +80,11 @@ export class ReadAnythingLogger {
 
   logSpeechStopSource(source: number) {
     this.metrics.recordSpeechStopSource(source);
+  }
+
+  logAiFeedbackDialogOutcome(
+      outcome: ReadAnythingAiPlaybackFeedbackDialogOutcome) {
+    this.metrics.recordAiFeedbackDialogOutcome(outcome);
   }
 
   logSpeechError(errorCode: string) {
@@ -223,20 +228,18 @@ export class ReadAnythingLogger {
     const playbackTime = Date.now() - startTime;
     this.metrics.recordSpeechPlaybackLengthLegacy(playbackTime);
 
-    const activePresentationState =
-        this.visualBrowserProxy_.getActivePresentationState();
-    const isImmersiveState = activePresentationState ===
-        ReadAnythingPresentationState.kInImmersiveOverlay;
-    if (!isImmersiveState &&
-        activePresentationState !==
-            ReadAnythingPresentationState.kInSidePanel) {
+    const webUiOwner = this.visualBrowserProxy_.getWebUiOwner();
+    const isImmersiveOverlay =
+        webUiOwner === ReadAnythingWebUiOwner.kImmersiveOverlay;
+    if (!isImmersiveOverlay &&
+        webUiOwner !== ReadAnythingWebUiOwner.kSidePanel) {
       return;
     }
 
     const pageType =
         this.visualBrowserProxy_.isPdf() ? PageType.PDF : PageType.WEB_PAGE;
     const viewMode =
-        isImmersiveState ? ViewMode.FULL_PAGE : ViewMode.SIDE_PANEL;
+        isImmersiveOverlay ? ViewMode.FULL_PAGE : ViewMode.SIDE_PANEL;
     const umaName = `${UmaName.SPEECH_PLAYBACK}.${pageType}In${viewMode}`;
     this.metrics.recordSpeechPlaybackLength(umaName, playbackTime);
   }

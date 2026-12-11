@@ -8,7 +8,7 @@ try {
   function initialize() {
     // This include will be processed at build time by grit.
     // clang-format off
-      // <include src="../../../../third_party/readability/modded_src/Readability.js">
+      // <include src="../../../../third_party/readability/src/Readability.js">
     // clang-format on
     window.Readability = Readability;
   }
@@ -145,11 +145,14 @@ try {
       bases.forEach(b => b.remove());
     }
 
-    const shouldStripUrl = value => hasPotentiallyDanglingMarkup(value) ||
-        (taintedBase && !isAbsoluteUrl(value));
-    const shouldStripValue = (value, isSrcset) => isSrcset ?
-        shouldStripSrcset(value, shouldStripUrl) :
-        shouldStripUrl(value);
+    const shouldStripUrl = value => {
+      return hasPotentiallyDanglingMarkup(value) ||
+          (taintedBase && !isAbsoluteUrl(value));
+    };
+    const shouldStripValue = (value, isSrcset) => {
+      return isSrcset ? shouldStripSrcset(value, shouldStripUrl) :
+                        shouldStripUrl(value);
+    };
 
     const selector = [
       ...URL_ATTRIBUTES.map(attr => `[${attr}]`),

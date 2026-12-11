@@ -685,7 +685,9 @@ void HWNDMessageHandler::GetWindowPlacement(
   WINDOWPLACEMENT wp;
   wp.length = sizeof(wp);
   bool succeeded = !!::GetWindowPlacement(hwnd(), &wp);
-  CHECK(succeeded, base::NotFatalUntil::M163);
+  // TODO(crbug.com/595611866): CHECK-exclusion: Convert to a CHECK once we are
+  // confident it won't be triggered.
+  DCHECK(succeeded);
 
   if (bounds != nullptr) {
     if (wp.showCmd == SW_SHOWNORMAL) {
@@ -792,10 +794,16 @@ void HWNDMessageHandler::SetDwmFrameExtension(DwmFrameState state) {
     if (last_dwm_frame_insets_ == insets) {
       return;
     }
-    last_dwm_frame_insets_ = insets;
-    MARGINS m = {insets.left(), insets.right(), insets.top(), insets.bottom()};
-    DwmExtendFrameIntoClientArea(hwnd(), &m);
+    ExtendDwmFrame(insets);
   }
+}
+
+void HWNDMessageHandler::ExtendDwmFrame(const gfx::Insets& insets) {
+  last_dwm_frame_insets_ = insets;
+  ++dwm_extend_frame_call_count_for_testing_;
+  MARGINS margins = {insets.left(), insets.right(), insets.top(),
+                     insets.bottom()};
+  DwmExtendFrameIntoClientArea(hwnd(), &margins);
 }
 
 void HWNDMessageHandler::SetSize(const gfx::Size& size) {
@@ -1205,7 +1213,9 @@ void HWNDMessageHandler::SetFullscreen(bool fullscreen,
 void HWNDMessageHandler::SetAspectRatio(float aspect_ratio,
                                         const gfx::Size& excluded_margin) {
   // If the aspect ratio is not in the valid range, do nothing.
-  CHECK_GT(aspect_ratio, 0.0f, base::NotFatalUntil::M163);
+  // TODO(crbug.com/593751469): CHECK-exclusion: Convert to a CHECK once we are
+  // confident it won't be triggered.
+  DCHECK_GT(aspect_ratio, 0.0f);
 
   aspect_ratio_ = aspect_ratio;
   excluded_margin_dip_ = excluded_margin;
@@ -2102,7 +2112,23 @@ void HWNDMessageHandler::OnCaptureChanged(HWND window) {
 }
 
 void HWNDMessageHandler::OnClose() {
-  delegate_->HandleClose();
+  // Defer closing asynchronously so a re-entrant WM_CLOSE (for example,
+  // dispatched while the UI thread is inside a synchronous Windows
+  // accessibility or IME callout) cannot synchronously tear down tabs or
+  // widgets underneath an active call stack.
+  if (!handle_close_pending_) {
+    handle_close_pending_ = true;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&HWNDMessageHandler::HandleCloseAsync,
+                                  msg_handler_weak_factory_.GetWeakPtr()));
+  }
+}
+
+void HWNDMessageHandler::HandleCloseAsync() {
+  handle_close_pending_ = false;
+  if (CanDispatchEvent()) {
+    delegate_->HandleClose();
+  }
 }
 
 void HWNDMessageHandler::OnCommand(UINT notification_code,
@@ -2120,9 +2146,15 @@ LRESULT HWNDMessageHandler::OnCreate(CREATESTRUCT* create_struct) {
     // This is part of the magic to emulate layered windows with Aura
     // see the explanation elsewere when we set is_translucent_.
     MARGINS margins = {-1, -1, -1, -1};
+    ++dwm_extend_frame_call_count_for_testing_;
     DwmExtendFrameIntoClientArea(hwnd(), &margins);
 
     ::SetProp(hwnd(), ui::kWindowTranslucent, reinterpret_cast<HANDLE>(1));
+  } else if (base::FeatureList::IsEnabled(
+                 features::kSkipRedundantInitialDwmFrameExtension)) {
+    // Non-translucent HWNDs start with zero DWM frame margins; seed the cache
+    // to skip the first zero-inset `DwmExtendFrameIntoClientArea()` call.
+    last_dwm_frame_insets_ = gfx::Insets();
   }
 
   if (base::win::GetVersion() >= base::win::Version::WIN11 &&
@@ -4027,10 +4059,7 @@ void HWNDMessageHandler::UpdateDwmFrame() {
     if (last_dwm_frame_insets_ == insets) {
       return;
     }
-    last_dwm_frame_insets_ = insets;
-    MARGINS margins = {insets.left(), insets.right(), insets.top(),
-                       insets.bottom()};
-    DwmExtendFrameIntoClientArea(hwnd(), &margins);
+    ExtendDwmFrame(insets);
   }
 }
 

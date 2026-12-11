@@ -57,6 +57,7 @@ import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.back_press.BackPressManager;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.omnibox.FulfillmentMode;
 import org.chromium.chrome.browser.omnibox.FuseboxSessionState;
 import org.chromium.chrome.browser.omnibox.R;
 import org.chromium.chrome.browser.omnibox.fusebox.Fusebox.CurrentTabPlacement;
@@ -80,8 +81,6 @@ import org.chromium.components.omnibox.AutocompleteRequestType;
 import org.chromium.components.omnibox.OmniboxCapabilities;
 import org.chromium.components.omnibox.OmniboxFeatureList;
 import org.chromium.components.omnibox.OmniboxFeatures;
-import org.chromium.components.prefs.PrefChangeRegistrar;
-import org.chromium.components.prefs.PrefChangeRegistrarJni;
 import org.chromium.components.prefs.PrefService;
 import org.chromium.components.search_engines.TemplateUrlService;
 import org.chromium.components.user_prefs.UserPrefs;
@@ -112,7 +111,6 @@ public class FuseboxCoordinatorUnitTest {
     @Mock private FuseboxMetrics mMetrics;
     @Mock private BackPressManager mBackPressManager;
     @Mock private PrefService mPrefService;
-    @Mock private PrefChangeRegistrar.Natives mPrefChangeRegistrarJni;
     @Mock private WindowAndroid mWindowAndroid;
     @Mock private Callback<Boolean> mOnInteractionCompletedCallback;
 
@@ -153,10 +151,8 @@ public class FuseboxCoordinatorUnitTest {
         mPreviewMatchUrlSupplier = ObservableSuppliers.alwaysNull();
         mUrlTextWrappingSupplier = ObservableSuppliers.createNonNull(false);
 
-        UserPrefs.setPrefServiceForTesting(mPrefService);
+        UserPrefs.setPrefServiceForTesting(mProfile, mPrefService);
         lenient().doReturn(true).when(mPrefService).getBoolean(Pref.SHOW_AI_MODE_OMNIBOX_BUTTON);
-        PrefChangeRegistrarJni.setInstanceForTesting(mPrefChangeRegistrarJni);
-        lenient().doReturn(1L).when(mPrefChangeRegistrarJni).init(any(), any());
         AutocompleteController.setInstanceForTesting(mAutocompleteController);
 
         mActivityController = Robolectric.buildActivity(TestActivity.class).setup();
@@ -185,6 +181,9 @@ public class FuseboxCoordinatorUnitTest {
         lenient().doReturn(mAutocompleteInput).when(mSession).getAutocompleteInput();
         lenient().doReturn(mComposebox).when(mSession).getComposeboxQueryControllerBridge();
         lenient().doReturn(mMetrics).when(mSession).getMetrics();
+        SettableNonNullObservableSupplier<@FulfillmentMode Integer> fulfillmentModeSupplier =
+                ObservableSuppliers.createNonNull(FulfillmentMode.SRP);
+        lenient().doReturn(fulfillmentModeSupplier).when(mSession).getFulfillmentModeSupplier();
 
         mCoordinator = createCoordinator(/* isForcedPhoneStyleOmnibox= */ false);
     }
@@ -405,6 +404,17 @@ public class FuseboxCoordinatorUnitTest {
 
     @Test
     @EnableFeatures(OmniboxFeatureList.OMNIBOX_MULTIMODAL_INPUT)
+    public void testDestroyBeforeTemplateUrlServiceAvailable_doesNotAddObserver() {
+        mCoordinator.destroy();
+        mTemplateUrlServiceSupplier.set(mTemplateUrlService);
+        RobolectricUtil.runAllBackgroundAndUiIncludingDelayed();
+
+        verify(mTemplateUrlService, never()).addObserver(mCoordinator);
+        verify(mTemplateUrlService, never()).removeObserver(mCoordinator);
+    }
+
+    @Test
+    @EnableFeatures(OmniboxFeatureList.OMNIBOX_MULTIMODAL_INPUT)
     public void testNtpAiModeButtonPress() {
         mCoordinator.beginInput(mSession);
         RobolectricUtil.runAllBackgroundAndUiIncludingDelayed();
@@ -424,7 +434,8 @@ public class FuseboxCoordinatorUnitTest {
 
         mCoordinator.notifyOmniboxSessionEnded(true);
 
-        verify(mMetrics).notifyOmniboxSessionEnded(eq(true), anyInt(), anyInt(), anyInt(), any());
+        verify(mMetrics)
+                .notifyOmniboxSessionEnded(eq(true), anyInt(), anyInt(), anyInt(), anyInt(), any());
         verify(mMediator).onUserNavigated();
 
         mCoordinator.endInput();
@@ -433,7 +444,9 @@ public class FuseboxCoordinatorUnitTest {
         mCoordinator.beginInput(mSession);
         mCoordinator.notifyOmniboxSessionEnded(false);
 
-        verify(mMetrics).notifyOmniboxSessionEnded(eq(false), anyInt(), anyInt(), anyInt(), any());
+        verify(mMetrics)
+                .notifyOmniboxSessionEnded(
+                        eq(false), anyInt(), anyInt(), anyInt(), anyInt(), any());
         verify(mMediator, never()).onUserNavigated();
     }
 

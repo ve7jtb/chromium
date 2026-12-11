@@ -161,6 +161,14 @@ BASE_DECLARE_FEATURE(kFrameAncestorsHeader);
 COMPONENT_EXPORT(NETWORK_CPP_FLAGS_AND_SWITCHES)
 BASE_DECLARE_FEATURE(kUpdateRequestForCorsRedirect);
 
+// https://crbug.com/566937171
+// Kill switch. Strips the `Authorization` request header when following a
+// non-navigation cross-origin HTTP redirect in `CorsURLLoader`, matching WHATWG
+// Fetch's HTTP-redirect fetch algorithm:
+// https://fetch.spec.whatwg.org/#http-redirect-fetch
+COMPONENT_EXPORT(NETWORK_CPP_FLAGS_AND_SWITCHES)
+BASE_DECLARE_FEATURE(kStripAuthorizationOnCrossOriginRedirect);
+
 // https://crbug.com/513518289
 // When enabled, CorsURLLoader handles CORS redirects in-place via
 // network_loader_->FollowRedirect() rather than restarting the request via
@@ -222,6 +230,11 @@ BASE_DECLARE_FEATURE(kCSPEmbeddedEnforcementTrustedTypes);
 // See https://chromestatus.com/feature/5202380930678784
 COMPONENT_EXPORT(NETWORK_CPP_FLAGS_AND_SWITCHES)
 BASE_DECLARE_FEATURE(kCacheSharingForPervasiveResources);
+
+// Defers SimpleUrlPatternMatcher compilation in SharedResourceChecker until an
+// origin is first requested.
+COMPONENT_EXPORT(NETWORK_CPP_FLAGS_AND_SWITCHES)
+BASE_DECLARE_FEATURE(kLazyPervasiveResourcePatterns);
 
 // When enabled along with kCacheSharingForPervasiveResources, pervasive
 // shared dictionaries are supported via an unpartitioned, single-keyed store.
@@ -450,6 +463,44 @@ BASE_DECLARE_FEATURE(kEnforceStorageAccessApiRestrictions);
 // committed bytes into the Mojo data pipe buffer on completion.
 COMPONENT_EXPORT(NETWORK_CPP_FLAGS_AND_SWITCHES)
 BASE_DECLARE_FEATURE(kStageNetToMojoBuffer);
+
+// Primary kill-switch and rollout feature for Moderation of unLinkable
+// Endorsements (MoLE):
+// https://github.com/Moderation-of-unLinkable-Endorsements
+// https://chromestatus.com/feature/5159473248337920
+COMPONENT_EXPORT(NETWORK_CPP_FLAGS_AND_SWITCHES)
+BASE_DECLARE_FEATURE(kMole);
+
+// Duration for which a site's moderator binding is locked in.
+// TODO(crbug.com/592296875): Finalize min/max lock-in duration bounds before
+// Origin Trial.
+COMPONENT_EXPORT(NETWORK_CPP_FLAGS_AND_SWITCHES)
+BASE_DECLARE_FEATURE_PARAM(base::TimeDelta, kMoleLockInDuration);
+
+// Maximum number of active moderators allowed per site.
+// TODO(crbug.com/592296875): Enforce the joint Private State Token + MOLE
+// provider slot cap (<= 2 combined per top-level site) before Origin Trial.
+COMPONENT_EXPORT(NETWORK_CPP_FLAGS_AND_SWITCHES)
+BASE_DECLARE_FEATURE_PARAM(int, kMoleMaxModeratorsPerSite);
+
+// Sliding window duration for the per-site MOLE presentation rate limit.
+COMPONENT_EXPORT(NETWORK_CPP_FLAGS_AND_SWITCHES)
+BASE_DECLARE_FEATURE_PARAM(base::TimeDelta, kMolePresentationCooldownWindow);
+
+// Maximum number of MOLE presentations allowed per (site, moderator) within
+// `kMolePresentationCooldownWindow`.
+COMPONENT_EXPORT(NETWORK_CPP_FLAGS_AND_SWITCHES)
+BASE_DECLARE_FEATURE_PARAM(int, kMoleMaxPresentationsPerSiteWindow);
+
+// When enabled, the browser process builds the DevTools Network lifecycle
+// events (requestWillBeSent, responseReceived, dataReceived, loadingFinished,
+// loadingFailed, and others) from typed reports that the renderer sends. The
+// reports have no connection or security data. The network service sends that
+// data for each response to the browser process as a DevToolsResponseRecord on
+// the DevToolsResponseRecordSink pipe, and the browser process adds it to the
+// events. See content/browser/devtools/protocol/network_events_in_browser.md.
+COMPONENT_EXPORT(NETWORK_CPP_FLAGS_AND_SWITCHES)
+BASE_DECLARE_FEATURE(kDevToolsNetworkEventsInBrowser);
 
 }  // namespace network::features
 

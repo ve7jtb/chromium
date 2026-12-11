@@ -42,13 +42,7 @@ struct GlicExperimentalTriggeringFeatureParams {
   base::TimeDelta load_timeout = base::Seconds(10);
 };
 
-struct GlicPdfAutoOpenFeatureParams {
-  bool with_onboarding = true;
-  base::TimeDelta cooldown = base::Hours(1);
-};
-
 struct GlicPdfSummarizeFeatureParams {
-  int arm = 3;
   bool use_long_button_text = false;
 };
 
@@ -114,6 +108,14 @@ struct GlicTextSelectionContextMenuFeatureParams {
   bool auto_submit = false;
 };
 
+struct GlicNetworkWarmupFeatureParams {
+  bool enabled = false;
+  base::TimeDelta interval = base::Days(1);
+  base::TimeDelta startup_delay = base::Seconds(30);
+  bool allow_cellular = false;
+  bool use_performance_manager = false;
+};
+
 enum class WebActuationStringId {
   kSublabel,
   kSublabelLearnMoreAriaLabel,
@@ -131,24 +133,17 @@ enum class WebActuationAction {
 
 struct GlicWebActuationOptionalSettings {
   struct Consider2Links {
-    struct AriaLabels {
-      int safely_id = 0;
-      int unexpected_results_id = 0;
-    };
-
     std::string safely_url;
     std::string unexpected_results_url;
-    std::optional<AriaLabels> aria_labels;
+    int safely_aria_label_id = 0;
+    int unexpected_results_aria_label_id = 0;
   };
 
-  // Whether `WebActuationStringId::kSublabel` expects placeholders ($1:
-  // `kSublabelLearnMoreAriaLabel`, $2: `IDS_SETTINGS_OPENS_IN_NEW_TAB`).
-  bool sublabel_has_aria_placeholders = false;
   // Optional country-variant resource ID for
   // `WebActuationStringId::kConsider2`.
   std::optional<int> consider_2_country_variant_id;
   // Present when `WebActuationStringId::kConsider2` expects link placeholders
-  // ($1/$2, and optionally $3/$4/$5 for accessible labels).
+  // ($1/$2 for URLs and $3/$4/$5 for accessible labels).
   std::optional<Consider2Links> consider_2_links;
 };
 
@@ -275,7 +270,6 @@ class GlicProviderSpec {
   virtual bool SupportsFeature(GlicFeature feature) const = 0;
   virtual GlicExperimentalTriggeringFeatureParams
   GetExperimentalTriggeringFeatureParams() const = 0;
-  virtual GlicPdfAutoOpenFeatureParams GetPdfAutoOpenFeatureParams() const = 0;
   virtual GlicPdfSummarizeFeatureParams GetPdfSummarizeFeatureParams()
       const = 0;
   virtual GlicSelectionInlineCueFeatureParams
@@ -285,6 +279,8 @@ class GlicProviderSpec {
       const = 0;
   virtual GlicTextSelectionContextMenuFeatureParams
   GetTextSelectionContextMenuFeatureParams() const = 0;
+  virtual GlicNetworkWarmupFeatureParams GetNetworkWarmupFeatureParams()
+      const = 0;
   // Whether this provider's guest supports server-side rendering.
   virtual bool SupportsSsr() const = 0;
   // Whether this provider's NoWebview guest loads the Glic API bundle from

@@ -28,6 +28,7 @@
 #include "base/types/expected.h"
 #include "base/types/expected_macros.h"
 #include "base/values.h"
+#include "build/android_buildflags.h"
 #include "build/build_config.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_task.h"
@@ -48,9 +49,9 @@
 #include "chrome/browser/glic/host/glic.mojom.h"
 #include "chrome/browser/glic/host/glic_client_data_storage.h"
 #include "chrome/browser/glic/host/glic_features.mojom-features.h"
-#include "chrome/browser/glic/host/glic_no_webview_contents_manager.h"
 #include "chrome/browser/glic/host/glic_web_client_manager.h"
 #include "chrome/browser/glic/host/glic_web_contents_manager.h"
+#include "chrome/browser/glic/host/glic_web_contents_manager_impl.h"
 #include "chrome/browser/glic/host/glic_web_contents_warming_pool.h"
 #include "chrome/browser/glic/host/guest_util.h"
 #include "chrome/browser/glic/host/host.h"
@@ -71,6 +72,7 @@
 #include "chrome/browser/glic/test_support/glic_api_test_passkeys.h"
 #include "chrome/browser/glic/test_support/glic_browser_test.h"
 #include "chrome/browser/glic/test_support/glic_histogram_tester.h"
+#include "chrome/browser/glic/test_support/initiator_capturing_navigation_observer.h"
 #include "chrome/browser/interstitials/security_interstitial_page_test_utils.h"
 #include "chrome/browser/permissions/system/mock_platform_handle.h"
 #include "chrome/browser/permissions/system/system_permission_settings.h"
@@ -131,8 +133,11 @@
 #include "components/version_info/version_info.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
+#include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_process_host.h"
 #include "content/public/browser/render_widget_host.h"
+#include "content/public/browser/site_instance.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/content_features.h"
 #include "content/public/test/browser_test.h"
@@ -256,7 +261,6 @@ struct TestParams {
   bool enable_scroll_to_pdf = false;
   bool trust_first_onboarding_arm1 = false;
   bool trust_first_onboarding_arm2 = false;
-  bool auto_open_pdf = false;
   bool skills_v2 = false;
   bool enable_embedded_pdf_bytes_extraction = false;
   bool enable_execute_js = false;
@@ -295,9 +299,6 @@ class WithTestParams : public testing::WithParamInterface<TestParams> {
     }
     if (info.param.trust_first_onboarding_arm2) {
       result.push_back("TrustFirstOnboardingArm2");
-    }
-    if (info.param.auto_open_pdf) {
-      result.push_back("AutoOpenPdf");
     }
     if (info.param.skills_v2) {
       result.push_back("SkillsV2");
@@ -380,6 +381,7 @@ class GlicApiTest : public GlicApiBrowserTest,
         /*enabled_features=*/
         {{features::kGlic, {}},
          {features::kGlicProcessCounterAbuseVerdict, {}},
+         {features::kGlicReportScriptToolRejections, {}},
          {features::kGlicWebContentsWarming,
           {// Effectively disable warming in this test, as it can make
            // understanding logs difficult. Note that disabling this feature
@@ -720,7 +722,8 @@ class GlicApiTestWithExperimentalTriggeringScreenshot : public GlicApiTest {
     if (!active_tab) {
       return base::unexpected("No active tab found in TabListInterface");
     }
-    task->ObserveTabOnce(active_tab->GetHandle());
+    task->ObserveActorSurfaceOnce(
+        actor::ActorSurfaceHandle::From(active_tab->GetHandle()));
     return task_id;
   }
 
@@ -2430,14 +2433,14 @@ IN_PROC_BROWSER_TEST_P(GlicApiTestWithWebContentsWarming,
       coordinator().GetWebContentsWarmingPoolForTesting().TakeContainer();
   ASSERT_TRUE(container);
 
-  auto* no_webview_manager =
-      static_cast<GlicNoWebviewContentsManager*>(container.get());
-  ASSERT_TRUE(no_webview_manager->guest_contents());
+  auto* contents_manager =
+      static_cast<GlicWebContentsManagerImpl*>(container.get());
+  ASSERT_TRUE(contents_manager->guest_contents());
   ASSERT_TRUE(base::test::RunUntil([&]() {
-    return no_webview_manager->web_client_manager()
+    return contents_manager->web_client_manager()
         .has_pending_web_client_receiver_for_testing();
   }));
-  ASSERT_TRUE(content::WaitForLoadStop(no_webview_manager->guest_contents()));
+  ASSERT_TRUE(content::WaitForLoadStop(contents_manager->guest_contents()));
 }
 
 IN_PROC_BROWSER_TEST_P(GlicApiTest, testCreateTabSimple) {
@@ -3029,8 +3032,7 @@ IN_PROC_BROWSER_TEST_P(GlicApiFloatyTest, testResizeWindowTooSmall) {
   ExecuteJsTest();
 
   gfx::Rect final_widget_bounds = glic_widget->GetWindowBoundsInScreen();
-  ASSERT_EQ(expected_size,
-            glic_widget->WidgetToVisibleBounds(final_widget_bounds).size());
+  ASSERT_EQ(expected_size, final_widget_bounds.size());
 }
 #endif
 
@@ -3065,8 +3067,7 @@ IN_PROC_BROWSER_TEST_P(GlicApiFloatyTest, testResizeWindowWithinBounds) {
   GlicWidget* glic_widget = GetGlicWidget();
   ASSERT_TRUE(glic_widget);
   gfx::Rect final_widget_bounds = glic_widget->GetWindowBoundsInScreen();
-  ASSERT_EQ(expected_size,
-            glic_widget->WidgetToVisibleBounds(final_widget_bounds).size());
+  ASSERT_EQ(expected_size, final_widget_bounds.size());
 }
 #endif
 
@@ -3159,7 +3160,7 @@ IN_PROC_BROWSER_TEST_P(GlicApiTest, MAYBE_testSorryPageBeforeInitialize) {
           "failWith", "navigateToSorryPageBeforeInitialize")),
   });
   ASSERT_OK(
-      WaitForGuestState(GlicNoWebviewContentsManager::GuestState::kGuestError));
+      WaitForGuestState(GlicWebContentsManagerImpl::GuestState::kGuestError));
   ASSERT_TRUE(instance->IsShowing());
 
   auto* old_frame = FindGlicGuestMainFrame();
@@ -3177,8 +3178,8 @@ IN_PROC_BROWSER_TEST_P(GlicApiTest, MAYBE_testSorryPageBeforeInitialize) {
   }));
   ASSERT_OK(WaitForDisplayState(
       features::IsGlicNativeLoadingPlaceholderEnabled()
-          ? GlicNoWebviewContentsManager::DisplayState::kShowingNativeLoading
-          : GlicNoWebviewContentsManager::DisplayState::kShowingOverlay));
+          ? GlicWebContentsManagerImpl::DisplayState::kShowingNativeLoading
+          : GlicWebContentsManagerImpl::DisplayState::kShowingOverlay));
   ExecuteJsTest({
       .params = base::Value(base::DictValue().Set("failWith", "none")),
   });
@@ -3198,7 +3199,7 @@ IN_PROC_BROWSER_TEST_P(GlicApiTest, MAYBE_testSorryPageAfterInitialize) {
           "failWith", "navigateToSorryPageAfterInitialize")),
   });
   ASSERT_OK(
-      WaitForGuestState(GlicNoWebviewContentsManager::GuestState::kGuestError));
+      WaitForGuestState(GlicWebContentsManagerImpl::GuestState::kGuestError));
   ASSERT_TRUE(instance->IsShowing());
 
   auto* old_frame = FindGlicGuestMainFrame();
@@ -3216,8 +3217,8 @@ IN_PROC_BROWSER_TEST_P(GlicApiTest, MAYBE_testSorryPageAfterInitialize) {
   })) << "Glic guest frame never changed.";
   ASSERT_OK(WaitForDisplayState(
       features::IsGlicNativeLoadingPlaceholderEnabled()
-          ? GlicNoWebviewContentsManager::DisplayState::kShowingNativeLoading
-          : GlicNoWebviewContentsManager::DisplayState::kShowingOverlay));
+          ? GlicWebContentsManagerImpl::DisplayState::kShowingNativeLoading
+          : GlicWebContentsManagerImpl::DisplayState::kShowingOverlay));
   ExecuteJsTest({
       .params = base::Value(base::DictValue().Set("failWith", "none")),
   });
@@ -3244,7 +3245,7 @@ IN_PROC_BROWSER_TEST_P(GlicApiTest, testNoClientCreated) {
   ASSERT_FALSE(instance->host().IsWebClientConnected());
   ASSERT_FALSE(instance->host().client_load_error_reason().has_value());
 
-  auto* manager = static_cast<GlicNoWebviewContentsManager*>(
+  auto* manager = static_cast<GlicWebContentsManagerImpl*>(
       instance->host().contents_manager());
   ASSERT_TRUE(manager);
   ASSERT_TRUE(content::WaitForLoadStop(instance->host().web_client_contents()));
@@ -3330,14 +3331,6 @@ class GlicGetHostCapabilityApiTest : public GlicApiBrowserTest,
       disabled_features.push_back(features::kGlicScrollTo);
     }
 
-    if (GetParam().auto_open_pdf) {
-      enabled_features.push_back(
-          {features::kAutoOpenGlicForPdf,
-           {{"AutoOpenGlicForPdfWithOnboarding", "true"}}});
-    } else {
-      disabled_features.push_back(features::kAutoOpenGlicForPdf);
-    }
-
     if (GetParam().skills_v2) {
       enabled_features.push_back({features::kSkillsWebViewV2Enabled, {}});
     } else {
@@ -3409,10 +3402,6 @@ IN_PROC_BROWSER_TEST_P(GlicGetHostCapabilityApiTest, testGetHostCapabilities) {
   if (base::FeatureList::IsEnabled(features::kGlicWebDragAndDropFileUpload)) {
     expected_capabilities.Append(
         std::to_underlying(mojom::HostCapability::kImgWebDragDrop));
-  }
-  if (GetParam().auto_open_pdf) {
-    expected_capabilities.Append(
-        std::to_underlying(mojom::HostCapability::kPdfZeroState));
   }
   if (base::FeatureList::IsEnabled(features::kGlicInvoke)) {
     expected_capabilities.Append(
@@ -3873,8 +3862,11 @@ IN_PROC_BROWSER_TEST_P(GlicApiActorTest, testDialogResponseCallOrder) {
 
 IN_PROC_BROWSER_TEST_P(GlicApiTest, testPopupOpens) {
   ASSERT_OK(OpenGlicForActiveTab());
+  content::RenderFrameHost* guest_rfh = FindGlicGuestMainFrame();
+  ASSERT_TRUE(guest_rfh);
   EXPECT_EQ(GetPopupCount(), 0);
-  content::TestNavigationObserver observer(GURL("https://www.chromium.org"));
+  InitiatorCapturingNavigationObserver observer(
+      GURL("https://www.chromium.org"));
   observer.WatchExistingWebContents();
   observer.StartWatchingNewWebContents();
   BrowserCreatedWaiter popup_waiter;
@@ -3884,29 +3876,85 @@ IN_PROC_BROWSER_TEST_P(GlicApiTest, testPopupOpens) {
   EXPECT_EQ(popup->GetType(), BrowserWindowInterface::TYPE_POPUP);
   observer.Wait();
   EXPECT_EQ(GetPopupCount(), 1);
+  EXPECT_TRUE(observer.last_is_renderer_initiated());
+  EXPECT_EQ(observer.last_initiator_origin(),
+            guest_rfh->GetLastCommittedOrigin());
+  EXPECT_EQ(observer.last_initiator_frame_token(), guest_rfh->GetFrameToken());
+  EXPECT_EQ(observer.last_initiator_process_id(),
+            guest_rfh->GetProcess()->GetID());
+  EXPECT_TRUE(observer.last_has_initiator_navigation_state());
+  content::WebContents* new_contents = observer.last_navigated_web_contents();
+  ASSERT_TRUE(new_contents);
+  EXPECT_FALSE(new_contents->HasOpener());
+  EXPECT_FALSE(guest_rfh->GetSiteInstance()->IsRelatedSiteInstance(
+      new_contents->GetPrimaryMainFrame()->GetSiteInstance()));
 }
 
 IN_PROC_BROWSER_TEST_P(GlicApiTest, testWindowOpenOpensTab) {
   ASSERT_OK(OpenGlicForActiveTab());
+  content::RenderFrameHost* guest_rfh = FindGlicGuestMainFrame();
+  ASSERT_TRUE(guest_rfh);
   EXPECT_EQ(GetTabListInterface()->GetTabCount(), 1);
+  InitiatorCapturingNavigationObserver observer(
+      GURL("https://www.chromium.org"));
+  observer.WatchExistingWebContents();
+  observer.StartWatchingNewWebContents();
   ExecuteJsTest();
+  observer.Wait();
   ASSERT_TRUE(base::test::RunUntil(
       [&]() { return GetTabListInterface()->GetTabCount() == 2; }));
   EXPECT_EQ(
       GetTabListInterface()->GetActiveTab()->GetContents()->GetVisibleURL(),
       GURL("https://www.chromium.org"));
+  EXPECT_TRUE(observer.last_is_renderer_initiated());
+  EXPECT_EQ(observer.last_initiator_origin(),
+            guest_rfh->GetLastCommittedOrigin());
+  EXPECT_EQ(observer.last_initiator_frame_token(), guest_rfh->GetFrameToken());
+  EXPECT_EQ(observer.last_initiator_process_id(),
+            guest_rfh->GetProcess()->GetID());
+  EXPECT_TRUE(observer.last_has_initiator_navigation_state());
+  content::WebContents* new_contents = observer.last_navigated_web_contents();
+  ASSERT_TRUE(new_contents);
+  EXPECT_FALSE(new_contents->HasOpener());
+  EXPECT_FALSE(guest_rfh->GetSiteInstance()->IsRelatedSiteInstance(
+      new_contents->GetPrimaryMainFrame()->GetSiteInstance()));
 }
 
 #if !BUILDFLAG(IS_ANDROID)
 IN_PROC_BROWSER_TEST_P(GlicApiTest, testCtrlClickLinkOpensTab) {
   ASSERT_OK(OpenGlicForActiveTab());
+  content::RenderFrameHost* guest_rfh = FindGlicGuestMainFrame();
+  ASSERT_TRUE(guest_rfh);
   EXPECT_EQ(GetTabListInterface()->GetTabCount(), 1);
+  // Ctrl+Click in the main frame consumes transient user activation in Blink's
+  // `FrameLoader::StartNavigation()` before sending `FrameHost::OpenURL`, so
+  // `PrivilegedWebContents::OpenURLFromTab()` falls back to a real
+  // browser-side user interaction (which synthetic `dispatchEvent(new
+  // MouseEvent(...))` inside `ExecuteJsTest()` does not produce).
+  SimulateGuestUserInteraction();
+  InitiatorCapturingNavigationObserver observer(
+      GURL("https://www.chromium.org"));
+  observer.WatchExistingWebContents();
+  observer.StartWatchingNewWebContents();
   ExecuteJsTest();
+  observer.Wait();
   ASSERT_TRUE(base::test::RunUntil(
       [&]() { return GetTabListInterface()->GetTabCount() == 2; }));
   EXPECT_EQ(
       GetTabListInterface()->GetActiveTab()->GetContents()->GetVisibleURL(),
       GURL("https://www.chromium.org"));
+  EXPECT_TRUE(observer.last_is_renderer_initiated());
+  EXPECT_EQ(observer.last_initiator_origin(),
+            guest_rfh->GetLastCommittedOrigin());
+  EXPECT_EQ(observer.last_initiator_frame_token(), guest_rfh->GetFrameToken());
+  EXPECT_EQ(observer.last_initiator_process_id(),
+            guest_rfh->GetProcess()->GetID());
+  EXPECT_TRUE(observer.last_has_initiator_navigation_state());
+  content::WebContents* new_contents = observer.last_navigated_web_contents();
+  ASSERT_TRUE(new_contents);
+  EXPECT_FALSE(new_contents->HasOpener());
+  EXPECT_FALSE(guest_rfh->GetSiteInstance()->IsRelatedSiteInstance(
+      new_contents->GetPrimaryMainFrame()->GetSiteInstance()));
 }
 #endif
 
@@ -5057,6 +5105,7 @@ IN_PROC_BROWSER_TEST_P(GlicApiTest,
 class GlicApiTestWithGeminiActOnWebPolicy : public GlicApiTest {
  public:
   GlicApiTestWithGeminiActOnWebPolicy() {
+    glic_test_environment().SetForceSigninAndModelExecutionCapability(false);
     scoped_feature_list_.InitWithFeaturesAndParameters(
         {{features::kGlicActor,
           {{features::kGlicActorEnterprisePrefDefault.name,
@@ -5382,7 +5431,8 @@ IN_PROC_BROWSER_TEST_P(GlicApiTest, testStopMicrophone) {
   ContinueJsTest();
 }
 
-#if BUILDFLAG(IS_ANDROID)
+// GlicVoice is off on desktop Android form factors.
+#if BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_DESKTOP_ANDROID)
 class GlicApiTestWithGlicVoice : public GlicApiTest {
  public:
   GlicApiTestWithGlicVoice() {
@@ -5429,7 +5479,7 @@ IN_PROC_BROWSER_TEST_P(GlicApiTestWithGlicVoice,
   ASSERT_OK(CloseGlicForTabAndWait(GetTabListInterface()->GetActiveTab()));
   ContinueJsTest();
 }
-#endif  // BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_DESKTOP_ANDROID)
 
 IN_PROC_BROWSER_TEST_P(GlicApiTest, testSetSyntheticExperimentState) {
   ASSERT_OK(OpenGlicForActiveTab());
@@ -5649,10 +5699,12 @@ IN_PROC_BROWSER_TEST_P(GlicApiTest,
 
   // Add favicon to the webcontents.
   const char* script =
-      "var link = document.createElement('link');"
-      "link.rel = 'icon';"
-      "link.href= '../../../glic/youtube_favicon_16x16.png';"
-      "document.head.appendChild(link);";
+      R"js(
+        var link = document.createElement('link');
+        link.rel = 'icon';
+        link.href = '../../../glic/youtube_favicon_16x16.png';
+        document.head.appendChild(link);
+      )js";
   ASSERT_TRUE(content::ExecJs(tab0->GetContents(), script));
 
   ContinueJsTest({.instance = tab1_instance});
@@ -6052,12 +6104,12 @@ INSTANTIATE_TEST_SUITE_P(,
                          DefaultTestParamSet(),
                          &WithTestParams::PrintTestVariant);
 
-#if BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_DESKTOP_ANDROID)
 INSTANTIATE_TEST_SUITE_P(,
                          GlicApiTestWithGlicVoice,
                          DefaultTestParamSet(),
                          &WithTestParams::PrintTestVariant);
-#endif  // BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_DESKTOP_ANDROID)
 
 INSTANTIATE_TEST_SUITE_P(,
                          GlicApiTestWithRequestMonitor,
@@ -6072,8 +6124,6 @@ INSTANTIATE_TEST_SUITE_P(
     testing::Values(TestParams{},
                     TestParams{.enable_scroll_to_pdf = true},
                     TestParams{.trust_first_onboarding_arm2 = true},
-                    TestParams{.trust_first_onboarding_arm2 = true,
-                               .auto_open_pdf = true},
                     TestParams{.skills_v2 = true},
                     TestParams{.enable_embedded_pdf_bytes_extraction = true},
                     TestParams{.enable_execute_js = true},

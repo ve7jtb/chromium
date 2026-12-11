@@ -117,25 +117,6 @@ URLValidationResult GetUrlValidationResult(const GURL& url) {
   return URLValidationResult::kShouldAppend;
 }
 
-// Returns true if the request to `url` on the given `incognito` mode should
-// include a variations header.
-//
-// The header should be added to `network::ResourceRequest::cors_exempt_headers`
-// rather than `headers`, to be exempted from CORS checks, and to avoid exposing
-// the header to service workers.
-bool ShouldAppendVariationsHeader(const GURL& url, InIncognito incognito) {
-  // Note the criteria for attaching client experiment headers:
-  // 1. We only transmit to Google owned domains which can evaluate
-  // experiments.
-  //    1a. These include hosts which have a standard postfix such as:
-  //         *.doubleclick.net or *.googlesyndication.com or
-  //         exactly www.googleadservices.com or
-  //         international TLD domains *.google.<TLD> or *.youtube.<TLD>.
-  // 2. Only transmit for non-Incognito profiles.
-  return incognito == InIncognito::kNo &&
-         GetUrlValidationResult(url) == URLValidationResult::kShouldAppend;
-}
-
 // Returns non-empty `std::string` if `variations_headers` has a header value
 // to add for `is_first_party_context`, or returns `std::nullopt` otherwise.
 std::optional<std::string> GetHeaderValue(
@@ -243,6 +224,12 @@ bool IsFirstPartyContextImpl(
 // for these kinds of requests, ResourceRequest::TrustedParams is not populated.
 bool IsFirstPartyContext(Owner owner,
                          const network::ResourceRequest& resource_request) {
+  if (resource_request.isolated_world_origin.has_value()) {
+    // Requests initiated from an isolated world (e.g. a content script) are
+    // not first-party Google contexts, even when injected into a Google page.
+    LogRequestContextHistogram(kNonGooglePageInitiated);
+    return false;
+  }
   const net::IsolationInfo* isolation_info =
       resource_request.trusted_params
           ? &resource_request.trusted_params->isolation_info
@@ -350,10 +337,17 @@ bool AppendVariationsHeaderWithCustomValue(
   return false;
 }
 
-bool AppendVariationsHeaderUnknownSignedIn(const GURL& url,
-                                           InIncognito incognito,
-                                           network::ResourceRequest* request) {
-  return AppendVariationsHeader(url, incognito, SignedIn::kNo, request);
+bool ShouldAppendVariationsHeader(const GURL& url, InIncognito incognito) {
+  // Note the criteria for attaching client experiment headers:
+  // 1. We only transmit to Google owned domains which can evaluate
+  // experiments.
+  //    1a. These include hosts which have a standard postfix such as:
+  //         *.doubleclick.net or *.googlesyndication.com or
+  //         exactly www.googleadservices.com or
+  //         international TLD domains *.google.<TLD> or *.youtube.<TLD>.
+  // 2. Only transmit for non-Incognito profiles.
+  return incognito == InIncognito::kNo &&
+         GetUrlValidationResult(url) == URLValidationResult::kShouldAppend;
 }
 
 void RemoveVariationsHeaderIfNeeded(
@@ -364,6 +358,19 @@ void RemoveVariationsHeaderIfNeeded(
   if (!ShouldAppendVariationsHeader(redirect_info.new_url, incognito)) {
     to_be_removed_headers->push_back(kClientDataHeader);
   }
+}
+
+void SetVariationsRedirectCallback(network::SimpleURLLoader* loader,
+                                   InIncognito incognito) {
+  loader->SetOnRedirectCallback(base::BindRepeating(
+      [](InIncognito incognito, const GURL& url_before_redirect,
+         const net::RedirectInfo& redirect_info,
+         const network::mojom::URLResponseHead& response_head,
+         std::vector<std::string>* to_be_removed_headers) {
+        RemoveVariationsHeaderIfNeeded(redirect_info, response_head, incognito,
+                                       to_be_removed_headers);
+      },
+      incognito));
 }
 
 std::unique_ptr<network::SimpleURLLoader>
@@ -377,26 +384,9 @@ CreateSimpleURLLoaderWithVariationsHeader(
   std::unique_ptr<network::SimpleURLLoader> simple_url_loader =
       network::SimpleURLLoader::Create(std::move(request), annotation_tag);
   if (variations_headers_added) {
-    simple_url_loader->SetOnRedirectCallback(base::BindRepeating(
-        [](InIncognito incognito, const GURL& url_before_redirect,
-           const net::RedirectInfo& redirect_info,
-           const network::mojom::URLResponseHead& response_head,
-           std::vector<std::string>* to_be_removed_headers) {
-          RemoveVariationsHeaderIfNeeded(redirect_info, response_head,
-                                         incognito, to_be_removed_headers);
-        },
-        incognito));
+    SetVariationsRedirectCallback(simple_url_loader.get(), incognito);
   }
   return simple_url_loader;
-}
-
-std::unique_ptr<network::SimpleURLLoader>
-CreateSimpleURLLoaderWithVariationsHeaderUnknownSignedIn(
-    std::unique_ptr<network::ResourceRequest> request,
-    InIncognito incognito,
-    const net::NetworkTrafficAnnotationTag& annotation_tag) {
-  return CreateSimpleURLLoaderWithVariationsHeader(
-      std::move(request), incognito, SignedIn::kNo, annotation_tag);
 }
 
 bool HasVariationsHeader(const network::ResourceRequest& request) {
@@ -412,11 +402,6 @@ bool GetVariationsHeader(const network::ResourceRequest& request,
     out->swap(header_value.value());
   }
   return header_value.has_value();
-}
-
-bool ShouldAppendVariationsHeaderForTesting(const GURL& url,  // IN-TEST
-                                            InIncognito incognito) {
-  return ShouldAppendVariationsHeader(url, incognito);
 }
 
 void UpdateCorsExemptHeaderForVariations(

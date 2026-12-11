@@ -157,21 +157,27 @@ BASE_DECLARE_FEATURE(kNewGeolocationPermissionDelegate);
 // Used to enable a different method of zooming web pages.
 BASE_DECLARE_FEATURE(kWebPageAlternativeTextZoom);
 
+// Used to enable a different method of evaluating JavaScript in iframes.
+BASE_DECLARE_FEATURE(kWebFrameAlternativeJavaScriptEvaluation);
+
 // When enabled on iOS 27+, disables DOM clobbering of built-in properties in
 // `ContentWorld::kIsolatedWorld`.
 BASE_DECLARE_FEATURE(kIsolatedWorldDisableLegacyBuiltinOverrides);
 
-// Feature flag to enable keeping web views rendering while the scene that hosts
-// them is in the background.
-BASE_DECLARE_FEATURE(kBackgroundedSceneRenderingMode);
+// Feature flag for sustained page mode.
+BASE_DECLARE_FEATURE(kSustainedPageMode);
 
-// Returns whether backgrounded scene rendering mode is enabled for web views.
-bool IsBackgroundedSceneRenderingModeEnabled();
+// Returns whether sustained page mode is enabled for web views.
+bool IsSustainedPageModeEnabled();
 
 // Enable to avoid unnecessary `WKBackForwardList` scans when reading
 // navigation items.
 // TODO(crbug.com/592225692): Remove this flag once the experiment is complete.
 BASE_DECLARE_FEATURE(kOptimizeWKBackForwardListAccess);
+
+// Defers SSL status updates when WKWebView security features change until the
+// next run loop iteration.
+BASE_DECLARE_FEATURE(kDeferSSLStatusUpdateOnSecurityFeaturesChange);
 
 }  // namespace web::features
 

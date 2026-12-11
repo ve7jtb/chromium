@@ -17,74 +17,122 @@
 
 import {
   ChromiumBidi,
+  GoogSession,
+  InvalidArgumentException,
   UnsupportedOperationException,
   type BrowsingContext,
-  type CommandData,
-  type GoogSession,
 } from '../../../protocol/protocol.js';
-import {Mutex} from '../../../utils/Mutex.js';
-import type {BrowsingContextImpl} from '../context/BrowsingContextImpl.js';
+import {uuidv4} from '../../../utils/uuid.js';
 import type {BrowsingContextStorage} from '../context/BrowsingContextStorage.js';
 
-// Aliases of the generated types, so `goog.cddl` stays the source of truth.
-type AclEntry = GoogSession.AclEntry;
-export type AclConfig = GoogSession.Acl;
+/**
+ * Access of a restricted session to a top-level navigable, as the embedder
+ * (e.g. the browser) sees it:
+ * - `none`: no access.
+ * - `read`: commands and events that only read the state of the navigable.
+ * - `write`: `read`, and commands that change the navigable.
+ * The mapper maps each command and event to a level, so the embedder sees only
+ * navigables and levels.
+ */
+export type TabAccessLevel = 'none' | 'read' | 'write';
+
+/** Access level that the mapper can request from the embedder. */
+export type RequestableTabAccessLevel = Exclude<TabAccessLevel, 'none'>;
+
+/** Decision of the embedder on an access request. */
+export type RequestAccessDecision =
+  | {approved: true}
+  | {
+      approved: false;
+      /** Optional embedder text that says why the request is refused. */
+      reason?: string;
+    };
 
 /**
- * Lets the embedder (e.g. the browser) decide on the requested ACL, e.g. by
- * asking the user. `reason` is untrusted client text. Resolves with the ACL the
- * embedder allows, which becomes the session ACL, and with what it refused, if
- * anything. Called on every client-requested ACL change (`goog:session.setAcl`),
- * so the embedder always knows the session ACL.
+ * Listener that the embedder invokes when the access of the session changes
+ * (e.g. when the user revokes access). `navigables` has the new level of each
+ * changed top-level navigable; other navigables keep their level.
  */
-export type UpdateAclHandler = (
-  requestedAcl: AclConfig,
+export type OnAccessChangedListener = (
+  navigables: Record<BrowsingContext.BrowsingContext, TabAccessLevel>,
   reason?: string,
-) => Promise<GoogSession.SetAclResult>;
+) => void;
 
 /**
- * Listener invoked by the embedder when the user or browser updates the
- * session ACL (e.g. when the user revokes permissions).
- */
-export type OnAclChangedListener = (acl: AclConfig, reason?: string) => void;
-
-/**
- * Embedder interface for controlling the session ACL in restricted sessions.
+ * Embedder interface for controlling the access of restricted sessions. The
+ * mapper owns the access grants and the table that maps each command and
+ * event to an access level.
  */
 export interface AclHandler {
   /**
-   * Called by `goog:session.setAcl` with the normalized desired ACL and
-   * optional untrusted client `reason`. If the embedder invokes the
-   * `setOnAclChanged` listener while a `setAcl` call is in flight, the pending
-   * `setAcl` call must resolve with the latest effective ACL (accounting for
-   * those updates) or reject, because its resolved `acl` overwrites the stored
-   * ACL. Do not invoke the listener in the same turn (synchronously or in a
-   * microtask) after resolving `setAcl`.
+   * Called by `goog:session.requestAccess` with the highest level that the
+   * requested grants need in each top-level navigable. The embedder approves
+   * or refuses the whole request, e.g. by asking the user. The mapper adds the
+   * grants only if the embedder approves. Requests that name no navigable do
+   * not reach the embedder.
+   *
+   * The embedder must not approve a level that it lowered through the
+   * `setOnAccessChanged` listener while the request was pending.
    */
-  setAcl: UpdateAclHandler;
+  requestAccess: (
+    navigables: Record<
+      BrowsingContext.BrowsingContext,
+      RequestableTabAccessLevel
+    >,
+  ) => Promise<RequestAccessDecision>;
   /**
-   * Optional callback registration for browser-initiated ACL updates. Called
-   * when ACL enforcement is enabled (during startup in `restrictedMode`, or
-   * during `session.new` for a restricted session). Because browsing contexts
-   * are populated during `session.new`, any `perNavigable` entries pushed
-   * during `setOnAclChanged` or before `session.new` completes are dropped by
-   * normalization. Invoking the listener updates the session ACL immediately
-   * without waiting on pending `setAcl` calls and emits `goog:session.changed`.
+   * Optional registration of the listener for embedder-initiated access
+   * changes. Called once, when ACL enforcement is enabled (during startup in
+   * `restrictedMode`, or during `session.new` for a restricted session).
+   * Invoking the listener removes the grants that need more than the new level
+   * of their navigable, and emits `goog:session.changed` if grants changed.
    */
-  setOnAclChanged?: (listener: OnAclChangedListener) => void;
+  setOnAccessChanged?: (listener: OnAccessChangedListener) => void;
 }
 
 /**
- * Allows the requested ACL as is. Used when the embedder does not provide its
- * own ACL handler.
+ * Approves every request. Used when the embedder does not provide its own ACL
+ * handler.
  */
 const DEFAULT_ACL_HANDLER: AclHandler = {
-  setAcl: (requestedAcl) => Promise.resolve({acl: requestedAcl}),
+  requestAccess: () => Promise.resolve({approved: true}),
 };
+
+/** Order of the access levels, from no access to full access. */
+const ACCESS_LEVEL_RANK: Readonly<Record<TabAccessLevel, number>> = {
+  none: 0,
+  read: 1,
+  write: 2,
+};
+
+/**
+ * Returns whether `level` gives at least the access of `requiredLevel`. A
+ * `level` that is not a known level gives no access.
+ */
+function coversAccessLevel(
+  level: unknown,
+  requiredLevel: RequestableTabAccessLevel,
+): boolean {
+  const rank =
+    typeof level === 'string' && Object.hasOwn(ACCESS_LEVEL_RANK, level)
+      ? ACCESS_LEVEL_RANK[level as TabAccessLevel]
+      : ACCESS_LEVEL_RANK.none;
+  return rank >= ACCESS_LEVEL_RANK[requiredLevel];
+}
 
 /** ACL rules for a command's unvalidated `params`. */
 interface AclCommandRule {
-  /** Target browsing context ID, or `undefined` when only `default` applies. */
+  /**
+   * Which access grants can hold the command: grants for a navigable,
+   * `context: null` grants, or both.
+   */
+  readonly grantScope: 'navigable' | 'nonNavigable' | 'both';
+  /**
+   * Access level that a grant for a navigable needs from the embedder to hold
+   * the command. Unused for `nonNavigable` commands.
+   */
+  readonly level: RequestableTabAccessLevel;
+  /** Target browsing context ID, or `undefined` if `params` names none. */
   getTargetContext(params: object): BrowsingContext.BrowsingContext | undefined;
   /**
    * Extra parameter check for restricted sessions. Throws an exception with a
@@ -93,8 +141,23 @@ interface AclCommandRule {
   assertParamsAllowed?(params: unknown): void;
 }
 
+/** How a command names its target; shared by commands of both levels. */
+type AclTargetRule = Omit<AclCommandRule, 'level'>;
+
+/** A command that only reads the state of its navigable. */
+function read(rule: AclTargetRule): AclCommandRule {
+  return {...rule, level: 'read'};
+}
+
+/** A command that changes its navigable, or acts outside navigables. */
+function write(rule: AclTargetRule): AclCommandRule {
+  return {...rule, level: 'write'};
+}
+
 /** For commands with `params.context`. */
-const CONTEXT_TARGET_RULE: AclCommandRule = {
+const CONTEXT_TARGET_RULE: AclTargetRule = {
+  // `params.context` names the navigable that the command acts in.
+  grantScope: 'navigable',
   getTargetContext(params) {
     if ('context' in params && typeof params.context === 'string') {
       return params.context;
@@ -104,14 +167,34 @@ const CONTEXT_TARGET_RULE: AclCommandRule = {
 };
 
 /** For commands without a target browsing context. */
-const NO_TARGET_RULE: AclCommandRule = {
+const NO_TARGET_RULE: AclTargetRule = {
+  // These commands act outside any navigable.
+  grantScope: 'nonNavigable',
   getTargetContext() {
     return undefined;
   },
 };
 
+/**
+ * For `browsingContext.getTree`. Access grants allow it in both scopes:
+ * without `root` in a `context: null` grant (the tab overview), and with `root`
+ * in a grant for the navigable of `root`.
+ */
+const GET_TREE_RULE: AclTargetRule = {
+  grantScope: 'both',
+  getTargetContext(params) {
+    // `root` names the navigable; without it, the command lists the tabs.
+    if ('root' in params && typeof params.root === 'string') {
+      return params.root;
+    }
+    return undefined;
+  },
+};
+
 /** For `script` commands, with `params.target` and a required `sandbox`. */
-const SANDBOXED_SCRIPT_TARGET_RULE: AclCommandRule = {
+const SANDBOXED_SCRIPT_TARGET_RULE: AclTargetRule = {
+  // Scripts run in the navigable of `target.context`.
+  grantScope: 'navigable',
   getTargetContext(params) {
     const context = (params as {target?: {context?: unknown}}).target?.context;
     if (typeof context === 'string') {
@@ -138,33 +221,37 @@ const SANDBOXED_SCRIPT_TARGET_RULE: AclCommandRule = {
 };
 
 /**
- * Commands supported in an ACL. Each rule must match how the command's
- * processor reads the target from `params`.
+ * Commands supported in an ACL, with the access level that each one needs in
+ * its navigable. Each rule must match how the command's processor reads the
+ * target from `params`.
  */
 const SUPPORTED_ACL_COMMAND_RULES: ReadonlyMap<
-  CommandData['method'],
+  ChromiumBidi.Command['method'],
   AclCommandRule
-> = new Map<CommandData['method'], AclCommandRule>([
+> = new Map<ChromiumBidi.Command['method'], AclCommandRule>([
   // keep-sorted start
-  ['browsingContext.captureScreenshot', CONTEXT_TARGET_RULE],
-  ['browsingContext.close', CONTEXT_TARGET_RULE],
+  ['browsingContext.captureScreenshot', read(CONTEXT_TARGET_RULE)],
+  ['browsingContext.close', write(CONTEXT_TARGET_RULE)],
   // Creates a new tab; `referenceContext` only positions it.
-  ['browsingContext.create', NO_TARGET_RULE],
-  // Lists all tabs; `root` only filters the result.
-  ['browsingContext.getTree', NO_TARGET_RULE],
-  ['browsingContext.handleUserPrompt', CONTEXT_TARGET_RULE],
+  ['browsingContext.create', write(NO_TARGET_RULE)],
+  // Lists the tabs without `root`, or the tree of the navigable of `root`.
+  // TODO(crbug.com/586802864): Without `root`, list child navigables only for
+  // tabs with a grant for `browsingContext.getTree`.
+  ['browsingContext.getTree', read(GET_TREE_RULE)],
+  ['browsingContext.handleUserPrompt', write(CONTEXT_TARGET_RULE)],
   // `{type: 'context'}` locators require `locator.value.context` to be a direct
   // child of `params.context`, so they stay in the same top-level navigable.
-  ['browsingContext.locateNodes', CONTEXT_TARGET_RULE],
-  ['browsingContext.navigate', CONTEXT_TARGET_RULE],
-  ['browsingContext.reload', CONTEXT_TARGET_RULE],
-  ['browsingContext.traverseHistory', CONTEXT_TARGET_RULE],
-  ['input.performActions', CONTEXT_TARGET_RULE],
-  ['input.releaseActions', CONTEXT_TARGET_RULE],
+  ['browsingContext.locateNodes', read(CONTEXT_TARGET_RULE)],
+  ['browsingContext.navigate', write(CONTEXT_TARGET_RULE)],
+  ['browsingContext.reload', write(CONTEXT_TARGET_RULE)],
+  ['browsingContext.traverseHistory', write(CONTEXT_TARGET_RULE)],
+  ['goog:browsingContext.getAccessibilityTree', read(CONTEXT_TARGET_RULE)],
+  ['input.performActions', write(CONTEXT_TARGET_RULE)],
+  ['input.releaseActions', write(CONTEXT_TARGET_RULE)],
   // Require a named sandbox for `script.callFunction` too, because default or
   // `{realm}` targets share globals with the page.
-  ['script.callFunction', SANDBOXED_SCRIPT_TARGET_RULE],
-  ['script.evaluate', SANDBOXED_SCRIPT_TARGET_RULE],
+  ['script.callFunction', write(SANDBOXED_SCRIPT_TARGET_RULE)],
+  ['script.evaluate', write(SANDBOXED_SCRIPT_TARGET_RULE)],
   // keep-sorted end
 ]);
 
@@ -174,12 +261,13 @@ export const SUPPORTED_ACL_COMMANDS: ReadonlySet<string> = new Set<string>(
 );
 
 /**
- * Session commands that are always allowed without an ACL grant. Clients can
- * subscribe to any event, but get only the events the ACL allows.
+ * Session commands that are always allowed without an access grant. Clients can
+ * subscribe to any event, but get only the events that the grants allow.
  */
 export const ACL_EXEMPT_COMMANDS: ReadonlySet<string> = new Set([
   // keep-sorted start
-  'goog:session.setAcl',
+  'goog:session.requestAccess',
+  'goog:session.revokeAccess',
   'session.end',
   'session.new',
   'session.status',
@@ -191,7 +279,9 @@ export const ACL_EXEMPT_COMMANDS: ReadonlySet<string> = new Set([
 /**
  * Events that can appear in an ACL. Each event has to be reviewed for data
  * leaks (e.g. URLs of other tabs, download file names, dialog text) before it's
- * added.
+ * added. Access grant checks assume that each event comes from a navigable.
+ * Events only report the state of their navigable, so each one needs the
+ * `read` access level.
  */
 export const SUPPORTED_ACL_EVENTS: ReadonlySet<string> = new Set<string>([
   // keep-sorted start
@@ -207,11 +297,13 @@ export const SUPPORTED_ACL_EVENTS: ReadonlySet<string> = new Set<string>([
 ]);
 
 /**
- * Manages session ACL configuration (global default and per top-level navigable),
- * and checks whether commands are allowed and events can be delivered. ACL
- * changes requested by the client go through the embedder's handler, one at a
- * time; embedder-initiated updates delivered via `setOnAclChanged` are applied
- * immediately and emitted via `emitEvent` as `goog:session.changed`.
+ * Manages the access grants of a restricted session, and checks whether
+ * commands are allowed and events can be delivered: a command or an event needs
+ * at least one active grant that contains it.
+ *
+ * The embedder's `AclHandler` approves the requested grants and lowers the
+ * access of navigables (e.g. when the user revokes access). It sees only
+ * navigables and access levels; the grants stay in the mapper.
  */
 export class AclManager {
   readonly #browsingContextStorage: BrowsingContextStorage;
@@ -221,12 +313,14 @@ export class AclManager {
   // subscriptions, buffering, `goog:channel`, and ACL filtering.
   readonly #emitEvent: (event: ChromiumBidi.Event) => void;
   readonly #aclHandler: AclHandler;
-  readonly #updateAclMutex = new Mutex();
   #enabled = false;
-  #defaultCommands = new Set<string>();
-  #navigableCommands = new WeakMap<BrowsingContextImpl, Set<string>>();
-  #defaultEvents = new Set<string>();
-  #navigableEvents = new WeakMap<BrowsingContextImpl, Set<string>>();
+  // TODO(crbug.com/586802864): Remove the grants of closed navigables.
+  readonly #grants = new Map<GoogSession.GrantId, GoogSession.AccessGrant>();
+  // Tracks navigable access levels updated via `#handleAccessChanged` while
+  // `requestAccess` calls are awaiting the embedder.
+  readonly #inFlightAccessRequests = new Set<
+    Map<BrowsingContext.BrowsingContext, unknown>
+  >();
 
   constructor(
     browsingContextStorage: BrowsingContextStorage,
@@ -238,57 +332,178 @@ export class AclManager {
     this.#aclHandler = aclHandler;
   }
 
-  #handleAclChanged = (acl: AclConfig, reason?: string): void => {
-    // Apply immediately without acquiring `#updateAclMutex` so browser
-    // revocation notifications are never blocked behind a pending `setAcl`
-    // prompt.
-    this.#emitEvent({
-      type: 'event',
-      method: ChromiumBidi.GoogSession.EventNames.Changed,
-      params: {
-        acl: this.#setAcl(acl),
-        reason,
-      },
-    });
-  };
-
   /**
-   * Asks the embedder for `requestedAcl`, the full desired ACL, and stores the
-   * ACL it allows. Returns the ACL now in effect with what the embedder
-   * refused, if anything. Requests are processed one at a time, in order.
+   * Validates `params.grants`, asks the embedder to approve the access levels
+   * that they need, and adds one `"agent"` grant per item. Fails without adding
+   * grants if any item is invalid or the embedder refuses. Returns the new
+   * grants, in the order of the items.
    */
-  async updateAcl(
-    requestedAcl: unknown,
-    reason?: string,
-  ): Promise<GoogSession.SetAclResult> {
-    return await this.#updateAclMutex.run(async () => {
-      // If the embedder fails, so does the request, and the ACL doesn't change.
-      let decision: GoogSession.SetAclResult;
+  async requestAccess(
+    params: GoogSession.RequestAccessParameters,
+  ): Promise<GoogSession.RequestAccessResult> {
+    // Normalize every item first, so one invalid item adds no grants at all.
+    const requests = params.grants.map((request) =>
+      AclManager.normalizeAccessGrantRequest(
+        request,
+        this.#browsingContextStorage,
+      ),
+    );
+    const navigables = AclManager.#getRequiredAccessLevels(requests);
+    // The embedder decides on navigables only, so it does not see requests
+    // that name none, e.g. for `browsingContext.create`.
+    if (Object.keys(navigables).length > 0) {
+      // Track access changes that arrive before this request settles, so a
+      // revocation in the same turn or microtask is never overwritten.
+      const changedLevels = new Map<BrowsingContext.BrowsingContext, unknown>();
+      this.#inFlightAccessRequests.add(changedLevels);
+      // If the embedder fails, so does the request, and no grants are added.
+      let decision: RequestAccessDecision;
       try {
-        decision = await this.#aclHandler.setAcl(
-          this.#normalizeAcl(requestedAcl),
-          reason,
-        );
+        decision = await this.#aclHandler.requestAccess(navigables);
       } catch (error) {
         if (error instanceof Error) {
           throw error;
         }
         throw new Error(String(error), {cause: error});
+      } finally {
+        this.#inFlightAccessRequests.delete(changedLevels);
       }
-      let denied: GoogSession.SetAclResult['denied'];
-      if (decision.denied !== undefined && decision.denied !== null) {
-        denied =
-          decision.denied.reason === undefined ||
-          decision.denied.reason === null
-            ? {acl: decision.denied.acl}
-            : {acl: decision.denied.acl, reason: decision.denied.reason};
+      // Only an explicit approval adds grants.
+      if (decision?.approved !== true) {
+        const reason =
+          typeof decision?.reason === 'string' && decision.reason !== ''
+            ? `: ${decision.reason}`
+            : '.';
+        throw new UnsupportedOperationException(
+          `The access request was refused${reason}`,
+        );
       }
-      // `#setAcl` normalizes the embedder's response to drop navigables that
-      // may have closed while `setAcl` was pending, as well as any unsupported
-      // commands or events the embedder might include.
-      const acl = this.#setAcl(decision.acl);
-      return denied === undefined ? {acl} : {acl, denied};
+      for (const [contextId, requiredLevel] of Object.entries(navigables)) {
+        if (
+          changedLevels.has(contextId) &&
+          !coversAccessLevel(changedLevels.get(contextId), requiredLevel)
+        ) {
+          throw new UnsupportedOperationException(
+            'The access request was refused: access changed while the request was pending.',
+          );
+        }
+      }
+    }
+    const grants = requests.map((request) => {
+      const grant: GoogSession.AccessGrant = {
+        // A random UUID keeps the ID unique in the session.
+        grant: uuidv4(),
+        // Grants from `goog:session.requestAccess` are the agent's.
+        source: GoogSession.GrantSource.Agent,
+        // Kept with the grant as untrusted client text.
+        reason: params.reason ?? null,
+        ...request,
+        // New grants give access until the browser suspends them.
+        active: true,
+      };
+      this.#grants.set(grant.grant, grant);
+      return grant;
     });
+    // `params.grants` is non-empty, so `grants` is non-empty too.
+    return {
+      grants: grants as [GoogSession.AccessGrant, ...GoogSession.AccessGrant[]],
+    };
+  }
+
+  /**
+   * Removes the grants with an ID in `params.grants`. Ignores unknown IDs.
+   */
+  revokeAccess(params: GoogSession.RevokeAccessParameters): void {
+    // All grants come from `goog:session.requestAccess` for now, so the client
+    // can revoke any of them.
+    for (const grantId of params.grants) {
+      this.#grants.delete(grantId);
+    }
+    // TODO(crbug.com/586802864): Notify the embedder about revoked grants.
+  }
+
+  /**
+   * Applies an embedder-initiated access change: removes the grants that need
+   * more than the new level of their navigable, and reports the remaining
+   * grants with `goog:session.changed` if at least one grant was removed.
+   */
+  #handleAccessChanged: OnAccessChangedListener = (navigables, reason) => {
+    // Embedder input is not validated by the type system at runtime.
+    if (typeof navigables !== 'object' || navigables === null) {
+      return;
+    }
+    for (const changedLevels of this.#inFlightAccessRequests) {
+      for (const [contextId, level] of Object.entries(navigables)) {
+        changedLevels.set(contextId, level);
+      }
+    }
+    let changed = false;
+    for (const [grantId, grant] of this.#grants) {
+      // Grants without a navigable do not depend on navigable access.
+      if (grant.context === null || !Object.hasOwn(navigables, grant.context)) {
+        continue;
+      }
+      const requiredLevel = AclManager.#getRequiredAccessLevel(grant);
+      if (!coversAccessLevel(navigables[grant.context], requiredLevel)) {
+        this.#grants.delete(grantId);
+        changed = true;
+      }
+    }
+    if (!changed) {
+      return;
+    }
+    this.#emitEvent({
+      type: 'event',
+      method: ChromiumBidi.GoogSession.EventNames.Changed,
+      params: {
+        grants: Array.from(this.#grants.values()),
+        ...(typeof reason === 'string' ? {reason} : {}),
+      },
+    });
+  };
+
+  /**
+   * Returns the access level that `grant` needs in its navigable: `write` if it
+   * has a command that changes the navigable, and `read` otherwise.
+   */
+  static #getRequiredAccessLevel(grant: {
+    commands: readonly string[];
+  }): RequestableTabAccessLevel {
+    for (const command of grant.commands) {
+      const rule = SUPPORTED_ACL_COMMAND_RULES.get(
+        command as ChromiumBidi.Command['method'],
+      );
+      // Grants hold only supported commands; fail closed for the others.
+      if (rule === undefined || rule.level === 'write') {
+        return 'write';
+      }
+    }
+    // The other commands, and all events, only read the navigable.
+    return 'read';
+  }
+
+  /**
+   * Returns the highest access level that `requests` need in each top-level
+   * navigable. Requests without a navigable are skipped.
+   */
+  static #getRequiredAccessLevels(
+    requests: readonly Required<GoogSession.AccessGrantRequest>[],
+  ): Record<BrowsingContext.BrowsingContext, RequestableTabAccessLevel> {
+    const levels = new Map<
+      BrowsingContext.BrowsingContext,
+      RequestableTabAccessLevel
+    >();
+    for (const request of requests) {
+      if (request.context === null) {
+        continue;
+      }
+      const level = AclManager.#getRequiredAccessLevel(request);
+      // `write` includes `read`, so it replaces `read` but not the reverse.
+      if (level === 'write' || !levels.has(request.context)) {
+        levels.set(request.context, level);
+      }
+    }
+    return Object.fromEntries(levels);
   }
 
   /**
@@ -300,7 +515,7 @@ export class AclManager {
 
   /**
    * Enables ACL enforcement for the session and registers for
-   * embedder-initiated ACL updates. Once enabled, it cannot be disabled.
+   * embedder-initiated access changes. Once enabled, it cannot be disabled.
    */
   enable(): void {
     if (this.#enabled) {
@@ -308,7 +523,7 @@ export class AclManager {
     }
     this.#enabled = true;
     try {
-      this.#aclHandler.setOnAclChanged?.(this.#handleAclChanged);
+      this.#aclHandler.setOnAccessChanged?.(this.#handleAccessChanged);
     } catch (error) {
       if (error instanceof Error) {
         throw error;
@@ -318,120 +533,9 @@ export class AclManager {
   }
 
   /**
-   * Stores the session ACL. Unsupported commands and events, invalid entries,
-   * and unknown or non-top-level navigables are ignored (granting no access).
-   * Private, so that every ACL change comes from the embedder's `aclHandler`
-   * (either via `updateAcl` or via `setOnAclChanged`).
-   *
-   * @returns The actually saved ACL configuration.
-   */
-  #setAcl(acl: unknown): AclConfig {
-    // Reuse the normalization so the stored and the normalized ACLs can't
-    // drift apart.
-    const normalizedAcl = this.#normalizeAcl(acl);
-    this.#defaultCommands = new Set(normalizedAcl.default?.commands);
-    this.#navigableCommands = new WeakMap();
-    this.#defaultEvents = new Set(normalizedAcl.default?.events);
-    this.#navigableEvents = new WeakMap();
-    for (const [contextId, entry] of Object.entries(
-      normalizedAcl.perNavigable ?? {},
-    )) {
-      // `#normalizeAcl` keeps only known top-level navigables.
-      const context = this.#browsingContextStorage.getContext(contextId);
-      this.#navigableCommands.set(context, new Set(entry.commands));
-      this.#navigableEvents.set(context, new Set(entry.events));
-    }
-
-    return this.getAcl();
-  }
-
-  /**
-   * Returns `acl` without unsupported commands and events, invalid entries, and
-   * unknown or non-top-level navigables, i.e. what `#setAcl` would store,
-   * without storing it.
-   */
-  #normalizeAcl(acl: unknown): AclConfig {
-    const aclConfig = acl as AclConfig | null | undefined;
-    const perNavigable: Record<BrowsingContext.BrowsingContext, AclEntry> = {};
-    for (const [contextId, entry] of Object.entries(
-      aclConfig?.perNavigable ?? {},
-    )) {
-      const context = this.#browsingContextStorage.findContext(contextId);
-      if (context?.isTopLevelContext()) {
-        perNavigable[contextId] = {
-          commands: Array.from(this.#extractSupportedCommands(entry)),
-          events: Array.from(this.#extractSupportedEvents(entry)),
-        };
-      }
-    }
-    return {
-      default: {
-        commands: Array.from(
-          this.#extractSupportedCommands(aclConfig?.default),
-        ),
-        events: Array.from(this.#extractSupportedEvents(aclConfig?.default)),
-      },
-      perNavigable,
-    };
-  }
-
-  #extractSupportedCommands(entry: AclEntry | undefined | null): Set<string> {
-    const commands = new Set<string>();
-    if (Array.isArray(entry?.commands)) {
-      for (const command of entry.commands) {
-        if (SUPPORTED_ACL_COMMANDS.has(command)) {
-          commands.add(command);
-        }
-      }
-    }
-    return commands;
-  }
-
-  #extractSupportedEvents(entry: AclEntry | undefined | null): Set<string> {
-    const events = new Set<string>();
-    if (Array.isArray(entry?.events)) {
-      for (const event of entry.events) {
-        if (SUPPORTED_ACL_EVENTS.has(event)) {
-          events.add(event);
-        }
-      }
-    }
-    return events;
-  }
-
-  /**
-   * Returns the current full ACL configuration (including `default` and
-   * `perNavigable`).
-   */
-  getAcl(): AclConfig {
-    const entries: [BrowsingContext.BrowsingContext, AclEntry][] = [];
-    for (const context of this.#browsingContextStorage.getTopLevelContexts()) {
-      const commands = this.#navigableCommands.get(context);
-      const events = this.#navigableEvents.get(context);
-      if (commands !== undefined || events !== undefined) {
-        entries.push([
-          context.id,
-          {
-            commands: Array.from(commands ?? []),
-            events: Array.from(events ?? []),
-          },
-        ]);
-      }
-    }
-
-    return {
-      default: {
-        commands: Array.from(this.#defaultCommands),
-        events: Array.from(this.#defaultEvents),
-      },
-      perNavigable: Object.fromEntries(entries),
-    };
-  }
-
-  /**
-   * Checks whether `command` is allowed globally (when `contextId` is
-   * `undefined`) or for the top-level navigable containing `contextId`.
-   * Always returns `true` when ACL enforcement is disabled.
+   * Checks whether an active grant allows `command` without a target (when
+   * `contextId` is `undefined`) or in the top-level navigable containing
+   * `contextId`. Always returns `true` when ACL enforcement is disabled.
    */
   isCommandAllowed(
     command: string,
@@ -440,29 +544,40 @@ export class AclManager {
     if (!this.#enabled) {
       return true;
     }
-    if (this.#defaultCommands.has(command)) {
-      return true;
+    const rule = SUPPORTED_ACL_COMMAND_RULES.get(
+      command as ChromiumBidi.Command['method'],
+    );
+    // Grants never contain unsupported commands.
+    if (rule === undefined) {
+      return false;
     }
-    if (contextId !== undefined) {
-      const topLevelContextId =
-        this.#browsingContextStorage.findTopLevelContextId(contextId);
-      if (topLevelContextId !== null) {
-        const topLevelContext =
-          this.#browsingContextStorage.findContext(topLevelContextId);
-        if (topLevelContext !== undefined) {
-          return (
-            this.#navigableCommands.get(topLevelContext)?.has(command) ?? false
-          );
-        }
+    // Non-navigable commands ignore the target; only `context: null` matches.
+    let context: BrowsingContext.BrowsingContext | null = null;
+    if (rule.grantScope !== 'nonNavigable' && contextId !== undefined) {
+      // Grants scope whole tabs, so child navigables use the grants of their
+      // tab, and unknown navigables match no grant.
+      context = this.#browsingContextStorage.findTopLevelContextId(contextId);
+      if (context === null) {
+        return false;
+      }
+    }
+    for (const grant of this.#grants.values()) {
+      // Suspended grants give no access.
+      if (
+        grant.active &&
+        grant.context === context &&
+        grant.commands.includes(command)
+      ) {
+        return true;
       }
     }
     return false;
   }
 
   /**
-   * Checks whether `eventName` can be delivered for `contextId`'s top-level
-   * navigable, or session-wide for events without a browsing context (`null`).
-   * Always returns `true` when ACL enforcement is disabled.
+   * Checks whether an active grant allows `eventName` from the top-level
+   * navigable containing `contextId`. Always returns `true` when ACL
+   * enforcement is disabled.
    */
   isEventAllowed(
     eventName: string,
@@ -471,56 +586,125 @@ export class AclManager {
     if (!this.#enabled) {
       return true;
     }
-    if (this.#defaultEvents.has(eventName)) {
-      return true;
-    }
-    if (contextId === null) {
-      // Only `default` covers events that don't belong to a navigable.
-      return false;
-    }
+    // Child navigables use the grants of their tab; `null` matches no grant.
     const topLevelContextId =
       this.#browsingContextStorage.findTopLevelContextId(contextId);
     if (topLevelContextId === null) {
       return false;
     }
-    const topLevelContext =
-      this.#browsingContextStorage.findContext(topLevelContextId);
-    if (topLevelContext === undefined) {
-      return false;
+    for (const grant of this.#grants.values()) {
+      // Suspended grants give no access.
+      if (
+        grant.active &&
+        grant.context === topLevelContextId &&
+        grant.events.includes(eventName)
+      ) {
+        return true;
+      }
     }
-    return this.#navigableEvents.get(topLevelContext)?.has(eventName) ?? false;
+    return false;
   }
 
-  /** Throws if the ACL disallows `command` with the given unvalidated `params`. */
+  /** Throws if no grant allows `command` with the given unvalidated `params`. */
   assertCommandAllowed(command: string, params: unknown): void {
     if (!this.#enabled || ACL_EXEMPT_COMMANDS.has(command)) {
       return;
     }
     const rule = SUPPORTED_ACL_COMMAND_RULES.get(
-      command as CommandData['method'],
+      command as ChromiumBidi.Command['method'],
     );
     if (rule === undefined) {
       throw new UnsupportedOperationException(
         `Command '${command}' is not supported in restricted sessions.`,
       );
     }
-    // A `default` grant covers every target, so skip resolving it.
-    if (!this.isCommandAllowed(command)) {
-      let contextId: BrowsingContext.BrowsingContext | undefined;
-      if (typeof params === 'object' && params !== null) {
-        contextId = rule.getTargetContext(params);
-      }
-      if (contextId === undefined) {
+    let contextId: BrowsingContext.BrowsingContext | undefined;
+    if (typeof params === 'object' && params !== null) {
+      // Read the target before parsing, so ungranted calls fail first.
+      contextId = rule.getTargetContext(params);
+    }
+    if (contextId === undefined) {
+      // Without a target, only `context: null` grants can match.
+      if (!this.isCommandAllowed(command)) {
         throw new UnsupportedOperationException(
           `Command '${command}' is not allowed by the session ACL.`,
         );
       }
-      if (!this.isCommandAllowed(command, contextId)) {
+    } else if (!this.isCommandAllowed(command, contextId)) {
+      throw new UnsupportedOperationException(
+        `Command '${command}' is not allowed by the session ACL for browsing context '${contextId}'.`,
+      );
+    }
+    rule.assertParamsAllowed?.(params);
+  }
+
+  /**
+   * Validates `request`, one item of `goog:session.requestAccess`, and returns
+   * it with duplicate commands and events removed and `context` set. Throws if
+   * the item is empty, has unsupported or out-of-scope commands or events, or
+   * targets an unknown or non-top-level navigable.
+   */
+  static normalizeAccessGrantRequest(
+    request: GoogSession.AccessGrantRequest,
+    browsingContextStorage: BrowsingContextStorage,
+  ): Required<GoogSession.AccessGrantRequest> {
+    // An item without commands and events would grant nothing.
+    if (request.commands.length === 0 && request.events.length === 0) {
+      throw new InvalidArgumentException(
+        "At least one of 'commands' or 'events' must be non-empty.",
+      );
+    }
+    // An absent `context` scopes the item like `null`.
+    const context = request.context ?? null;
+
+    for (const command of request.commands) {
+      const rule = SUPPORTED_ACL_COMMAND_RULES.get(
+        command as ChromiumBidi.Command['method'],
+      );
+      // Only reviewed commands can be granted.
+      if (rule === undefined) {
         throw new UnsupportedOperationException(
-          `Command '${command}' is not allowed by the session ACL for browsing context '${contextId}'.`,
+          `Command '${command}' is not supported in restricted sessions.`,
+        );
+      }
+      // Navigable commands act in one navigable, so they need its ID.
+      if (rule.grantScope === 'navigable' && context === null) {
+        throw new InvalidArgumentException(
+          `Command '${command}' targets a navigable and requires 'context'.`,
+        );
+      }
+      // Non-navigable commands act outside navigables, so they take no ID.
+      if (rule.grantScope === 'nonNavigable' && context !== null) {
+        throw new InvalidArgumentException(
+          `Command '${command}' does not target a navigable and requires 'context' to be omitted or null.`,
         );
       }
     }
-    rule.assertParamsAllowed?.(params);
+
+    for (const event of request.events) {
+      // Only events reviewed for data leaks can be granted.
+      if (!SUPPORTED_ACL_EVENTS.has(event)) {
+        throw new UnsupportedOperationException(
+          `Event '${event}' is not supported in restricted sessions.`,
+        );
+      }
+      // All supported events come from a navigable.
+      if (context === null) {
+        throw new InvalidArgumentException(
+          `Event '${event}' targets a navigable and requires 'context'.`,
+        );
+      }
+    }
+
+    if (context !== null) {
+      // Fails with `no such frame` if unknown, `invalid argument` if a child.
+      browsingContextStorage.verifyTopLevelContextsList([context]);
+    }
+    // Sets drop duplicates and keep the request order.
+    return {
+      commands: Array.from(new Set(request.commands)),
+      events: Array.from(new Set(request.events)),
+      context,
+    };
   }
 }

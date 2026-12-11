@@ -38,7 +38,7 @@ bool LayoutSVGInline::IsChildAllowed(LayoutObject* child,
                                      const ComputedStyle& style) const {
   NOT_DESTROYED();
   if (child->IsText())
-    return SVGLayoutSupport::IsLayoutableTextNode(child);
+    return svg_layout_support::IsLayoutableTextNode(*child);
 
   if (IsA<SVGAElement>(*GetNode())) {
     Node* child_node = child->GetNode();
@@ -108,21 +108,24 @@ gfx::RectF LayoutSVGInline::DecoratedBoundingBox() const {
   NOT_DESTROYED();
   if (!IsObjectBoundingBoxValid())
     return gfx::RectF();
-  return SVGLayoutSupport::ExtendTextBBoxWithStroke(*this, ObjectBoundingBox());
+  return svg_layout_support::ExtendTextBBoxWithStroke(*this,
+                                                      ObjectBoundingBox());
 }
 
 gfx::RectF LayoutSVGInline::VisualRectInLocalSVGCoordinates() const {
   NOT_DESTROYED();
   if (!IsObjectBoundingBoxValid())
     return gfx::RectF();
-  return SVGLayoutSupport::ComputeVisualRectForText(*this, ObjectBoundingBox());
+  return svg_layout_support::ComputeVisualRectForText(*this,
+                                                      ObjectBoundingBox());
 }
 
 void LayoutSVGInline::MapLocalToAncestor(const LayoutBoxModelObject* ancestor,
                                          TransformState& transform_state,
                                          MapCoordinatesFlags flags) const {
   NOT_DESTROYED();
-  SVGLayoutSupport::MapLocalToAncestor(this, ancestor, transform_state, flags);
+  svg_layout_support::MapLocalToAncestor(*this, ancestor, transform_state,
+                                         flags);
 }
 
 void LayoutSVGInline::QuadsInAncestorInternal(
@@ -153,7 +156,7 @@ void LayoutSVGInline::QuadsInAncestorInternal(
       if (has_bounds) {
         quads.push_back(LocalToAncestorQuad(
             gfx::QuadF(
-                SVGLayoutSupport::ExtendTextBBoxWithStroke(*this, bounds)),
+                svg_layout_support::ExtendTextBBoxWithStroke(*this, bounds)),
             ancestor, mode));
       }
     }
@@ -192,8 +195,8 @@ void LayoutSVGInline::Paint(const PaintInfo& paint_info) const {
 
 void LayoutSVGInline::WillBeDestroyed(const ComputedStyle* style) {
   NOT_DESTROYED();
-  SVGResources::ClearEffects(*this, style);
-  SVGResources::ClearPaints(*this, style);
+  svg_resources::ClearEffects(*this, style);
+  svg_resources::ClearPaints(*this, style);
   LayoutInline::WillBeDestroyed(style);
 }
 
@@ -219,8 +222,8 @@ void LayoutSVGInline::StyleDidChange(
     }
   }
 
-  SVGResources::UpdateEffects(*this, diff, old_style);
-  SVGResources::UpdatePaints(*this, old_style, new_style);
+  svg_resources::UpdateEffects(*this, diff, old_style);
+  svg_resources::UpdatePaints(*this, old_style, new_style);
 
   if (!Parent())
     return;

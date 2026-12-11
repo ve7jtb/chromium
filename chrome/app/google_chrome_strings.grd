@@ -303,9 +303,6 @@ chromium_strings.grd. -->
           Welcome to Chrome; new browser window opened
         </message>
       </if>
-      <message name="IDS_APP_MENU_YOUR_CHROME_HEADER" desc="Header title for the Your Chrome section in the main App Menu">
-        Your Chrome
-      </message>
       <if expr="is_macosx or is_linux">
         <message name="IDS_FIRST_RUN_DIALOG_WINDOW_TITLE" desc="Window title of First Run dialog on Mac and Linux, displayed in title bar">
           Welcome to Google Chrome
@@ -1415,9 +1412,6 @@ Google Chrome is unable to recover your settings.
           {count, plural,
             =1 {Chrome needs to verify it’s you before some data can be saved in your Google Account and used on all your devices. If you sign out now, this data (1 item) will be deleted.}
             other {Chrome needs to verify it’s you before some data can be saved in your Google Account and used on all your devices. If you sign out now, this data ({count} items) will be deleted.}}
-        </message>
-        <message name="IDS_CHROME_SIGNOUT_CONFIRMATION_PROMPT_UNSYNCED_BODY"  desc="This is the subtitle of an error message dialog that appears when the user opens the Chrome Profile Menu and chooses 'Sign out of Chrome'. The error message appears when the user tries to sign out immediately after having saved saved some data (like a password or payment method) to Chrome and Chrome hasn't had time to save that data to the user's Google Account yet. This subtitle is after the 'Some data isn't saved yet' string. The tone should be cautionary, because we want to explain to the user that their data is not saved to their Google Account. This string asks the user to wait a few minutes before trying to sign out again.">
-          Some of your Chrome data hasn't been saved in your Google Account yet. Try waiting a few minutes before signing out. If you sign out now, this data will be deleted.
         </message>
         <message name="IDS_CHROME_SIGNOUT_CONFIRMATION_PROMPT_UNSYNCED_BODY_WITH_COUNT"  desc="This is the subtitle of an error message dialog that appears when the user opens the Chrome Profile Menu and chooses 'Sign out of Chrome'. The error message appears when the user tries to sign out immediately after having saved saved some data (like a password or payment method) to Chrome and Chrome hasn't had time to save that data to the user's Google Account yet. This subtitle is after the 'Some data isn't saved yet' string. The tone should be cautionary, because we want to explain to the user that their data is not saved to their Google Account. This string asks the user to wait a few minutes before trying to sign out again.">
           {count, plural,
@@ -3195,6 +3189,9 @@ Google Chrome is unable to recover your settings.
       <message name="IDS_OMNIBOX_EVERYWHERE_CONTEXT_MENU_SHOW_SHORTCUTS" desc="In Title Case: Label for the toggle option in the Loomnibox (Omnibox Everywhere) 3-dot settings menu to show Chrome site shortcuts.">
         Show Chrome Site Shortcuts
       </message>
+      <message name="IDS_OMNIBOX_EVERYWHERE_OTHER_CHROME_PROFILES" desc="Section header in the Omnibox Everywhere profile menu above the list of other available Chrome profiles.">
+        Other Chrome profiles
+      </message>
       <message name="IDS_SETTINGS_OMNIBOX_EVERYWHERE_SHOW_SHORTCUTS_SUBLABEL" desc="Description for the toggle to show shortcuts in Omnibox Everywhere.">
         Easy access to websites below the address bar
       </message>
@@ -3560,6 +3557,14 @@ If this page isn’t working as expected, try allowing optimization.
       <message name="IDS_ON_DEVICE_AI_UPDATED_BUBBLE_BODY" desc="Body text of the bubble shown when Chrome updates an on-device AI model.">
         A new, more compact version of on-device AI is ready to use for tasks like summaries, proofreading, and more
       </message>
+
+      <!-- Agent install dialog strings -->
+      <!-- TODO(crbug.com/593046030): Make this string translatable once final copy is ready. -->
+      <if expr="not is_android">
+        <message name="IDS_AGENTS_INSTALL_DIALOG_TITLE" desc="Placeholder title of the custom install dialog shown when installing an agent extension." translateable="false">
+          Add <ph name="AGENT_NAME">$1<ex>Example Agent</ex></ph> to Chrome
+        </message>
+      </if>
     </messages>
   </release>
 </grit>

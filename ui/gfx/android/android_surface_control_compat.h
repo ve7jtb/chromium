@@ -77,6 +77,10 @@ class COMPONENT_EXPORT(GFX) SurfaceControl {
   // Returns true if API to enable back pressure is supported.
   static COMPONENT_EXPORT(GFX) bool SupportsSetEnableBackPressure();
 
+  // Returns true if per-layer SetSecure is supported (via
+  // ASurfaceTransaction_setSecure or the gated Android 10-17 fallback).
+  static bool SupportsSetSecure();
+
   // Applies transaction. Used to emulate webview functor interface, where we
   // pass raw ASurfaceTransaction object. For use inside Chromium use
   // Transaction class below instead.
@@ -181,6 +185,9 @@ class COMPONENT_EXPORT(GFX) SurfaceControl {
     void SetCrop(const Surface& surface, const gfx::Rect& rect);
     void SetFrameTimelineId(int64_t vsync_id);
     void SetEnableBackPressure(const Surface& surface, bool enable);
+    // Keeps `surface` out of screenshots, screen recordings and non-secure
+    // displays. Requires SupportsSetSecure().
+    void SetSecure(const Surface& surface, bool is_secure);
 
     // Sets the callback which will be dispatched when the transaction is acked
     // by the framework.

@@ -14,10 +14,12 @@ BASE_FEATURE(kTtcInMemoryJournal, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kTtcHotlClickConfirmation, base::FEATURE_DISABLED_BY_DEFAULT);
 
-BASE_FEATURE(kTtcSpeakerVolumeWarning, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kTtcSpeakerVolumeWarning, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kTtcHoldToSpeak, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kTtcOpenUrlValidation, base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kTtcGetScreenshot, base::FEATURE_DISABLED_BY_DEFAULT);
 
 }  // namespace ttc

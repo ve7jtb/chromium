@@ -53,10 +53,12 @@
 #include "content/browser/preloading/prefetch/prefetch_features.h"
 #include "content/browser/process_lock.h"
 #include "content/browser/renderer_host/code_cache_host_impl.h"
+#include "content/browser/renderer_host/commit_deferring_condition_runner.h"
 #include "content/browser/renderer_host/policy_container_host.h"
 #include "content/browser/renderer_host/render_frame_host_impl.h"
 #include "content/browser/security/cpsp/child_process_security_policy_impl.h"
 #include "content/browser/service_worker/service_worker_client.h"
+#include "content/browser/service_worker/service_worker_consts.h"
 #include "content/browser/service_worker/service_worker_container_host.h"
 #include "content/browser/service_worker/service_worker_context_core.h"
 #include "content/browser/service_worker/service_worker_context_core_observer.h"
@@ -4432,7 +4434,8 @@ class TestDedicatedWorkerFactoryClient
       mojo::PendingRemote<blink::mojom::BrowserInterfaceBroker>
           browser_interface_broker,
       mojo::PendingRemote<blink::mojom::DedicatedWorkerHost> host,
-      const url::Origin& origin) override {
+      const url::Origin& origin,
+      const blink::DevToolsWorkerToken& devtools_worker_token) override {
     browser_interface_broker_ = std::move(browser_interface_broker);
     host_ = std::move(host);
   }
@@ -5263,6 +5266,80 @@ IN_PROC_BROWSER_TEST_F(ServiceWorkerURLLoaderThrottleTest,
                    "document.body.textContent"));
 }
 
+namespace {
+
+// Cancels the request synchronously inside ThrottlingURLLoader::Start().
+class CancelAtStartThrottle final : public blink::URLLoaderThrottle {
+ public:
+  void WillStartRequest(network::ResourceRequest*, bool*) override {
+    delegate_->CancelWithError(net::ERR_BLOCKED_BY_CLIENT);
+  }
+};
+
+class CancelServiceWorkerScriptBrowserClient final
+    : public ContentBrowserTestContentBrowserClient {
+ public:
+  void set_blocked_url(const GURL& url) { blocked_url_ = url; }
+
+  std::vector<std::unique_ptr<blink::URLLoaderThrottle>>
+  CreateURLLoaderThrottles(
+      const network::ResourceRequest& request,
+      BrowserContext* browser_context,
+      const base::RepeatingCallback<WebContents*()>& wc_getter,
+      NavigationUIData* navigation_ui_data,
+      FrameTreeNodeId frame_tree_node_id,
+      std::optional<int64_t> navigation_id) override {
+    std::vector<std::unique_ptr<blink::URLLoaderThrottle>> throttles;
+    if (request.destination ==
+            network::mojom::RequestDestination::kServiceWorker &&
+        request.url == blocked_url_) {
+      throttles.push_back(std::make_unique<CancelAtStartThrottle>());
+    }
+    return throttles;
+  }
+
+ private:
+  GURL blocked_url_;
+};
+
+}  // namespace
+
+// Regression test: a throttle that synchronously cancels the main script fetch
+// inside Start() must not fail the constructor's LoaderState::kNotStarted
+// CHECK.
+IN_PROC_BROWSER_TEST_F(ServiceWorkerURLLoaderThrottleTest,
+                       CanceledServiceWorkerScriptAtStart) {
+  CancelServiceWorkerScriptBrowserClient browser_client;
+  browser_client.set_blocked_url(
+      embedded_test_server()->GetURL("/service_worker/empty.js"));
+
+  EXPECT_TRUE(NavigateToURL(shell(),
+                            embedded_test_server()->GetURL(
+                                "/service_worker/create_service_worker.html")));
+  EXPECT_THAT(EvalJs(shell(), "register('empty.js');").ExtractString(),
+              ::testing::HasSubstr(
+                  ServiceWorkerConsts::kServiceWorkerFetchScriptError));
+
+  browser_client.set_blocked_url(GURL());
+  RegisterServiceWorker("empty.js");
+}
+
+// Verifies the same synchronous-cancel path for byte-for-byte update checks.
+IN_PROC_BROWSER_TEST_F(ServiceWorkerURLLoaderThrottleTest,
+                       CanceledServiceWorkerUpdateCheckAtStart) {
+  CancelServiceWorkerScriptBrowserClient browser_client;
+  RegisterServiceWorker("empty.js");
+
+  browser_client.set_blocked_url(
+      embedded_test_server()->GetURL("/service_worker/empty.js"));
+  EXPECT_THAT(EvalJs(shell(), "update();").ExtractString(),
+              ::testing::HasSubstr(
+                  ServiceWorkerConsts::kServiceWorkerFetchScriptError));
+
+  browser_client.set_blocked_url(GURL());
+  EXPECT_EQ("DONE", EvalJs(shell(), "update();"));
+}
+
 // Test fixture to support validating throttling from within an installing
 // service worker.
 class ServiceWorkerThrottlingTest : public ServiceWorkerBrowserTest {
@@ -6082,6 +6159,106 @@ IN_PROC_BROWSER_TEST_F(
   EXPECT_TRUE(rfh_1.WaitUntilRenderFrameDeleted());
 }
 
+// Regression test for https://crbug.com/590106543: notifying a back/forward
+// cached controllee in `Doom()` can synchronously remove another cached
+// controllee, which must not leave `Doom()` reading a freed map node.
+IN_PROC_BROWSER_TEST_F(
+    ServiceWorkerBackForwardCacheAndKeepActiveFreezingBrowserTest,
+    DoomEvictingControlleeRemovesSiblingControllee) {
+  StartServerAndNavigateToSetup();
+
+  GURL url_1(embedded_test_server()->GetURL(
+      "/service_worker/create_service_worker.html"));
+  GURL url_2(std::string(kChromeUIScheme) + "://" +
+             std::string(kChromeUIGpuHost));
+
+  EXPECT_TRUE(NavigateToURL(shell(), url_1));
+  int64_t version_id = blink::mojom::kInvalidServiceWorkerVersionId;
+  {
+    WorkerRunningStatusObserver observer(public_context());
+    EXPECT_EQ("DONE", EvalJs(current_frame_host(), "register('hello.js');"));
+    observer.WaitUntilRunning();
+    version_id = observer.version_id();
+  }
+  scoped_refptr<ServiceWorkerVersion> version =
+      wrapper()->GetLiveVersion(version_id);
+  ASSERT_TRUE(version);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return version->status() == ServiceWorkerVersion::ACTIVATED; }));
+  scoped_refptr<ServiceWorkerRegistration> registration =
+      wrapper()->GetLiveRegistration(version->registration_id());
+  ASSERT_TRUE(registration);
+
+  // Load two controlled pages in two windows.
+  ReloadBlockUntilNavigationsComplete(shell(), 1);
+  Shell* shell_2 = Shell::CreateNewWindow(
+      web_contents()->GetController().GetBrowserContext(), GURL(), nullptr,
+      gfx::Size());
+  EXPECT_TRUE(NavigateToURL(shell_2, url_1));
+  ASSERT_EQ(2u, version->controllee_map().size());
+
+  // Both controllee maps are ordered by client UUID, so `client_1` is visited
+  // first in `Doom()`.
+  base::WeakPtr<ServiceWorkerClient> client_1 =
+      version->controllee_map().begin()->second;
+  base::WeakPtr<ServiceWorkerClient> client_2 =
+      std::next(version->controllee_map().begin())->second;
+  ASSERT_TRUE(client_1);
+  ASSERT_TRUE(client_2);
+  const std::string uuid_2 = client_2->client_uuid();
+  RenderFrameHostImplWrapper rfh_1(
+      RenderFrameHostImpl::FromID(client_1->GetRenderFrameHostId()));
+  ASSERT_TRUE(rfh_1.get());
+  WebContents* contents_1 = WebContents::FromRenderFrameHost(rfh_1.get());
+
+  // Put both pages in the back/forward cache.
+  EXPECT_TRUE(NavigateToURL(shell(), url_2));
+  EXPECT_TRUE(NavigateToURL(shell_2, url_2));
+  ASSERT_TRUE(rfh_1->IsInBackForwardCache());
+  ASSERT_TRUE(version->BFCacheContainsControllee(client_1->client_uuid()));
+  ASSERT_TRUE(version->BFCacheContainsControllee(uuid_2));
+
+  // Start restoring the first page and defer its commit. Defer before the
+  // BFCache commit deferring condition, which re-checks eligibility and can
+  // evict the page and restart the navigation before Doom() runs.
+  auto installer = std::make_unique<MockCommitDeferringConditionInstaller>(
+      url_1, CommitDeferringCondition::Result::kDefer,
+      CommitDeferringConditionRunner::InsertOrder::kBefore);
+  contents_1->GetController().GoBack();
+  installer->WaitUntilInstalled();
+  installer->condition().WaitUntilInvoked();
+
+  // Notifying `client_1` evicts its page, which synchronously cancels the
+  // restore. Removing `client_2` there stands in for the real chain (eviction
+  // -> process release -> dedicated worker host deletion), and erases the next
+  // `bfcached_controllee_map_` node while `Doom()` iterates over it.
+  bool removed_sibling = false;
+  DidFinishNavigationObserver navigation_observer(
+      contents_1,
+      base::BindLambdaForTesting([&](NavigationHandle* navigation_handle) {
+        if (removed_sibling) {
+          return;
+        }
+        removed_sibling = true;
+        EXPECT_FALSE(navigation_handle->HasCommitted());
+        installer.reset();
+        client_2->SetControllerRegistration(nullptr,
+                                            /*notify_controllerchange=*/false);
+      }));
+
+  registration->UnsetVersion(version.get());
+  version->Doom();
+
+  EXPECT_TRUE(removed_sibling);
+  EXPECT_EQ(ServiceWorkerVersion::REDUNDANT, version->status());
+  EXPECT_FALSE(version->BFCacheContainsControllee(uuid_2));
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return contents_1->GetLastCommittedURL() == url_1 &&
+           !contents_1->IsLoading();
+  }));
+  EXPECT_TRUE(rfh_1.WaitUntilRenderFrameDeleted());
+}
+
 // Tests with BackForwardCache enabled.
 class ServiceWorkerBackForwardCacheBrowserTest
     : public ServiceWorkerBrowserTest {
@@ -6817,10 +6994,6 @@ IN_PROC_BROWSER_TEST_F(ServiceWorkerSkipEmptyFetchHandlerBrowserTest,
                             ServiceWorkerControlleeRequestHandler::
                                 FetchHandlerSkipReason::kNotSkipped,
                             1);
-  tester.ExpectUniqueSample(
-      "ServiceWorker.FetchHandler."
-      "TypeAtContinueWithActivatedVersion",
-      ServiceWorkerVersion::FetchHandlerType::kNotSkippable, 1);
 }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -6871,11 +7044,6 @@ IN_PROC_BROWSER_TEST_F(ServiceWorkerSkipEmptyFetchHandlerBrowserTest,
       ServiceWorkerControlleeRequestHandler::FetchHandlerSkipReason::
           kSkippedForEmptyFetchHandler,
       1);
-
-  tester.ExpectUniqueSample(
-      "ServiceWorker.FetchHandler."
-      "TypeAtContinueWithActivatedVersion",
-      ServiceWorkerVersion::FetchHandlerType::kEmptyFetchHandler, 1);
 }
 
 // Browser test for the Static Routing API's `race-network-and-fetch-handler`

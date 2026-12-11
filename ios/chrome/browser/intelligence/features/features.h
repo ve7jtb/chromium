@@ -253,6 +253,33 @@ extern const char kActorToolsDisableInputDuringActuationParam[];
 // and tablet shortcut bar) should be suppressed during Actor actuation.
 bool ActorDisablesInputDuringActuation();
 
+// Feature parameter for `kActorTools` controlling whether enterprise users can
+// act on the web when the `GeminiActOnWebSettings` policy is unset.
+extern const char kActorToolsEnabledByDefaultForEnterpriseParam[];
+
+// Returns whether enterprise users can act on the web when the
+// `GeminiActOnWebSettings` policy is unset. Does not affect non-enterprise
+// users.
+bool IsActorEnabledByDefaultForEnterprise();
+
+// Feature parameter for `kActorTools` that force-disables enterprise web
+// actuation, overriding both `kActorToolsEnabledByDefaultForEnterpriseParam`
+// and an explicit admin `GeminiActOnWebSettings` enable policy without
+// affecting unmanaged consumer accounts.
+extern const char kActorToolsForceDisabledForEnterpriseParam[];
+
+// Returns whether enterprise web actuation is force-disabled via feature
+// parameter.
+bool IsActorForceDisabledForEnterprise();
+
+// Feature parameter for `kActorTools` controlling whether time-of-use
+// (TOCTOU) validation runs before executing Actor tools.
+inline constexpr char kActorToolsTimeOfUseValidationParam[] =
+    "TimeOfUseValidationEnabled";
+
+// Returns true if time-of-use (TOCTOU) validation is enabled for Actor tools.
+bool IsActorTimeOfUseValidationEnabled();
+
 // Feature flag controlling Actor origin gating.
 BASE_DECLARE_FEATURE(kActorOriginGating);
 
@@ -296,13 +323,13 @@ bool IsActorSuppressDialogsEnabled();
 inline constexpr char kActorSuppressDialogsPermissionsParam[] = "permissions";
 BASE_DECLARE_FEATURE_PARAM(bool, kActorSuppressDialogsPermissionsFeatureParam);
 
-// Feature flag for the backgrounded scene rendering mode of tabs controlled by
+// Feature flag for the sustained page mode of tabs controlled by
 // the actor.
-BASE_DECLARE_FEATURE(kActorBackgroundedSceneRenderingMode);
+BASE_DECLARE_FEATURE(kActorSustainedPageMode);
 
-// Returns whether the backgrounded scene rendering mode is enabled for the
+// Returns whether the sustained page mode is enabled for the
 // actor.
-bool IsActorBackgroundedSceneRenderingModeEnabled();
+bool IsActorSustainedPageModeEnabled();
 
 // Feature flag for Model based page classification experiment.
 BASE_DECLARE_FEATURE(kModelBasedPageClassification);
@@ -353,6 +380,12 @@ bool IsGeminiActorFormFactorSupported();
 
 // Returns true if Gemini actor is enabled (non-Duo iPhone only).
 bool IsGeminiActorEnabled();
+
+// Feature flag for enabling the Gemini Actor First Run Experience (FRE).
+BASE_DECLARE_FEATURE(kGeminiActorFRE);
+
+// Returns true if the Gemini Actor First Run Experience (FRE) is enabled.
+bool IsGeminiActorFREEnabled();
 
 // Parameter to enable or disable backgrounding in Gemini Actor.
 extern const char kGeminiActorBackgroundingParam[];
@@ -453,9 +486,6 @@ extern const char kBWGPromoConsentParams[];
 // Returns the variation of the BWG Promo Consent flow.
 BWGPromoConsentVariations BWGPromoConsentVariationsParam();
 
-// Returns YES if the promo should be forced.
-bool ShouldForceBWGPromo();
-
 // Returns YES if the Gemini Live FRE should be forced.
 bool ShouldForceGeminiLiveFRE();
 
@@ -491,26 +521,11 @@ inline constexpr char kGeminiQuizzesOpenInNewTabParam[] =
 // modal.
 bool ShouldOpenGeminiQuizzesInNewTab();
 
-// Feature flag to enable the Gemini FRE UI refactoring.
-BASE_DECLARE_FEATURE(kGeminiFRERefactor);
-
-// Helper function to check if `kGeminiFRERefactor` is enabled.
-bool IsGeminiFRERefactorEnabled();
-
 // Feature flag to control the Gemini coordinator teardown crash fix.
 BASE_DECLARE_FEATURE(kGeminiCoordinatorTeardownFix);
 
 // Returns true if the Gemini coordinator teardown crash fix is enabled.
 bool IsGeminiCoordinatorTeardownFixEnabled();
-
-// Feature flag to enable the single-step Lightweight Gemini First Run
-// Experience (with collapsible, icon-less consent rows) instead of the legacy
-// two-step promo and consent flow.
-BASE_DECLARE_FEATURE(kGeminiFREExperiment);
-
-// Returns true if the single-step Lightweight Gemini First Run Experience is
-// enabled.
-bool IsGeminiFREExperimentEnabled();
 
 // Feature flag for Gemini Experimental Guided Onboarding.
 // Meant for experiments only.
@@ -598,5 +613,12 @@ BASE_DECLARE_FEATURE(kGeminiModelQualityClientID);
 
 // Returns true if `kGeminiModelQualityClientID` is enabled.
 bool IsGeminiModelQualityClientIDEnabled();
+
+// Killswitch (enabled by default) controlling Tink AEAD encryption of
+// mid-actuation screenshots sent to the Gemini backend.
+BASE_DECLARE_FEATURE(kGeminiActuationScreenshotEncryption);
+
+// Returns true if `kGeminiActuationScreenshotEncryption` is enabled.
+bool IsGeminiActuationScreenshotEncryptionEnabled();
 
 #endif  // IOS_CHROME_BROWSER_INTELLIGENCE_FEATURES_FEATURES_H_

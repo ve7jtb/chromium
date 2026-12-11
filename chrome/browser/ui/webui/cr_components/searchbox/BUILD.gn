@@ -24,6 +24,8 @@ source_set("searchbox") {
     "//components/contextual_search/footprints/public",
     "//components/lens",
     "//components/page_load_metrics/browser",
+    "//components/permissions:permission_prompt_observer",
+    "//components/prefs",
     "//components/tabs:public",
     "//third_party/omnibox_proto",
   ]
@@ -32,7 +34,6 @@ source_set("searchbox") {
     "//chrome/browser/autocomplete",
     "//chrome/browser/tab_list",
     "//chrome/browser/ui/omnibox",
-    "//chrome/browser/ui/views/permissions:permission_prompt_observer",
     "//components/contextual_search:prefs",
     "//components/contextual_tasks/public",
     "//components/contextual_tasks/public:query_contextualizer",
@@ -83,6 +84,7 @@ source_set("searchbox_impl") {
     "//chrome/browser/preloading/prefetch/search_prefetch",
     "//chrome/browser/preloading/search_preload",
     "//chrome/browser/profiles:profile",
+    "//chrome/browser/renderer_host",
     "//chrome/browser/safe_browsing",
     "//chrome/browser/search_engines",
     "//chrome/browser/speech",
@@ -91,12 +93,13 @@ source_set("searchbox_impl") {
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/contextual_search",
     "//chrome/browser/ui/omnibox",
-    "//chrome/browser/ui/views/permissions:permission_prompt_observer",
     "//chrome/browser/ui/webui",
     "//chrome/browser/ui/webui:webui_util",
     "//chrome/browser/ui/webui/new_tab_page/composebox/variations",
+    "//components/contextual_search:drive_file_sanitizer",
     "//components/contextual_search:prefs",
     "//components/contextual_search:public",
+    "//components/contextual_search/footprints/internal",
     "//components/contextual_search/footprints/public",
     "//components/contextual_tasks/public:query_contextualizer",
     "//components/favicon/content",
@@ -117,7 +120,12 @@ source_set("searchbox_impl") {
   if (enable_lens_overlay_backend) {
     deps += [ "//chrome/browser/ui/lens:backend_logic_public" ]
   }
-  if (!is_android) {
+  if (is_android) {
+    deps += [
+      "//chrome/browser/ui/android/omnibox:jni_headers",
+      "//ui/android",
+    ]
+  } else {
     sources += [ "cached_screen_session_store.cc" ]
     deps += [
       "//chrome/browser/new_tab_page",
@@ -130,7 +138,6 @@ source_set("searchbox_impl") {
       "//chrome/browser/ui/webui/drive_picker_host",
       "//chrome/browser/ui/webui/drive_picker_host:drive_picker_host_request",
       "//chrome/browser/ui/webui/omnibox_popup",
-      "//components/contextual_search/footprints/internal",
       "//ui/display",
     ]
   }
@@ -183,6 +190,8 @@ source_set("unit_tests") {
     sources += [ "cached_screen_session_store_unittest.cc" ]
     deps += [
       "//chrome/browser/ui/omnibox",
+      "//components/contextual_search:prefs",
+      "//components/prefs",
       "//content/test:test_support",
     ]
   }

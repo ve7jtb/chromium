@@ -1475,7 +1475,7 @@ export class ContextualTasksAppElement extends ContextualTasksAppElementBase {
     // Set the bottom of the rect instead of the top to allow the composebox to
     // expand upwards.
     const style: string[] = [
-      `--composebox-margin-bottom: 0;`,  // Need to remove margin on the child
+      '--composebox-margin-bottom: 0;',  // Need to remove margin on the child
                                          // container.
       // <if expr="is_android">
       `--composebox-max-width: ${relativeRect.width}px;`,
@@ -1485,9 +1485,9 @@ export class ContextualTasksAppElement extends ContextualTasksAppElementBase {
       `bottom: ${this.offsetHeight - relativeRect.bottom}px;`,
       `left: ${relativeRect.left}px;`,
       `width: ${relativeRect.width}px;`,
-      `margin: 0;`,
-      `max-width: none;`,
-      `min-width: 0;`,
+      'margin: 0;',
+      'max-width: none;',
+      'min-width: 0;',
     ];
     return style.join(' ');
   }
@@ -1508,9 +1508,9 @@ export class ContextualTasksAppElement extends ContextualTasksAppElementBase {
       `bottom: ${this.offsetHeight - relativeRectTop + bottomGap}px;`,
       `left: ${relativeRectLeft}px;`,
       `width: ${width}px;`,
-      `margin: 0;`,
-      `max-width: none;`,
-      `min-width: 0;`,
+      'margin: 0;',
+      'max-width: none;',
+      'min-width: 0;',
     ].join(' ');
   }
   // </if>
@@ -1549,15 +1549,16 @@ export class ContextualTasksAppElement extends ContextualTasksAppElementBase {
     } :
                                             null;
 
-    const scaledOccluders =
-        this.occluders_.map(occluder => ({
-                              top: occluder.top * scale,
-                              left: occluder.left * scale,
-                              width: occluder.width * scale,
-                              height: occluder.height * scale,
-                              right: occluder.right * scale,
-                              bottom: occluder.bottom * scale,
-                            }));
+    const scaledOccluders = this.occluders_.map(occluder => {
+      return {
+        top: occluder.top * scale,
+        left: occluder.left * scale,
+        width: occluder.width * scale,
+        height: occluder.height * scale,
+        right: occluder.right * scale,
+        bottom: occluder.bottom * scale,
+      };
+    });
 
     // If occluders are present, set the clip path and a z-index that ensures
     // the thread frame is above the occluders.

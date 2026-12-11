@@ -7,10 +7,10 @@ package org.chromium.chrome.browser.bookmarks.bar;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
 import android.app.Activity;
@@ -31,11 +31,11 @@ import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.chrome.R;
-import org.chromium.chrome.browser.bookmarks.BookmarkModel;
 import org.chromium.chrome.browser.bookmarks.FakeBookmarkModel;
 import org.chromium.chrome.browser.bookmarks.bar.BookmarkBarContextMenuMetrics.BookmarkBarContextMenuAction;
 import org.chromium.chrome.browser.bookmarks.bar.BookmarkBarContextMenuMetrics.BookmarkBarContextMenuEntrypoint;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.incognito.IncognitoUtils;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.components.bookmarks.BookmarkId;
@@ -50,6 +50,8 @@ import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.url.GURL;
 import org.chromium.url.JUnitTestGURLs;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.Supplier;
 
@@ -67,19 +69,19 @@ public class BookmarkBarContextMenuMediatorTest {
     @Mock private Tab mCurrentTab;
     @Mock private Runnable mDismissRunnable;
     @Mock private BookmarkBarContextMenuDelegate mContextMenuDelegate;
+    @Mock private Profile mProfile;
 
     private Activity mActivity;
     private FakeBookmarkModel mBookmarkModel;
     private BookmarkBarContextMenuMediator mMediator;
-    private Profile mProfile;
 
     @Before
     public void setUp() {
         mActivityScenarioRule.getScenario().onActivity((activity) -> mActivity = activity);
 
         mBookmarkModel = FakeBookmarkModel.createModel();
-        BookmarkModel.setInstanceForTesting(mBookmarkModel);
-        mProfile = mock(Profile.class);
+        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
+        IncognitoUtils.setEnabledForTesting(/* enabled= */ true);
 
         mMediator =
                 new BookmarkBarContextMenuMediator(
@@ -95,17 +97,7 @@ public class BookmarkBarContextMenuMediatorTest {
 
     @Test
     public void testBookmarkItem() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
-
-        BookmarkId bookmarkId =
-                mBookmarkModel.addBookmark(
-                        mBookmarkModel.getDesktopFolderId(), 0, "Bookmark", JUnitTestGURLs.URL_1);
-        BookmarkItem bookmarkItem = mBookmarkModel.getBookmarkById(bookmarkId);
-        ModelList list =
-                mMediator.buildContextMenuModelList(
-                        bookmarkItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_ITEM);
+        ModelList list = buildBookmarkItemMenu("Bookmark", JUnitTestGURLs.URL_1);
 
         assertMenuStructure(
                 list,
@@ -127,73 +119,25 @@ public class BookmarkBarContextMenuMediatorTest {
 
     @Test
     public void testBookmarkItem_JavascriptBookmarklet() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
+        ModelList list = buildBookmarkItemMenu("Bookmarklet", new GURL("javascript:alert(1)"));
 
-        BookmarkId bookmarkId =
-                mBookmarkModel.addBookmark(
-                        mBookmarkModel.getDesktopFolderId(),
-                        /* index= */ 0,
-                        "Bookmarklet",
-                        new GURL("javascript:alert(1)"));
-        BookmarkItem bookmarkItem = mBookmarkModel.getBookmarkById(bookmarkId);
-        ModelList list =
-                mMediator.buildContextMenuModelList(
-                        bookmarkItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_ITEM);
-
-        assertMenuStructure(
+        assertItemMenu(
                 list,
-                disabled(R.string.contextmenu_open_in_new_tab),
-                disabled(R.string.contextmenu_open_in_new_window),
-                disabled(R.string.contextmenu_open_in_incognito_window),
-                divider(),
-                enabled(R.string.contextmenu_edit_bookmark_ellipsis),
-                enabled(R.string.bookmark_item_move),
-                divider(),
-                enabled(R.string.bookmark_item_delete),
-                divider(),
-                enabled(R.string.contextmenu_add_page),
-                enabled(R.string.contextmenu_add_folder),
-                divider(),
-                enabled(R.string.contextmenu_open_bookmarks_manager),
+                openBookmarkItems(/* enabled= */ false),
+                /* canEdit= */ true,
                 enabled(R.string.contextmenu_show_bookmarks_bar));
     }
 
     @Test
     @EnableFeatures(ChromeFeatureList.BOOKMARKS_BAR_NTP)
     public void testBookmarkItem_NtpFeatureEnabled() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
+        ModelList list = buildBookmarkItemMenu("Bookmark", JUnitTestGURLs.URL_1);
 
-        BookmarkId bookmarkId =
-                mBookmarkModel.addBookmark(
-                        mBookmarkModel.getDesktopFolderId(), 0, "Bookmark", JUnitTestGURLs.URL_1);
-        BookmarkItem bookmarkItem = mBookmarkModel.getBookmarkById(bookmarkId);
-        ModelList list =
-                mMediator.buildContextMenuModelList(
-                        bookmarkItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_ITEM);
-
-        assertMenuStructure(
+        assertItemMenu(
                 list,
-                enabled(R.string.contextmenu_open_in_new_tab),
-                enabled(R.string.contextmenu_open_in_new_window),
-                enabled(R.string.contextmenu_open_in_incognito_window),
-                divider(),
-                enabled(R.string.contextmenu_edit_bookmark_ellipsis),
-                enabled(R.string.bookmark_item_move),
-                divider(),
-                enabled(R.string.bookmark_item_delete),
-                divider(),
-                enabled(R.string.contextmenu_add_page),
-                enabled(R.string.contextmenu_add_folder),
-                divider(),
-                enabled(R.string.contextmenu_open_bookmarks_manager),
-                divider(),
-                enabled(R.string.contextmenu_always_hide_bookmarks_bar),
-                enabled(R.string.contextmenu_always_show_bookmarks_bar),
-                enabled(R.string.contextmenu_only_show_bookmarks_bar_on_ntp));
+                openBookmarkItems(/* enabled= */ true),
+                /* canEdit= */ true,
+                ntpVisibilityItems());
     }
 
     @Test
@@ -202,68 +146,15 @@ public class BookmarkBarContextMenuMediatorTest {
         ChromeFeatureList.FLYOUT_IN_BOOKMARKS_BAR
     })
     public void testBookmarkItem_NtpAndSubmenuFeatureEnabled() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
+        ModelList list = buildBookmarkItemMenu("Bookmark", JUnitTestGURLs.URL_1);
 
-        BookmarkId bookmarkId =
-                mBookmarkModel.addBookmark(
-                        mBookmarkModel.getDesktopFolderId(), 0, "Bookmark", JUnitTestGURLs.URL_1);
-        BookmarkItem bookmarkItem = mBookmarkModel.getBookmarkById(bookmarkId);
-        ModelList list =
-                mMediator.buildContextMenuModelList(
-                        bookmarkItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_ITEM);
-
-        assertMenuStructure(
+        assertItemMenu(
                 list,
-                enabled(R.string.contextmenu_open_in_new_tab),
-                enabled(R.string.contextmenu_open_in_new_window),
-                enabled(R.string.contextmenu_open_in_incognito_window),
-                divider(),
-                enabled(R.string.contextmenu_edit_bookmark_ellipsis),
-                enabled(R.string.bookmark_item_move),
-                divider(),
-                enabled(R.string.bookmark_item_delete),
-                divider(),
-                enabled(R.string.contextmenu_add_page),
-                enabled(R.string.contextmenu_add_folder),
-                divider(),
-                enabled(R.string.contextmenu_open_bookmarks_manager),
+                openBookmarkItems(/* enabled= */ true),
+                /* canEdit= */ true,
                 divider(),
                 submenu(R.string.bookmark_bar_settings_title));
-
-        Supplier<List<ListItem>> submenuProvider =
-                list.get(list.size() - 1).model.get(ListMenuSubmenuItemProperties.SUBMENU_PROVIDER);
-        assertNotNull(submenuProvider);
-        List<ListItem> submenuItems = submenuProvider.get();
-        assertEquals(3, submenuItems.size());
-        assertEquals(
-                mActivity.getString(R.string.contextmenu_always_hide_bookmarks_bar),
-                submenuItems.get(0).model.get(ListMenuItemProperties.TITLE));
-        assertEquals(
-                R.drawable.material_ic_check_24dp,
-                submenuItems.get(0).model.get(ListMenuItemProperties.END_ICON_ID));
-        assertTrue(submenuItems.get(0).model.get(ListMenuItemProperties.CHECKABLE));
-        assertTrue(submenuItems.get(0).model.get(ListMenuItemProperties.CHECKED));
-        assertEquals(0, submenuItems.get(0).model.get(ListMenuItemProperties.POSITION));
-        assertEquals(
-                mActivity.getString(R.string.contextmenu_always_show_bookmarks_bar),
-                submenuItems.get(1).model.get(ListMenuItemProperties.TITLE));
-        assertEquals(
-                android.R.color.transparent,
-                submenuItems.get(1).model.get(ListMenuItemProperties.END_ICON_ID));
-        assertTrue(submenuItems.get(1).model.get(ListMenuItemProperties.CHECKABLE));
-        assertFalse(submenuItems.get(1).model.get(ListMenuItemProperties.CHECKED));
-        assertEquals(1, submenuItems.get(1).model.get(ListMenuItemProperties.POSITION));
-        assertEquals(
-                mActivity.getString(R.string.contextmenu_only_show_bookmarks_bar_on_ntp),
-                submenuItems.get(2).model.get(ListMenuItemProperties.TITLE));
-        assertEquals(
-                android.R.color.transparent,
-                submenuItems.get(2).model.get(ListMenuItemProperties.END_ICON_ID));
-        assertTrue(submenuItems.get(2).model.get(ListMenuItemProperties.CHECKABLE));
-        assertFalse(submenuItems.get(2).model.get(ListMenuItemProperties.CHECKED));
-        assertEquals(2, submenuItems.get(2).model.get(ListMenuItemProperties.POSITION));
+        assertVisibilitySubmenu(list, /* checkIcons= */ true);
     }
 
     @Test
@@ -273,7 +164,6 @@ public class BookmarkBarContextMenuMediatorTest {
     })
     public void testBookmarkItem_Incognito() {
         doReturn(true).when(mProfile).isOffTheRecord();
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
 
         BookmarkId bookmarkId =
                 mBookmarkModel.addBookmark(
@@ -308,373 +198,181 @@ public class BookmarkBarContextMenuMediatorTest {
     }
 
     @Test
-    public void testFolder_Empty() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
-
+    public void testIncognito_OmitsIncognitoWindowOptions() {
+        doReturn(/* toBeReturned= */ true).when(mProfile).isOffTheRecord();
         BookmarkId folderId =
-                mBookmarkModel.addFolder(mBookmarkModel.getDesktopFolderId(), 0, "Empty Folder");
-        BookmarkItem folderItem = mBookmarkModel.getBookmarkById(folderId);
-        ModelList list =
-                mMediator.buildContextMenuModelList(
-                        folderItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER);
+                mBookmarkModel.addFolder(
+                        mBookmarkModel.getDesktopFolderId(), /* index= */ 0, "Folder");
+        BookmarkId bookmarkId =
+                mBookmarkModel.addBookmark(
+                        mBookmarkModel.getDesktopFolderId(),
+                        /* index= */ 1,
+                        "Bookmark",
+                        JUnitTestGURLs.URL_1);
+        mBookmarkModel.addBookmark(folderId, /* index= */ 0, "Child", JUnitTestGURLs.URL_1);
 
-        assertMenuStructure(
+        assertOmitsIncognitoWindow(
+                mMediator.buildContextMenuModelList(
+                        mBookmarkModel.getBookmarkById(bookmarkId),
+                        mBookmarkModel,
+                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_ITEM),
+                /* isBulk= */ false);
+        assertOmitsIncognitoWindow(
+                mMediator.buildContextMenuModelList(
+                        mBookmarkModel.getBookmarkById(folderId),
+                        mBookmarkModel,
+                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER),
+                /* isBulk= */ true);
+        assertOmitsIncognitoWindow(
+                mMediator.buildBookmarksBarEmptySpaceContextMenuModelList(mBookmarkModel),
+                /* isBulk= */ true);
+    }
+
+    @Test
+    public void testIncognitoModeDisabled_OmitsIncognitoWindowOptions() {
+        IncognitoUtils.setEnabledForTesting(/* enabled= */ false);
+        BookmarkId bookmarkId =
+                mBookmarkModel.addBookmark(
+                        mBookmarkModel.getDesktopFolderId(),
+                        /* index= */ 0,
+                        "Bookmark",
+                        JUnitTestGURLs.URL_1);
+
+        assertOmitsIncognitoWindow(
+                mMediator.buildContextMenuModelList(
+                        mBookmarkModel.getBookmarkById(bookmarkId),
+                        mBookmarkModel,
+                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_ITEM),
+                /* isBulk= */ false);
+        assertOmitsIncognitoWindow(
+                mMediator.buildBookmarksBarEmptySpaceContextMenuModelList(mBookmarkModel),
+                /* isBulk= */ true);
+    }
+
+    @Test
+    public void testFolder_Empty() {
+        ModelList list = buildFolderMenu("Empty Folder");
+
+        assertItemMenu(
                 list,
-                disabled(R.string.contextmenu_open_all),
-                disabled(R.string.contextmenu_open_all_in_new_window),
-                disabled(R.string.contextmenu_open_all_in_incognito_window),
-                disabled(R.string.contextmenu_open_all_in_new_tab_group),
-                divider(),
-                enabled(R.string.contextmenu_edit_bookmark_ellipsis),
-                enabled(R.string.bookmark_item_move),
-                divider(),
-                enabled(R.string.bookmark_item_delete),
-                divider(),
-                enabled(R.string.contextmenu_add_page),
-                enabled(R.string.contextmenu_add_folder),
-                divider(),
-                enabled(R.string.contextmenu_open_bookmarks_manager),
+                openFolderItems(/* count= */ 0),
+                /* canEdit= */ true,
                 enabled(R.string.contextmenu_show_bookmarks_bar));
     }
 
     @Test
     @EnableFeatures(ChromeFeatureList.BOOKMARKS_BAR_NTP)
     public void testFolder_Empty_NtpFeatureEnabled() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
+        ModelList list = buildFolderMenu("Empty Folder");
 
-        BookmarkId folderId =
-                mBookmarkModel.addFolder(mBookmarkModel.getDesktopFolderId(), 0, "Empty Folder");
-        BookmarkItem folderItem = mBookmarkModel.getBookmarkById(folderId);
-        ModelList list =
-                mMediator.buildContextMenuModelList(
-                        folderItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER);
-
-        assertMenuStructure(
-                list,
-                disabled(R.string.contextmenu_open_all),
-                disabled(R.string.contextmenu_open_all_in_new_window),
-                disabled(R.string.contextmenu_open_all_in_incognito_window),
-                disabled(R.string.contextmenu_open_all_in_new_tab_group),
-                divider(),
-                enabled(R.string.contextmenu_edit_bookmark_ellipsis),
-                enabled(R.string.bookmark_item_move),
-                divider(),
-                enabled(R.string.bookmark_item_delete),
-                divider(),
-                enabled(R.string.contextmenu_add_page),
-                enabled(R.string.contextmenu_add_folder),
-                divider(),
-                enabled(R.string.contextmenu_open_bookmarks_manager),
-                divider(),
-                enabled(R.string.contextmenu_always_hide_bookmarks_bar),
-                enabled(R.string.contextmenu_always_show_bookmarks_bar),
-                enabled(R.string.contextmenu_only_show_bookmarks_bar_on_ntp));
+        assertItemMenu(
+                list, openFolderItems(/* count= */ 0), /* canEdit= */ true, ntpVisibilityItems());
     }
 
     @Test
     public void testFolder_SingleBookmark() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
+        ModelList list = buildFolderMenu("Folder", JUnitTestGURLs.URL_1);
 
-        BookmarkId folderId =
-                mBookmarkModel.addFolder(mBookmarkModel.getDesktopFolderId(), 0, "Folder");
-        mBookmarkModel.addBookmark(folderId, 0, "Child Bookmark", JUnitTestGURLs.URL_1);
-        BookmarkItem folderItem = mBookmarkModel.getBookmarkById(folderId);
-        ModelList list =
-                mMediator.buildContextMenuModelList(
-                        folderItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER);
-
-        assertMenuStructure(
+        assertItemMenu(
                 list,
-                enabledPlural(R.plurals.contextmenu_open_all_plural, 1),
-                enabledPlural(R.plurals.contextmenu_open_all_in_new_window_plural, 1),
-                enabledPlural(R.plurals.contextmenu_open_all_in_incognito_window_plural, 1),
-                enabledPlural(R.plurals.contextmenu_open_all_in_new_tab_group_plural, 1),
-                divider(),
-                enabled(R.string.contextmenu_edit_bookmark_ellipsis),
-                enabled(R.string.bookmark_item_move),
-                divider(),
-                enabled(R.string.bookmark_item_delete),
-                divider(),
-                enabled(R.string.contextmenu_add_page),
-                enabled(R.string.contextmenu_add_folder),
-                divider(),
-                enabled(R.string.contextmenu_open_bookmarks_manager),
+                openFolderItems(/* count= */ 1),
+                /* canEdit= */ true,
                 enabled(R.string.contextmenu_show_bookmarks_bar));
     }
 
     @Test
     @EnableFeatures(ChromeFeatureList.BOOKMARKS_BAR_NTP)
     public void testFolder_SingleBookmark_NtpFeatureEnabled() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
+        ModelList list = buildFolderMenu("Folder", JUnitTestGURLs.URL_1);
 
-        BookmarkId folderId =
-                mBookmarkModel.addFolder(mBookmarkModel.getDesktopFolderId(), 0, "Folder");
-        mBookmarkModel.addBookmark(folderId, 0, "Child Bookmark", JUnitTestGURLs.URL_1);
-        BookmarkItem folderItem = mBookmarkModel.getBookmarkById(folderId);
-        ModelList list =
-                mMediator.buildContextMenuModelList(
-                        folderItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER);
-
-        assertMenuStructure(
-                list,
-                enabledPlural(R.plurals.contextmenu_open_all_plural, 1),
-                enabledPlural(R.plurals.contextmenu_open_all_in_new_window_plural, 1),
-                enabledPlural(R.plurals.contextmenu_open_all_in_incognito_window_plural, 1),
-                enabledPlural(R.plurals.contextmenu_open_all_in_new_tab_group_plural, 1),
-                divider(),
-                enabled(R.string.contextmenu_edit_bookmark_ellipsis),
-                enabled(R.string.bookmark_item_move),
-                divider(),
-                enabled(R.string.bookmark_item_delete),
-                divider(),
-                enabled(R.string.contextmenu_add_page),
-                enabled(R.string.contextmenu_add_folder),
-                divider(),
-                enabled(R.string.contextmenu_open_bookmarks_manager),
-                divider(),
-                enabled(R.string.contextmenu_always_hide_bookmarks_bar),
-                enabled(R.string.contextmenu_always_show_bookmarks_bar),
-                enabled(R.string.contextmenu_only_show_bookmarks_bar_on_ntp));
+        assertItemMenu(
+                list, openFolderItems(/* count= */ 1), /* canEdit= */ true, ntpVisibilityItems());
     }
 
     @Test
     public void testFolder_MultipleBookmarks() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
+        ModelList list = buildFolderMenu("Folder", JUnitTestGURLs.URL_1, JUnitTestGURLs.URL_2);
 
-        BookmarkId folderId =
-                mBookmarkModel.addFolder(mBookmarkModel.getDesktopFolderId(), 0, "Folder");
-        mBookmarkModel.addBookmark(folderId, 0, "Child Bookmark 1", JUnitTestGURLs.URL_1);
-        mBookmarkModel.addBookmark(folderId, 1, "Child Bookmark 2", JUnitTestGURLs.URL_2);
-        BookmarkItem folderItem = mBookmarkModel.getBookmarkById(folderId);
-        ModelList list =
-                mMediator.buildContextMenuModelList(
-                        folderItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER);
-
-        assertMenuStructure(
+        assertItemMenu(
                 list,
-                enabledPlural(R.plurals.contextmenu_open_all_plural, 2),
-                enabledPlural(R.plurals.contextmenu_open_all_in_new_window_plural, 2),
-                enabledPlural(R.plurals.contextmenu_open_all_in_incognito_window_plural, 2),
-                enabledPlural(R.plurals.contextmenu_open_all_in_new_tab_group_plural, 2),
-                divider(),
-                enabled(R.string.contextmenu_edit_bookmark_ellipsis),
-                enabled(R.string.bookmark_item_move),
-                divider(),
-                enabled(R.string.bookmark_item_delete),
-                divider(),
-                enabled(R.string.contextmenu_add_page),
-                enabled(R.string.contextmenu_add_folder),
-                divider(),
-                enabled(R.string.contextmenu_open_bookmarks_manager),
+                openFolderItems(/* count= */ 2),
+                /* canEdit= */ true,
                 enabled(R.string.contextmenu_show_bookmarks_bar));
     }
 
     @Test
     @EnableFeatures(ChromeFeatureList.BOOKMARKS_BAR_NTP)
     public void testFolder_MultipleBookmarks_NtpFeatureEnabled() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
+        ModelList list = buildFolderMenu("Folder", JUnitTestGURLs.URL_1, JUnitTestGURLs.URL_2);
 
-        BookmarkId folderId =
-                mBookmarkModel.addFolder(mBookmarkModel.getDesktopFolderId(), 0, "Folder");
-        mBookmarkModel.addBookmark(folderId, 0, "Child Bookmark 1", JUnitTestGURLs.URL_1);
-        mBookmarkModel.addBookmark(folderId, 1, "Child Bookmark 2", JUnitTestGURLs.URL_2);
-        BookmarkItem folderItem = mBookmarkModel.getBookmarkById(folderId);
-        ModelList list =
-                mMediator.buildContextMenuModelList(
-                        folderItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER);
-
-        assertMenuStructure(
-                list,
-                enabledPlural(R.plurals.contextmenu_open_all_plural, 2),
-                enabledPlural(R.plurals.contextmenu_open_all_in_new_window_plural, 2),
-                enabledPlural(R.plurals.contextmenu_open_all_in_incognito_window_plural, 2),
-                enabledPlural(R.plurals.contextmenu_open_all_in_new_tab_group_plural, 2),
-                divider(),
-                enabled(R.string.contextmenu_edit_bookmark_ellipsis),
-                enabled(R.string.bookmark_item_move),
-                divider(),
-                enabled(R.string.bookmark_item_delete),
-                divider(),
-                enabled(R.string.contextmenu_add_page),
-                enabled(R.string.contextmenu_add_folder),
-                divider(),
-                enabled(R.string.contextmenu_open_bookmarks_manager),
-                divider(),
-                enabled(R.string.contextmenu_always_hide_bookmarks_bar),
-                enabled(R.string.contextmenu_always_show_bookmarks_bar),
-                enabled(R.string.contextmenu_only_show_bookmarks_bar_on_ntp));
+        assertItemMenu(
+                list, openFolderItems(/* count= */ 2), /* canEdit= */ true, ntpVisibilityItems());
     }
 
     @Test
     public void testFolder_JavascriptBookmarks() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
-
         BookmarkId folderId =
-                mBookmarkModel.addFolder(
-                        mBookmarkModel.getDesktopFolderId(), /* index= */ 0, "Folder");
-        mBookmarkModel.addBookmark(
-                folderId, /* index= */ 0, "Child Bookmark", new GURL("javascript:alert(1)"));
-        mBookmarkModel.addBookmark(folderId, /* index= */ 1, "Empty URL", GURL.emptyGURL());
-        mBookmarkModel.addBookmark(
-                folderId, /* index= */ 2, "Invalid URL", JUnitTestGURLs.INVALID_URL);
-        BookmarkItem folderItem = mBookmarkModel.getBookmarkById(folderId);
+                addFolder(
+                        "Folder",
+                        new GURL("javascript:alert(1)"),
+                        GURL.emptyGURL(),
+                        JUnitTestGURLs.INVALID_URL);
         ModelList list =
-                mMediator.buildContextMenuModelList(
-                        folderItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER);
-
-        assertMenuStructure(
+                buildItemMenu(folderId, BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER);
+        assertItemMenu(
                 list,
-                disabled(R.string.contextmenu_open_all),
-                disabled(R.string.contextmenu_open_all_in_new_window),
-                disabled(R.string.contextmenu_open_all_in_incognito_window),
-                disabled(R.string.contextmenu_open_all_in_new_tab_group),
-                divider(),
-                enabled(R.string.contextmenu_edit_bookmark_ellipsis),
-                enabled(R.string.bookmark_item_move),
-                divider(),
-                enabled(R.string.bookmark_item_delete),
-                divider(),
-                enabled(R.string.contextmenu_add_page),
-                enabled(R.string.contextmenu_add_folder),
-                divider(),
-                enabled(R.string.contextmenu_open_bookmarks_manager),
+                openFolderItems(/* count= */ 0),
+                /* canEdit= */ true,
                 enabled(R.string.contextmenu_show_bookmarks_bar));
 
         mBookmarkModel.addBookmark(
                 folderId, /* index= */ 3, "Child Bookmark 2", JUnitTestGURLs.URL_1);
-        list =
-                mMediator.buildContextMenuModelList(
-                        folderItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER);
-
-        assertMenuStructure(
+        list = buildItemMenu(folderId, BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER);
+        assertItemMenu(
                 list,
-                enabledPlural(R.plurals.contextmenu_open_all_plural, /* quantity= */ 1),
-                enabledPlural(
-                        R.plurals.contextmenu_open_all_in_new_window_plural, /* quantity= */ 1),
-                enabledPlural(
-                        R.plurals.contextmenu_open_all_in_incognito_window_plural,
-                        /* quantity= */ 1),
-                enabledPlural(
-                        R.plurals.contextmenu_open_all_in_new_tab_group_plural, /* quantity= */ 1),
-                divider(),
-                enabled(R.string.contextmenu_edit_bookmark_ellipsis),
-                enabled(R.string.bookmark_item_move),
-                divider(),
-                enabled(R.string.bookmark_item_delete),
-                divider(),
-                enabled(R.string.contextmenu_add_page),
-                enabled(R.string.contextmenu_add_folder),
-                divider(),
-                enabled(R.string.contextmenu_open_bookmarks_manager),
+                openFolderItems(/* count= */ 1),
+                /* canEdit= */ true,
                 enabled(R.string.contextmenu_show_bookmarks_bar));
     }
 
     @Test
     public void testDesktopRootFolder_DisabledActions() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
-
-        BookmarkItem desktopItem =
-                mBookmarkModel.getBookmarkById(mBookmarkModel.getDesktopFolderId());
         ModelList list =
-                mMediator.buildContextMenuModelList(
-                        desktopItem,
-                        mBookmarkModel,
+                buildItemMenu(
+                        mBookmarkModel.getDesktopFolderId(),
                         BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER);
 
-        assertMenuStructure(
+        assertItemMenu(
                 list,
-                disabled(R.string.contextmenu_open_all),
-                disabled(R.string.contextmenu_open_all_in_new_window),
-                disabled(R.string.contextmenu_open_all_in_incognito_window),
-                disabled(R.string.contextmenu_open_all_in_new_tab_group),
-                divider(),
-                disabled(R.string.contextmenu_edit_bookmark_ellipsis),
-                disabled(R.string.bookmark_item_move),
-                divider(),
-                disabled(R.string.bookmark_item_delete),
-                divider(),
-                enabled(R.string.contextmenu_add_page),
-                enabled(R.string.contextmenu_add_folder),
-                divider(),
-                enabled(R.string.contextmenu_open_bookmarks_manager),
+                openFolderItems(/* count= */ 0),
+                /* canEdit= */ false,
                 enabled(R.string.contextmenu_show_bookmarks_bar));
     }
 
     @Test
     @EnableFeatures(ChromeFeatureList.BOOKMARKS_BAR_NTP)
     public void testDesktopRootFolder_DisabledActions_NtpFeatureEnabled() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
-
-        BookmarkItem desktopItem =
-                mBookmarkModel.getBookmarkById(mBookmarkModel.getDesktopFolderId());
         ModelList list =
-                mMediator.buildContextMenuModelList(
-                        desktopItem,
-                        mBookmarkModel,
+                buildItemMenu(
+                        mBookmarkModel.getDesktopFolderId(),
                         BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER);
 
-        assertMenuStructure(
-                list,
-                disabled(R.string.contextmenu_open_all),
-                disabled(R.string.contextmenu_open_all_in_new_window),
-                disabled(R.string.contextmenu_open_all_in_incognito_window),
-                disabled(R.string.contextmenu_open_all_in_new_tab_group),
-                divider(),
-                disabled(R.string.contextmenu_edit_bookmark_ellipsis),
-                disabled(R.string.bookmark_item_move),
-                divider(),
-                disabled(R.string.bookmark_item_delete),
-                divider(),
-                enabled(R.string.contextmenu_add_page),
-                enabled(R.string.contextmenu_add_folder),
-                divider(),
-                enabled(R.string.contextmenu_open_bookmarks_manager),
-                divider(),
-                enabled(R.string.contextmenu_always_hide_bookmarks_bar),
-                enabled(R.string.contextmenu_always_show_bookmarks_bar),
-                enabled(R.string.contextmenu_only_show_bookmarks_bar_on_ntp));
+        assertItemMenu(
+                list, openFolderItems(/* count= */ 0), /* canEdit= */ false, ntpVisibilityItems());
     }
 
     @Test
     public void testEmptySpaceContextMenu_NtpFeatureDisabled() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
+        ModelList list = buildEmptySpaceMenu();
 
-        ModelList list = mMediator.buildBookmarksBarEmptySpaceContextMenuModelList(mBookmarkModel);
-
-        assertMenuStructure(
+        assertEmptySpaceMenu(
                 list,
-                disabled(R.string.contextmenu_open_all),
-                disabled(R.string.contextmenu_open_all_in_new_window),
-                disabled(R.string.contextmenu_open_all_in_incognito_window),
-                disabled(R.string.contextmenu_open_all_in_new_tab_group),
-                divider(),
-                enabled(R.string.contextmenu_add_page),
-                enabled(R.string.contextmenu_add_folder),
-                divider(),
-                enabled(R.string.contextmenu_open_bookmarks_manager),
+                openFolderItems(/* count= */ 0),
                 enabled(R.string.contextmenu_show_bookmarks_bar));
     }
 
     @Test
     public void testEmptySpaceContextMenu_JavascriptBookmarks() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
-
         mBookmarkModel.addBookmark(
                 mBookmarkModel.getDesktopFolderId(),
                 /* index= */ 0,
@@ -687,19 +385,9 @@ public class BookmarkBarContextMenuMediatorTest {
                 /* index= */ 2,
                 "Invalid URL",
                 JUnitTestGURLs.INVALID_URL);
-        ModelList list = mMediator.buildBookmarksBarEmptySpaceContextMenuModelList(mBookmarkModel);
-
-        assertMenuStructure(
-                list,
-                disabled(R.string.contextmenu_open_all),
-                disabled(R.string.contextmenu_open_all_in_new_window),
-                disabled(R.string.contextmenu_open_all_in_incognito_window),
-                disabled(R.string.contextmenu_open_all_in_new_tab_group),
-                divider(),
-                enabled(R.string.contextmenu_add_page),
-                enabled(R.string.contextmenu_add_folder),
-                divider(),
-                enabled(R.string.contextmenu_open_bookmarks_manager),
+        assertEmptySpaceMenu(
+                buildEmptySpaceMenu(),
+                openFolderItems(/* count= */ 0),
                 enabled(R.string.contextmenu_show_bookmarks_bar));
 
         mBookmarkModel.addBookmark(
@@ -707,48 +395,18 @@ public class BookmarkBarContextMenuMediatorTest {
                 /* index= */ 3,
                 "Bookmark 2",
                 JUnitTestGURLs.URL_1);
-        list = mMediator.buildBookmarksBarEmptySpaceContextMenuModelList(mBookmarkModel);
-
-        assertMenuStructure(
-                list,
-                enabledPlural(R.plurals.contextmenu_open_all_plural, /* quantity= */ 1),
-                enabledPlural(
-                        R.plurals.contextmenu_open_all_in_new_window_plural, /* quantity= */ 1),
-                enabledPlural(
-                        R.plurals.contextmenu_open_all_in_incognito_window_plural,
-                        /* quantity= */ 1),
-                enabledPlural(
-                        R.plurals.contextmenu_open_all_in_new_tab_group_plural, /* quantity= */ 1),
-                divider(),
-                enabled(R.string.contextmenu_add_page),
-                enabled(R.string.contextmenu_add_folder),
-                divider(),
-                enabled(R.string.contextmenu_open_bookmarks_manager),
+        assertEmptySpaceMenu(
+                buildEmptySpaceMenu(),
+                openFolderItems(/* count= */ 1),
                 enabled(R.string.contextmenu_show_bookmarks_bar));
     }
 
     @Test
     @EnableFeatures(ChromeFeatureList.BOOKMARKS_BAR_NTP)
     public void testEmptySpaceContextMenu_NtpFeatureEnabled() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
+        ModelList list = buildEmptySpaceMenu();
 
-        ModelList list = mMediator.buildBookmarksBarEmptySpaceContextMenuModelList(mBookmarkModel);
-
-        assertMenuStructure(
-                list,
-                disabled(R.string.contextmenu_open_all),
-                disabled(R.string.contextmenu_open_all_in_new_window),
-                disabled(R.string.contextmenu_open_all_in_incognito_window),
-                disabled(R.string.contextmenu_open_all_in_new_tab_group),
-                divider(),
-                enabled(R.string.contextmenu_add_page),
-                enabled(R.string.contextmenu_add_folder),
-                divider(),
-                enabled(R.string.contextmenu_open_bookmarks_manager),
-                divider(),
-                enabled(R.string.contextmenu_always_hide_bookmarks_bar),
-                enabled(R.string.contextmenu_always_show_bookmarks_bar),
-                enabled(R.string.contextmenu_only_show_bookmarks_bar_on_ntp));
+        assertEmptySpaceMenu(list, openFolderItems(/* count= */ 0), ntpVisibilityItems());
     }
 
     @Test
@@ -757,322 +415,167 @@ public class BookmarkBarContextMenuMediatorTest {
         ChromeFeatureList.FLYOUT_IN_BOOKMARKS_BAR
     })
     public void testEmptySpaceContextMenu_NtpAndSubmenuFeatureEnabled() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
+        ModelList list = buildEmptySpaceMenu();
 
-        ModelList list = mMediator.buildBookmarksBarEmptySpaceContextMenuModelList(mBookmarkModel);
-
-        assertMenuStructure(
+        assertEmptySpaceMenu(
                 list,
-                disabled(R.string.contextmenu_open_all),
-                disabled(R.string.contextmenu_open_all_in_new_window),
-                disabled(R.string.contextmenu_open_all_in_incognito_window),
-                disabled(R.string.contextmenu_open_all_in_new_tab_group),
-                divider(),
-                enabled(R.string.contextmenu_add_page),
-                enabled(R.string.contextmenu_add_folder),
-                divider(),
-                enabled(R.string.contextmenu_open_bookmarks_manager),
+                openFolderItems(/* count= */ 0),
                 divider(),
                 submenu(R.string.bookmark_bar_settings_title));
-
-        Supplier<List<ListItem>> submenuProvider =
-                list.get(list.size() - 1).model.get(ListMenuSubmenuItemProperties.SUBMENU_PROVIDER);
-        assertNotNull(submenuProvider);
-        List<ListItem> submenuItems = submenuProvider.get();
-        assertEquals(3, submenuItems.size());
-        assertEquals(
-                mActivity.getString(R.string.contextmenu_always_hide_bookmarks_bar),
-                submenuItems.get(0).model.get(ListMenuItemProperties.TITLE));
-        assertTrue(submenuItems.get(0).model.get(ListMenuItemProperties.CHECKABLE));
-        assertTrue(submenuItems.get(0).model.get(ListMenuItemProperties.CHECKED));
-        assertEquals(0, submenuItems.get(0).model.get(ListMenuItemProperties.POSITION));
-        assertEquals(
-                mActivity.getString(R.string.contextmenu_always_show_bookmarks_bar),
-                submenuItems.get(1).model.get(ListMenuItemProperties.TITLE));
-        assertTrue(submenuItems.get(1).model.get(ListMenuItemProperties.CHECKABLE));
-        assertFalse(submenuItems.get(1).model.get(ListMenuItemProperties.CHECKED));
-        assertEquals(1, submenuItems.get(1).model.get(ListMenuItemProperties.POSITION));
-        assertEquals(
-                mActivity.getString(R.string.contextmenu_only_show_bookmarks_bar_on_ntp),
-                submenuItems.get(2).model.get(ListMenuItemProperties.TITLE));
-        assertTrue(submenuItems.get(2).model.get(ListMenuItemProperties.CHECKABLE));
-        assertFalse(submenuItems.get(2).model.get(ListMenuItemProperties.CHECKED));
-        assertEquals(2, submenuItems.get(2).model.get(ListMenuItemProperties.POSITION));
+        assertVisibilitySubmenu(list, /* checkIcons= */ false);
     }
 
     // Tests for actions of the items in the context menu.
 
     @Test
     public void testClickOpenInNewTab() {
-        BookmarkId bookmarkId =
-                mBookmarkModel.addBookmark(
-                        mBookmarkModel.getDesktopFolderId(), 0, "Bookmark", JUnitTestGURLs.URL_1);
-        BookmarkItem bookmarkItem = mBookmarkModel.getBookmarkById(bookmarkId);
-        ModelList list =
-                mMediator.buildContextMenuModelList(
-                        bookmarkItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_ITEM);
-
-        click(list, R.string.contextmenu_open_in_new_tab);
+        BookmarkId bookmarkId = addBookmark("Bookmark", JUnitTestGURLs.URL_1);
+        clickAndVerifyDismiss(
+                buildItemMenu(bookmarkId, BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_ITEM),
+                R.string.contextmenu_open_in_new_tab);
         verify(mContextMenuDelegate).openInNewTab(eq(bookmarkId));
-        verify(mDismissRunnable).run();
     }
 
     @Test
     public void testClickOpenInNewWindow() {
-        BookmarkId bookmarkId =
-                mBookmarkModel.addBookmark(
-                        mBookmarkModel.getDesktopFolderId(), 0, "Bookmark", JUnitTestGURLs.URL_1);
-        BookmarkItem bookmarkItem = mBookmarkModel.getBookmarkById(bookmarkId);
-        ModelList list =
-                mMediator.buildContextMenuModelList(
-                        bookmarkItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_ITEM);
-
-        click(list, R.string.contextmenu_open_in_new_window);
+        BookmarkId bookmarkId = addBookmark("Bookmark", JUnitTestGURLs.URL_1);
+        clickAndVerifyDismiss(
+                buildItemMenu(bookmarkId, BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_ITEM),
+                R.string.contextmenu_open_in_new_window);
         verify(mContextMenuDelegate).openInNewWindow(eq(bookmarkId));
-        verify(mDismissRunnable).run();
     }
 
     @Test
     public void testClickOpenInIncognitoWindow() {
-        BookmarkId bookmarkId =
-                mBookmarkModel.addBookmark(
-                        mBookmarkModel.getDesktopFolderId(), 0, "Bookmark", JUnitTestGURLs.URL_1);
-        BookmarkItem bookmarkItem = mBookmarkModel.getBookmarkById(bookmarkId);
-        ModelList list =
-                mMediator.buildContextMenuModelList(
-                        bookmarkItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_ITEM);
-
-        click(list, R.string.contextmenu_open_in_incognito_window);
+        BookmarkId bookmarkId = addBookmark("Bookmark", JUnitTestGURLs.URL_1);
+        clickAndVerifyDismiss(
+                buildItemMenu(bookmarkId, BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_ITEM),
+                R.string.contextmenu_open_in_incognito_window);
         verify(mContextMenuDelegate).openInIncognitoWindow(eq(bookmarkId));
-        verify(mDismissRunnable).run();
     }
 
     @Test
     public void testClickOpenAll() {
-        BookmarkId folderId =
-                mBookmarkModel.addFolder(
-                        mBookmarkModel.getDesktopFolderId(), 0, "My Special Folder");
-        mBookmarkModel.addBookmark(folderId, 0, "Child Bookmark", JUnitTestGURLs.URL_1);
-        BookmarkItem folderItem = mBookmarkModel.getBookmarkById(folderId);
-
-        ModelList list =
-                mMediator.buildContextMenuModelList(
-                        folderItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER);
-
-        clickPlural(list, R.plurals.contextmenu_open_all_plural, 1);
+        BookmarkId folderId = addFolder("My Special Folder", JUnitTestGURLs.URL_1);
+        clickPluralAndVerifyDismiss(
+                buildItemMenu(folderId, BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER),
+                R.plurals.contextmenu_open_all_plural,
+                /* quantity= */ 1);
         verify(mContextMenuDelegate).openFolderInNewTabs(eq(folderId));
-        verify(mDismissRunnable).run();
     }
 
     @Test
     public void testClickOpenAllInNewWindow() {
-        BookmarkId folderId =
-                mBookmarkModel.addFolder(
-                        mBookmarkModel.getDesktopFolderId(), 0, "My Special Folder");
-        mBookmarkModel.addBookmark(folderId, 0, "Child Bookmark", JUnitTestGURLs.URL_1);
-        BookmarkItem folderItem = mBookmarkModel.getBookmarkById(folderId);
-
-        ModelList list =
-                mMediator.buildContextMenuModelList(
-                        folderItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER);
-
-        clickPlural(list, R.plurals.contextmenu_open_all_in_new_window_plural, 1);
+        BookmarkId folderId = addFolder("My Special Folder", JUnitTestGURLs.URL_1);
+        clickPluralAndVerifyDismiss(
+                buildItemMenu(folderId, BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER),
+                R.plurals.contextmenu_open_all_in_new_window_plural,
+                /* quantity= */ 1);
         verify(mContextMenuDelegate).openFolderInNewWindow(eq(folderId));
-        verify(mDismissRunnable).run();
     }
 
     @Test
     public void testClickOpenAllInIncognitoWindow() {
-        BookmarkId folderId =
-                mBookmarkModel.addFolder(
-                        mBookmarkModel.getDesktopFolderId(), 0, "My Special Folder");
-        mBookmarkModel.addBookmark(folderId, 0, "Child Bookmark", JUnitTestGURLs.URL_1);
-        BookmarkItem folderItem = mBookmarkModel.getBookmarkById(folderId);
-
-        ModelList list =
-                mMediator.buildContextMenuModelList(
-                        folderItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER);
-
-        clickPlural(list, R.plurals.contextmenu_open_all_in_incognito_window_plural, 1);
+        BookmarkId folderId = addFolder("My Special Folder", JUnitTestGURLs.URL_1);
+        clickPluralAndVerifyDismiss(
+                buildItemMenu(folderId, BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER),
+                R.plurals.contextmenu_open_all_in_incognito_window_plural,
+                /* quantity= */ 1);
         verify(mContextMenuDelegate).openFolderInIncognitoWindow(eq(folderId));
-        verify(mDismissRunnable).run();
     }
 
     @Test
     public void testClickOpenAllInNewTabGroup() {
-        BookmarkId folderId =
-                mBookmarkModel.addFolder(
-                        mBookmarkModel.getDesktopFolderId(), 0, "My Special Folder");
-        mBookmarkModel.addBookmark(folderId, 0, "Child Bookmark", JUnitTestGURLs.URL_1);
-        BookmarkItem folderItem = mBookmarkModel.getBookmarkById(folderId);
-
-        ModelList list =
-                mMediator.buildContextMenuModelList(
-                        folderItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER);
-
-        clickPlural(list, R.plurals.contextmenu_open_all_in_new_tab_group_plural, 1);
+        BookmarkId folderId = addFolder("My Special Folder", JUnitTestGURLs.URL_1);
+        clickPluralAndVerifyDismiss(
+                buildItemMenu(folderId, BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER),
+                R.plurals.contextmenu_open_all_in_new_tab_group_plural,
+                /* quantity= */ 1);
         verify(mContextMenuDelegate).openFolderInNewTabGroup(eq(folderId), eq("My Special Folder"));
-        verify(mDismissRunnable).run();
     }
 
     @Test
     public void testClickEdit() {
-        BookmarkId bookmarkId =
-                mBookmarkModel.addBookmark(
-                        mBookmarkModel.getDesktopFolderId(), 0, "Bookmark", JUnitTestGURLs.URL_1);
-        BookmarkItem bookmarkItem = mBookmarkModel.getBookmarkById(bookmarkId);
-        ModelList list =
-                mMediator.buildContextMenuModelList(
-                        bookmarkItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_ITEM);
-
-        click(list, R.string.contextmenu_edit_bookmark_ellipsis);
+        BookmarkId bookmarkId = addBookmark("Bookmark", JUnitTestGURLs.URL_1);
+        clickAndVerifyDismiss(
+                buildItemMenu(bookmarkId, BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_ITEM),
+                R.string.contextmenu_edit_bookmark_ellipsis);
         verify(mContextMenuDelegate).editBookmark(eq(bookmarkId));
-        verify(mDismissRunnable).run();
     }
 
     @Test
     public void testClickMove() {
-        BookmarkId bookmarkId =
-                mBookmarkModel.addBookmark(
-                        mBookmarkModel.getDesktopFolderId(), 0, "Bookmark", JUnitTestGURLs.URL_1);
-        BookmarkItem bookmarkItem = mBookmarkModel.getBookmarkById(bookmarkId);
-        ModelList list =
-                mMediator.buildContextMenuModelList(
-                        bookmarkItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_ITEM);
-
-        click(list, R.string.bookmark_item_move);
+        BookmarkId bookmarkId = addBookmark("Bookmark", JUnitTestGURLs.URL_1);
+        clickAndVerifyDismiss(
+                buildItemMenu(bookmarkId, BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_ITEM),
+                R.string.bookmark_item_move);
         verify(mContextMenuDelegate).moveBookmark(eq(bookmarkId));
-        verify(mDismissRunnable).run();
     }
 
     @Test
     public void testClickDelete() {
-        BookmarkId bookmarkId =
-                mBookmarkModel.addBookmark(
-                        mBookmarkModel.getDesktopFolderId(), 0, "Bookmark", JUnitTestGURLs.URL_1);
-        BookmarkItem bookmarkItem = mBookmarkModel.getBookmarkById(bookmarkId);
-        ModelList list =
-                mMediator.buildContextMenuModelList(
-                        bookmarkItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_ITEM);
-
-        click(list, R.string.bookmark_item_delete);
+        BookmarkId bookmarkId = addBookmark("Bookmark", JUnitTestGURLs.URL_1);
+        clickAndVerifyDismiss(
+                buildItemMenu(bookmarkId, BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_ITEM),
+                R.string.bookmark_item_delete);
         verify(mContextMenuDelegate).deleteBookmark(eq(bookmarkId));
-        verify(mDismissRunnable).run();
     }
 
     @Test
     public void testClickAddPage() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
-        BookmarkId folderId =
-                mBookmarkModel.addFolder(
-                        mBookmarkModel.getDesktopFolderId(), 0, "My Special Folder");
-        BookmarkItem folderItem = mBookmarkModel.getBookmarkById(folderId);
-        ModelList list =
-                mMediator.buildContextMenuModelList(
-                        folderItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER);
-
-        click(list, R.string.contextmenu_add_page);
+        BookmarkId folderId = addFolder("My Special Folder");
+        clickAndVerifyDismiss(
+                buildItemMenu(folderId, BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER),
+                R.string.contextmenu_add_page);
         verify(mContextMenuDelegate).addPage(eq(folderId));
-        verify(mDismissRunnable).run();
     }
 
     @Test
     public void testClickAddFolder() {
-        BookmarkId folderId =
-                mBookmarkModel.addFolder(
-                        mBookmarkModel.getDesktopFolderId(), 0, "My Special Folder");
-        BookmarkItem folderItem = mBookmarkModel.getBookmarkById(folderId);
-        ModelList list =
-                mMediator.buildContextMenuModelList(
-                        folderItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER);
-
-        click(list, R.string.contextmenu_add_folder);
+        BookmarkId folderId = addFolder("My Special Folder");
+        clickAndVerifyDismiss(
+                buildItemMenu(folderId, BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER),
+                R.string.contextmenu_add_folder);
         verify(mContextMenuDelegate).addFolder(eq(folderId));
-        verify(mDismissRunnable).run();
     }
 
     @Test
     public void testClickOpenBookmarksManager() {
-        BookmarkId folderId =
-                mBookmarkModel.addFolder(
-                        mBookmarkModel.getDesktopFolderId(), 0, "My Special Folder");
-        BookmarkItem folderItem = mBookmarkModel.getBookmarkById(folderId);
-        ModelList list =
-                mMediator.buildContextMenuModelList(
-                        folderItem,
-                        mBookmarkModel,
-                        BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER);
-
-        click(list, R.string.contextmenu_open_bookmarks_manager);
+        BookmarkId folderId = addFolder("My Special Folder");
+        clickAndVerifyDismiss(
+                buildItemMenu(folderId, BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER),
+                R.string.contextmenu_open_bookmarks_manager);
         verify(mContextMenuDelegate).openBookmarksManager(eq(folderId));
-        verify(mDismissRunnable).run();
     }
 
     @Test
     public void testClickShowBookmarksBar() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
-        ModelList list = mMediator.buildBookmarksBarEmptySpaceContextMenuModelList(mBookmarkModel);
-
-        click(list, R.string.contextmenu_show_bookmarks_bar);
+        clickAndVerifyDismiss(buildEmptySpaceMenu(), R.string.contextmenu_show_bookmarks_bar);
         verify(mContextMenuDelegate).toggleBookmarksBar();
-        verify(mDismissRunnable).run();
     }
 
     @Test
     @EnableFeatures(ChromeFeatureList.BOOKMARKS_BAR_NTP)
     public void testClickOnlyShowBookmarkBarOnNTP() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
-        ModelList list = mMediator.buildBookmarksBarEmptySpaceContextMenuModelList(mBookmarkModel);
-
-        click(list, R.string.contextmenu_only_show_bookmarks_bar_on_ntp);
+        clickAndVerifyDismiss(
+                buildEmptySpaceMenu(), R.string.contextmenu_only_show_bookmarks_bar_on_ntp);
         verify(mContextMenuDelegate).setBookmarksBarVisibilityToOnlyShowOnNTP();
-        verify(mDismissRunnable).run();
     }
 
     @Test
     @EnableFeatures(ChromeFeatureList.BOOKMARKS_BAR_NTP)
     public void testClickAlwaysHideBookmarksBar() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
-        ModelList list = mMediator.buildBookmarksBarEmptySpaceContextMenuModelList(mBookmarkModel);
-
-        click(list, R.string.contextmenu_always_hide_bookmarks_bar);
+        clickAndVerifyDismiss(
+                buildEmptySpaceMenu(), R.string.contextmenu_always_hide_bookmarks_bar);
         verify(mContextMenuDelegate).setBookmarksBarVisibilityToAlwaysHide();
-        verify(mDismissRunnable).run();
     }
 
     @Test
     @EnableFeatures(ChromeFeatureList.BOOKMARKS_BAR_NTP)
     public void testClickAlwaysShowBookmarksBar() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
-        ModelList list = mMediator.buildBookmarksBarEmptySpaceContextMenuModelList(mBookmarkModel);
-
-        click(list, R.string.contextmenu_always_show_bookmarks_bar);
+        clickAndVerifyDismiss(
+                buildEmptySpaceMenu(), R.string.contextmenu_always_show_bookmarks_bar);
         verify(mContextMenuDelegate).setBookmarksBarVisibilityToAlwaysShow();
-        verify(mDismissRunnable).run();
     }
 
     @Test
@@ -1081,17 +584,10 @@ public class BookmarkBarContextMenuMediatorTest {
         ChromeFeatureList.FLYOUT_IN_BOOKMARKS_BAR
     })
     public void testSubmenuClickAlwaysHideBookmarksBar() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
-        ModelList list = mMediator.buildBookmarksBarEmptySpaceContextMenuModelList(mBookmarkModel);
-
-        Supplier<List<ListItem>> submenuProvider =
-                list.get(list.size() - 1).model.get(ListMenuSubmenuItemProperties.SUBMENU_PROVIDER);
-        assertNotNull(submenuProvider);
-        List<ListItem> submenuItems = submenuProvider.get();
-
-        click(submenuItems, R.string.contextmenu_always_hide_bookmarks_bar);
+        clickAndVerifyDismiss(
+                getVisibilitySubmenuItems(buildEmptySpaceMenu()),
+                R.string.contextmenu_always_hide_bookmarks_bar);
         verify(mContextMenuDelegate).setBookmarksBarVisibilityToAlwaysHide();
-        verify(mDismissRunnable).run();
     }
 
     @Test
@@ -1100,17 +596,10 @@ public class BookmarkBarContextMenuMediatorTest {
         ChromeFeatureList.FLYOUT_IN_BOOKMARKS_BAR
     })
     public void testSubmenuClickAlwaysShowBookmarksBar() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
-        ModelList list = mMediator.buildBookmarksBarEmptySpaceContextMenuModelList(mBookmarkModel);
-
-        Supplier<List<ListItem>> submenuProvider =
-                list.get(list.size() - 1).model.get(ListMenuSubmenuItemProperties.SUBMENU_PROVIDER);
-        assertNotNull(submenuProvider);
-        List<ListItem> submenuItems = submenuProvider.get();
-
-        click(submenuItems, R.string.contextmenu_always_show_bookmarks_bar);
+        clickAndVerifyDismiss(
+                getVisibilitySubmenuItems(buildEmptySpaceMenu()),
+                R.string.contextmenu_always_show_bookmarks_bar);
         verify(mContextMenuDelegate).setBookmarksBarVisibilityToAlwaysShow();
-        verify(mDismissRunnable).run();
     }
 
     @Test
@@ -1119,70 +608,49 @@ public class BookmarkBarContextMenuMediatorTest {
         ChromeFeatureList.FLYOUT_IN_BOOKMARKS_BAR
     })
     public void testSubmenuClickOnlyShowOnNTP() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
-        ModelList list = mMediator.buildBookmarksBarEmptySpaceContextMenuModelList(mBookmarkModel);
-
-        Supplier<List<ListItem>> submenuProvider =
-                list.get(list.size() - 1).model.get(ListMenuSubmenuItemProperties.SUBMENU_PROVIDER);
-        assertNotNull(submenuProvider);
-        List<ListItem> submenuItems = submenuProvider.get();
-
-        click(submenuItems, R.string.contextmenu_only_show_bookmarks_bar_on_ntp);
+        clickAndVerifyDismiss(
+                getVisibilitySubmenuItems(buildEmptySpaceMenu()),
+                R.string.contextmenu_only_show_bookmarks_bar_on_ntp);
         verify(mContextMenuDelegate).setBookmarksBarVisibilityToOnlyShowOnNTP();
-        verify(mDismissRunnable).run();
     }
 
     @Test
     public void testEmptySpaceClickOpenAll() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
-        BookmarkId bookmarkId =
-                mBookmarkModel.addBookmark(
-                        mBookmarkModel.getDesktopFolderId(), 0, "Bookmark", JUnitTestGURLs.URL_1);
-        ModelList list = mMediator.buildBookmarksBarEmptySpaceContextMenuModelList(mBookmarkModel);
-
-        clickPlural(list, R.plurals.contextmenu_open_all_plural, 1);
+        BookmarkId bookmarkId = addBookmark("Bookmark", JUnitTestGURLs.URL_1);
+        clickPluralAndVerifyDismiss(
+                buildEmptySpaceMenu(), R.plurals.contextmenu_open_all_plural, /* quantity= */ 1);
         verify(mContextMenuDelegate).openBookmarksInNewTabs(eq(List.of(bookmarkId)));
-        verify(mDismissRunnable).run();
     }
 
     @Test
     public void testEmptySpaceClickOpenAllInNewWindow() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
-        BookmarkId bookmarkId =
-                mBookmarkModel.addBookmark(
-                        mBookmarkModel.getDesktopFolderId(), 0, "Bookmark", JUnitTestGURLs.URL_1);
-        ModelList list = mMediator.buildBookmarksBarEmptySpaceContextMenuModelList(mBookmarkModel);
-
-        clickPlural(list, R.plurals.contextmenu_open_all_in_new_window_plural, 1);
+        BookmarkId bookmarkId = addBookmark("Bookmark", JUnitTestGURLs.URL_1);
+        clickPluralAndVerifyDismiss(
+                buildEmptySpaceMenu(),
+                R.plurals.contextmenu_open_all_in_new_window_plural,
+                /* quantity= */ 1);
         verify(mContextMenuDelegate).openBookmarksInNewWindow(eq(List.of(bookmarkId)));
-        verify(mDismissRunnable).run();
     }
 
     @Test
     public void testEmptySpaceClickOpenAllInIncognitoWindow() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
-        BookmarkId bookmarkId =
-                mBookmarkModel.addBookmark(
-                        mBookmarkModel.getDesktopFolderId(), 0, "Bookmark", JUnitTestGURLs.URL_1);
-        ModelList list = mMediator.buildBookmarksBarEmptySpaceContextMenuModelList(mBookmarkModel);
-
-        clickPlural(list, R.plurals.contextmenu_open_all_in_incognito_window_plural, 1);
+        BookmarkId bookmarkId = addBookmark("Bookmark", JUnitTestGURLs.URL_1);
+        clickPluralAndVerifyDismiss(
+                buildEmptySpaceMenu(),
+                R.plurals.contextmenu_open_all_in_incognito_window_plural,
+                /* quantity= */ 1);
         verify(mContextMenuDelegate).openBookmarksInIncognitoWindow(eq(List.of(bookmarkId)));
-        verify(mDismissRunnable).run();
     }
 
     @Test
     public void testEmptySpaceClickOpenAllInNewTabGroup() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
-        BookmarkId bookmarkId =
-                mBookmarkModel.addBookmark(
-                        mBookmarkModel.getDesktopFolderId(), 0, "Bookmark", JUnitTestGURLs.URL_1);
-        ModelList list = mMediator.buildBookmarksBarEmptySpaceContextMenuModelList(mBookmarkModel);
-
-        clickPlural(list, R.plurals.contextmenu_open_all_in_new_tab_group_plural, 1);
+        BookmarkId bookmarkId = addBookmark("Bookmark", JUnitTestGURLs.URL_1);
+        clickPluralAndVerifyDismiss(
+                buildEmptySpaceMenu(),
+                R.plurals.contextmenu_open_all_in_new_tab_group_plural,
+                /* quantity= */ 1);
         verify(mContextMenuDelegate)
                 .openBookmarksInNewTabGroup(eq(List.of(bookmarkId)), eq("Bookmarks bar"));
-        verify(mDismissRunnable).run();
     }
 
     // Helper methods for performing actions on menu items.
@@ -1272,6 +740,153 @@ public class BookmarkBarContextMenuMediatorTest {
                 /* isEnabled= */ true);
     }
 
+    private BookmarkId addBookmark(String title, GURL url) {
+        return mBookmarkModel.addBookmark(
+                mBookmarkModel.getDesktopFolderId(), /* index= */ 0, title, url);
+    }
+
+    private BookmarkId addFolder(String title, GURL... childUrls) {
+        BookmarkId folderId =
+                mBookmarkModel.addFolder(
+                        mBookmarkModel.getDesktopFolderId(), /* index= */ 0, title);
+        for (int i = 0; i < childUrls.length; i++) {
+            mBookmarkModel.addBookmark(folderId, i, "Child Bookmark " + (i + 1), childUrls[i]);
+        }
+        return folderId;
+    }
+
+    private ModelList buildItemMenu(
+            BookmarkId id, @BookmarkBarContextMenuEntrypoint int entrypoint) {
+        return mMediator.buildContextMenuModelList(
+                mBookmarkModel.getBookmarkById(id), mBookmarkModel, entrypoint);
+    }
+
+    private ModelList buildBookmarkItemMenu(String title, GURL url) {
+        return buildItemMenu(
+                addBookmark(title, url), BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_ITEM);
+    }
+
+    private ModelList buildFolderMenu(String title, GURL... childUrls) {
+        return buildItemMenu(
+                addFolder(title, childUrls), BookmarkBarContextMenuEntrypoint.BOOKMARK_BAR_FOLDER);
+    }
+
+    private ModelList buildEmptySpaceMenu() {
+        return mMediator.buildBookmarksBarEmptySpaceContextMenuModelList(mBookmarkModel);
+    }
+
+    private void clickAndVerifyDismiss(Iterable<ListItem> list, int titleResId) {
+        click(list, titleResId);
+        verify(mDismissRunnable).run();
+    }
+
+    private void clickPluralAndVerifyDismiss(
+            Iterable<ListItem> list, int pluralResId, int quantity) {
+        clickPlural(list, pluralResId, quantity);
+        verify(mDismissRunnable).run();
+    }
+
+    private List<ListItem> getVisibilitySubmenuItems(ModelList list) {
+        Supplier<List<ListItem>> submenuProvider =
+                list.get(list.size() - 1).model.get(ListMenuSubmenuItemProperties.SUBMENU_PROVIDER);
+        assertNotNull(submenuProvider);
+        return submenuProvider.get();
+    }
+
+    private void assertVisibilitySubmenu(ModelList list, boolean checkIcons) {
+        List<ListItem> submenuItems = getVisibilitySubmenuItems(list);
+        assertEquals(3, submenuItems.size());
+        int[] titleResIds = {
+            R.string.contextmenu_always_hide_bookmarks_bar,
+            R.string.contextmenu_always_show_bookmarks_bar,
+            R.string.contextmenu_only_show_bookmarks_bar_on_ntp,
+        };
+        for (int i = 0; i < titleResIds.length; i++) {
+            PropertyModel model = submenuItems.get(i).model;
+            assertEquals(
+                    mActivity.getString(titleResIds[i]), model.get(ListMenuItemProperties.TITLE));
+            if (checkIcons) {
+                int expectedIcon =
+                        i == 0 ? R.drawable.material_ic_check_24dp : android.R.color.transparent;
+                assertEquals(expectedIcon, model.get(ListMenuItemProperties.END_ICON_ID));
+            }
+            assertTrue(model.get(ListMenuItemProperties.CHECKABLE));
+            assertEquals(i == 0, model.get(ListMenuItemProperties.CHECKED));
+            assertEquals(i, model.get(ListMenuItemProperties.POSITION));
+        }
+    }
+
+    private List<ExpectedItem> openBookmarkItems(boolean enabled) {
+        return List.of(
+                item(R.string.contextmenu_open_in_new_tab, enabled),
+                item(R.string.contextmenu_open_in_new_window, enabled),
+                item(R.string.contextmenu_open_in_incognito_window, enabled));
+    }
+
+    private List<ExpectedItem> openFolderItems(int count) {
+        if (count == 0) {
+            return List.of(
+                    disabled(R.string.contextmenu_open_all),
+                    disabled(R.string.contextmenu_open_all_in_new_window),
+                    disabled(R.string.contextmenu_open_all_in_incognito_window),
+                    disabled(R.string.contextmenu_open_all_in_new_tab_group));
+        }
+        return List.of(
+                enabledPlural(R.plurals.contextmenu_open_all_plural, count),
+                enabledPlural(R.plurals.contextmenu_open_all_in_new_window_plural, count),
+                enabledPlural(R.plurals.contextmenu_open_all_in_incognito_window_plural, count),
+                enabledPlural(R.plurals.contextmenu_open_all_in_new_tab_group_plural, count));
+    }
+
+    private ExpectedItem[] ntpVisibilityItems() {
+        return new ExpectedItem[] {
+            divider(),
+            enabled(R.string.contextmenu_always_hide_bookmarks_bar),
+            enabled(R.string.contextmenu_always_show_bookmarks_bar),
+            enabled(R.string.contextmenu_only_show_bookmarks_bar_on_ntp),
+        };
+    }
+
+    private void assertItemMenu(
+            ModelList list,
+            List<ExpectedItem> openItems,
+            boolean canEdit,
+            ExpectedItem... visibilityItems) {
+        List<ExpectedItem> expected = new ArrayList<>(openItems);
+        expected.addAll(
+                List.of(
+                        divider(),
+                        item(R.string.contextmenu_edit_bookmark_ellipsis, canEdit),
+                        item(R.string.bookmark_item_move, canEdit),
+                        divider(),
+                        item(R.string.bookmark_item_delete, canEdit),
+                        divider(),
+                        enabled(R.string.contextmenu_add_page),
+                        enabled(R.string.contextmenu_add_folder),
+                        divider(),
+                        enabled(R.string.contextmenu_open_bookmarks_manager)));
+        expected.addAll(Arrays.asList(visibilityItems));
+        assertMenuStructure(list, expected.toArray(new ExpectedItem[0]));
+    }
+
+    private void assertEmptySpaceMenu(
+            ModelList list, List<ExpectedItem> openItems, ExpectedItem... visibilityItems) {
+        List<ExpectedItem> expected = new ArrayList<>(openItems);
+        expected.addAll(
+                List.of(
+                        divider(),
+                        enabled(R.string.contextmenu_add_page),
+                        enabled(R.string.contextmenu_add_folder),
+                        divider(),
+                        enabled(R.string.contextmenu_open_bookmarks_manager)));
+        expected.addAll(Arrays.asList(visibilityItems));
+        assertMenuStructure(list, expected.toArray(new ExpectedItem[0]));
+    }
+
+    private ExpectedItem item(int titleResId, boolean enabled) {
+        return enabled ? enabled(titleResId) : disabled(titleResId);
+    }
+
     private ExpectedItem submenu(int titleResId) {
         return new ExpectedItem(
                 mActivity.getString(titleResId),
@@ -1318,10 +933,26 @@ public class BookmarkBarContextMenuMediatorTest {
         }
     }
 
+    private void assertOmitsIncognitoWindow(ModelList list, boolean isBulk) {
+        if (isBulk) {
+            assertNotNull(
+                    getMenuItem(
+                            list,
+                            R.plurals.contextmenu_open_all_in_new_window_plural,
+                            /* quantity= */ 1));
+            assertNull(
+                    getMenuItem(
+                            list,
+                            R.plurals.contextmenu_open_all_in_incognito_window_plural,
+                            /* quantity= */ 1));
+        } else {
+            assertNotNull(getMenuItem(list, R.string.contextmenu_open_in_new_window));
+            assertNull(getMenuItem(list, R.string.contextmenu_open_in_incognito_window));
+        }
+    }
+
     @Test
     public void testRecordMetrics_EmptySpace() {
-        doReturn(JUnitTestGURLs.URL_1).when(mCurrentTab).getUrl();
-
         var histogramWatcher =
                 HistogramWatcher.newBuilder()
                         .expectIntRecord(

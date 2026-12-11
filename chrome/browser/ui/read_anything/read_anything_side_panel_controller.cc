@@ -86,7 +86,9 @@ void ReadAnythingSidePanelController::OnEntryShown(SidePanelEntry* entry) {
   controller->OnEntryShown(read_anything_trigger);
 }
 
-void ReadAnythingSidePanelController::OnEntryHidden(SidePanelEntry* entry) {
+void ReadAnythingSidePanelController::OnEntryHidden(
+    SidePanelEntry* entry,
+    SidePanelEntryHideReason reason) {
   CHECK_EQ(entry->key().id(), SidePanelEntry::Id::kReadAnything);
 
   // Build and record UKM record for SidePanelClosed to true on the current
@@ -141,7 +143,7 @@ void ReadAnythingSidePanelController::ReturnWebUIToController() {
   CHECK(controller);
   controller->TransferWebUiOwnership(
       ReadAnythingContentsWrapper(web_view_->TakeContentsWrapper()),
-      ReadAnythingController::PresentationState::kInSidePanel);
+      ReadAnythingController::WebUiOwner::kSidePanel);
 }
 
 std::unique_ptr<views::View>
@@ -149,11 +151,10 @@ ReadAnythingSidePanelController::CreateContainerView(
     SidePanelEntryScope& scope) {
   std::unique_ptr<ReadAnythingSidePanelWebView> web_view =
       std::make_unique<ReadAnythingSidePanelWebView>(
-          scope,
-          ReadAnythingController::From(tab_)
-              ->GetOrCreateWebUIWrapper(
-                  ReadAnythingController::PresentationState::kInSidePanel)
-              .release());
+          scope, ReadAnythingController::From(tab_)
+                     ->GetOrCreateWebUIWrapper(
+                         ReadAnythingController::WebUiOwner::kSidePanel)
+                     .release());
   web_view_ = web_view->GetWeakPtr();
   return std::move(web_view);
 }

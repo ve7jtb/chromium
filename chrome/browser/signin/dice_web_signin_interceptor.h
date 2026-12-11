@@ -10,7 +10,6 @@
 #include <string>
 #include <vector>
 
-#include "base/cancelable_callback.h"
 #include "base/functional/callback_forward.h"
 #include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
@@ -18,13 +17,12 @@
 #include "base/scoped_observation.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
-#include "chrome/browser/search_engine_choice/search_engine_choice_dialog_service.h"
+#include "chrome/browser/profiles/profile_observer.h"
 #include "chrome/browser/signin/web_signin_interceptor.h"
 #include "chrome/browser/ui/webui/signin/signin_utils.h"
 #include "components/keyed_service/core/keyed_service.h"
 #include "components/policy/core/browser/cloud/user_cloud_management_status_fetcher.h"
 #include "components/policy/core/browser/signin/profile_separation_policies.h"
-#include "components/search_engines/template_url_data.h"
 #include "components/signin/core/browser/account_preview_data_service.h"
 #include "components/signin/public/base/signin_metrics.h"
 #include "components/signin/public/base/signin_prefs.h"
@@ -117,6 +115,7 @@ enum class SigninInterceptEnterprisePolicyDecisionSource {
 //   - The interception bubble is closed by deleting the handle,
 //   - The profile customization bubble is shown.
 class DiceWebSigninInterceptor : public KeyedService,
+                                 public ProfileObserver,
                                  public signin::IdentityManager::Observer {
  public:
   DiceWebSigninInterceptor(
@@ -277,6 +276,9 @@ class DiceWebSigninInterceptor : public KeyedService,
                            ShouldShowEnterpriseDialog_AlwaysAsk);
   FRIEND_TEST_ALL_PREFIXES(DiceWebSigninInterceptorTest, StateResetTest);
   FRIEND_TEST_ALL_PREFIXES(
+      DiceWebSigninInterceptorTest,
+      ForcedEnterpriseInterceptionResetRemovesAccountViaPostTask);
+  FRIEND_TEST_ALL_PREFIXES(
       DiceWebSigninInterceptorTestWithAccountPreview,
       InterceptBubbleWithAccountPreviewDataDelayedCallbackAfterReset);
   FRIEND_TEST_ALL_PREFIXES(DiceWebSigninInterceptorTest,
@@ -284,30 +286,13 @@ class DiceWebSigninInterceptor : public KeyedService,
   FRIEND_TEST_ALL_PREFIXES(ManagedProfileRequiredNavigationThrottleTest,
                            CancelsWithInterstitialWhenForcedInterception);
 
-  // Profile presets that will be passed from the previous profile to the newly
-  // created one during sign in intercept.
-  struct ProfilePresets {
-    // This constructor is needed to be able to set just the profile theme until
-    // the `SearchEngineChoice` feature is enabled.
-    explicit ProfilePresets(SkColor profile_color);
-
-    ~ProfilePresets();
-
-    ProfilePresets(ProfilePresets&&);
-    ProfilePresets& operator=(ProfilePresets&&);
-
-    ProfilePresets(const ProfilePresets&) = delete;
-    ProfilePresets& operator=(ProfilePresets&) = delete;
-
-    SkColor profile_color = SK_ColorTRANSPARENT;
-    std::optional<search_engines::ChoiceData> search_engine_choice_data;
-  };
-
   // Cancels any current outgoing signin interception and resets `state_` to its
   // initial state. Any pending incoming session startup in
   // `session_startup_helper_` / `session_startup_bubble_handles_` is
-  // intentionally preserved.
-  void Reset();
+  // intentionally preserved. When `synchronous_account_cleanup` is true, any
+  // pending forced enterprise account cleanup runs synchronously; otherwise it
+  // is deferred via `PostTask()`.
+  void Reset(bool synchronous_account_cleanup = false);
 
   // Records an abort `outcome` metric and resets the interceptor. Must not be
   // called with success outcomes or `kAbortInterceptInProgress` (which
@@ -342,9 +327,12 @@ class DiceWebSigninInterceptor : public KeyedService,
 
   // Can be called at any time, and will either process the interception or
   // register the required observers and wait for async operations to complete.
-  void ProcessInterceptionOrWait(const AccountInfo& info, bool timed_out);
+  void ProcessInterceptionOrWait(const AccountInfo& info);
 
   void OnInterceptionReadyToBeProcessed(const AccountInfo& info);
+
+  // ProfileObserver:
+  void OnProfileWillBeDestroyed(Profile* profile) override;
 
   // signin::IdentityManager::Observer:
   void OnExtendedAccountInfoUpdated(const AccountInfo& info) override;
@@ -377,11 +365,10 @@ class DiceWebSigninInterceptor : public KeyedService,
       SigninInterceptionResult result,
       const GaiaId& gaia_id);
 
-  // A non `std::nullopt` `profile_presets` will be applied to the
-  // `new_profile` when the function is called.
-  void OnNewSignedInProfileCreated(
-      std::optional<ProfilePresets> profile_presets,
-      Profile* new_profile);
+  // A non `std::nullopt` `profile_color` will be applied to the `new_profile`
+  // when the function is called.
+  void OnNewSignedInProfileCreated(std::optional<SkColor> profile_color,
+                                   Profile* new_profile);
 
   void ProceedWithProfileCreation(const AccountInfo& account_info,
                                   SkColor profile_color);
@@ -432,8 +419,12 @@ class DiceWebSigninInterceptor : public KeyedService,
 
   // Fetches the user management status and the cloud user level value of the
   // profile separation policies for `account_info` and runs `callback` with the
-  // result. The fetch is attempted at most once per interception. This is a
-  // network call that has a 5 seconds timeout.
+  // result. The fetch is attempted at most once per interception. When
+  // `kMigrateSecureConnectApiToDmServer` is enabled, this starts as soon as
+  // `is_subject_to_enterprise_features` is `kTrue` (without waiting for
+  // `is_subject_to_parental_controls`) and relies on
+  // `UserCloudManagementStatusFetcher`'s own timeout; otherwise it shares the
+  // 5s interception info timeout.
   void EnsureAccountLevelSigninRestrictionFetchInProgress(
       const AccountInfo& account_info,
       base::OnceCallback<void(std::optional<policy::UserManagementStatus>,
@@ -500,9 +491,11 @@ class DiceWebSigninInterceptor : public KeyedService,
         interception_type_;
     std::optional<signin_metrics::AccessPoint> access_point_;
 
-    // Timeout for waiting for full information to be available (see
-    // `ProcessInterceptionOrWait()`).
-    base::CancelableOnceCallback<void()> interception_info_available_timeout_;
+    // Timeout for waiting for extended account info and capabilities (see
+    // `ProcessInterceptionOrWait()`). Stopped once full capabilities arrive (on
+    // the DM Server path) or when the timeout fires; `!IsRunning()` indicates
+    // that the capability wait has finished.
+    base::OneShotTimer interception_info_available_timeout_;
 
     std::unique_ptr<DiceSignedInProfileCreator> dice_signed_in_profile_creator_;
     // Used to retain the interception UI bubble until profile creation
@@ -532,8 +525,8 @@ class DiceWebSigninInterceptor : public KeyedService,
     // Whether the account level fetch was started for this interception.
     bool account_level_signin_restriction_fetch_attempted_ = false;
     // Whether the account level fetch completed (successfully or not), or the
-    // interception info fetch timed out. Once true, no more asynchronous
-    // information is awaited.
+    // interception info fetch timed out on the legacy SecureConnect path. Once
+    // true, no more asynchronous information is awaited.
     bool account_level_signin_restriction_fetch_completed_ = false;
 
     base::ScopedClosureRunner disable_management_disclaimer_until_reset_;
@@ -556,6 +549,13 @@ class DiceWebSigninInterceptor : public KeyedService,
     // preview data) before showing the bubble.
     base::OnceCallback<void(SigninInterceptionResult)>
         interception_bubble_callback_;
+
+    // Armed when a `kEnterpriseForced` dialog is shown and disarmed only once
+    // interception succeeds (management accepted in this profile or the account
+    // moved to a new profile). While true, `Reset()` clears/removes the
+    // intercepted account (deferred via `PostTask()`, or synchronously from
+    // `OnProfileWillBeDestroyed()`).
+    bool should_clear_enterprise_account_on_reset_ = false;
   };
 
   void OnAccountPreviewPreferenceReceived(
@@ -568,6 +568,7 @@ class DiceWebSigninInterceptor : public KeyedService,
   const raw_ptr<signin::IdentityManager> identity_manager_;
   std::unique_ptr<WebSigninInterceptor::Delegate> delegate_;
   const raw_ref<metrics::ProfileMetricsService> profile_metrics_service_;
+  base::ScopedObservation<Profile, ProfileObserver> profile_observation_{this};
   base::ScopedObservation<signin::IdentityManager,
                           signin::IdentityManager::Observer>
       account_info_update_observation_{this};

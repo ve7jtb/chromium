@@ -8,9 +8,14 @@ import type {SettingsSearchDropdownElement} from './settings_search_dropdown.js'
 
 export function getHtml(this: SettingsSearchDropdownElement) {
   return html`<!--_html_template_start_-->
-<div id="dropdown" ?hidden="${!this.results_.length}">
-  ${this.results_.map(item => html`
-    <div class="result">
+<div id="dropdown" role="listbox" aria-label="${this.getListboxAriaLabel_()}"
+    ?hidden="${this.shouldHideDropdown_()}"
+    @pointerleave="${this.onDropdownPointerleave_}">
+  ${this.results_.map((item, index) => html`
+    <div class="result" role="option"
+        aria-selected="${index === this.selectedIndex_}" data-index="${index}"
+        @click="${this.onResultClick_}"
+        @pointerenter="${this.onResultPointerenter_}">
       <cr-icon class="result-icon" icon="${this.getResultIcon_(item)}"
           aria-hidden="true">
       </cr-icon>

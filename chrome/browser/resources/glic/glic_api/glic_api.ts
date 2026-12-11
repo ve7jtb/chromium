@@ -76,6 +76,7 @@ export import GmailOtpOptInRequest = generated.GmailOtpOptInRequest;
 export import GmailOtpOptInResponse = generated.GmailOtpOptInResponse;
 export import ImageBytesResult = generated.ImageBytesResult;
 export import ImageInfo = generated.ImageInfo;
+export import InvocationPayload = generated.InvocationPayload;
 export import InvokeOptions = generated.InvokeOptions;
 export import MetaTag = generated.MetaTag;
 export import OnResponseStoppedDetails = generated.OnResponseStoppedDetails;
@@ -248,14 +249,6 @@ export declare interface AdditionalContextPart {
   region?: CapturedRegion;
   pendingRegion?: PendingCapturedRegion;
   parentConversationMetadata?: ParentConversationMetadata;
-}
-
-/** Union representing source-specific payloads. */
-export declare interface InvocationPayload {
-  universalCart?: UniversalCartPayload;
-  skillsPayload?: SkillsPayload;
-  experimentalTriggering?: ExperimentalTriggeringPayload;
-  captureRegion?: CaptureRegionPayload;
 }
 
 /**
@@ -1882,6 +1875,23 @@ export declare interface Point {
   y: number;
 }
 
+/**
+ * A serialized web origin formatted as `scheme://host[:port]` (including the
+ * port whenever non-zero, e.g. `:443` for `https`), or `''` if the scheme is
+ * empty. Opaque origins serialize as `'null'`.
+ */
+export type SerializedOrigin = string;
+
+/**
+ * A serialized web origin formatted as `scheme://host[:port]` (including the
+ * port whenever non-zero), except opaque origins serialize as `''` (when the
+ * scheme is empty) or as their precursor `scheme://host[:port]` instead of
+ * `'null'`.
+ *
+ * @deprecated Prefer `SerializedOrigin` for new fields.
+ */
+export type LegacyOrigin = string;
+
 /** An encoded journal. */
 export declare interface Journal {
   /** Encoded journal data. */
@@ -2247,7 +2257,7 @@ export declare interface GlicApiBootMessage {
 export declare interface UserConfirmationDialogRequest {
   // If present, the actor is requesting the user confirm that it can
   // navigate or act on the provided origin.
-  navigationOrigin?: string;
+  navigationOrigin?: LegacyOrigin;
   // If present, true when the navigationOrigin in a request is on the
   // Optimization Guide blocklist.
   forBlocklistedOrigin?: boolean;
@@ -2273,7 +2283,7 @@ export declare interface NavigationConfirmationRequest {
   // ID of the actor's task.
   taskId: number;
   // Origin to request the actor navigate to.
-  navigationOrigin: string;
+  navigationOrigin: LegacyOrigin;
 
   // The WebClient must call this function to respond back to the browser when
   // the confirmation request has a decision.
@@ -2299,114 +2309,6 @@ export declare interface SelectAutofillSuggestionsDialogResponse {
    * `SelectAutofillSuggestionsDialogRequest`.
    */
   selectedSuggestions: FormFillingResponse[];
-}
-
-import './glic_api_generated.js';
-
-// Manual additions to generated types are defined here.
-declare module './glic_api_generated.js' {
-  export interface PanelOpeningData {
-    /** @deprecated Use `conversationInfo` instead. */
-    conversationId?: string;
-  }
-
-  /**
-   * A request for the web client to show suggestion selectors for a number of
-   * forms.
-   */
-  export interface SelectAutofillSuggestionsDialogRequest {
-    /**
-     * The WebClient must call this function to respond back to the browser when
-     * the dialog is closed.
-     */
-    onDialogClosed(result: {response: SelectAutofillSuggestionsDialogResponse}):
-        void;
-
-    /** Called when a form's suggestions are presented in the UI. */
-    onFormPresented?(params: {formFillingRequestIndex: number}): void;
-
-    /**
-     * Called when a preview is requested (e.g. by hovering over a suggestion).
-     * `response` is undefined when no preview is to be shown (e.g. moving the
-     * mouse away from the suggestion).
-     */
-    onFormPreviewChanged?(params: {
-      formFillingRequestIndex: number,
-      response?: FormFillingResponse,
-    }): void;
-
-    /** Called when the user has confirmed a selection. */
-    onFormConfirmed?(params: {
-      formFillingRequestIndex: number,
-      response: FormFillingResponse,
-    }): void;
-  }
-
-  /** Credential selection dialog. */
-  export interface SelectCredentialDialogRequest {
-    // The WebClient must call this function to respond back to the browser when
-    // the dialog is closed.
-    onDialogClosed(result: {response: SelectCredentialDialogResponse}): void;
-  }
-
-  export interface GmailOtpOptInRequest {
-    // The WebClient must call this function to respond back to the browser when
-    // the dialog is closed.
-    onDialogClosed(response: GmailOtpOptInResponse): void;
-  }
-
-  export interface GmailOtpConfirmationRequest {
-    // The WebClient must call this function to respond back to the browser when
-    // the dialog is closed.
-    onDialogClosed(response: GmailOtpConfirmationResponse): void;
-  }
-
-  export interface TabData {
-    /**
-     * Returns the favicon for the tab, encoded as a PNG image. An image is
-     * returned only if the page is loaded enough for it to be available and the
-     * page specifies a favicon.
-     *
-     * @deprecated Use `getTabFaviconById` instead. This does not work on
-     *     Android.
-     * Favicons may be omitted if the client capability
-     * `IGNORES_TAB_DATA_FAVICONS` is present on this instance.
-     */
-    favicon?(): Promise<Blob|undefined>;
-  }
-
-  /** Information from a signed-in Chrome user profile. */
-  export interface UserProfileInfo {
-    /**
-     * Returns the avatar icon for the profile, if available. Encoded as a PNG
-     * image.
-     */
-    avatarIcon(): Promise<Blob|undefined>;
-  }
-
-  /** Represents a single skill preview. */
-  export interface SkillPreview {
-    /** Whether the skill is contextually relevant to the current tab. */
-    isContextual?: boolean;
-  }
-
-  /** A credential used for the auto-login. */
-  export interface Credential {
-    // The optional icon for the credential, encoded as a PNG image.
-    // For federated credentials, this is the brand icon of the identity
-    // provider.
-    getIcon?(): Promise<Blob>;
-    // For federated credentials, an optional picture for the account, provided
-    // by the identity provider, encoded as a PNG image. Not provided for
-    // password based credentials.
-    getAccountPicture?(): Promise<Blob>;
-  }
-
-  /** A single autofill suggestion for a form. */
-  export interface AutofillSuggestion {
-    /** The optional icon for the suggestion, encoded as a PNG image. */
-    getIcon?(): Promise<Blob>;
-  }
 }
 
 //

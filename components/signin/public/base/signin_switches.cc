@@ -190,7 +190,7 @@ BASE_FEATURE_PARAM(base::TimeDelta,
 
 #if BUILDFLAG(IS_CHROMEOS)
 BASE_FEATURE(kChromeOsUseConsentLevelSigninForNewUsers,
-             base::FEATURE_DISABLED_BY_DEFAULT);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 BASE_FEATURE(kClearPrefsOnSignout, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -437,7 +437,7 @@ BASE_FEATURE_ENUM_PARAM(
 BASE_FEATURE_PARAM(base::TimeDelta,
                    kAccountPreviewSwitchingAccountStartupDelay,
                    &kEnableAccountPreviewSwitchingAccount,
-                   base::Seconds(5));
+                   base::Seconds(4));
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
 #if BUILDFLAG(IS_ANDROID)
@@ -630,9 +630,9 @@ const base::FeatureParam<base::TimeDelta> kSearchAIModePromoFrequency{
     base::Days(14)};
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
-#if BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
 BASE_FEATURE(kEnableWebSigninLoadingDialog, base::FEATURE_DISABLED_BY_DEFAULT);
-#endif  // BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 BASE_FEATURE(kEnterpriseSigninDialogsRefresh,
@@ -711,10 +711,10 @@ BASE_FEATURE(kFirstRunDesktopRevampSurvey, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kForceHistoryOptInScreen, base::FEATURE_DISABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_ANDROID)
 
-#if BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
 BASE_FEATURE(kForceShowWebSigninLoadingDialog,
              base::FEATURE_DISABLED_BY_DEFAULT);
-#endif  // BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
 
 #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
 // Features to trigger the startup sign-in promo at boot.
@@ -735,7 +735,15 @@ BASE_FEATURE_PARAM(int,
                    -1);
 #endif
 
-BASE_FEATURE(kGaiaAccountIdEnforcement, base::FEATURE_ENABLED_BY_DEFAULT);
+// TODO(crbug.com/594679878): Re-enable on iOS once the supervised user
+// regression is fixed.
+BASE_FEATURE(kGaiaAccountIdEnforcement,
+#if BUILDFLAG(IS_IOS)
+             base::FEATURE_DISABLED_BY_DEFAULT
+#else
+             base::FEATURE_ENABLED_BY_DEFAULT
+#endif
+);
 
 BASE_FEATURE(kGaiaAndAvatarCustomization, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -770,6 +778,14 @@ BASE_FEATURE(kMakeIdentityManagerSourceOfAccounts,
 // When enabled, IdentityManager is used as source of accounts instead of
 // AccountManagerFacade. This flag is used for changes merged after M150.
 BASE_FEATURE(kMakeIdentityManagerSourceOfAccountsPart2,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_ANDROID)
+
+#if BUILDFLAG(IS_ANDROID)
+// When enabled, IdentityManager is used as source of accounts instead of
+// AccountManagerFacade for parental controls checks. Should only be enabled
+// together with kMakeIdentityManagerSourceOfAccountsPart2.
+BASE_FEATURE(kMakeIdentityManagerSourceOfAccountsPart3,
              base::FEATURE_DISABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_ANDROID)
 
@@ -894,6 +910,10 @@ bool IsSigninWindows10DepreciationState() {
 #endif
 }
 
+#if BUILDFLAG(IS_ANDROID)
+BASE_FEATURE(kSignOutWhenSigninNotAllowed, base::FEATURE_ENABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_ANDROID)
+
 BASE_FEATURE(kSkipListAccountsWithoutGaiaCookies,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -911,6 +931,11 @@ BASE_FEATURE(kSmartEmailLineBreaking, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kStableDeviceId, base::FEATURE_DISABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+BASE_FEATURE(kStripDiceResponseHeaderForExtensions,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
+
 #if BUILDFLAG(IS_IOS)
 BASE_FEATURE(kSupportAddSessionEmailPrefill, base::FEATURE_ENABLED_BY_DEFAULT);
 #endif
@@ -919,6 +944,11 @@ BASE_FEATURE(kSupportAddSessionEmailPrefill, base::FEATURE_ENABLED_BY_DEFAULT);
 // Kill switch for displaying sign-in errors in the profile picker.
 BASE_FEATURE(kSupportErrorsInProfilePicker, base::FEATURE_ENABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+
+#if BUILDFLAG(IS_ANDROID)
+BASE_FEATURE(kSupportRestrictSigninToPatternPolicy,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_ANDROID)
 
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
 BASE_FEATURE(kSupportSigninInterceptionInPopups,

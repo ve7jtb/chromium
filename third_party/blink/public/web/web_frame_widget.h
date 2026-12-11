@@ -90,14 +90,6 @@ class WebFrameWidget : public WebWidget {
   virtual void InitializeNonCompositing(
       WebNonCompositedWidgetClient* client) = 0;
 
-  // Similar to `WebWidget::InitializeCompositing()` but for cases where there
-  // is a `previous_widget` whose compositing setup should be reused instead of
-  // initializing a new compositor.
-  virtual void InitializeCompositingFromPreviousWidget(
-      const display::ScreenInfos& screen_info,
-      const cc::LayerTreeSettings* settings,
-      WebFrameWidget& previous_widget) = 0;
-
   // Returns the local root of this WebFrameWidget.
   virtual WebLocalFrame* LocalRoot() const = 0;
 
@@ -216,9 +208,6 @@ class WebFrameWidget : public WebWidget {
 
   // If the widget is currently handling a paste.
   virtual bool IsPasting() = 0;
-
-  // If the widget is currently selecting a range.
-  virtual bool HandlingSelectRange() = 0;
 
   // Calculates the selection bounds in the root frame. Returns bounds unchanged
   // when there is no focused frame. Returns the caret bounds if the selection

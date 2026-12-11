@@ -5,6 +5,7 @@
 #include "third_party/blink/renderer/core/input/touch_event_manager.h"
 
 #include <array>
+#include <cmath>
 #include <memory>
 
 #include "third_party/blink/public/common/input/web_coalesced_input_event.h"
@@ -182,24 +183,86 @@ void TouchEventManager::RecordShadowHosts(TouchPointAttributes* attributes) {
 // static
 Node* TouchEventManager::ResolveValidTarget(
     const TouchPointAttributes* point_attr) {
-  Node* target = point_attr->target_;
-  if (!target || !RuntimeEnabledFeatures::RetargetTouchEventListsEnabled() ||
-      point_attr->shadow_hosts_.empty()) {
-    return target;
+  return ResolveValidTarget(point_attr, point_attr->target_, 0);
+}
+
+// static
+Node* TouchEventManager::ResolveValidTarget(
+    const TouchPointAttributes* point_attr,
+    Node* start_node,
+    wtf_size_t min_host_index) {
+  if (!start_node ||
+      !RuntimeEnabledFeatures::RetargetTouchEventListsEnabled() ||
+      point_attr->shadow_hosts_.size() <= min_host_index) {
+    return start_node;
   }
 
-  // Walk from outermost recorded shadow host inward. If any node left its
-  // recorded shadow host (e.g. removed from a closed or UA shadow root and
-  // adopted into Document), fall back to that host so inner shadow nodes are
-  // never leaked to outer scopes.
-  for (wtf_size_t i = point_attr->shadow_hosts_.size(); i > 0; --i) {
+  // Walk from outermost recorded shadow host inward down to |min_host_index|.
+  // If any node left its recorded shadow host (e.g. removed from a closed or UA
+  // shadow root and adopted into Document), fall back to that host so inner
+  // shadow nodes are never leaked to outer scopes.
+  for (wtf_size_t i = point_attr->shadow_hosts_.size(); i > min_host_index;
+       --i) {
     Element* host = point_attr->shadow_hosts_[i - 1];
-    Node* inner = (i == 1) ? target : point_attr->shadow_hosts_[i - 2].Get();
+    Node* inner = (i == 1) ? point_attr->target_.Get()
+                           : point_attr->shadow_hosts_[i - 2].Get();
     if (inner->OwnerShadowHost() != host) {
       return host;
     }
   }
-  return target;
+  return start_node;
+}
+
+Node* TouchEventManager::RevalidateDispatchTarget(Node* target_node) const {
+  if (!target_node) {
+    return nullptr;
+  }
+  // Prefer an exact |target_| match first so a touch targeting a shadow host
+  // directly is not matched against another touch's |shadow_hosts_| chain.
+  for (const auto& attr : touch_attribute_map_.Values()) {
+    if (attr->target_ == target_node) {
+      return ResolveValidTarget(attr);
+    }
+  }
+  // If |target_node| was already resolved to an ancestor shadow host before
+  // this flush, only check hosts strictly outer than it so we never retarget
+  // inward to a shadow child.
+  if (auto* target_element = DynamicTo<Element>(target_node)) {
+    for (const auto& attr : touch_attribute_map_.Values()) {
+      wtf_size_t host_idx = attr->shadow_hosts_.Find(target_element);
+      if (host_idx != kNotFound) {
+        return ResolveValidTarget(attr, target_element, host_idx + 1);
+      }
+    }
+  }
+  return target_node;
+}
+
+TouchList* TouchEventManager::SanitizeTouchListForDispatch(
+    TouchList* touch_list) const {
+  TouchList* sanitized = TouchList::Create();
+  if (!touch_list || !touch_sequence_document_) {
+    return sanitized;
+  }
+  for (wtf_size_t i = 0; i < touch_list->length(); ++i) {
+    Touch* touch = touch_list->item(i);
+    Node* target_node = touch->target() ? touch->target()->ToNode() : nullptr;
+    if (TouchAttributeMap::IsValidKey(touch->identifier())) {
+      const auto it = touch_attribute_map_.find(touch->identifier());
+      if (it != touch_attribute_map_.end()) {
+        target_node = ResolveValidTarget(it->value);
+      }
+    }
+    if (!target_node ||
+        &target_node->GetDocument() != touch_sequence_document_.Get()) {
+      target_node = touch_sequence_document_.Get();
+    }
+    if (target_node != touch->target()) {
+      touch = touch->CloneWithNewTarget(target_node);
+    }
+    sanitized->Append(touch);
+  }
+  return sanitized;
 }
 
 Touch* TouchEventManager::CreateDomTouch(
@@ -250,10 +313,14 @@ Touch* TouchEventManager::CreateDomTouch(
       gfx::SizeF(transformed_event.width / 2.f, transformed_event.height / 2.f),
       scale_factor);
 
+  // WebPointerProperties::force uses NaN when force is unsupported, but
+  // Touch.force must be 0 when unknown per the Touch Events spec.
+  const float force =
+      std::isnan(transformed_event.force) ? 0.0f : transformed_event.force;
   return MakeGarbageCollected<Touch>(
       target_frame, touch_node, point_attr->event_.id,
       transformed_event.PositionInScreen(), document_point, adjusted_radius,
-      transformed_event.rotation_angle, transformed_event.force);
+      transformed_event.rotation_angle, force);
 }
 
 WebCoalescedInputEvent TouchEventManager::GenerateWebCoalescedInputEvent() {
@@ -492,6 +559,7 @@ TouchEventManager::DispatchTouchEventFromAccumulatdTouchPoints() {
 
   // Now iterate through the |changedTouches| list and |m_targets| within it,
   // sending TouchEvents to the targets as required.
+  bool dispatched_any = false;
   for (unsigned action =
            static_cast<int>(WebInputEvent::Type::kPointerTypeFirst);
        action <= static_cast<int>(WebInputEvent::Type::kPointerTypeLast);
@@ -505,11 +573,47 @@ TouchEventManager::DispatchTouchEventFromAccumulatdTouchPoints() {
     const AtomicString& event_name(TouchEventNameForPointerEventType(
         static_cast<WebInputEvent::Type>(action)));
 
+    HeapHashSet<Member<EventTarget>> dispatched_targets;
     for (const auto& event_target : changed_touches[action_idx].targets_) {
       EventTarget* touch_event_target = event_target;
+      TouchList* event_touches = touches;
+      TouchList* event_target_touches =
+          touches_by_target.at(touch_event_target);
+      TouchList* event_changed_touches = changed_touches[action_idx].touches_;
+
+      if (dispatched_any &&
+          RuntimeEnabledFeatures::RetargetTouchEventListsEnabled()) {
+        if (!touch_sequence_document_ ||
+            !touch_sequence_document_->GetFrame() ||
+            !touch_sequence_document_->GetFrame()->View()) {
+          break;
+        }
+        // Re-validate the dispatch target and touch lists in case a prior
+        // listener in this flush detached a shadow node or adopted a node into
+        // another document.
+        Node* target_node =
+            RevalidateDispatchTarget(touch_event_target->ToNode());
+        if (!target_node ||
+            &target_node->GetDocument() != touch_sequence_document_.Get()) {
+          continue;
+        }
+        touch_event_target = target_node;
+        if (dispatched_targets.Contains(touch_event_target)) {
+          continue;
+        }
+        event_touches = SanitizeTouchListForDispatch(touches);
+        event_target_touches =
+            SanitizeTouchListForDispatch(event_target_touches);
+        event_changed_touches =
+            SanitizeTouchListForDispatch(event_changed_touches);
+      }
+
+      dispatched_targets.insert(touch_event_target);
+      dispatched_any = true;
+
       TouchEvent* touch_event = TouchEvent::Create(
-          coalesced_event, touches, touches_by_target.at(touch_event_target),
-          changed_touches[action_idx].touches_, event_name,
+          coalesced_event, event_touches, event_target_touches,
+          event_changed_touches, event_name,
           touch_event_target->ToNode()->GetDocument().domWindow(),
           current_touch_action_);
 

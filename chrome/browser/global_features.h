@@ -24,6 +24,10 @@ class BrowserInfoBarManager;
 
 class GlobalBrowserCollection;
 
+#if BUILDFLAG(IS_ANDROID)
+class AccountManagerFacadeAndroid;
+#endif  // BUILDFLAG(IS_ANDROID)
+
 #if !BUILDFLAG(IS_ANDROID)
 namespace autofill {
 class CustomFormControlScriptIndex;
@@ -58,6 +62,12 @@ class ApplicationLocaleStorage;
 class AudioProcessMlModelForwarder;
 class BrowserProcess;
 
+#if BUILDFLAG(IS_MAC)
+namespace browser_actuator {
+class LocalActuationService;
+}  // namespace browser_actuator
+#endif
+
 namespace installer_downloader {
 class InstallerDownloaderController;
 }
@@ -72,6 +82,10 @@ class ApplicationAdvancedProtectionStatusDetector;
 
 #if !BUILDFLAG(IS_ANDROID)
 class ProfileLaunchObserver;
+
+namespace web_app {
+class IwaKeyDistributionInfoProvider;
+}  // namespace web_app
 #endif  // !BUILDFLAG(IS_ANDROID)
 
 class GlassFrameService;
@@ -240,6 +254,14 @@ class GlobalFeatures {
     return global_browser_collection_.get();
   }
 
+#if BUILDFLAG(IS_ANDROID)
+  // Null unless `switches::kAndroidAccountProfileMapper` is enabled. Created in
+  // `PreMainMessageLoopRun()`, before any profile.
+  AccountManagerFacadeAndroid* account_manager_facade_android() {
+    return account_manager_facade_android_.get();
+  }
+#endif  // BUILDFLAG(IS_ANDROID)
+
 #if !BUILDFLAG(IS_ANDROID)
   // Null unless `autofill::features::kAutofillCustomFormControlScripts` is
   // enabled. Desktop only.
@@ -256,6 +278,11 @@ class GlobalFeatures {
   // directly.
   ProfileLaunchObserver* profile_launch_observer() {
     return profile_launch_observer_.get();
+  }
+
+  web_app::IwaKeyDistributionInfoProvider*
+  iwa_key_distribution_info_provider() {
+    return iwa_key_distribution_info_provider_.get();
   }
 #endif  // !BUILDFLAG(IS_ANDROID)
 
@@ -309,6 +336,10 @@ class GlobalFeatures {
 #endif
   virtual std::unique_ptr<GlobalBrowserCollection>
   CreateGlobalBrowserCollection();
+#if BUILDFLAG(IS_ANDROID)
+  virtual std::unique_ptr<AccountManagerFacadeAndroid>
+  CreateAccountManagerFacadeAndroid();
+#endif  // BUILDFLAG(IS_ANDROID)
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   virtual std::unique_ptr<scheduled_restart::ScheduledRestartManager>
   CreateScheduledRestartManager();
@@ -388,6 +419,11 @@ class GlobalFeatures {
       unexportable_key_obsolete_profile_garbage_collector_;
 #endif  // BUILDFLAG(ENABLE_DEVICE_BOUND_SESSIONS)
 
+#if !BUILDFLAG(IS_ANDROID)
+  std::unique_ptr<web_app::IwaKeyDistributionInfoProvider>
+      iwa_key_distribution_info_provider_;
+#endif  // !BUILDFLAG(IS_ANDROID)
+
 #if BUILDFLAG(ENABLE_ON_DEVICE_TRANSLATION)
   std::unique_ptr<on_device_translation::OnDeviceTranslationInstaller>
       on_device_translation_installer_;
@@ -413,6 +449,15 @@ class GlobalFeatures {
   std::unique_ptr<tabs_api::TabDragSessionManager> tab_drag_session_manager_;
 
   std::unique_ptr<GlassFrameService> glass_frame_service_;
+
+#if BUILDFLAG(IS_MAC)
+  std::unique_ptr<browser_actuator::LocalActuationService>
+      local_actuation_service_;
+#endif
+
+#if BUILDFLAG(IS_ANDROID)
+  std::unique_ptr<AccountManagerFacadeAndroid> account_manager_facade_android_;
+#endif  // BUILDFLAG(IS_ANDROID)
 
 #if BUILDFLAG(ENABLE_REQUEST_HEADER_INTEGRITY)
   std::unique_ptr<request_header_integrity::ChromeCompaneroHost>

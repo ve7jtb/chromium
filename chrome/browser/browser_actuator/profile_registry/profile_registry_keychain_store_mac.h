@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_BROWSER_ACTUATOR_PROFILE_REGISTRY_PROFILE_REGISTRY_KEYCHAIN_STORE_MAC_H_
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -47,6 +48,13 @@ struct ProfileRegistryKeychainItem {
   std::vector<uint8_t> entry_bytes;
 };
 
+// Result of removing a profile registry item from the Keychain.
+enum class ProfileRegistryKeychainDeleteResult {
+  kDeleted,
+  kNotFound,
+  kFailed,
+};
+
 // Stores `entry_bytes` (a serialized `google.protobuf.Any`) as the registry
 // entry for `key`, replacing any existing one. `key` must not be empty. The
 // item stays on this device and is readable after first unlock. Returns false
@@ -56,20 +64,21 @@ struct ProfileRegistryKeychainItem {
 bool WriteProfileRegistryEntryToKeychain(std::string_view key,
                                          base::span<const uint8_t> entry_bytes);
 
-// Removes the registry entry for `key`, which must not be empty. Returns true
-// if the item was removed or didn't exist, or false if `key` is not valid
-// UTF-8 or the Keychain rejects the delete.
+// Removes the registry entry for `key`, which must not be empty. Returns
+// `kDeleted` if the item was removed, `kNotFound` if it did not exist, or
+// `kFailed` if `key` is not valid UTF-8 or the Keychain rejects the delete.
 //
 // Blocks on Keychain I/O: call on a sequence that allows blocking.
-bool DeleteProfileRegistryEntryFromKeychain(std::string_view key);
+ProfileRegistryKeychainDeleteResult DeleteProfileRegistryEntryFromKeychain(
+    std::string_view key);
 
-// Returns every registry item in no particular order, or an empty vector if
-// there are none or the query fails. The result includes items written by
-// other Chrome channels and user data directories: before deleting, filter on
-// the parsed entry's `bundle_id` and `mach_service_name`.
+// Returns every registry item in no particular order, or `std::nullopt` if
+// the Keychain query fails. The result includes items written by other Chrome
+// channels and user data directories: before deleting, filter on the parsed
+// entry's `bundle_id` and `mach_service_name`.
 //
 // Blocks on Keychain I/O: call on a sequence that allows blocking.
-std::vector<ProfileRegistryKeychainItem>
+std::optional<std::vector<ProfileRegistryKeychainItem>>
 ReadAllProfileRegistryEntriesFromKeychain();
 
 // Returns the shared blocking sequence for profile registry Keychain I/O.

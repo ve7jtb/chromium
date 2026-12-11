@@ -31,6 +31,8 @@
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle_registry.h"
 #include "content/public/browser/network_service_instance.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
 #include "content/public/common/content_switches.h"
 #include "fuchsia_web/common/fuchsia_dir_scheme.h"
 #include "fuchsia_web/common/init_logging.h"
@@ -263,7 +265,12 @@ void WebEngineContentBrowserClient::
         int render_frame_id,
         const std::optional<url::Origin>& request_initiator_origin,
         NonNetworkURLLoaderFactoryMap* factories) {
-  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
+  // Only documents served from a content directory may load content-directory
+  // subresources. Cross-directory loads remain allowed because built-in apps
+  // share resources across top-level directories (see crbug.com/502292086).
+  if (request_initiator_origin &&
+      request_initiator_origin->scheme() == kFuchsiaDirScheme &&
+      base::CommandLine::ForCurrentProcess()->HasSwitch(
           switches::kEnableContentDirectories)) {
     factories->emplace(kFuchsiaDirScheme,
                        ContentDirectoryLoaderFactory::Create());
@@ -276,6 +283,17 @@ bool WebEngineContentBrowserClient::ShouldEnableStrictSiteIsolation() {
   static bool enable_strict_isolation =
       base::FeatureList::IsEnabled(kSitePerProcess);
   return enable_strict_isolation;
+}
+
+bool WebEngineContentBrowserClient::IsClipboardPasteAllowed(
+    content::RenderFrameHost* render_frame_host) {
+  // Require browser-observed recent user interaction, mirroring the first
+  // prong of ChromeContentBrowserClient::IsClipboardPasteAllowed(). WebEngine
+  // has no CLIPBOARD_READ_WRITE grant flow, so there is no permission-based
+  // prong to mirror.
+  content::WebContents* web_contents =
+      content::WebContents::FromRenderFrameHost(render_frame_host);
+  return web_contents && web_contents->HasRecentInteraction();
 }
 
 void WebEngineContentBrowserClient::AppendExtraCommandLineSwitches(

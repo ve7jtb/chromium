@@ -769,10 +769,6 @@ BASE_FEATURE_PARAM(std::string,
                    "glic-experimental-triggering-toggle-safety-url",
                    "https://support.google.com/chrome?p=gemini_spark_safety");
 // These URLs are passed to settings UI templates.
-// Note: Settings WebUI (glic_subpage.ts) matches these links by substring
-// ("use-policy" and "unexpected_results") to apply accessibility labels.
-// Finch configurations overriding these URLs should retain these substrings
-// or update the WebUI logic accordingly.
 BASE_FEATURE_PARAM(
     std::string,
     kGlicWebActuationToggleConsiderSafelyURL,
@@ -865,7 +861,7 @@ const base::FeatureParam<bool> kGlicScrollToEnforceURLForPDF{
     &kGlicScrollTo, "glic-scroll-to-enforce-url-for-pdf", true};
 
 BASE_FEATURE(kGlicWarming,
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
              base::FEATURE_ENABLED_BY_DEFAULT
 #else
              base::FEATURE_DISABLED_BY_DEFAULT
@@ -878,9 +874,17 @@ const base::FeatureParam<int> kGlicWarmingDelayMs{
     &kGlicWarming, "glic-warming-delay-ms", 300000};
 
 // Blocks prewarming if the device has less than this amount of physical memory.
-// If 0, memory is not checked.
+// If 0, memory is not checked. On Windows and ChromeOS, 7168 MiB (7 GiB) is
+// used as the threshold for 8 GB devices since reported physical memory is
+// slightly less than 8192 MiB due to hardware/iGPU reservations.
 const base::FeatureParam<size_t> kGlicWarmingMinRequiredRamMb{
-    &kGlicWarming, "glic-warming-min-required-ram-mb", 0};
+    &kGlicWarming, "glic-warming-min-required-ram-mb",
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_CHROMEOS)
+    7168
+#else
+    0
+#endif
+};
 
 BASE_FEATURE(kGlicTieredRollout, base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -1011,8 +1015,6 @@ const base::FeatureParam<std::string> kGlicWebActuationAllowedTiers{
 // kGlicWebActuationAllowedTiers is populated.
 BASE_FEATURE(kGlicWebActuationSettingsToggle,
              base::FEATURE_DISABLED_BY_DEFAULT);
-
-BASE_FEATURE(kGlicSettingsA11yContextFix, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kGlicMetricsSession, base::FEATURE_ENABLED_BY_DEFAULT);
 // The duration of inactivity after which a session is considered ended.
@@ -1170,10 +1172,6 @@ BASE_FEATURE(kHappinessTrackingSurveysForDesktopNtpModules,
 BASE_FEATURE(kHappinessTrackingSurveysForDesktopNextPanel,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
-BASE_FEATURE(kHappinessTrackingSurveysForNtpPhotosOptOut,
-             "HappinessTrackingSurveysForrNtpPhotosOptOut",
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
 // Enables or disables the Happiness Tracking System for Wallpaper Search.
 BASE_FEATURE(kHappinessTrackingSurveysForWallpaperSearch,
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -1223,11 +1221,6 @@ BASE_FEATURE(kHttpsFirstBalancedMode, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kHttpsFirstBalancedModeAutoEnable,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
-// Kill switch for crbug.com/40892208.
-BASE_FEATURE(kHttpsFirstModeForAdvancedProtectionUsers,
-             "HttpsOnlyModeForAdvancedProtectionUsers",
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
 BASE_FEATURE(kHttpsFirstModeDefaultSettingPairsWithEsb,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -1243,6 +1236,14 @@ BASE_FEATURE(kHttpsFirstModeV2ForTypicallySecureUsers,
 
 // Enables automatically upgrading main frame navigations to HTTPS.
 BASE_FEATURE(kHttpsUpgrades, base::FEATURE_ENABLED_BY_DEFAULT);
+
+#if BUILDFLAG(IS_ANDROID)
+// When enabled, explicit http:// URLs typed in the Android omnibox opt out of
+// HTTPS-Upgrades (outside Strict mode), matching Desktop behavior.
+BASE_FEATURE(kHttpsUpgradesExplicitHttpOptOut,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_ANDROID)
+
 // When enabled, typed schemeless navigations (e.g., typed "example.com" in the
 // Omnibox) that are upgraded to HTTPS will not fallback to HTTP if the HTTPS
 // navigation fails due to a timeout.
@@ -1549,8 +1550,6 @@ BASE_FEATURE(kInitialWebUIWithoutSpellCheckForNtp,
 // startup for NTP.
 BASE_FEATURE(kInitialWebUIWithoutTranslateForNtp,
              base::FEATURE_DISABLED_BY_DEFAULT);
-
-BASE_FEATURE(kSystemNotifications, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // When kNoReferrers is enabled, most HTTP requests will provide empty
 // referrers instead of their ordinary behavior.
@@ -2001,7 +2000,6 @@ BASE_FEATURE(kWebAppPeriodicPreinstallUpdate, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kWebAppMigratePreinstalledChat, base::FEATURE_ENABLED_BY_DEFAULT);
 
-BASE_FEATURE(kWebAppInstallDialog, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kWebAppInstallDialogWinPin, base::FEATURE_DISABLED_BY_DEFAULT);
 #endif  // !BUILDFLAG(IS_ANDROID)
 
@@ -2017,6 +2015,14 @@ BASE_FEATURE(kWebium, base::FEATURE_DISABLED_BY_DEFAULT);
 // chrome://webui-toolbar.top-chrome will be loaded as the content.
 // crbug.com/444358999
 BASE_FEATURE(kWebUIReloadButton, base::FEATURE_DISABLED_BY_DEFAULT);
+// Keeps at most one active shared Top Chrome WebUI renderer process in
+// `TopChromeWebUIProfile` alive across zero-window states (such as the macOS
+// Dock, Windows/Linux background mode and system-tray/Glic keep-alive, and
+// ChromeOS zero-window states) so the next window can reuse a warm renderer
+// process. Only takes effect when `kTopChromeWebUISharedRenderer` is also
+// enabled.
+BASE_FEATURE(kTopChromeWebUIKeepProcessAlive,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 // Keeps one prewarmed WebUI toolbar ready for each profile's next window, and
 // builds a new one shortly after each window takes it, so later windows can
 // also adopt one, not only the first. It only takes effect when the WebUI
@@ -2138,8 +2144,8 @@ const base::FeatureParam<base::TimeDelta>
         "WebUIReloadButtonRestartUnresponsiveRenderersTimeout",
         base::Seconds(15)};
 
-// When this is enabled, the `BrowserView` will not show until the reload button
-// has finished loading.
+// TODO(crbug.com/448794588): Unused. Kept temporarily until existing Finch
+// configs stop referencing `WebUIReloadButtonDeferBrowserViewShow`.
 const base::FeatureParam<bool> kWebUIReloadButtonDeferBrowserViewShow{
     &kWebUIReloadButton, "WebUIReloadButtonDeferBrowserViewShow", false};
 // When this is enabled, the WebUI toolbar will be pre-warmed during browser

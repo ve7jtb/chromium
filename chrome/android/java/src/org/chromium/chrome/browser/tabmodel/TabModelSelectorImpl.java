@@ -10,6 +10,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.os.Handler;
 
+import androidx.annotation.IntDef;
 import androidx.annotation.VisibleForTesting;
 
 import org.chromium.base.ContextUtils;
@@ -38,13 +39,22 @@ import org.chromium.chrome.browser.tab_ui.TabContentManager;
 import org.chromium.chrome.browser.tabmodel.NextTabPolicy.NextTabPolicySupplier;
 import org.chromium.chrome.browser.tabmodel.TabCreator.NeedsTabModel;
 import org.chromium.chrome.browser.tabmodel.TabCreator.NeedsTabModelOrderController;
+import org.chromium.components.split_tabs.SplitTabId;
+import org.chromium.components.split_tabs.SplitTabVisualData;
 import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.ui.base.WindowAndroid;
 import org.chromium.ui.modaldialog.ModalDialogManager;
 import org.chromium.url.GURL;
 
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Supplier;
 
 /**
@@ -55,6 +65,28 @@ import java.util.function.Supplier;
 @NullMarked
 public class TabModelSelectorImpl extends TabModelSelectorBase {
     public static final int CUSTOM_TABS_SELECTOR_INDEX = -1;
+
+    /** How to capture a thumbnail for a tab. */
+    @IntDef({
+        ThumbnailCaptureMode.NONE,
+        ThumbnailCaptureMode.IMMEDIATE,
+        ThumbnailCaptureMode.DEFERRED
+    })
+    @Target(ElementType.TYPE_USE)
+    @Retention(RetentionPolicy.SOURCE)
+    private @interface ThumbnailCaptureMode {
+        /** Do not capture a thumbnail. */
+        int NONE = 0;
+
+        /** Start thumbnail capture immediately. */
+        int IMMEDIATE = 1;
+
+        /**
+         * Defer starting thumbnail readback until the browser compositor presents the next frame
+         * (with a fallback timeout in {@link TabContentManager}).
+         */
+        int DEFERRED = 2;
+    }
 
     // Type of the Activity for this tab model. Used by sync to determine how to handle restore
     // on cold start.
@@ -70,10 +102,17 @@ public class TabModelSelectorImpl extends TabModelSelectorBase {
     private final boolean mIsUndoSupported;
     private final NextTabPolicySupplier mNextTabPolicySupplier;
 
+    /**
+     * Tabs that have been requested to be shown (i.e., tabs to hide when switching away or
+     * dissolving a Split View). A tab here can still have {@link Tab#isHidden()} returning {@code
+     * true} (e.g., while the Activity is stopped, the Tab Switcher is showing, or Incognito re-auth
+     * is pending).
+     */
+    private final Set<Tab> mTabsRequestedToShow = new LinkedHashSet<>();
+
     private @MonotonicNonNull TabContentManager mTabContentManager;
     private @MonotonicNonNull TabModelSelectorTabObserver mTabModelSelectorTabObserver;
     private @MonotonicNonNull TabModelSelectorTabModelObserver mTabModelSelectorTabModelObserver;
-    private @Nullable Tab mVisibleTab;
 
     /**
      * Builds a {@link TabModelSelectorImpl} instance.
@@ -238,6 +277,73 @@ public class TabModelSelectorImpl extends TabModelSelectorBase {
                             mTabContentManager.invalidateIfChanged(tab.getId(), tab.getUrl());
                         }
                     }
+
+                    @Override
+                    public void onSplitTabAdded(
+                            SplitTabId splitId, List<Tab> tabs, SplitTabVisualData visualData) {
+                        // Creating a Split View does not change the active tab, so
+                        // requestToShowTab() is not called to sync the new Split View tabs'
+                        // visibility.
+                        //
+                        // To fix this, we check if both the new Split View and mTabsRequestedToShow
+                        // contain the active tab. If so, we add the active tab's new Split View
+                        // partner to mTabsRequestedToShow and prepare the partner tab to be shown.
+                        //
+                        // Note that new Split Views not involving the active tab are ignored since
+                        // requestToShowTab() will handle them when a tab in those Split Views
+                        // becomes active.
+                        Tab currentTab = getCurrentTab();
+                        if (currentTab == null
+                                || !mTabsRequestedToShow.contains(currentTab)
+                                || !tabs.contains(currentTab)) {
+                            return;
+                        }
+
+                        for (Tab tab : tabs) {
+                            if (tab == currentTab) {
+                                continue;
+                            }
+
+                            // At this point, the current (active) tab is in mTabsRequestedToShow,
+                            // so its partner tab should also be there.
+                            //
+                            // However, if the current tab is hidden, we shouldn't prepare the
+                            // partner tab to be shown by calling showTab(). Instead, only add the
+                            // partner tab to mTabsRequestedToShow. See the javadoc of
+                            // mTabsRequestedToShow for when this case can happen.
+                            if (currentTab.isHidden()) {
+                                mTabsRequestedToShow.add(tab);
+                            } else {
+                                showTab(tab, TabSelectionType.FROM_USER);
+                            }
+                        }
+                    }
+
+                    @Override
+                    public void onSplitTabRemoved(SplitTabId splitId, List<Tab> tabs) {
+                        // Dissolving a Split View in place ("unsplit" or closing/removing the
+                        // inactive pane) does not change the active tab, so requestToShowTab() is
+                        // not called to sync the removed Split View tabs' visibility.
+                        //
+                        // To fix this, we check if both the removed Split View and
+                        // mTabsRequestedToShow contain the active tab. If so, we hide the active
+                        // tab's ex-partner tab (which also removes it from mTabsRequestedToShow).
+                        //
+                        // Note that removed Split Views not involving the active tab are ignored
+                        // since their tabs are not in mTabsRequestedToShow.
+                        Tab currentTab = getCurrentTab();
+                        if (currentTab == null
+                                || !mTabsRequestedToShow.contains(currentTab)
+                                || !tabs.contains(currentTab)) {
+                            return;
+                        }
+
+                        for (Tab tab : tabs) {
+                            if (tab != currentTab) {
+                                hideTab(tab, ThumbnailCaptureMode.DEFERRED);
+                            }
+                        }
+                    }
                 };
 
         assert mTabModelSelectorTabObserver == null;
@@ -313,6 +419,7 @@ public class TabModelSelectorImpl extends TabModelSelectorBase {
     public @TabDestroyStatus int destroy() {
         if (mTabModelSelectorTabObserver != null) mTabModelSelectorTabObserver.destroy();
         if (mTabModelSelectorTabModelObserver != null) mTabModelSelectorTabModelObserver.destroy();
+        mTabsRequestedToShow.clear();
         return super.destroy();
     }
 
@@ -394,54 +501,51 @@ public class TabModelSelectorImpl extends TabModelSelectorBase {
     }
 
     @Override
+    public void detachTabForReparenting(Tab tab) {
+        @Nullable Tab splitPartner = tab == getCurrentTab() ? getSplitViewPartner(tab) : null;
+
+        super.detachTabForReparenting(tab);
+
+        // Detaching a tab for reparenting intentionally keeps TabModelObservers silent and does
+        // not call requestToShowTab() to sync tabs' visibility.
+        //
+        // So if the detached tab was the active tab and part of a Split View, we need to hide its
+        // partner.
+        mTabsRequestedToShow.remove(tab);
+        if (splitPartner != null) {
+            hideTab(splitPartner, ThumbnailCaptureMode.IMMEDIATE);
+        }
+    }
+
+    @Override
     public void requestToShowTab(@Nullable Tab tab, @TabSelectionType int type) {
-        boolean isFromExternalApp =
-                tab != null && tab.getLaunchType() == TabLaunchType.FROM_EXTERNAL_APP;
-        if (mVisibleTab != null && mVisibleTab != tab && !mVisibleTab.needsReload()) {
-            boolean attached =
-                    mVisibleTab.getWebContents() != null
-                            && mVisibleTab.getWebContents().getTopLevelNativeWindow() != null;
-            if (mVisibleTab.isInitialized() && attached) {
-                // TODO(dtrainor): Once we figure out why we can't grab a snapshot from the current
-                // tab when we have other tabs loading from external apps remove the checks for
-                // FROM_EXTERNAL_APP/FROM_NEW.
-                if (!mVisibleTab.isClosing()
-                        && (!isFromExternalApp || type != TabSelectionType.FROM_NEW)) {
-                    assumeNonNull(mTabContentManager);
-                    mTabContentManager.cacheTabThumbnail(
-                            mVisibleTab,
-                            /* deferUntilNextFrame= */ tab != null
-                                    && type != TabSelectionType.FROM_EXIT);
-                }
-                mVisibleTab.hide(TabHidingType.CHANGED_TABS);
+        // Determine how to capture thumbnails for tabs that will be hidden below.
+        //
+        // TODO(dtrainor): Once we figure out why we can't grab a snapshot from the current
+        // tab when we have other tabs loading from external apps remove the checks for
+        // FROM_EXTERNAL_APP/FROM_NEW.
+        @ThumbnailCaptureMode int thumbnailCaptureMode;
+        if (tab != null
+                && tab.getLaunchType() == TabLaunchType.FROM_EXTERNAL_APP
+                && type == TabSelectionType.FROM_NEW) {
+            thumbnailCaptureMode = ThumbnailCaptureMode.NONE;
+        } else if (tab == null || type == TabSelectionType.FROM_EXIT) {
+            thumbnailCaptureMode = ThumbnailCaptureMode.IMMEDIATE;
+        } else {
+            thumbnailCaptureMode = ThumbnailCaptureMode.DEFERRED;
+        }
+
+        // Hide tabs that shouldn't be shown.
+        List<Tab> tabsToShow = getAllTabsToShow(tab);
+        for (Tab prevTab : new ArrayList<>(mTabsRequestedToShow)) {
+            if (!tabsToShow.contains(prevTab)) {
+                hideTab(prevTab, thumbnailCaptureMode);
             }
-            mVisibleTab = null;
         }
 
-        if (tab == null) {
-            return;
-        }
-
-        // We hit this case when the user enters tab switcher and comes back to the current tab
-        // without actual tab switch.
-        if (mVisibleTab == tab && !mVisibleTab.isHidden()) {
-            // The current tab might have been killed by the os while in tab switcher.
-            tab.loadIfNeeded(/* forceBackingSize= */ false);
-            // |tabToDropImportance| must be null, so no need to drop importance.
-            return;
-        }
-        mVisibleTab = tab;
-
-        // Don't execute the tab display part if Chrome has just been sent to background. This
-        // avoids unnecessary work (tab restore) and prevents pollution of tab display metrics - see
-        // http://crbug.com/41071624. Also avoid showing an Incognito tab while Incognito
-        // re-authentication is pending.
-        boolean isIncognitoReauthPending =
-                tab.isIncognitoBranded()
-                        && mIncognitoReauthDialogDelegate != null
-                        && mIncognitoReauthDialogDelegate.isIncognitoReauthPending();
-        if (type != TabSelectionType.FROM_EXIT && !isIncognitoReauthPending) {
-            tab.show(type);
+        // Show the requested tabs.
+        for (Tab tabToShow : tabsToShow) {
+            showTab(tabToShow, type);
         }
     }
 
@@ -452,5 +556,100 @@ public class TabModelSelectorImpl extends TabModelSelectorBase {
         return offTheRecord
                 ? profileProvider.getOffTheRecordProfile()
                 : profileProvider.getOriginalProfile();
+    }
+
+    /**
+     * Returns all tabs that should be shown together with {@code tab} (including {@code tab} itself
+     * and its Split View partner, if any), or an empty list if {@code tab} is {@code null}.
+     */
+    private List<Tab> getAllTabsToShow(@Nullable Tab tab) {
+        if (tab == null) {
+            return Collections.emptyList();
+        }
+
+        @Nullable Tab partnerTab = getSplitViewPartner(tab);
+        return partnerTab == null ? List.of(tab) : List.of(tab, partnerTab);
+    }
+
+    /**
+     * Returns the Split View partner of {@code tab}, or {@code null} if {@code tab} is not in a
+     * Split View.
+     */
+    private @Nullable Tab getSplitViewPartner(Tab tab) {
+        SplitTabId splitTabId = tab.getSplitTabId();
+        if (splitTabId == null) {
+            return null;
+        }
+
+        TabModel model = getModel(tab.isOffTheRecord());
+        SplitTabData splitTabData = model.getSplitTabData(splitTabId);
+        if (splitTabData == null) {
+            return null;
+        }
+
+        assert splitTabData.tabs.size() == 2 && splitTabData.tabs.contains(tab);
+        return splitTabData.tabs.get(0) == tab
+                ? splitTabData.tabs.get(1)
+                : splitTabData.tabs.get(0);
+    }
+
+    /**
+     * Adds {@code tab} to {@link #mTabsRequestedToShow} and prepares it to be shown via {@link
+     * Tab#show(int)}.
+     *
+     * <p>If {@code tab} is already in {@link #mTabsRequestedToShow} and not hidden, it is reloaded
+     * instead of re-shown.
+     */
+    private void showTab(Tab tab, @TabSelectionType int type) {
+        // We hit this case when returning from the tab switcher without a tab switch, or when
+        // switching focus between panes of the same Split View.
+        if (mTabsRequestedToShow.contains(tab) && !tab.isHidden()) {
+            // The current tab might have been killed by the os while in tab switcher.
+            tab.loadIfNeeded(/* forceBackingSize= */ false);
+            return;
+        }
+
+        mTabsRequestedToShow.add(tab);
+
+        // Don't execute the tab display part (Tab#show()) if Chrome has just been sent to
+        // background. This avoids unnecessary work (tab restore) and prevents pollution of tab
+        // display metrics - see http://crbug.com/41071624. Also avoid showing an Incognito tab
+        // while Incognito re-authentication is pending.
+        if (type != TabSelectionType.FROM_EXIT && !isIncognitoReauthPending(tab)) {
+            tab.show(type);
+        }
+    }
+
+    /** Removes {@code tab} from {@link #mTabsRequestedToShow} and hides it if it was present. */
+    private void hideTab(Tab tab, @ThumbnailCaptureMode int thumbnailCaptureMode) {
+        if (!mTabsRequestedToShow.remove(tab)) {
+            return;
+        }
+
+        if (!tab.isInitialized() || tab.needsReload()) {
+            return;
+        }
+
+        boolean attached =
+                tab.getWebContents() != null
+                        && tab.getWebContents().getTopLevelNativeWindow() != null;
+        if (!attached) {
+            return;
+        }
+
+        if (!tab.isClosing() && thumbnailCaptureMode != ThumbnailCaptureMode.NONE) {
+            assumeNonNull(mTabContentManager)
+                    .cacheTabThumbnail(
+                            tab,
+                            /* deferUntilNextFrame= */ thumbnailCaptureMode
+                                    == ThumbnailCaptureMode.DEFERRED);
+        }
+        tab.hide(TabHidingType.CHANGED_TABS);
+    }
+
+    private boolean isIncognitoReauthPending(Tab tab) {
+        return tab.isIncognitoBranded()
+                && mIncognitoReauthDialogDelegate != null
+                && mIncognitoReauthDialogDelegate.isIncognitoReauthPending();
     }
 }

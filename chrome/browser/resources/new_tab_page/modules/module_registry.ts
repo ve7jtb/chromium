@@ -7,6 +7,7 @@ import {browserProxyFactory} from '../new_tab_page.mojom-webui.js';
 
 import type {Module, ModuleDescriptor} from './module_descriptor.js';
 import {descriptors} from './module_descriptors.js';
+import {WidgetPlatformProxy} from './widget_platform/widget_platform_proxy.js';
 
 /**
  * @fileoverview The module registry holds the descriptors of NTP modules and
@@ -99,16 +100,37 @@ export class ModuleRegistry {
         return 0;  // Keep current order.
       });
     }
+    return this.initializeDescriptors_(descriptors, timeout);
+  }
+
+  /**
+   * Initializes enabled widget platform modules in layout order from
+   * `WidgetPlatformProxy` rather than legacy disabled-modules or module-order
+   * prefs.
+   */
+  async initializeWidgetPlatformModules(timeout: number): Promise<Module[]> {
+    const state = await WidgetPlatformProxy.getInstance().getState();
+    const descriptorsMap: Map<string, ModuleDescriptor> =
+        new Map(this.descriptors_.map(d => [d.id, d]));
+    const descriptors: ModuleDescriptor[] =
+        state.layout.filter(item => item.enabled)
+            .map(item => descriptorsMap.get(item.moduleId))
+            .filter((d): d is ModuleDescriptor => !!d);
+    return this.initializeDescriptors_(descriptors, timeout);
+  }
+
+  private async initializeDescriptors_(
+      descriptors: ModuleDescriptor[], timeout: number): Promise<Module[]> {
     const elements = await Promise.all(
         descriptors.map(d => d.initialize(timeout, /*onNtpLoad=*/ true)));
     return elements.map((e, i) => ({elements: e, descriptor: descriptors[i]}))
         .filter(m => !!m.elements)
-        .map(m => (({
-                     elements: Array.isArray(m.elements) ? m.elements :
-                                                           [m.elements],
-
-                     descriptor: m.descriptor,
-                   }) as Module))
+        .map(m => {
+          return {
+            elements: Array.isArray(m.elements) ? m.elements : [m.elements],
+            descriptor: m.descriptor,
+          } as Module;
+        })
         .filter(m => m.elements.length !== 0);
   }
 

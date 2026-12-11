@@ -88,6 +88,7 @@ class WebFrameImpl final : public WebFrame,
   url::Origin GetSecurityOrigin() const override;
   GURL GetUrl() const override;
   BrowserState* GetBrowserState() override;
+  WebFrame* GetChildFrameWithToken(const std::string& token) override;
 
   bool CallJavaScriptFunction(const std::string& name,
                               const base::ListValue& parameters) override;
@@ -196,10 +197,11 @@ class WebFrameImpl final : public WebFrame,
   // completion callback, if any, associated with `message_id` will be called
   // with `result`.
   void CompleteRequest(int message_id, const base::Value* result);
-  // Calls the completion block of `request_callbacks` with `result` value and
-  // removes the callbacks from `pending_requests`.
-  void CompleteRequest(std::unique_ptr<RequestCallbacks> request_callbacks,
-                       const base::Value* result);
+  // Invokes the completion callback of `request_callbacks` with `result` and
+  // cancels the timeout.
+  static void CompleteRequest(
+      std::unique_ptr<RequestCallbacks> request_callbacks,
+      const base::Value* result);
 
   // Cancels the request associated with the message with id `message_id`. The
   // completion callback, if any, associated with `message_id` will be called

@@ -253,7 +253,6 @@ void WebUILocationBar::PropagateApplyFocusRingToAimButton(bool force_focus) {
 
 void WebUILocationBar::PropagateFocusRequest(
     toolbar_ui_api::mojom::FocusRequestTarget target) {
-  permission_chip_focus_requested_ = false;
   // TODO(crbug.com/503784990): Handle immersive lock; this is tricky since
   // our focus request is async. Compare OmniboxViewViews::SetFocus.
   // `toolbar_delegate_` is null in some tests.
@@ -342,6 +341,12 @@ WebUILocationBar::OnOmniboxAction(
 
 void WebUILocationBar::SetDomFocusWithin(bool focused) {
   dom_focus_within_ = focused;
+  if (!focused) {
+    // The chips are in `<location-bar>`, so they don't have focus either. This
+    // also covers resets, e.g. when the renderer is gone.
+    permission_dashboard_->request_chip()->OnFocusChanged(false);
+    permission_dashboard_->indicator_chip()->OnFocusChanged(false);
+  }
   UpdateFocusWithin();
 }
 
@@ -386,9 +391,6 @@ void WebUILocationBar::SetFocusWithin(bool focused) {
     return;
   }
   focus_within_ = focused;
-  if (!focused) {
-    permission_chip_focus_requested_ = false;
-  }
   OnOmniboxFocusChanged(focused);
   NotifyFocusChanged();
 }
@@ -1196,31 +1198,64 @@ void WebUILocationBar::OnLhsChipDrag(
                                           allowed_operations, source);
 }
 
+void WebUILocationBar::OnLhsChipFocusChanged(
+    toolbar_ui_api::mojom::LhsChipIdentifier identifier,
+    bool focused) {
+  if (identifier ==
+      toolbar_ui_api::mojom::LhsChipIdentifier::kPermissionRequest) {
+    permission_dashboard_->request_chip()->OnFocusChanged(focused);
+  } else if (identifier ==
+             toolbar_ui_api::mojom::LhsChipIdentifier::kPermissionIndicator) {
+    permission_dashboard_->indicator_chip()->OnFocusChanged(focused);
+  }
+}
+
 bool WebUILocationBar::IsPermissionChipFocused() const {
+  // The WebUI reports DOM focus, so also check that its page has views focus.
+  // A hidden chip doesn't have focus, even if the WebUI hasn't reported that
+  // yet.
   views::View* const web_view =
       toolbar_delegate_ ? toolbar_delegate_->GetInternalWebView() : nullptr;
-  return permission_chip_focus_requested_ && web_view && web_view->HasFocus() &&
-         HasFocusablePermissionChip();
+  WebUIPermissionChip* const request_chip =
+      permission_dashboard_->request_chip();
+  WebUIPermissionChip* const indicator_chip =
+      permission_dashboard_->indicator_chip();
+  return web_view && web_view->HasFocus() &&
+         permission_dashboard_->GetVisible() &&
+         ((request_chip->GetVisible() && request_chip->HasFocus()) ||
+          (indicator_chip->GetVisible() && indicator_chip->HasFocus()));
 }
 
 bool WebUILocationBar::FocusPermissionChip() {
   if (!HasFocusablePermissionChip() || !toolbar_delegate_) {
     return false;
   }
+  // Prefer the request chip, since it needs a response.
+  WebUIPermissionChip* const chip =
+      permission_dashboard_->request_chip()->GetVisible()
+          ? permission_dashboard_->request_chip()
+          : permission_dashboard_->indicator_chip();
   toolbar_delegate_->OnFocusRequested(
-      toolbar_ui_api::mojom::FocusRequestTarget::kPermissionRequestChip);
+      chip == permission_dashboard_->request_chip()
+          ? toolbar_ui_api::mojom::FocusRequestTarget::kPermissionRequestChip
+          : toolbar_ui_api::mojom::FocusRequestTarget::
+                kPermissionIndicatorChip);
   // The WebView can't take focus if it isn't drawn, e.g. in fullscreen.
   views::View* const web_view = toolbar_delegate_->GetInternalWebView();
   if (!web_view || !web_view->HasFocus()) {
     return false;
   }
-  permission_chip_focus_requested_ = true;
+  // Assume that the chip takes focus, so that pane traversal knows right away,
+  // e.g. if F6 is pressed again before the WebUI reports focus. The WebUI
+  // reports otherwise if it can't focus the chip.
+  chip->OnFocusChanged(true);
   return true;
 }
 
 bool WebUILocationBar::HasFocusablePermissionChip() const {
   return permission_dashboard_->GetVisible() &&
-         permission_dashboard_->request_chip()->GetVisible();
+         (permission_dashboard_->request_chip()->GetVisible() ||
+          permission_dashboard_->indicator_chip()->GetVisible());
 }
 
 void WebUILocationBar::AnnounceAlert(const std::u16string& announcement) {

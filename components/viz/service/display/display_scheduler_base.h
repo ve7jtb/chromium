@@ -70,8 +70,7 @@ class VIZ_SERVICE_EXPORT DisplaySchedulerBase
   // with the |boost_type| boost type.
   virtual void ReportFrameTime(
       base::TimeDelta frame_time,
-      base::flat_set<base::PlatformThreadId> animation_thread_ids,
-      base::flat_set<base::PlatformThreadId> renderer_main_thread_ids,
+      base::flat_set<base::PlatformThreadId> thread_ids,
       base::flat_set<base::PlatformThreadId> excluded_renderer_main_thread_ids,
       base::TimeTicks draw_start,
       HintSession::BoostType boost_type) = 0;
@@ -83,6 +82,10 @@ class VIZ_SERVICE_EXPORT DisplaySchedulerBase
       std::optional<PossibleDeadline> selected_deadline) = 0;
   virtual void NotifyMinSupportedVsyncInterval(
       base::TimeDelta min_vsync_interval) {}
+  // Reports the current frame's passive video cadence to ADPF, or std::nullopt
+  // when interactive, non-video, or resetting (e.g. resize).
+  virtual void SetPassiveVideoInterval(
+      std::optional<base::TimeDelta> video_interval);
 
  protected:
   raw_ptr<DisplaySchedulerClient> client_ = nullptr;

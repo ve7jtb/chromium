@@ -98,6 +98,7 @@
 <translation id="1094158807129647987">Попитайте за „<ph name="SELECTION" />“</translation>
 <translation id="1095879482467973146">Google Мениджър на пароли в мрежата</translation>
 <translation id="1097016918605049747">Страницата не бе преведена</translation>
+<translation id="1099464891222954946">{COUNT,plural, =0{Споделяне}=1{Споделяне (1)}other{Споделяне (#)}}</translation>
 <translation id="1099962274138857708">Изображение, копирано от <ph name="DEVICE_NAME" /></translation>
 <translation id="1100040363679327583">Прегледайте задачата. Попитайте Gemini</translation>
 <translation id="1100504063505580045">Настояща икона</translation>
@@ -249,6 +250,7 @@
 <translation id="1239841552505950173">Стартиране на приложението</translation>
 <translation id="1241066500170667906">Изберете състояние за експеримента „<ph name="EXPERIMENT_NAME" />“</translation>
 <translation id="1241968867980182121">Затваряне на изгледа отгоре</translation>
+<translation id="1242021766834951264">Споделяне на раздели с Gemini</translation>
 <translation id="1242044645101871359">Влезте отново</translation>
 <translation id="1242633766021457174"><ph name="THIRD_PARTY_TOOL_NAME" /> иска да нулира настройките ви.</translation>
 <translation id="1243314992276662751">Качване</translation>
@@ -371,6 +373,7 @@
 <translation id="1396139853388185343">При настройването на принтера възникна грешка</translation>
 <translation id="1398853756734560583">Увеличаване</translation>
 <translation id="1402426911829176748">Установява се връзка с устройството ви</translation>
+<translation id="1404030265605479999">Gemini вижда само избраните раздели</translation>
 <translation id="1405779994569073824">Възникна срив.</translation>
 <translation id="1407135791313364759">Отваряне на всички</translation>
 <translation id="1407970155431887387">Кликнете, за да отворите диалоговия прозорец за редактиране за <ph name="SEARCH_ENGINE_NAME" /></translation>
@@ -404,7 +407,9 @@
 <translation id="144518587530125858">Не можа да се зареди „<ph name="IMAGE_PATH" />“ за темата.</translation>
 <translation id="1447895950459090752">Карта за визуализация при задържане на курсора на мишката върху даден раздел</translation>
 <translation id="1450484535522155181">Отваряне на потребителския профил на гост</translation>
+<translation id="1450831951450934841">Научете повече за функцията на Gemini Enterprise за автоматично сърфиране</translation>
 <translation id="1451375123200651445">Уеб страница, един файл</translation>
+<translation id="1451820830020478570">Преки пътища за Chrome</translation>
 <translation id="1452651021404174820">Избиране на устройство</translation>
 <translation id="1453561711872398978">Изпращане на
 <ph name="BEGIN_LINK" />регистрационните файлове за отстраняване на програмни грешки<ph name="END_LINK" /> (препоръчително)</translation>
@@ -551,6 +556,7 @@
 <translation id="1601560923496285236">Прилагане</translation>
 <translation id="1603116295689434284">Системна информация за Chrome</translation>
 <translation id="1603914832182249871">(„Инкогнито“)</translation>
+<translation id="1604656450599422676">Аудиото не бе полезно</translation>
 <translation id="1605744057217831567">Преглед на всички данни и разрешения за сайтовете</translation>
 <translation id="1606379448341930963">За да продължавате оттам, откъдето сте прекъснали, влезте в един и същ профил и на двете устройства</translation>
 <translation id="1606566847233779212">Да се премахнат ли конкретните сайтове, които добавихте?</translation>
@@ -1010,7 +1016,6 @@
 <translation id="2111670510994270194">Нов раздел отдясно</translation>
 <translation id="2111778868023567359">На тази страница повече няма да виждате групи раздели</translation>
 <translation id="2112554630428445878">Добре дошли, <ph name="USERNAME" />,</translation>
-<translation id="211293389175579495"><ph name="NUM_MEGABYTES" /> MB</translation>
 <translation id="2113314491145966441">Преглед на сертификатите, импортирани от macOS</translation>
 <translation id="21133533946938348">Фиксиране на раздела</translation>
 <translation id="2113479184312716848">&amp;Отваряне на файл...</translation>
@@ -1146,6 +1151,7 @@
 <translation id="2241634353105152135">Само веднъж</translation>
 <translation id="2242687258748107519">Информация за файла</translation>
 <translation id="2243452222143104807">Неактивен раздел</translation>
+<translation id="2243830411213202683">Съдържанието на страницата и URL адресите, които Gemini Enterprise използва по време на дадена задача, ще бъдат споделени с Google и може да бъдат прегледани с цел безопасност.</translation>
 <translation id="2244790431750694258"><ph name="APP_NAME" /> – <ph name="APP_TITLE" /></translation>
 <translation id="2246104792527215550">Автоматична промяна на паролите</translation>
 <translation id="2246549592927364792">Да се изтеглят ли от Google описания за изображенията?</translation>
@@ -1196,7 +1202,6 @@
 <translation id="229524410604268773">Изключване от настройките</translation>
 <translation id="2295864384543949385"><ph name="NUM_RESULTS" /> резултата</translation>
 <translation id="2296218178174497398">Откриване на устройства</translation>
-<translation id="2297822946037605517">Споделяне на тази страница</translation>
 <translation id="229871422646860597">Освобождаване от лентата с инструменти</translation>
 <translation id="2299734369537008228">Плъзгач: от <ph name="MIN_LABEL" /> до <ph name="MAX_LABEL" /></translation>
 <translation id="2300332192655962933">Файлът не бе налице в сайта</translation>
@@ -1314,7 +1319,6 @@
 <translation id="2438853563451647815">Няма връзка с принтера</translation>
 <translation id="2439626940657133600">Зарежда се <ph name="WINDOW_TITLE" /></translation>
 <translation id="2440604414813129000">&amp;Преглед на изходния код</translation>
-<translation id="244071666433939959">Приложенията се отварят в прозорец</translation>
 <translation id="2442916515643169563">Сянка на текста</translation>
 <translation id="2443487764245141020">Може да се наложи сайтовете да разпознават устройството ви и с помощта на идентификатор</translation>
 <translation id="2444282212665587861">актуализация, актуализации, надстройване, версия, компилация, информация, проверка за актуализации</translation>
@@ -1604,6 +1608,7 @@
 <translation id="2744221223678373668">Споделени</translation>
 <translation id="2744919074068076548">Отваряне на разделения изглед</translation>
 <translation id="2745080116229976798">Удостоверена субординация от Microsoft</translation>
+<translation id="2747970947836470432">Споделяне на раздели с(ъс) <ph name="ORIGIN" /></translation>
 <translation id="2749881179542288782">Проверка на граматиката заедно с правописа</translation>
 <translation id="2750602041558385535">Непотвърденото изтегляне е блокирано</translation>
 <translation id="2751320815618312249">+ още <ph name="NUM" /></translation>
@@ -2028,6 +2033,7 @@
 <translation id="3195773549050092642">Gemini ще спре задачата</translation>
 <translation id="3199637719075529971">Този раздел е свързан със сериен порт</translation>
 <translation id="3201237270673604992">Я – A</translation>
+<translation id="3201749168732432347">Оферти и карти за лоялност</translation>
 <translation id="3202499879214571401">Поставяне на пауза на предаването на екрана към „<ph name="DEVICE_NAME" />“</translation>
 <translation id="3202578601642193415">Най-нова</translation>
 <translation id="3207344462385471911">Показват се предложения за търсене и отстъпки при пазаруване, които може да ви заинтересуват, въз основа на скорошната ви активност.
@@ -2041,6 +2047,7 @@
 <translation id="3209703592917353472">Сайтовете, които посещавате, могат да запазват информация за нещата, които правите, така че да работят по очаквания начин – например за да не излизате от профила си в даден сайт или за запазване на артикулите в пазарската ви кошница. Сайтовете често запазват тази информация временно на устройството ви.</translation>
 <translation id="3210736980143419785">Изтеглянето не бе завършено</translation>
 <translation id="321084946921799184">Жълто и бяло</translation>
+<translation id="3212691651066766046">Задръжте мишката върху даден раздел или го изберете, за да го визуализирате</translation>
 <translation id="321367297115597343">Добавяне на отметка към тази папка</translation>
 <translation id="3213681682237645841">Изтеглят се гласовете за <ph name="LANGUAGE" />...</translation>
 <translation id="3217843140356091325">Да се създаде ли пряк път?</translation>
@@ -2139,6 +2146,7 @@
         <ph name="BREAK" />
 <ph name="BREAK" />
 Можете да управлявате настройките от менюто на картата или да видите още опции в „Персонализиране на Chrome“.</translation>
+<translation id="3307355280394823921">Отваряне на историята</translation>
 <translation id="3308604065765626613">{GROUP_COUNT,plural, =1{Разделите ще останат отворени на това устройство, но групата ще бъде изтрита за постоянно.}other{Разделите ще останат отворени на това устройство, но групите ще бъдат изтрити за постоянно.}}</translation>
 <translation id="3309124184713871355">Структури</translation>
 <translation id="3309330461362844500">Идент. № на профила на сертификата</translation>
@@ -2186,7 +2194,6 @@
 <translation id="3359465538772230055">Няма задачи</translation>
 <translation id="3360297538363969800">Отпечатването не бе успешно. Моля, проверете принтера си и опитайте отново.</translation>
 <translation id="3360306038446926262">Windows</translation>
-<translation id="3361954577771524115">От приложението</translation>
 <translation id="3362915550009543917">Маслена картина, изобразяваща поляна в нюанси на жълто, която създава усещане за спокойствие и провокира дълбоки размисли.</translation>
 <translation id="3363202073972776113">Този нов потребителски профил ще се управлява от организацията ви. <ph name="BEGIN_LINK" />Научете повече<ph name="END_LINK" /></translation>
 <translation id="3365598184818502391">Използвайте или Ctrl, или Alt</translation>
@@ -2335,7 +2342,6 @@
 <translation id="3519014757432845220">Помогнете за подобряването на защитата срещу спам, като споделите с Google съдържанието на известието и URL адреса на сайта. Съдържанието може да бъде прегледано от хора.</translation>
 <translation id="3519382402703204668">Изберете раздел</translation>
 <translation id="3519564332031442870">Услуга за отпечатване в задния слой</translation>
-<translation id="3519938335881974273">Запазване на страницата като...</translation>
 <translation id="3521388823983121502">Не можете да продължите чрез <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /></translation>
 <translation id="3521405806571557477">Изтриване на запазените данни за <ph name="SITE_NAME" /></translation>
 <translation id="3523447078673133727">Да не се разрешава на сайтовете да проследяват ръцете ви</translation>
@@ -2437,6 +2443,7 @@
 <translation id="3619115746895587757">Капучино</translation>
 <translation id="3619294456800709762">Сайтовете могат автоматично да преминават в режим „картина в картината“</translation>
 <translation id="3620136223548713675">Геолокация</translation>
+<translation id="3620199734340040152">Сродни настройки</translation>
 <translation id="3621841019087952625">Задаване по-късно</translation>
 <translation id="3623318122257816196">В посетените от вас сайтове може да има вградено съдържание от други сайтове, като например изображения, реклами и текст. При сърфиране в тях тези други сайтове могат да поискат разрешение да използват информацията, която са запазили за вас.</translation>
 <translation id="362333465072914957">Изчаква се издаването на сертификат от сертифициращия орган</translation>
@@ -2738,6 +2745,7 @@
 <translation id="3899457911440165602">Грешка при изтриването на сертификата</translation>
 <translation id="3900966090527141178">Експортиране на паролите</translation>
 <translation id="3904572359926093799">Манипулатор за преоразмеряване на разделения изглед (с възможност за преместване с плъзгане)</translation>
+<translation id="3908715699339898190">Възпроизвеждане от AI</translation>
 <translation id="3909456989251621103">Ако изтриете сертификат на сървър, Chrome вече няма да го използва за идентифициране на сървърите.</translation>
 <translation id="3909701002594999354">Показване на всички &amp;контроли</translation>
 <translation id="3909791450649380159">Изрязва&amp;не</translation>
@@ -2918,6 +2926,7 @@
 <translation id="4120817667028078560">Пътят е твърде дълъг</translation>
 <translation id="4124823734405044952">Ключът ви за сигурност е нулиран</translation>
 <translation id="4124935795427217608">Еднорог</translation>
+<translation id="4125194502694636697">Само избраните раздели са видими за сайта</translation>
 <translation id="412730574613779332">Супергерой</translation>
 <translation id="4130199216115862831">Регистрационен файл на устройството</translation>
 <translation id="4130948219446157616">Затваряне на долния изглед</translation>
@@ -3083,7 +3092,6 @@
 <translation id="4306810703452026910">Chrome ще спре да означава известията от този сайт като спам</translation>
 <translation id="4309035504231554969">Инсталирането не бе успешно поради неизвестна причина.</translation>
 <translation id="4309183709806093061">Споделяне и на системния звук. Това устройство ще бъде заглушено с цел предотвратяване на акустична обратна връзка.</translation>
-<translation id="4309420042698375243"><ph name="NUM_KILOBYTES" /> КБ (<ph name="NUM_KILOBYTES_LIVE" /> КБ активни)</translation>
 <translation id="4310496734563057511">Ако споделяте устройството с други хора, можете да включите Windows Hello, за да потвърждавате самоличността си всеки път, когато използвате запазена парола</translation>
 <translation id="431076611119798497">&amp;Подробности</translation>
 <translation id="431127643228811252">Разделеният изглед улеснява изпълняването на няколко задачи едновременно</translation>
@@ -3156,7 +3164,6 @@
 <translation id="4381997246130185847">Можете да продължите оттам, откъдето сте спрели, или да създавате нови групи раздели, когато сте в движение</translation>
 <translation id="4384652540891215547">Активиране на разширението</translation>
 <translation id="438503109373656455">Светкавица</translation>
-<translation id="4385146930797718821">Екранната снимка е копирана в буферната памет</translation>
 <translation id="4385985255515673508">{NUM_EXTENSIONS,plural, =1{Това разширение бе изключено, защото вече не се поддържа}other{Тези разширения бяха изключени, защото вече не се поддържат}}</translation>
 <translation id="4386435410933281983">Запазването не е възможно. Опитайте отново</translation>
 <translation id="4387890294700445764">Компрометирани пароли</translation>
@@ -3356,6 +3363,7 @@
 <translation id="4610022258080608778">Клавишна комбинация за редактиране на избраното</translation>
 <translation id="4610493438923139095">Ненадеждно</translation>
 <translation id="4610637590575890427">Може би искахте да отворите <ph name="SITE" />?</translation>
+<translation id="4611391350618233018">Gemini Enterprise използва функцията за автоматично сърфиране, за да работи в разделите си и да изпълнява задачите, които му възлагате. <ph name="LINK_BEGIN" />Научете повече<ph name="LINK_END" /></translation>
 <translation id="4616024182698834938">Хванете и преместете файлове тук</translation>
 <translation id="461613135510474570">Изречение</translation>
 <translation id="4617001782309103936">Твърде кратък</translation>
@@ -3722,6 +3730,7 @@ Chrome Root Program има доверие, и постоянно се подла
 <translation id="4994754230098574403">Настройва се</translation>
 <translation id="4995676741161760215">Включено, разширението е активирано</translation>
 <translation id="4997086284911172121">Няма връзка с интернет.</translation>
+<translation id="4999850761179946438">Попитайте Gemini за това изображение</translation>
 <translation id="5001526427543320409">„Бисквитки“ на трети страни</translation>
 <translation id="5003993274120026347">Следващо изречение</translation>
 <translation id="5005498671520578047">Копиране на паролата</translation>
@@ -3738,6 +3747,7 @@ Chrome Root Program има доверие, и постоянно се подла
 <translation id="5020008942039547742">Избиране на друг прозорец</translation>
 <translation id="5020146655450187658">Офлайн сте. Проверете връзката си с интернет, за да управлявате сайтовете, в които Gemini може да ви помага да влизате в профила си.</translation>
 <translation id="5021500396464456616">Свържете се с човека, изпратил тази връзка</translation>
+<translation id="5022002733221273941">Съдържание на страницата</translation>
 <translation id="5024511550058813796">Историята ви ще бъде достъпна на всичките ви синхронизирани устройства и ще можете да продължавате това, което сте правили</translation>
 <translation id="5024992827689317672">Данните са изтрити</translation>
 <translation id="5026572062076949786">контроли, персонализиране, език, поверителност, стандартни, разширени</translation>
@@ -4186,7 +4196,6 @@ Chrome Root Program има доверие, и постоянно се подла
 <translation id="5533001281916885985"><ph name="SITE_NAME" /> иска да</translation>
 <translation id="5533343601674003130">Услуга за PDF файлове</translation>
 <translation id="5535769176698670170">Размяна с изгледа отгоре</translation>
-<translation id="5536642445914063887">Превключване на потребителския профил</translation>
 <translation id="5537725057119320332">Предаване</translation>
 <translation id="553876896781261711">изтриване, премахване, сигурност, поверителност, почистване, хранилище, нулиране, кеш, бисквитки, бавно, скорост, история</translation>
 <translation id="5541091577812545428">Паролата не бе променена</translation>
@@ -4425,7 +4434,6 @@ Chrome Root Program има доверие, и постоянно се подла
 <translation id="5820751560028604030">Локалното изтегляне е блокирано</translation>
 <translation id="5821565227679781414">Създаване на пряк път</translation>
 <translation id="5826993284769733527">Полупрозрачно</translation>
-<translation id="5827056944126565928">Промоционални кодове и карти за лоялност</translation>
 <translation id="5827266244928330802">Safari</translation>
 <translation id="5827835011646404677">Уменията се запазват в профила ви в Google.</translation>
 <translation id="5828181959764767444">Залез</translation>
@@ -4612,6 +4620,7 @@ Chrome Root Program има доверие, и постоянно се подла
 <translation id="6027945736510816438">Може би имахте предвид <ph name="WEBSITE" />?</translation>
 <translation id="6028117231645531007">Добавяне на отпечатъка</translation>
 <translation id="6032715498678347852">Kликнете върху дадено разширение, за да му предоставите достъп до този сайт.</translation>
+<translation id="6034356080386006056">Други прозорци</translation>
 <translation id="6037727536002947990">Национален парк „Зайон“</translation>
 <translation id="6038929619733116134">Блокиране, ако на сайта се показват натрапчиви или подвеждащи реклами</translation>
 <translation id="6040143037577758943">Затваряне</translation>
@@ -4630,7 +4639,6 @@ Chrome Root Program има доверие, и постоянно се подла
 <translation id="6057312498756061228">Този файл е твърде голям за проверка на сигурността. Можете да отваряте файлове с размер до 50 МБ.</translation>
 <translation id="6057381398996433816">Сайтът бе блокиран, така че да не използва сензорите за движение и светлина.</translation>
 <translation id="6059652578941944813">Йерархия на сертификатите</translation>
-<translation id="6063284707309177505">Създаване на QR код</translation>
 <translation id="606449270532897041">Управление на данните за сайтовете</translation>
 <translation id="6065289257230303064">Атрибути за директорията на субекта на сертификата</translation>
 <translation id="6069799426896362048">Отделни изгледи</translation>
@@ -4680,6 +4688,7 @@ Chrome Root Program има доверие, и постоянно се подла
 <translation id="611080676871930948">Изпращане на отзиви за режима на четене</translation>
 <translation id="611445235536308485">Неозаглавена задача</translation>
 <translation id="6119008366402292080">Няма наличен принтер</translation>
+<translation id="6120683816534325867">Превъртане на разделите назад</translation>
 <translation id="6121773125605585883">Преглед на паролата, свързана с потребителското име <ph name="USERNAME" />, за <ph name="WEBSITE" /></translation>
 <translation id="6122093587541546701">Имейл адрес (по избор):</translation>
 <translation id="6122095009389448667">Този сайт да продължи да няма достъп за преглед на буферната памет</translation>
@@ -4860,6 +4869,7 @@ Chrome Root Program има доверие, и постоянно се подла
 <translation id="6303023592034094909">Налице е нова версия на това приложение</translation>
 <translation id="630308129961693966">Позиционирайте адресната лента</translation>
 <translation id="6304017513498618504">Можете също да кажете неща като „обобщи“</translation>
+<translation id="6305257382500066042">Изпробване сега</translation>
 <translation id="6307884029666635765">Създаване на &amp;QR код</translation>
 <translation id="6307990684951724544">Системата е заета</translation>
 <translation id="6308778163698400658">Добавяне към лентата с инструменти</translation>
@@ -5065,6 +5075,7 @@ Chrome Root Program има доверие, и постоянно се подла
 <translation id="6543442716664192638">Да се създаде ли потребителски профил?</translation>
 <translation id="654871471440386944">Да се включи ли Caret Browsing?</translation>
 <translation id="6549689063733911810">Скорошни</translation>
+<translation id="6550289909915742225">Оферти и награди</translation>
 <translation id="6550675742724504774">Опции</translation>
 <translation id="6550790536557204077"><ph name="BEGIN_LINK" />Потребителският ви профил се управлява<ph name="END_LINK" /> от <ph name="MANAGER" /></translation>
 <translation id="6550891580932862748">Няма защита срещу опасни уебсайтове, изтегляния и разширения. Настройките ви за Безопасно сърфиране в други продукти на Google няма да бъдат засегнати.</translation>
@@ -5287,6 +5298,7 @@ Chrome Root Program има доверие, и постоянно се подла
 <translation id="6774766462964447244">За да получавате навременни предложения за промяна на паролата, съдържанието и URL адресите на посещаваните от вас страници могат да се обработват в частно пространство в облака. <ph name="LINK" /></translation>
 <translation id="6776589734354015877">Получете допълнителни функции</translation>
 <translation id="6777817260680419853">Блокирано бе пренасочване</translation>
+<translation id="677790449852070664">Благодарим ви! Отзивите ви помагат.</translation>
 <translation id="6779092717724412415">За да създадете такова открояване, изберете текст и кликнете с десния бутон.</translation>
 <translation id="6779348349813025131">Google Мениджър на пароли се нуждае от достъп до Keychain на macOS</translation>
 <translation id="677965093459947883">Много малък</translation>
@@ -5399,6 +5411,7 @@ Chrome Root Program има доверие, и постоянно се подла
 <translation id="6874986444867497677">Инсталирането не завърши. Моля, опитайте отново или затворете този прозорец.</translation>
 <translation id="6876155724392614295">Колело</translation>
 <translation id="6876469544038980967">Не е полезно</translation>
+<translation id="6877400790008150835">Аудиото бе полезно</translation>
 <translation id="6878422606530379992">Достъпът до сензорите е разрешен</translation>
 <translation id="6878862640969460273">Хоризонтално</translation>
 <translation id="6880587130513028875">Изображенията са блокирани на тази страница.</translation>
@@ -5632,6 +5645,7 @@ Chrome Root Program има доверие, и постоянно се подла
 <translation id="7130680050151101667">Без показване на тази карта</translation>
 <translation id="7131040479572660648">Четене на данните ви от <ph name="WEBSITE_1" />, <ph name="WEBSITE_2" /> и <ph name="WEBSITE_3" /></translation>
 <translation id="713122686776214250">Добавяне на &amp;страница...</translation>
+<translation id="7133176876277573225">Gemini Enterprise може да ви помага да навигирате в сайтове, да попълвате формуляри или да изпълнявате други задачи, които възлагате на услугата.</translation>
 <translation id="7134227297966612037">Задаване на въпрос за тази страница</translation>
 <translation id="7134951043985383439">Изтеглен бе опасен файл</translation>
 <translation id="7135729336746831607">Да се включи ли Bluetooth?</translation>
@@ -5676,6 +5690,7 @@ Chrome Root Program има доверие, и постоянно се подла
 <translation id="718427252411067142">За да не използват други хора паролата ви, отворете приложението, за да я промените</translation>
 <translation id="718512729823942418">Няма наличен микрофон</translation>
 <translation id="7186303001964993981"><ph name="ORIGIN" /> не може да отваря тази папка, защото тя съдържа системни файлове</translation>
+<translation id="7186467208993616698">Превъртане на разделите напред</translation>
 <translation id="7186568385131859684">Контролирайте начина, по който историята на сърфиране се използва с другите ви данни в услугите на Google</translation>
 <translation id="7186903260115204164">Добавяйте свободно нарисувани рисунки, подписи и откроявания с новия инструмент за рисуване</translation>
 <translation id="7186935534137027449">Команда за приложението</translation>
@@ -5687,6 +5702,7 @@ Chrome Root Program има доверие, и постоянно се подла
 <translation id="7191063546666816478">Някои поддържани връзки ще продължат да се отварят в(ъв) <ph name="APP_NAME" />, <ph name="APP_NAME_2" />, <ph name="APP_NAME_3" /> и още <ph name="NUMBER_OF_OTHER_APPS" /> приложения.</translation>
 <translation id="7191631508323321927">Коридор</translation>
 <translation id="7191632649590906354">Членовете на семейството ви вече могат да използват потребителското име и паролата ви, когато ползват Google Мениджър на пароли. Кажете им да посетят <ph name="WEBSITE" />, за да влязат в профила.</translation>
+<translation id="7193316103691252734">Няма съответстващи раздели</translation>
 <translation id="7193374945610105795">Няма запазени пароли за <ph name="ORIGIN" /></translation>
 <translation id="7193887851827841439">Запазване на изображение на кадъра от видеоклипа от контролите за мултимедията</translation>
 <translation id="7194343495483122559">Разгъване на разделите</translation>
@@ -5804,6 +5820,7 @@ Chrome Root Program има доверие, и постоянно се подла
 <translation id="7312040805247765153">Приложението не може да бъде инсталирано</translation>
 <translation id="731239254927333251">Alt + L</translation>
 <translation id="7314722166530073269">{NUM_EVENTS,plural, =1{1 събитие не бе датирано и не се показва}other{# събития не бяха датирани и не се показват}}</translation>
+<translation id="7314814439604294185">Gemini Enterprise показва стъпките, които изпълнява, и иска потвърждение, преди да предприеме действия с чувствителен характер. Можете да спрете услугата или да поемете контрола по всяко време.</translation>
 <translation id="7314989823816739632">Романтично</translation>
 <translation id="7317342082064136423">Потвърдете профила си</translation>
 <translation id="731827437403763009">Иновации с AI</translation>
@@ -5853,7 +5870,6 @@ Chrome Root Program има доверие, и постоянно се подла
 <translation id="7362387053578559123">Сайтовете могат да извеждат запитвания за свързване с устройства с Bluetooth</translation>
 <translation id="7363349185727752629">Ръководство за настройките ви за поверителност</translation>
 <translation id="7364591875953874521">Заявен е достъп</translation>
-<translation id="7364745943115323529">Предаване...</translation>
 <translation id="7364796246159120393">Избор на файл</translation>
 <translation id="7365995455115045224"><ph name="WINDOW_TITLE" /> – Фиксирано</translation>
 <translation id="7366415735885268578">Добавяне на сайт</translation>
@@ -5924,6 +5940,7 @@ Chrome Root Program има доверие, и постоянно се подла
 <translation id="7425037327577270384">Помощ при писане</translation>
 <translation id="7427348830195639090">Фонова страница: <ph name="BACKGROUND_PAGE_URL" /></translation>
 <translation id="7427729970025360383">Този потребителски профил се управлява</translation>
+<translation id="7428628421298269695">Ползване на гласово въвеждане</translation>
 <translation id="7429568074268678162">Файлът „<ph name="FILENAME" />“ може да е опасен. Добавете парола, ако искате Chrome да го провери. В противен случай можете да го изтеглите директно.</translation>
 <translation id="7431719494109538750">Няма намерени HID устройства</translation>
 <translation id="7431991332293347422">Контролирайте начина, по който историята ви на сърфиране се използва за персонализиране на търсенето и др.</translation>
@@ -6066,11 +6083,13 @@ Chrome Root Program има доверие, и постоянно се подла
 <translation id="7605594153474022051">Синхронизирането не работи</translation>
 <translation id="7606802863538485839">Възпроизвеждане на ефектите</translation>
 <translation id="7607002721634913082">На пауза</translation>
+<translation id="7611951270190687683">Използвайте Gemini Enterprise внимателно. Възможно е услугата да допуска грешки и да води до неочаквани резултати.</translation>
 <translation id="7612050744024016345">Всички разширения</translation>
 <translation id="7612497353238585898">Активен сайт</translation>
 <translation id="7612989789287281429">Влизате в профила си…</translation>
 <translation id="76131528886466333">Инсталиране на разширението за Google Търсене за Microsoft Edge</translation>
 <translation id="7613308212159091597">Фокусът е върху <ph name="GROUP_LABEL" /></translation>
+<translation id="7615983329033515783">Няма отворени раздели</translation>
 <translation id="7616964248951412133">Сайтовете използват тази функция, за да записват и използват въведеното с мишката ви, например за игри или приложения за отдалечен работен плот</translation>
 <translation id="7617648809369507487">Използване на по-малко натрапчиви съобщения</translation>
 <translation id="7620049858153799769">Разговорите за споделените раздели може да бъдат видени от проверяващи лица с цел подобряване на Gemini</translation>
@@ -6548,7 +6567,6 @@ Chrome Root Program има доверие, и постоянно се подла
 <translation id="8133297578569873332">Приемливо – FM</translation>
 <translation id="8133676275609324831">&amp;Показване в папката</translation>
 <translation id="8134188842648614148"><ph name="PROFILE_NAME" /> • <ph name="TIER_NAME" /></translation>
-<translation id="8135557862853121765"><ph name="NUM_KILOBYTES" /> KБ</translation>
 <translation id="8136269678443988272">Въведените от вас ПИН кодове не съвпадат</translation>
 <translation id="8137559199583651773">Управление на разширенията</translation>
 <translation id="8137711267692884979">{NUM_EXTENSIONS,plural, =1{Прегледайте 1 разширение, което може да е опасно}other{Прегледайте {NUM_EXTENSIONS} разширения, които може да са опасни}}</translation>
@@ -6597,6 +6615,7 @@ Chrome Root Program има доверие, и постоянно се подла
 <translation id="8189257540098107776">Няма връзка с Google Мениджър на пароли</translation>
 <translation id="8191230140820435481">Управление на вашите приложения, разширения и теми</translation>
 <translation id="8192944472786724289"><ph name="APP_NAME" /> иска да сподели съдържанието на екрана ви.</translation>
+<translation id="8192987867137903606">Спиране на гласовото въвеждане</translation>
 <translation id="8193195501228940758">Премахване на <ph name="WEBSITE" /></translation>
 <translation id="8197673340773315084">Добавете име или етикет, като например „Служебен“ или „Личен“</translation>
 <translation id="8198181050118789419">Тема: <ph name="THEME_NAME" /></translation>
@@ -6630,6 +6649,7 @@ Chrome Root Program има доверие, и постоянно се подла
 <translation id="8226222018808695353">Забранено</translation>
 <translation id="8227119283605456246">Прикачване на файл</translation>
 <translation id="8227793900613581774">Поставете и докоснете ключа си за сигурност, за да го настроите за <ph name="APP_NAME" /></translation>
+<translation id="8228175756124063692">Скриване на това предложение</translation>
 <translation id="8228783756378591900">Този документ се проверява за съответствие с правилата за сигурност на организацията ви...</translation>
 <translation id="8230134520748321204">Да се запази ли паролата за <ph name="ORIGIN" />?</translation>
 <translation id="8230326817897075865">Изтриване на <ph name="CREDENTIAL_TYPE" /></translation>
@@ -6687,6 +6707,7 @@ Chrome Root Program има доверие, и постоянно се подла
 <translation id="8284326494547611709">Надписи</translation>
 <translation id="8285625579699113397">Вашият профил</translation>
 <translation id="8286036467436129157">Вход</translation>
+<translation id="8287009018010202411">Продуктивност</translation>
 <translation id="8287902281644548111">Търсене по извикване на API/по URL адрес</translation>
 <translation id="8288032458496410887">Деинсталиране на <ph name="APP" />...</translation>
 <translation id="8291415872436043161">Изтегляне на Chrome</translation>

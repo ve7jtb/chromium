@@ -10,7 +10,7 @@ assert(!is_ios)
 
 mojom("mojo_bindings") {
   sources = [ "composebox.mojom" ]
-  webui_module_path = "/"
+  webui_module_path = "chrome://resources/cr_components/composebox/"
 
   public_deps = [
     "//components/omnibox/browser:mojo_bindings",
@@ -123,4 +123,5 @@ build_webui("build") {
   webui_context_type = "relative"
   generate_grdp = true
   grd_resource_path_prefix = rebase_path(".", "//ui/webui/resources")
+  import_map_serve_prefix = "//resources/${grd_resource_path_prefix}/"
 }

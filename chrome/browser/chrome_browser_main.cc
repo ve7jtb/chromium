@@ -236,7 +236,6 @@
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/cocoa/keystone_infobar_delegate.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
-#include "chrome/browser/ui/ui_features.h"
 
 #if defined(ARCH_CPU_X86_64)
 #include "base/mac/mac_util.h"
@@ -1232,7 +1231,7 @@ int ChromeBrowserMainParts::OnLocalStateLoaded(
   }
 #endif
 
-  if (startup_data_->chrome_feature_list_creator()->actual_locale().empty()) {
+  if (startup_data_->actual_locale().empty()) {
     *failed_to_load_resource_bundle = true;
     return CHROME_RESULT_CODE_MISSING_DATA;
   }
@@ -1262,7 +1261,7 @@ int ChromeBrowserMainParts::ApplyFirstRunPrefs() {
   master_prefs_ = std::make_unique<first_run::MasterPrefs>();
 
   std::unique_ptr<installer::InitialPreferences> installer_initial_prefs =
-      startup_data_->chrome_feature_list_creator()->TakeInitialPrefs();
+      ChromeFeatureListCreator::GetInstance()->TakeInitialPrefs();
   if (!installer_initial_prefs) {
     return content::RESULT_CODE_NORMAL_EXIT;
   }
@@ -1303,7 +1302,7 @@ int ChromeBrowserMainParts::ApplyFirstRunPrefs() {
 int ChromeBrowserMainParts::PreCreateThreadsImpl() {
   TRACE_EVENT0("startup", "ChromeBrowserMainParts::PreCreateThreadsImpl");
 
-  if (startup_data_->chrome_feature_list_creator()->actual_locale().empty()) {
+  if (startup_data_->actual_locale().empty()) {
     ShowMissingLocaleMessageBox();
     return CHROME_RESULT_CODE_MISSING_DATA;
   }
@@ -1602,6 +1601,13 @@ void ChromeBrowserMainParts::PreProfileInit() {
       ->GetDeleteProfileHelper()
       .CleanUpDeletedProfiles();
 
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  // `ProfileManager` is not yet created during `PreCreateThreadsImpl()` when
+  // `ProfileActivityMetricsRecorder::Initialize()` runs.
+  ProfileActivityMetricsRecorder::ObserveProfileManager(
+      g_browser_process->profile_manager());
+#endif
+
   // Inject the publisher dependency to AppService.
   publisher_host_factory_resetter_ =
       apps::AppServiceProxyFactory::GetInstance()->SetPublisherHostFactory(
@@ -1613,8 +1619,7 @@ void ChromeBrowserMainParts::PreProfileInit() {
 #endif
 
 #if BUILDFLAG(IS_MAC)
-  if (base::FeatureList::IsEnabled(features::kViewsJSAppModalDialog) ||
-      headless::IsHeadlessMode()) {
+  if (headless::IsHeadlessMode()) {
     InstallChromeJavaScriptAppModalDialogViewFactory();
   } else {
     InstallChromeJavaScriptAppModalDialogViewCocoaFactory();

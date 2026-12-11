@@ -53,6 +53,8 @@ source_set("impl") {
     "playback_status_reporter.h",
     "speaker_tracker.cc",
     "speaker_tracker.h",
+    "user_audio_end_signaller.cc",
+    "user_audio_end_signaller.h",
   ]
   public_deps = [ "//components/ttc/app:impl" ]
   deps = [
@@ -78,6 +80,7 @@ source_set("unit_tests") {
     "audio_controller_impl_unittest.cc",
     "conversation_impl_unittest.cc",
     "playback_status_reporter_unittest.cc",
+    "user_audio_end_signaller_unittest.cc",
   ]
   deps = [
     ":app",
@@ -89,6 +92,7 @@ source_set("unit_tests") {
     "//chrome/test:test_support",
     "//components/actor/core:journal",
     "//components/actor/core:task_id",
+    "//components/actor/core:tool_declaration",
     "//components/ttc/app",
     "//components/ttc/app:test_support",
     "//components/ttc/app/public",
@@ -113,6 +117,7 @@ if (!is_android) {
       "//base",
       "//base/test:test_support",
       "//chrome/browser/optimization_guide:test_support",
+      "//chrome/browser/ttc/core:test_support",
       "//chrome/test:test_support",
       "//components/ttc/app",
       "//content/public/browser",
@@ -159,6 +164,7 @@ if (!is_android) {
       "//chrome/browser/profiles:profile",
       "//chrome/browser/ttc/core",
       "//chrome/browser/ttc/core:impl",
+      "//chrome/browser/ttc/core:test_support",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/tabs:tab_enums",
       "//chrome/browser/ui/tabs:tab_strip",

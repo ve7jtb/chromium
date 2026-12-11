@@ -369,7 +369,10 @@ void BookmarkEditorView::BookmarkNodeRemoved(const BookmarkNode* parent,
        details_.existing_node->HasAncestor(node));
   if (selected_node_removed ||
       (details_.parent_node && details_.parent_node->HasAncestor(node))) {
-    // A node, or its parent was removed. Close the dialog.
+    // A node, or its parent was removed. Stop observing before closing so
+    // follow-up notifications (e.g. permanent folder visibility changes) do not
+    // reset a closing dialog with detached node pointers.
+    bb_model_->RemoveObserver(this);
     GetWidget()->Close();
   } else {
     Reset();
@@ -392,6 +395,11 @@ void BookmarkEditorView::BookmarkAllUserNodesRemoved(
 
 void BookmarkEditorView::BookmarkNodeChildrenReordered(
     const BookmarkNode* node) {
+  Reset();
+}
+
+void BookmarkEditorView::BookmarkPermanentNodeVisibilityChanged(
+    const bookmarks::BookmarkPermanentNode* node) {
   Reset();
 }
 
@@ -567,14 +575,16 @@ void BookmarkEditorView::ExpandAndSelect() {
   EditorNode* b_node =
       FindNodeWithID(tree_model_->GetRoot(), folder_id_to_select);
   if (!b_node) {
-    // Default to the bookmark bar folder.
-    bool has_title_node = EditorTreeModel::AsNode(
-                              tree_model_->GetRoot()->children().front().get())
-                              ->value.type == EditorNodeData::Type::kTitle;
-    b_node = FindNodeWithID(tree_model_->GetRoot(),
-                            has_title_node
-                                ? bb_model_->account_bookmark_bar_node()->id()
-                                : bb_model_->bookmark_bar_node()->id());
+    // Default to the account bookmark bar if it is in the tree, otherwise fall
+    // back to the local bookmark bar.
+    if (bb_model_->account_bookmark_bar_node()) {
+      b_node = FindNodeWithID(tree_model_->GetRoot(),
+                              bb_model_->account_bookmark_bar_node()->id());
+    }
+    if (!b_node) {
+      b_node = FindNodeWithID(tree_model_->GetRoot(),
+                              bb_model_->bookmark_bar_node()->id());
+    }
     CHECK(b_node);
   }
   tree_view_->SetSelectedNode(b_node);
@@ -631,8 +641,8 @@ BookmarkEditorView::CreateRootNode() {
 
 void BookmarkEditorView::CreateNodes(const BookmarkNode* bb_node,
                                      BookmarkEditorView::EditorNode* b_node) {
-  for (const auto& child_bb_node : bb_node->children()) {
-    if (bookmarks::PruneFoldersForDisplay(bb_model_, child_bb_node.get())) {
+  for (const BookmarkNode* child_bb_node : bb_node->children()) {
+    if (bookmarks::PruneFoldersForDisplay(bb_model_, child_bb_node)) {
       continue;
     }
     EditorNode* const new_b_node = b_node->Add(std::make_unique<EditorNode>(
@@ -640,7 +650,7 @@ void BookmarkEditorView::CreateNodes(const BookmarkNode* bb_node,
         EditorNodeData{EditorNodeData::Type::kFolder, child_bb_node->id()}));
     new_b_node->SetPlaceholderAccessibleTitle(
         l10n_util::GetStringUTF16(IDS_UNNAMED_BOOKMARK_FOLDER));
-    CreateNodes(child_bb_node.get(), new_b_node);
+    CreateNodes(child_bb_node, new_b_node);
   }
 }
 
@@ -732,12 +742,13 @@ void BookmarkEditorView::ApplyNameChangesAndCreateNewFolders(
           // Existing node, reset the title (BookmarkModel ignores changes if
           // the title is the same).
           auto i = std::ranges::find_if(
-              target_node->children(), [&child_source_node](const auto& node) {
+              target_node->children(),
+              [&child_source_node](const BookmarkNode* node) {
                 return node->is_folder() &&
                        node->id() == child_source_node->value.bookmark_node_id;
               });
           CHECK(i != target_node->children().cend());
-          child_target_node = i->get();
+          child_target_node = *i;
           bb_model_->SetTitle(child_target_node, child_source_node->GetTitle(),
                               bookmarks::metrics::BookmarkEditSource::kUser);
         }

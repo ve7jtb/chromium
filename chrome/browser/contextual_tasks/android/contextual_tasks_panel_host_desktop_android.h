@@ -57,8 +57,8 @@ class ContextualTasksPanelHostDesktopAndroid
   void SetWebContents(content::WebContents* web_contents) override;
 
   // SidePanelEntryObserver implementation:
-  void OnEntryHiddenWithReason(SidePanelEntry* entry,
-                               SidePanelEntryHideReason reason) override;
+  void OnEntryHidden(SidePanelEntry* entry,
+                     SidePanelEntryHideReason reason) override;
   void OnEntryShown(SidePanelEntry* entry) override;
 
   // content::WebContentsDelegate implementation:
@@ -88,6 +88,11 @@ class ContextualTasksPanelHostDesktopAndroid
   void NotifySurfaceStateChanged(
       ContextualTasksPanelHost::SurfaceState state,
       ContextualTasksPanelHost::StateChangeReason reason);
+
+  // Returns whether `web_contents` is visible in an open, active side panel
+  // and allowed to request media capture or Web Speech microphone access.
+  // Returns false if `web_contents` is `nullptr`.
+  bool IsMediaAccessAllowed(content::WebContents* web_contents) const;
 
   const raw_ptr<BrowserWindowInterface> browser_window_;
   base::ObserverList<ContextualTasksPanelHost::Observer> observers_;

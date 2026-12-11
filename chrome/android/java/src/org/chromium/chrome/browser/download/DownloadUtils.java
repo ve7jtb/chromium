@@ -44,26 +44,19 @@ import org.chromium.base.FileUtils;
 import org.chromium.base.IntentUtils;
 import org.chromium.base.Log;
 import org.chromium.base.PackageManagerUtils;
+import org.chromium.base.ServiceLoaderUtil;
 import org.chromium.base.StrictModeContext;
 import org.chromium.base.TriState;
-import org.chromium.build.annotations.Contract;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
-import org.chromium.chrome.browser.ChromeTabbedActivity;
-import org.chromium.chrome.browser.IntentHandler;
 import org.chromium.chrome.browser.app.download.home.DownloadActivityLauncher;
 import org.chromium.chrome.browser.download.DownloadMetrics.DownloadOpenTarget;
 import org.chromium.chrome.browser.download.DownloadMetrics.OpenWithExternalAppsSource;
 import org.chromium.chrome.browser.download.items.OfflineContentAggregatorFactory;
 import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
-import org.chromium.chrome.browser.media.MediaViewerUtils;
-import org.chromium.chrome.browser.offlinepages.DownloadUiActionFlags;
-import org.chromium.chrome.browser.offlinepages.OfflinePageBridge;
-import org.chromium.chrome.browser.offlinepages.OfflinePageOrigin;
-import org.chromium.chrome.browser.offlinepages.OfflinePageUtils;
-import org.chromium.chrome.browser.offlinepages.downloads.OfflinePageDownloadBridge;
+import org.chromium.chrome.browser.intents.BrowserIntentUtils;
 import org.chromium.chrome.browser.pdf.PdfUtils;
 import org.chromium.chrome.browser.profiles.OtrProfileId;
 import org.chromium.chrome.browser.profiles.Profile;
@@ -71,7 +64,6 @@ import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tabmodel.document.ChromeAsyncTabLauncher;
-import org.chromium.chrome.browser.ui.native_page.NativePage;
 import org.chromium.chrome.browser.util.BrowserUiUtils;
 import org.chromium.chrome.browser.util.ChromeAccessibilityUtil;
 import org.chromium.components.background_task_scheduler.TaskIds;
@@ -153,9 +145,13 @@ public class DownloadUtils {
         Context appContext = ContextUtils.getApplicationContext();
         boolean isTablet;
 
-        if (tab == null && activity instanceof ChromeTabbedActivity chromeActivity) {
-            tab = chromeActivity.getActivityTab();
-            isTablet = chromeActivity.isTablet();
+        DownloadActivityTabHelper tabHelper = null;
+        if (tab == null && activity != null) {
+            tabHelper = ServiceLoaderUtil.maybeCreate(DownloadActivityTabHelper.class);
+        }
+        if (activity != null && tabHelper != null && tabHelper.isTabbedActivity(activity)) {
+            tab = tabHelper.getActivityTab(activity);
+            isTablet = tabHelper.isTablet(activity);
         } else {
             Context displayContext = activity != null ? activity : appContext;
             isTablet = DeviceFormFactor.isNonMultiDisplayContextOnTablet(displayContext);
@@ -267,83 +263,6 @@ public class DownloadUtils {
      */
     public static void showDownloadStartToast(Context context) {
         Toast.makeText(context, R.string.download_started, Toast.LENGTH_SHORT).show();
-    }
-
-    /**
-     * Trigger the download of an Offline Page.
-     *
-     * @param context Context to pull resources from.
-     * @param tab Tab triggering the download.
-     * @param fromAppMenu Whether the download is started from the app menu.
-     */
-    public static void downloadOfflinePage(Context context, Tab tab, boolean fromAppMenu) {
-        Tracker tracker = TrackerFactory.getTrackerForProfile(tab.getProfile());
-        NativePage nativePage = tab.getNativePage();
-        if (nativePage != null && nativePage.isPdf()) {
-            if (PdfUtils.isInlinePdfV2Enabled()) {
-                nativePage.download();
-            } else {
-                DownloadController.downloadUrl(tab.getUrl().getSpec(), tab);
-            }
-            if (fromAppMenu) {
-                tracker.notifyEvent(EventConstants.APP_MENU_PDF_PAGE_DOWNLOADED);
-            }
-            return;
-        }
-        OfflinePageOrigin origin = new OfflinePageOrigin(context, tab);
-
-        if (tab.isShowingErrorPage() && !tab.isIncognito()) {
-            // The download needs to be scheduled to happen at later time due to current network
-            // error. This is not available in incognito mode.
-            final OfflinePageBridge bridge = OfflinePageBridge.getForProfile(tab.getProfile());
-            assumeNonNull(bridge);
-            bridge.scheduleDownload(
-                    tab.getWebContents(),
-                    OfflinePageBridge.ASYNC_NAMESPACE,
-                    tab.getUrl().getSpec(),
-                    DownloadUiActionFlags.PROMPT_DUPLICATE,
-                    origin);
-        } else {
-            // Otherwise, the download can be started immediately.
-            OfflinePageDownloadBridge.startDownload(tab, origin, fromAppMenu);
-        }
-        tracker.notifyEvent(EventConstants.DOWNLOAD_PAGE_STARTED);
-    }
-
-    /**
-     * Whether the user should be allowed to download the current page.
-     *
-     * @param tab Tab displaying the page that will be downloaded.
-     * @return Whether the "Download Page" button should be enabled.
-     */
-    @Contract("null -> false")
-    public static boolean isAllowedToDownloadPage(@Nullable Tab tab) {
-        if (tab == null) return false;
-
-        if (tab.isIncognito()
-                && !ChromeFeatureList.isEnabled(
-                        ChromeFeatureList.ENABLE_SAVE_PACKAGE_FOR_OFF_THE_RECORD)) {
-            return false;
-        }
-
-        if (isDownloadRestrictedByPolicy(tab.getProfile().getOriginalProfile())) {
-            return false;
-        }
-
-        // Check if the page url is supported for saving. Only HTTP and HTTPS pages are allowed.
-        if (!OfflinePageBridge.canSavePage(tab.getUrl())) return false;
-
-        // Download will only be allowed for the error page if download button is shown in the page.
-        if (tab.isShowingErrorPage()) {
-            final OfflinePageBridge bridge = OfflinePageBridge.getForProfile(tab.getProfile());
-            if (bridge == null) return false;
-            return bridge.isShowingDownloadButtonInErrorPage(tab.getWebContents());
-        }
-
-        // Don't allow re-downloading the currently displayed offline page.
-        if (OfflinePageUtils.isOfflinePage(tab)) return false;
-
-        return true;
     }
 
     /**
@@ -645,7 +564,7 @@ public class DownloadUtils {
                 ContentUriUtils.isContentUri(req.mFilePath)
                         ? Uri.parse(req.mFilePath)
                         : getUriForOtherApps(req.mFilePath);
-        return MediaViewerUtils.createViewIntentForUri(
+        return DownloadIntentUtils.createViewIntentForUri(
                 uri, req.mMimeType, req.mOriginalUrl, req.mReferrer);
     }
 
@@ -701,17 +620,19 @@ public class DownloadUtils {
         boolean isAutomotive = DeviceInfo.isAutomotive();
         boolean isAutomotiveProjected = BrowserUiUtils.isAndroidAutoProjected(req.mContext);
         Intent intent =
-                MediaViewerUtils.getMediaViewerIntent(
-                        /* displayUri= */ fileUri,
-                        /* contentUri= */ contentUri,
-                        normalizedMimeType,
-                        /* allowExternalAppHandlers= */ !isAutomotive && !isAutomotiveProjected,
-                        /* allowShareAction= */ !isAutomotive,
-                        OtrProfileId.isOffTheRecord(req.mOtrProfileId),
-                        req.mContext);
+                assumeNonNull(ServiceLoaderUtil.maybeCreate(MediaViewerIntentHelper.class))
+                        .getMediaViewerIntent(
+                                /* displayUri= */ fileUri,
+                                /* contentUri= */ contentUri,
+                                normalizedMimeType,
+                                /* allowExternalAppHandlers= */ !isAutomotive
+                                        && !isAutomotiveProjected,
+                                /* allowShareAction= */ !isAutomotive,
+                                OtrProfileId.isOffTheRecord(req.mOtrProfileId),
+                                req.mContext);
         if (intent != null) {
             try {
-                IntentHandler.startActivityForTrustedIntent(req.mContext, intent);
+                BrowserIntentUtils.startActivityForTrustedIntent(req.mContext, intent);
                 return true;
             } catch (Exception e) {
                 Log.e(TAG, "Cannot start activity to open file", e);
@@ -785,9 +706,12 @@ public class DownloadUtils {
         }
 
         Tab tab = null;
-        if (activity instanceof ChromeTabbedActivity chromeActivity) {
-            // TODO(crbug.com/356713476): Stop using the deprecated method.
-            tab = chromeActivity.getActivityTab();
+        if (activity != null) {
+            DownloadActivityTabHelper tabHelper =
+                    ServiceLoaderUtil.maybeCreate(DownloadActivityTabHelper.class);
+            if (tabHelper != null) {
+                tab = tabHelper.getActivityTab(activity);
+            }
         }
         if (otrProfileId == null && tab != null) {
             otrProfileId = tab.getProfile().getOtrProfileId();
@@ -834,7 +758,7 @@ public class DownloadUtils {
     static boolean fireOpenIntentForDownload(Context context, Intent intent) {
         try {
             if (TextUtils.equals(intent.getPackage(), context.getPackageName())) {
-                IntentHandler.startActivityForTrustedIntent(intent);
+                BrowserIntentUtils.startActivityForTrustedIntent(/* context= */ null, intent);
             } else {
                 context.startActivity(intent);
             }
@@ -1051,7 +975,8 @@ public class DownloadUtils {
                             ? Uri.parse(filePath)
                             : getUriForOtherApps(filePath);
             Intent viewIntent =
-                    MediaViewerUtils.createViewIntentForUri(uri, mimeType, originalUrl, referrer);
+                    DownloadIntentUtils.createViewIntentForUri(
+                            uri, mimeType, originalUrl, referrer);
             context.startActivity(viewIntent);
             DownloadMetrics.recordOpenDownloadWithExternalAppsSource(source);
             return true;

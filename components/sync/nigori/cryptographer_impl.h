@@ -87,7 +87,8 @@ class CryptographerImpl : public Cryptographer {
       const std::string& new_primary_key_name,
       bool enforce_key_continuity);
 
-  // Drops any pre-existing key pairs and adds all keys from `keys`.
+  // Drops any pre-existing key pairs, resets the primary key version, and adds
+  // all keys from `keys`.
   void ReplaceCrossUserSharingKeys(CrossUserSharingKeys keys);
 
   // Adds the given Public-private key-pair associated with `version`. Replaces
@@ -141,7 +142,8 @@ class CryptographerImpl : public Cryptographer {
                      sync_pb::EncryptedData* encrypted) const override;
   bool DecryptToString(const sync_pb::EncryptedData& encrypted,
                        std::string* decrypted) const override;
-  std::optional<std::vector<uint8_t>> AuthEncryptForCrossUserSharing(
+  std::optional<CrossUserSharingAuthEncryptedData>
+  AuthEncryptForCrossUserSharing(
       base::span<const uint8_t> plaintext,
       base::span<const uint8_t> recipient_public_key) const override;
   std::optional<std::vector<uint8_t>> AuthDecryptForCrossUserSharing(

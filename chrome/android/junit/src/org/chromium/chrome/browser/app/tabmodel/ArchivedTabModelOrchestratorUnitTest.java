@@ -44,9 +44,9 @@ import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.app.tabmodel.ArchivedTabModelOrchestrator.LeaseReason;
 import org.chromium.chrome.browser.app.tabwindow.TabWindowManagerSingleton;
-import org.chromium.chrome.browser.crypto.CipherFactory;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.session_crypto.SessionStateCryptor;
 import org.chromium.chrome.browser.tab.MockTab;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabArchiveSettings;
@@ -93,7 +93,7 @@ public class ArchivedTabModelOrchestratorUnitTest {
     @Mock private Profile mMockProfile;
     @Mock private TabCreator mMockArchivedTabCreator;
     @Mock private WindowAndroid mMockWindowAndroid;
-    @Mock private CipherFactory mMockCipherFactory;
+    @Mock private SessionStateCryptor mMockSessionStateCryptor;
     @Mock private TabGroupSyncService mMockTabGroupSyncService;
     @Mock private TabPersistentStore mMockTabbedPersistentStore;
     @Mock private TabArchiver mMockTabArchiver;
@@ -115,7 +115,7 @@ public class ArchivedTabModelOrchestratorUnitTest {
                 mMockShadowTabPersistentStore);
         mOrchestrator.setArchivedTabCreatorForTesting(mMockArchivedTabCreator);
         mOrchestrator.setWindowAndroidForTesting(mMockWindowAndroid);
-        mOrchestrator.setCipherFactoryForTesting(mMockCipherFactory);
+        mOrchestrator.setSessionStateCryptorForTesting(mMockSessionStateCryptor);
         mOrchestrator.setTabGroupSyncServiceForTesting(mMockTabGroupSyncService);
     }
 
@@ -512,7 +512,7 @@ public class ArchivedTabModelOrchestratorUnitTest {
         newOrchestrator.setTabGroupSyncServiceForTesting(mMockTabGroupSyncService);
         newOrchestrator.setArchivedTabCreatorForTesting(mMockArchivedTabCreator);
         newOrchestrator.setWindowAndroidForTesting(mMockWindowAndroid);
-        newOrchestrator.setCipherFactoryForTesting(mMockCipherFactory);
+        newOrchestrator.setSessionStateCryptorForTesting(mMockSessionStateCryptor);
 
         newOrchestrator.getTabArchiveSettings().setArchiveEnabled(false);
         newOrchestrator.getTabArchiveSettingsObserverForTesting().onSettingChanged();
@@ -1395,6 +1395,41 @@ public class ArchivedTabModelOrchestratorUnitTest {
         verify(historicalObserver).addSecondaryTabModelSupplier(newSupplier);
     }
 
+    @Test
+    @DisableFeatures(ChromeFeatureList.ARCHIVED_TABS_TEARDOWN)
+    public void testRegisterTabModelOrchestrator_FromRecreating_SkipsInitialArchivePass() {
+        ArchivedTabModelOrchestrator.setInstanceForTesting(null);
+        var orchestrator =
+                createProfileOrchestrator(/* tabStateInitialized= */ true, mMockTabArchiver);
+        orchestrator.getTabArchiveSettings().setArchiveEnabled(true);
+
+        TabbedModeTabModelOrchestrator recreatedOrch =
+                createMockActivityOrchestrator(
+                        /* tabStateInitialized= */ false,
+                        mMockProfile,
+                        mock(TabContentManager.class));
+        when(recreatedOrch.isFromRecreating()).thenReturn(true);
+
+        ArgumentCaptor<TabModelSelectorObserver> selectorObs =
+                ArgumentCaptor.forClass(TabModelSelectorObserver.class);
+        orchestrator.registerTabModelOrchestrator(recreatedOrch);
+        verify(recreatedOrch.getTabModelSelector()).addObserver(selectorObs.capture());
+        verify(mMockTabArchiver, never()).doArchivePass(any());
+        verify(mMockTabArchiver, never()).onArchivePassSkipped();
+        verify(recreatedOrch, never()).onDeclutterPassCompleted();
+
+        when(recreatedOrch.getTabModelSelector().isTabStateInitialized()).thenReturn(true);
+        selectorObs.getValue().onTabStateInitialized();
+
+        verify(mMockTabArchiver, never()).doArchivePass(any());
+        verify(mMockTabArchiver).onArchivePassSkipped();
+        verify(recreatedOrch).onDeclutterPassCompleted();
+
+        // Subsequent recurring declutter pass on the same recreated orchestrator still archives.
+        orchestrator.doDeclutterPass(recreatedOrch);
+        verify(mMockTabArchiver).doArchivePass(recreatedOrch.getTabModelSelector());
+    }
+
     private static class UnarchiveUndoTestFixture {
         public final List<TabModelSelectorObserver> selectorObservers = new ArrayList<>();
         public ArchivedTabModelOrchestrator orchestrator;
@@ -1442,7 +1477,7 @@ public class ArchivedTabModelOrchestratorUnitTest {
                 mMockShadowTabPersistentStore);
         orchestrator.setArchivedTabCreatorForTesting(mMockArchivedTabCreator);
         orchestrator.setWindowAndroidForTesting(mMockWindowAndroid);
-        orchestrator.setCipherFactoryForTesting(mMockCipherFactory);
+        orchestrator.setSessionStateCryptorForTesting(mMockSessionStateCryptor);
         orchestrator.setTabGroupSyncServiceForTesting(mMockTabGroupSyncService);
         orchestrator.markTabModelsInitialized();
         orchestrator.setTabStateInitializedForTesting(tabStateInitialized);

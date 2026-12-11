@@ -138,7 +138,6 @@ Aks holda bu maxfiylik sozlamalaringiz tomonidan bloklanadi. Bunda siz ochgan sa
 <translation id="1227224963052638717">Noma’lum qoida.</translation>
 <translation id="1227677022489889280">Koʻchirish sababini yozing (ixtiyoriy)</translation>
 <translation id="1228893227497259893">Obyekt identifikatori noto‘g‘ri</translation>
-<translation id="122989279399348496">Hisobingizga kirganingizda <ph name="DOMAIN" /> muvofiq saytlarda <ph name="EMAIL" /> manzilini tasdiqlashi mumkin, shunda kiruvchi xatlarni tekshirishingiz shart emas</translation>
 <translation id="1230244617745022071"><ph name="SOURCE" /> (avtomatik aniqlandi)</translation>
 <translation id="1232569758102978740">Nomlanmagan</translation>
 <translation id="1234539281285007945"><ph name="FIELD_1" /> kiritilishi shart</translation>
@@ -204,7 +203,6 @@ Aks holda bu maxfiylik sozlamalaringiz tomonidan bloklanadi. Bunda siz ochgan sa
           <ph name="LIST_ITEM" />Internet provayderi.
         <ph name="END_LIST" /></translation>
 <translation id="133753543318803399">Berilgan davlati</translation>
-<translation id="1337692097987160377">Bu varaqni ulashish</translation>
 <translation id="1339601241726513588">Ro‘yxatdan o‘tish domeni:</translation>
 <translation id="1340482604681802745">Olib ketish manzili</translation>
 <translation id="1343830902827845050">Chrome hisobiga kirish</translation>
@@ -546,7 +544,6 @@ Aks holda bu maxfiylik sozlamalaringiz tomonidan bloklanadi. Bunda siz ochgan sa
 <translation id="1919367280705858090">Maxsus turdagi xato xabarlari asosida yordam olish</translation>
 <translation id="1919526244108283799">400 x 600 mm</translation>
 <translation id="192020519938775529">{COUNT,plural, =0{Yo‘q}=1{1 ta sayt}other{# ta sayt}}</translation>
-<translation id="192095259937375524">Varaqni ulashish tugmasi, joriy varaqni havolani ulashish, QR kod yasash, uzatish va hokazo usullar bilan ulashish uchun faollashtiring</translation>
 <translation id="1924727005275031552">Yangi</translation>
 <translation id="1927930548546198515">Chrome ushbu funksiyadan qanday ishlatishingizni, jumladan, yuborgan soʻrovlaringiz va takliflarni qabul qilish yoki rad etishdagi harakatlaringizni qayd qilib boradi</translation>
 <translation id="1932098463447129402">Erta bo‘lmasin</translation>
@@ -2909,6 +2906,7 @@ Keyinroq toʻlash usullarini berkitish uchun <ph name="BEGIN_LINK" />toʻlov soz
 <translation id="5841007907672481419">Qayerdan: <ph name="TYPE_1" /></translation>
 <translation id="5843987376989109187">Hozircha bu tilda ishlamaydi.
     <ph name="BEGIN_LINK" />Batafsil<ph name="END_LINK" /></translation>
+<translation id="5847430652732393677">Tarmoq trafigi tashkilotingiz nazoratida</translation>
 <translation id="5848445080378515710">Buyurtmani tekshirib, <ph name="BNPL_ISSUER_NAME" /> bilan hisobga kiring yoki yangi hisob yarating. Bu hisob Google Wallet ilovasida avtomatik ulanadi.</translation>
 <translation id="5848916806551637625">Pix hisobi <ph name="ACCOUNT_EMAIL" /> hisobiga ulanadi. Pix kodni aniqlash funksiyasini faolsizlantirish uchun <ph name="BEGIN_LINK1" />Chrome sozlamalarini<ph name="END_LINK1" /> oching.</translation>
 <translation id="5851548754964597211">Ichki oynalar ro‘yxati</translation>
@@ -3336,6 +3334,7 @@ Keyinroq toʻlash usullarini berkitish uchun <ph name="BEGIN_LINK" />toʻlov soz
 <translation id="654687379535971584"><ph name="ORIGIN" /> – <ph name="DESTINATION" /></translation>
 <translation id="6547208576736763147">Chapdan 2 ta teshik ochish</translation>
 <translation id="6550245281449521513">Sichqoncha qulflash taqiqlangan</translation>
+<translation id="6550289909915742225">Chegirma va bonuslar</translation>
 <translation id="6551737294564628267"><ph name="ATTRIBUTE_NAME" />, yangi</translation>
 <translation id="6552244083450538912">Faoliyatingizni quyidagilar kuzatishi mumkin: siz tashrif buyurgan saytlar, ishxonangiz yoki oʻquv muassasangiz hamda internet xizmati provayderingiz</translation>
 <translation id="6552566579578780089">Toʻlovlar</translation>
@@ -3823,7 +3822,6 @@ Batafsil axborot:
 <translation id="7399616692258236448">Joylashuv soʻrovlari siz ruxsat bergan saytlardan tashqari barcha saytlar uchun taqiqlanadi</translation>
 <translation id="7400418766976504921">URL</translation>
 <translation id="7402375256128852434">Oxirgi varaqlarni kiritish</translation>
-<translation id="7403392780200267761">Bu varaqni havolani ulashish, QR kod yasash, uzatish va hokazo usullar bilan ulashish</translation>
 <translation id="7403591733719184120"><ph name="DEVICE_NAME" /> qurilmangiz nazorat ostida</translation>
 <translation id="7404785524901232736">{NUM_SOURCES,plural, =1{Taklif olib tashlandi. Asl manba oʻchirilmaydi.}other{Taklif olib tashlandi. Asl manbalar oʻchirilmaydi.}}</translation>
 <translation id="7405878640835614059"><ph name="ENROLLMENT_DOMAIN" /> qoʻshimcha funksiyali ilovalarni oʻrnatdi. Bu ilovalar ayrim axborotlaringizdan foydalanishi mumkin.</translation>
@@ -4626,6 +4624,7 @@ Batafsil axborot:
 <translation id="8755125092386286553">A4x9</translation>
 <translation id="875657606603537618">joylashtirilgan kontent</translation>
 <translation id="8757526089434340176">Google Pay taklifi mavjud</translation>
+<translation id="8757610766390556726">Chegirma va bonuslarni kiritish</translation>
 <translation id="8758529215314160755">Ismingizni <ph name="BEGIN_LINK" />Google hisobingiz<ph name="END_LINK" /> (<ph name="ACCOUNT" />) orqali tahrirlashingiz mumkin</translation>
 <translation id="8759274551635299824">Kredit kartaning amal qilish muddati tugagan</translation>
 <translation id="87601671197631245">Bu sayt eskirgan xavfsizlik sozlamasidan foydalanadi. maʼlumotlaringiz (masalan, parollar, xabarlar va kredit kartalari) shu saytga yuborilganda ular xavf ostida qolishi mumkin.</translation>
@@ -4776,7 +4775,6 @@ Batafsil axborot:
 <translation id="901834265349196618">e-pochta</translation>
 <translation id="90196294733273307">Karta maʼlumotlari bor dialog oynasi koʻrsatiladi</translation>
 <translation id="9020742383383852663">A8</translation>
-<translation id="9021429684248523859"><ph name="SHARE_THIS_PAGE_FOCUSED_FRIENDLY_MATCH_TEXT" />, Bu varaqni havolani ulashish, QR kod yasash, uzatish va hokazo usullar bilan ulashish uchun avval Tab, keyin Enter tugmasini bosing</translation>
 <translation id="902590795160480390">PDF yuklanmoqda</translation>
 <translation id="9026253329950610248">Google Sites</translation>
 <translation id="9027020981272345766">Chrome Enterprise Core sinang</translation>

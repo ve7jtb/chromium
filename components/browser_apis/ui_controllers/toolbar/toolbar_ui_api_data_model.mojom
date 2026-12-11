@@ -62,7 +62,6 @@ enum ContextMenuType {
   kPinnedActionShowAiOverlayDialog,
   kPinnedActionTtcToolbar,
   kPinnedActionGlicSmartSelection,
-  kPinnedActionSidePanelShowHistory,
   kPinnedActionShowChromeLabs,
   kPinnedActionSidePanelShowGlic,
   // App Menu Button
@@ -233,6 +232,7 @@ struct SplitTabsControlState {
   // Corresponds to `OverflowableButtonState.shouldBeShown`.
   bool should_be_shown;
   bool is_context_menu_visible;
+  bool is_action_menu_visible;
 
   // The value of the `show_menu_token` from the most recent
   // ShowContextMenu() call made for one of the split-tabs menus. 0 if no
@@ -794,7 +794,6 @@ enum PinnedToolbarAction {
   kShowAiOverlayDialog,
   kTtcToolbar,
   kGlicSmartSelectionToolbar,
-  kSidePanelShowHistory,
   kShowChromeLabs,
   kSidePanelShowGlic,
   kDivider,  // A divider; not a clickable action.
@@ -850,6 +849,10 @@ struct PinnedToolbarActionState {
 
   // Should this button appear enabled?
   bool enabled;
+
+  // Whether this button can be reordered by drag or keyboard. False for
+  // popped-out actions and in non-regular profiles (e.g. Incognito).
+  bool reorderable = false;
 
   // Should this button appear activated?
   bool activated;
@@ -1103,4 +1106,7 @@ enum FocusRequestTarget {
 
   // Focus the permission request chip in the location bar.
   kPermissionRequestChip,
+
+  // Focus the permission indicator chip in the location bar.
+  kPermissionIndicatorChip,
 };

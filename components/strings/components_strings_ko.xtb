@@ -138,7 +138,6 @@
 <translation id="1227224963052638717">알 수 없는 정책입니다.</translation>
 <translation id="1227677022489889280">이전 사유 입력(필수)</translation>
 <translation id="1228893227497259893">잘못된 개체 식별자</translation>
-<translation id="122989279399348496">로그인되어 있는 동안에는 사용자가 받은편지함을 확인할 필요가 없도록 <ph name="DOMAIN" /> 도메인이 지원되는 사이트에서 <ph name="EMAIL" /> 주소를 확인할 수 있습니다.</translation>
 <translation id="1230244617745022071"><ph name="SOURCE" />(자동 감지됨)</translation>
 <translation id="1232569758102978740">제목 없음</translation>
 <translation id="1234539281285007945"><ph name="FIELD_1" /> 입력란은 필수 항목입니다.</translation>
@@ -204,7 +203,6 @@
           <ph name="LIST_ITEM" />인터넷 서비스 제공업체
         <ph name="END_LIST" /></translation>
 <translation id="133753543318803399">발급 국가</translation>
-<translation id="1337692097987160377">이 탭 공유</translation>
 <translation id="1339601241726513588">등록 도메인:</translation>
 <translation id="1340482604681802745">수령 주소</translation>
 <translation id="1343830902827845050">Chrome에 로그인하세요</translation>
@@ -547,7 +545,6 @@
 <translation id="1919367280705858090">특정 오류 메시지에 관한 도움말 보기</translation>
 <translation id="1919526244108283799">400x600mm</translation>
 <translation id="192020519938775529">{COUNT,plural, =0{없음}=1{사이트 1개}other{사이트 #개}}</translation>
-<translation id="192095259937375524">이 탭 공유 버튼, 링크 공유, QR 코드 생성, 전송 등의 옵션으로 이 탭을 공유하려면 활성화하세요.</translation>
 <translation id="1924727005275031552">새로운 주소</translation>
 <translation id="1927930548546198515">Chrome에서 사용자가 기능을 사용하는 방식(예: 사용자의 요청 및 추천을 수락하거나 무시할 때의 동작)을 기록합니다.</translation>
 <translation id="1932098463447129402">시작:</translation>
@@ -861,6 +858,7 @@
 <translation id="2413528052993050574">이 서버가 <ph name="DOMAIN" />임을 입증할 수 없으며 서버의 보안 인증서가 취소될 수 있습니다. 서버를 잘못 설정했거나 불법 사용자가 연결을 가로채고 있기 때문일 수 있습니다.</translation>
 <translation id="2414676293664737497">마크다운</translation>
 <translation id="2414886740292270097">어둡게</translation>
+<translation id="2425492359998362660">서명되지 않음</translation>
 <translation id="2429702686644080813">동영상을 저장하려면 로그인하세요</translation>
 <translation id="2429716554270894715">패브릭(방수)</translation>
 <translation id="2436186046335138073"><ph name="HANDLER_HOSTNAME" />에서 모든 <ph name="PROTOCOL" /> 링크를 열도록 허용하시겠습니까?</translation>
@@ -1024,6 +1022,7 @@
 <translation id="2679659833697380">정보가 기기에 저장됩니다.</translation>
 <translation id="2683195745483370038">다른 검색 결과가 표시됨</translation>
 <translation id="2686919536310834199">작성 지원 기능에 관한 의견을 보냅니다.</translation>
+<translation id="2687416458665007743">설정에서 자세히 알아보고 관리하기</translation>
 <translation id="2687555958734450033">자동 맞춤</translation>
 <translation id="2688186765492306706">500x760mm</translation>
 <translation id="2688969097326701645">예, 계속 진행합니다</translation>
@@ -1174,6 +1173,7 @@
 <translation id="2962073860865348475">12x18인치</translation>
 <translation id="2965779286557330949">잠시만 더 기다려 주세요…</translation>
 <translation id="2967098518029543669">Google 계정에 저장</translation>
+<translation id="2970246374182665350">로그인되어 있는 동안에는 사용자가 받은편지함을 확인할 필요가 없도록 <ph name="DOMAIN" /> 도메인이 지원되는 사이트에서 <ph name="EMAIL" /> 주소를 확인할 수 있습니다. <ph name="SETTINGS_LINK" /></translation>
 <translation id="2972581237482394796">다시 실행(&amp;R)</translation>
 <translation id="2974468223369775963">이 IBAN은 Google 계정에 저장할 수 없습니다. 대신 이 기기의 Chrome에 저장됩니다. 다음에 이 IBAN을 사용할 때 Chrome에서 다시 확인합니다.</translation>
 <translation id="297667759942911166">탭 그룹에서 공동작업하세요</translation>
@@ -2914,6 +2914,7 @@
 <translation id="5841007907672481419"><ph name="TYPE_1" />에서</translation>
 <translation id="5843987376989109187">아직 지원되지 않는 언어입니다.
     <ph name="BEGIN_LINK" />자세히 알아보기<ph name="END_LINK" /></translation>
+<translation id="5847430652732393677">조직에서 네트워크 트래픽을 모니터링합니다.</translation>
 <translation id="5848445080378515710">주문을 검토한 후에는 <ph name="BNPL_ISSUER_NAME" />에 로그인하거나 계정을 만들어야 합니다. 이 계정은 Google 월렛에 자동으로 연결됩니다.</translation>
 <translation id="5848916806551637625">Pix 계정이 <ph name="ACCOUNT_EMAIL" />에 연결됩니다. Pix 코드 감지를 사용 중지하려면 <ph name="BEGIN_LINK1" />Chrome 설정<ph name="END_LINK1" />으로 이동하세요.</translation>
 <translation id="5851548754964597211">탭 목록</translation>
@@ -3342,6 +3343,7 @@
 <translation id="654687379535971584"><ph name="ORIGIN" /> - <ph name="DESTINATION" /></translation>
 <translation id="6547208576736763147">왼쪽 2공 펀칭</translation>
 <translation id="6550245281449521513">마우스 잠금이 허용되지 않음</translation>
+<translation id="6550289909915742225">특가 및 리워드</translation>
 <translation id="6551737294564628267"><ph name="ATTRIBUTE_NAME" />, new</translation>
 <translation id="6552244083450538912">방문한 웹사이트, 고용주 또는 학교, 인터넷 서비스 제공업체(ISP)에서 내 활동을 볼 수 있습니다.</translation>
 <translation id="6552566579578780089">결제</translation>
@@ -3830,7 +3832,6 @@
 <translation id="7399616692258236448">허용한 사이트를 제외한 모든 사이트의 위치 요청이 자동으로 차단됩니다.</translation>
 <translation id="7400418766976504921">URL</translation>
 <translation id="7402375256128852434">최근 탭 추가</translation>
-<translation id="7403392780200267761">링크 공유, QR 코드 생성, 전송 등의 옵션으로 탭 공유</translation>
 <translation id="7403591733719184120"><ph name="DEVICE_NAME" /> 기기는 관리 대상 기기입니다</translation>
 <translation id="7404785524901232736">{NUM_SOURCES,plural, =1{추천이 삭제되었습니다. 원본 소스는 삭제되지 않습니다.}other{추천이 삭제되었습니다. 원본 소스는 삭제되지 않습니다.}}</translation>
 <translation id="7405878640835614059"><ph name="ENROLLMENT_DOMAIN" />에서 추가 기능을 위한 애플리케이션을 설치했습니다. 애플리케이션에는 내 데이터 중 일부에 액세스할 권한이 있습니다.</translation>
@@ -4632,6 +4633,7 @@
 <translation id="8755125092386286553">A4x9</translation>
 <translation id="875657606603537618">삽입한 콘텐츠</translation>
 <translation id="8757526089434340176">Google Pay 쿠폰 이용 가능</translation>
+<translation id="8757610766390556726">특가 및 리워드 자동 완성</translation>
 <translation id="8758529215314160755"><ph name="BEGIN_LINK" />Google 계정<ph name="END_LINK" /> <ph name="ACCOUNT" />에서 이름을 수정할 수 있습니다</translation>
 <translation id="8759274551635299824">만료된 카드입니다.</translation>
 <translation id="87601671197631245">이 사이트에서는 오래된 보안 설정을 사용하므로 개인정보(예: 비밀번호, 메시지 또는 신용카드)를 이 사이트로 전송할 경우 정보가 유출될 수도 있습니다.</translation>
@@ -4782,7 +4784,6 @@
 <translation id="901834265349196618">이메일</translation>
 <translation id="90196294733273307">신용카드 세부정보가 포함된 대화상자가 표시됨</translation>
 <translation id="9020742383383852663">A8</translation>
-<translation id="9021429684248523859"><ph name="SHARE_THIS_PAGE_FOCUSED_FRIENDLY_MATCH_TEXT" />, 링크 공유, QR 코드 생성, 전송 등의 옵션으로 탭을 공유하려면 Tab과 Enter를 차례로 누르세요</translation>
 <translation id="902590795160480390">PDF 로드 중</translation>
 <translation id="9026253329950610248">Google Sites</translation>
 <translation id="9027020981272345766">Chrome Enterprise Core 사용해 보기</translation>

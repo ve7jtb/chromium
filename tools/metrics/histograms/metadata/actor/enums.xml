@@ -72,6 +72,7 @@ chromium-metrics-reviews@google.com.
   <int value="51" label="ActionBlockedByEnterpriseContentScan"/>
   <int value="52" label="ActionTargetCrossProfile"/>
   <int value="55" label="TabOwnedByAnotherTask"/>
+  <int value="56" label="FilePickerBlocked"/>
   <int value="100" label="NavigateInvalidUrl"/>
   <int value="101" label="NavigateFailedToStart"/>
   <int value="102" label="NavigateCommittedErrorPage"/>
@@ -108,6 +109,7 @@ chromium-metrics-reviews@google.com.
   <int value="804" label="HistoryFailedBeforeCommit"/>
   <int value="805" label="HistoryErrorPage"/>
   <int value="806" label="HistoryNavigationEntryChanged"/>
+  <int value="807" label="HistoryEntryNotShared"/>
   <int value="900" label="LoginNoCredentialsAvailable"/>
   <int value="901" label="LoginNotLoginPage"/>
   <int value="902" label="LoginCredentialsEnteredButAnotherActionNeeded"/>
@@ -130,6 +132,8 @@ chromium-metrics-reviews@google.com.
   <int value="919" label="LoginFederatedTimeout"/>
   <int value="920" label="LoginPasswordFillingPageChanged"/>
   <int value="1000" label="MediaControlNoMedia"/>
+  <int value="1001" label="MediaControlCannotResume"/>
+  <int value="1002" label="MediaSeekToTimeOutOfBounds"/>
   <int value="1100" label="FormFillingAutofillUnavailable"/>
   <int value="1101" label="FormFillingNoSuggestionsAvailable"/>
   <int value="1102" label="FormFillingDialogError"/>

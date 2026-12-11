@@ -13,6 +13,7 @@
 #include "ash/public/cpp/holding_space/holding_space_section.h"
 #include "ash/style/ash_color_id.h"
 #include "ash/style/style_util.h"
+#include "ash/style/system_decoration.h"
 #include "ash/system/holding_space/holding_space_ash_test_base.h"
 #include "ash/system/holding_space/holding_space_item_chip_view.h"
 #include "ash/system/holding_space/holding_space_item_view.h"
@@ -88,6 +89,7 @@ TEST_F(HoldingSpaceTrayChildBubbleTest, HasExpectedBubbleTreatment) {
   // other child bubbles in the event of overflow.
   auto* layer = child_bubble()->layer();
   ASSERT_TRUE(layer);
+  EXPECT_EQ(layer->type(), ui::LAYER_SOLID_COLOR);
   EXPECT_TRUE(layer->GetMasksToBounds());
 
   // Background.
@@ -97,7 +99,9 @@ TEST_F(HoldingSpaceTrayChildBubbleTest, HasExpectedBubbleTreatment) {
   EXPECT_EQ(layer->background_blur(), StyleUtil::kBackgroundBlurSigma);
 
   // Border.
-  EXPECT_TRUE(child_bubble()->GetBorder());
+  ASSERT_TRUE(child_bubble()->highlight_border_for_test());
+  EXPECT_TRUE(
+      child_bubble()->highlight_border_for_test()->HasHighlightBorder());
 
   // Corner radius.
   EXPECT_TRUE(layer->is_fast_rounded_corner());
@@ -105,44 +109,27 @@ TEST_F(HoldingSpaceTrayChildBubbleTest, HasExpectedBubbleTreatment) {
             gfx::RoundedCornersF(kBubbleCornerRadius));
 }
 
-// HoldingSpaceTrayChildBubblePlaceholderTest ----------------------------------
+// HoldingSpaceTrayChildBubbleVisibilityTest -----------------------------------
 
-class HoldingSpaceTrayChildBubblePlaceholderTest
-    : public HoldingSpaceTrayChildBubbleTestBase,
-      public testing::WithParamInterface</*has_placeholder=*/bool> {
+class HoldingSpaceTrayChildBubbleVisibilityTest
+    : public HoldingSpaceTrayChildBubbleTestBase {
  protected:
   void TearDown() override {
-    placeholder_ = nullptr;
     section_ = nullptr;
     HoldingSpaceTrayChildBubbleTestBase::TearDown();
   }
 
-  void ExpectPlaceholderOrGone() {
-    if (has_placeholder()) {
-      EXPECT_TRUE(child_bubble()->GetVisible());
-      EXPECT_EQ(child_bubble()->layer()->opacity(), 1.f);
-      EXPECT_FALSE(section_->GetVisible());
-      ASSERT_TRUE(placeholder_);
-      EXPECT_TRUE(placeholder_->GetVisible());
-    } else {
-      EXPECT_FALSE(child_bubble()->GetVisible());
-      EXPECT_EQ(child_bubble()->layer()->opacity(), 0.f);
-      EXPECT_FALSE(section_->GetVisible());
-      EXPECT_FALSE(placeholder_);
-    }
+  void ExpectHidden() {
+    EXPECT_FALSE(child_bubble()->GetVisible());
+    EXPECT_EQ(child_bubble()->layer()->opacity(), 0.f);
+    EXPECT_FALSE(section_->GetVisible());
   }
 
   void ExpectSection() {
     EXPECT_TRUE(child_bubble()->GetVisible());
     EXPECT_EQ(child_bubble()->layer()->opacity(), 1.f);
     EXPECT_TRUE(section_->GetVisible());
-    if (has_placeholder()) {
-      ASSERT_TRUE(placeholder_);
-      EXPECT_FALSE(placeholder_->GetVisible());
-    }
   }
-
-  bool has_placeholder() const { return GetParam(); }
 
  private:
   // HoldingSpaceTrayChildBubbleTestBase:
@@ -150,13 +137,9 @@ class HoldingSpaceTrayChildBubblePlaceholderTest
       HoldingSpaceViewDelegate* view_delegate) override {
     return std::make_unique<TestHoldingSpaceTrayChildBubble>(
         view_delegate,
-        TestHoldingSpaceTrayChildBubble::Params(
-            base::BindOnce(
-                &HoldingSpaceTrayChildBubblePlaceholderTest::CreateSections,
-                base::Unretained(this)),
-            base::BindOnce(
-                &HoldingSpaceTrayChildBubblePlaceholderTest::CreatePlaceholder,
-                base::Unretained(this))));
+        TestHoldingSpaceTrayChildBubble::Params(base::BindOnce(
+            &HoldingSpaceTrayChildBubbleVisibilityTest::CreateSections,
+            base::Unretained(this))));
   }
 
   std::vector<std::unique_ptr<HoldingSpaceItemViewsSection>> CreateSections(
@@ -169,29 +152,16 @@ class HoldingSpaceTrayChildBubblePlaceholderTest
     return sections;
   }
 
-  std::unique_ptr<views::View> CreatePlaceholder() {
-    auto placeholder =
-        has_placeholder() ? std::make_unique<views::View>() : nullptr;
-    placeholder_ = placeholder.get();
-    return placeholder;
-  }
-
   // Owned by view hierarchy.
-  raw_ptr<views::View> placeholder_ = nullptr;
   raw_ptr<views::View> section_ = nullptr;
 };
 
-INSTANTIATE_TEST_SUITE_P(All,
-                         HoldingSpaceTrayChildBubblePlaceholderTest,
-                         /*has_placeholder=*/testing::Bool());
-
 // Tests -----------------------------------------------------------------------
 
-TEST_P(HoldingSpaceTrayChildBubblePlaceholderTest,
-       MaybeShowsPlaceholderWhenEmpty) {
+TEST_F(HoldingSpaceTrayChildBubbleVisibilityTest, HiddenWhenEmpty) {
   {
     SCOPED_TRACE(testing::Message() << "Initial state.");
-    ExpectPlaceholderOrGone();
+    ExpectHidden();
   }
 
   AddPartiallyInitializedItem(HoldingSpaceItem::Type::kPinnedFile,
@@ -199,7 +169,7 @@ TEST_P(HoldingSpaceTrayChildBubblePlaceholderTest,
 
   {
     SCOPED_TRACE(testing::Message() << "Partially initialized state.");
-    ExpectPlaceholderOrGone();
+    ExpectHidden();
   }
 
   AddItem(HoldingSpaceItem::Type::kPinnedFile, base::FilePath("foo"));
@@ -213,7 +183,7 @@ TEST_P(HoldingSpaceTrayChildBubblePlaceholderTest,
 
   {
     SCOPED_TRACE(testing::Message() << "Empty state.");
-    ExpectPlaceholderOrGone();
+    ExpectHidden();
   }
 }
 

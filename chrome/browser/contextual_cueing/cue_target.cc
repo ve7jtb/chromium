@@ -17,15 +17,6 @@ GlicCueActionData::GlicCueActionData(GlicCueActionData&&) = default;
 GlicCueActionData& GlicCueActionData::operator=(const GlicCueActionData&) =
     default;
 
-ContextualSearchCueActionData::ContextualSearchCueActionData() = default;
-ContextualSearchCueActionData::~ContextualSearchCueActionData() = default;
-ContextualSearchCueActionData::ContextualSearchCueActionData(
-    const ContextualSearchCueActionData&) = default;
-ContextualSearchCueActionData::ContextualSearchCueActionData(
-    ContextualSearchCueActionData&&) = default;
-ContextualSearchCueActionData& ContextualSearchCueActionData::operator=(
-    const ContextualSearchCueActionData&) = default;
-
 bool CueTarget::SupportsEditPrompt() const {
   return false;
 }
@@ -50,10 +41,25 @@ const char* GetName(CueTargetType type) {
       return "TestSource";
     case CueTargetType::kIndigo:
       return "Indigo";
-    case CueTargetType::kContextualSearch:
-      return "ContextualSearch";
     case CueTargetType::kAbaSearchJourney:
       return "AbaSearchJourney";
+  }
+}
+
+const char* GetName(UcbTargetKey key) {
+  switch (key) {
+    case UcbTargetKey::kTestSource:
+      return "TestSource";
+    case UcbTargetKey::kIndigo:
+      return "Indigo";
+    case UcbTargetKey::kAbaSearchJourney:
+      return "AbaSearchJourney";
+    case UcbTargetKey::kGlicEdu:
+      return "GlicEdu";
+    case UcbTargetKey::kGlicShopping:
+      return "GlicShopping";
+    case UcbTargetKey::kGlicTravel:
+      return "GlicTravel";
   }
 }
 
@@ -63,6 +69,19 @@ const char* GetName(CueIntrusiveness intrusiveness) {
       return "Loud";
     case CueIntrusiveness::kQuiet:
       return "Quiet";
+  }
+}
+
+UcbTargetKey GetDefaultUcbTargetKey(CueTargetType type) {
+  switch (type) {
+    case CueTargetType::kGlic:
+      return UcbTargetKey::kGlicShopping;
+    case CueTargetType::kTestSource:
+      return UcbTargetKey::kTestSource;
+    case CueTargetType::kIndigo:
+      return UcbTargetKey::kIndigo;
+    case CueTargetType::kAbaSearchJourney:
+      return UcbTargetKey::kAbaSearchJourney;
   }
 }
 

@@ -22,6 +22,7 @@
 #import "ios/chrome/browser/net/model/crurl.h"
 #import "ios/chrome/browser/passwords/model/password_checkup_metrics.h"
 #import "ios/chrome/browser/passwords/ui/create_password_manager_title_view.h"
+#import "ios/chrome/browser/settings/password/public/password_manager_ui_features.h"
 #import "ios/chrome/browser/settings/password/public/passwords_table_view_constants.h"
 #import "ios/chrome/browser/settings/ui_bundled/cells/inline_promo_cell.h"
 #import "ios/chrome/browser/settings/ui_bundled/cells/inline_promo_item.h"
@@ -39,6 +40,7 @@
 #import "ios/chrome/browser/settings/ui_bundled/settings_root_table_view_controller.h"
 #import "ios/chrome/browser/shared/ui/elements/home_waiting_view.h"
 #import "ios/chrome/browser/shared/ui/image/image_names.h"
+#import "ios/chrome/browser/shared/ui/symbols/symbols.h"
 #import "ios/chrome/browser/shared/ui/table_view/cells/table_view_link_header_footer_item.h"
 #import "ios/chrome/browser/shared/ui/table_view/cells/table_view_text_header_footer_item.h"
 #import "ios/chrome/browser/shared/ui/table_view/cells/table_view_text_item.h"
@@ -247,6 +249,10 @@ void AppendSectionToModel(TableViewModel* model,
   UIBarButtonItem* _doneEditingButtonForToolbar;
   // The button to start editing passwords.
   UIBarButtonItem* _selectButton;
+  // The settings gear button for the navigation bar.
+  UIBarButtonItem* _settingsButtonInNavigationBar;
+  // The pencil icon button for the bottom toolbar to start editing passwords.
+  UIBarButtonItem* _editButtonInToolbar;
 }
 
 @synthesize manageAccountLinkItem = _manageAccountLinkItem;
@@ -388,6 +394,13 @@ void AppendSectionToModel(TableViewModel* model,
     return;
   }
 
+  // Re-enable the search bar whenever exiting edit mode (including
+  // programmatic exits when deleting the last credential). Keep
+  // `shouldEnableSearchBar` so swipe-to-delete during search (which skips
+  // `-editButtonPressed`) does not disable the search bar (crbug.com/1300850).
+  if (!editing) {
+    self.shouldEnableSearchBar = YES;
+  }
   [self setSearchBarEnabled:self.shouldEnableSearchBar];
   [self setWidgetPromoItemEnabled:!editing];
   [self setTrustedVaultWidgetPromoItemEnabled:!editing];
@@ -541,39 +554,71 @@ void AppendSectionToModel(TableViewModel* model,
 }
 
 - (void)updateUIForEditState {
-  [self.navigationController setToolbarHidden:self.shouldHideToolbar
+  [self.navigationController setToolbarHidden:[self shouldHideToolbar]
                                      animated:YES];
 
-  self.navigationItem.rightBarButtonItem =
-      self.tableView.editing ? self.doneEditingButtonForNavigationBar
-                             : self.closeButton;
+  BOOL isEditing = self.tableView.editing;
+  UINavigationItem* navigationItem = self.navigationItem;
+  if (password_manager::features::IsPasswordManagerSortAndFilterEnabled()) {
+    if (isEditing || [self shouldShowEmptyStateView]) {
+      navigationItem.leftBarButtonItem = nil;
+      navigationItem.leftItemsSupplementBackButton = NO;
+    } else {
+      navigationItem.leftItemsSupplementBackButton = YES;
+      navigationItem.leftBarButtonItem = [self settingsButtonInNavigationBar];
+    }
+  }
+
+  navigationItem.rightBarButtonItem =
+      isEditing ? [self doneEditingButtonForNavigationBar] : [self closeButton];
   [self updatedToolbarForEditState];
 }
 
 // Updates the toolbar based on the current edit state.
 - (void)updatedToolbarForEditState {
-  UIBarButtonItem* flexibleSpace = [[UIBarButtonItem alloc]
-      initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace
-                           target:nil
-                           action:nil];
-
-  UIBarButtonItem* leadingButton = flexibleSpace;
-  UIBarButtonItem* trailingButton = flexibleSpace;
-  UIBarButtonItem* middleButton = flexibleSpace;
-  BOOL isEditing = self.tableView.editing;
-
-  if (_tableIsInSearchMode) {
-    trailingButton =
-        isEditing ? self.doneEditingButtonForToolbar : self.selectButton;
-    leadingButton =
-        isEditing ? self.deleteButton : self.settingsButtonInToolbar;
-  } else {
-    trailingButton = isEditing ? flexibleSpace : self.addOrSelectButton;
-    middleButton = isEditing ? self.deleteButton : flexibleSpace;
-    leadingButton = isEditing ? flexibleSpace : self.settingsButtonInToolbar;
+  if (self.tableView.editing) {
+    NSArray<UIBarButtonItem*>* toolbarItems =
+        _tableIsInSearchMode
+            ? @[
+                self.deleteButton,
+                [UIBarButtonItem flexibleSpaceItem],
+                [self doneEditingButtonForToolbar],
+              ]
+            : @[
+                [UIBarButtonItem flexibleSpaceItem],
+                self.deleteButton,
+                [UIBarButtonItem flexibleSpaceItem],
+              ];
+    [self setToolbarItems:toolbarItems animated:YES];
+    return;
   }
 
-  [self setToolbarItems:@[ leadingButton, middleButton, trailingButton ]
+  if ([self shouldShowEmptyStateView]) {
+    [self setToolbarItems:@[
+      self.settingsButtonInToolbar,
+      [UIBarButtonItem flexibleSpaceItem],
+      self.addButtonInToolbar,
+    ]
+                 animated:YES];
+    return;
+  }
+
+  if (password_manager::features::IsPasswordManagerSortAndFilterEnabled()) {
+    // TODO(crbug.com/584663452): Add the "Add password…" and "Sort" buttons
+    // to the toolbar.
+    [self setToolbarItems:@[
+      [self editButtonInToolbar],
+      [UIBarButtonItem flexibleSpaceItem],
+    ]
+                 animated:YES];
+    return;
+  }
+
+  [self setToolbarItems:@[
+    self.settingsButtonInToolbar,
+    [UIBarButtonItem flexibleSpaceItem],
+    [self selectButton],
+  ]
                animated:YES];
 }
 
@@ -1042,6 +1087,16 @@ void AppendSectionToModel(TableViewModel* model,
         _tableIsInSearchMode = NO;
       }
                completion:nil];
+}
+
+- (void)didDismissSearchController:(UISearchController*)searchController {
+  if (![self shouldShowEmptyStateView]) {
+    return;
+  }
+  UINavigationItem* navigationItem = self.navigationItem;
+  if (navigationItem.searchController == searchController) {
+    navigationItem.searchController = nil;
+  }
 }
 
 #pragma mark - UISearchBarDelegate
@@ -1834,7 +1889,24 @@ void AppendSectionToModel(TableViewModel* model,
                               delegate:self];
     }
 
-    self.navigationItem.searchController = nil;
+    // Clear search state before deactivating `searchController` so
+    // `-willDismissSearchController:` does not reinsert upper sections into
+    // the empty state. If `searchController` is still dismissing, defer
+    // detaching it to the `UISearchControllerDelegate` callback
+    // `-didDismissSearchController:` because detaching an actively dismissing
+    // `UISearchController` can cause UIKit to queue a second dismissal that
+    // dismisses the hosting `UINavigationController`.
+    _tableIsInSearchMode = NO;
+    self.searchTerm = @"";
+    [self hideScrim];
+    UISearchController* searchController = self.searchController;
+    if (searchController.active) {
+      searchController.active = NO;
+    }
+    if (!searchController.active && !searchController.beingDismissed &&
+        self.presentedViewController != searchController) {
+      self.navigationItem.searchController = nil;
+    }
     self.tableView.alwaysBounceVertical = NO;
   } else {
     [self removeEmptyTableView];
@@ -2019,11 +2091,38 @@ void AppendSectionToModel(TableViewModel* model,
   return _doneEditingButtonForToolbar;
 }
 
-// Returns either the "Add" button or the "Select" button based on the current
-// state.
-- (UIBarButtonItem*)addOrSelectButton {
-  return [self shouldShowEmptyStateView] ? [self addButtonInToolbar]
-                                         : [self selectButton];
+// Returns the settings gear button for the navigation bar.
+- (UIBarButtonItem*)settingsButtonInNavigationBar {
+  if (!_settingsButtonInNavigationBar) {
+    _settingsButtonInNavigationBar = [[UIBarButtonItem alloc]
+        initWithImage:SymbolWithConfiguration(SymbolSettings, nil)
+                style:UIBarButtonItemStylePlain
+               target:self
+               action:@selector(settingsButtonCallback)];
+    _settingsButtonInNavigationBar.accessibilityLabel =
+        l10n_util::GetNSString(IDS_IOS_PASSWORD_SETTINGS);
+    // Reuse `kSettingsToolbarSettingsButtonId` to preserve existing EG test
+    // matchers (e.g., `OpenSettingsSubmenu()`).
+    _settingsButtonInNavigationBar.accessibilityIdentifier =
+        kSettingsToolbarSettingsButtonId;
+  }
+  return _settingsButtonInNavigationBar;
+}
+
+// Returns the pencil icon button for the bottom toolbar that starts editing
+// passwords.
+- (UIBarButtonItem*)editButtonInToolbar {
+  if (!_editButtonInToolbar) {
+    _editButtonInToolbar = [[UIBarButtonItem alloc]
+        initWithImage:SymbolWithConfiguration(SymbolPencil, nil)
+                style:UIBarButtonItemStylePlain
+               target:self
+               action:@selector(editButtonPressed)];
+    _editButtonInToolbar.accessibilityLabel =
+        l10n_util::GetNSString(IDS_IOS_NAVIGATION_BAR_EDIT_BUTTON);
+    _editButtonInToolbar.accessibilityIdentifier = kSettingsToolbarEditButtonId;
+  }
+  return _editButtonInToolbar;
 }
 
 // Closes the password manager.
@@ -2221,13 +2320,13 @@ void AppendSectionToModel(TableViewModel* model,
 
 // Enables/disables search bar.
 - (void)setSearchBarEnabled:(BOOL)enabled {
+  UISearchBar* searchBar = self.searchController.searchBar;
   if (enabled) {
-    self.navigationItem.searchController.searchBar.userInteractionEnabled = YES;
-    self.navigationItem.searchController.searchBar.alpha = 1.0;
+    searchBar.userInteractionEnabled = YES;
+    searchBar.alpha = 1.0;
   } else {
-    self.navigationItem.searchController.searchBar.userInteractionEnabled = NO;
-    self.navigationItem.searchController.searchBar.alpha =
-        kTableViewNavigationAlphaForDisabledSearchBar;
+    searchBar.userInteractionEnabled = NO;
+    searchBar.alpha = kTableViewNavigationAlphaForDisabledSearchBar;
   }
 }
 

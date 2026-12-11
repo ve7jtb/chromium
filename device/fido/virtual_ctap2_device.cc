@@ -9,7 +9,9 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
+#include "base/check.h"
 #include "base/compiler_specific.h"
 #include "base/containers/extend.h"
 #include "base/containers/span.h"
@@ -28,6 +30,8 @@
 #include "crypto/cose.h"
 #include "crypto/hash.h"
 #include "crypto/keypair.h"
+#include "crypto/random.h"
+#include "crypto/secure_util.h"
 #include "crypto/sign.h"
 #include "device/fido/authenticator_get_assertion_response.h"
 #include "device/fido/authenticator_make_credential_response.h"
@@ -46,11 +50,6 @@
 #include "device/fido/public_key.h"
 #include "device/fido/virtual_u2f_device.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
-#include "third_party/boringssl/src/include/openssl/aes.h"
-#include "third_party/boringssl/src/include/openssl/evp.h"
-#include "third_party/boringssl/src/include/openssl/mem.h"
-#include "third_party/boringssl/src/include/openssl/rand.h"
-#include "third_party/boringssl/src/include/openssl/sha.h"
 
 namespace device {
 
@@ -154,13 +153,16 @@ CmtgKeyResponse MakeCmtgKeyResponse(
   return CmtgKeyResponse(std::move(cmtg_cose_bytes), std::move(cmtg_sig));
 }
 
+// Adds the `cmtgKeys` authenticator extension output for `cmtg_key` to
+// `extensions_map`. The output is an array of COSE-encoded public keys; the
+// virtual authenticator always returns exactly one.
 void AttachCmtgKeyToAuthenticatorDataExtensions(
     const VirtualFidoDevice::PrivateKey& cmtg_key,
     cbor::Value::MapValue& extensions_map) {
-  std::vector<uint8_t> cmtg_cose_bytes =
-      cmtg_key.GetPublicKey()->cose_key_bytes;
-  extensions_map.emplace(cbor::Value(device::kExtensionCmtgKey),
-                         cbor::Value(std::move(cmtg_cose_bytes)));
+  cbor::Value::ArrayValue cmtg_public_keys;
+  cmtg_public_keys.emplace_back(cmtg_key.GetPublicKey()->cose_key_bytes);
+  extensions_map.emplace(cbor::Value(device::kExtensionCmtgKeys),
+                         cbor::Value(std::move(cmtg_public_keys)));
 }
 
 std::vector<uint8_t> ConstructSignatureBuffer(
@@ -257,7 +259,7 @@ std::vector<uint8_t> ConstructMakeCredentialResponse(
     std::optional<LargeBlobSupportType> large_blob_type,
     bool prf_enabled,
     std::optional<std::vector<uint8_t>> prf_results,
-    std::optional<CmtgKeyResponse> cmtg_key,
+    std::optional<std::vector<CmtgKeyResponse>> cmtg_keys,
     CoseAlgorithmIdentifier attestation_algorithm =
         CoseAlgorithmIdentifier::kEs256,
     std::optional<MtcDebugResponse> mtc_debug = std::nullopt,
@@ -310,7 +312,7 @@ std::vector<uint8_t> ConstructMakeCredentialResponse(
   make_credential_response.large_blob_type = large_blob_type;
   make_credential_response.prf_enabled = prf_enabled;
   make_credential_response.prf_results = std::move(prf_results);
-  make_credential_response.cmtg_key = std::move(cmtg_key);
+  make_credential_response.cmtg_keys = std::move(cmtg_keys);
   make_credential_response.mtc_debug = std::move(mtc_debug);
   return AsCTAPStyleCBORBytes(make_credential_response);
 }
@@ -349,7 +351,7 @@ CtapDeviceResponseCode ConfirmPresentedPIN(
     VirtualCtap2Device::State* state,
     const std::vector<uint8_t>& shared_key,
     const std::vector<uint8_t>& encrypted_pin_hash) {
-  constexpr size_t kPinHashSize = AES_BLOCK_SIZE;
+  constexpr size_t kPinHashSize = 16;
   if (encrypted_pin_hash.empty() ||
       encrypted_pin_hash.size() % kPinHashSize != 0u) {
     return CtapDeviceResponseCode::kCtap2ErrPinInvalid;
@@ -368,13 +370,12 @@ CtapDeviceResponseCode ConfirmPresentedPIN(
   std::vector<uint8_t> pin_hash = pin::ProtocolVersion(pin_protocol)
                                       .Decrypt(shared_key, encrypted_pin_hash);
 
-  uint8_t calculated_pin_hash[SHA256_DIGEST_LENGTH];
-  SHA256(reinterpret_cast<const uint8_t*>(state->pin.data()), state->pin.size(),
-         calculated_pin_hash);
-  static_assert(sizeof(calculated_pin_hash) >= kPinHashSize, "");
+  const auto calculated_pin_hash = crypto::hash::Sha256(state->pin);
+  static_assert(calculated_pin_hash.size() >= kPinHashSize);
 
   if (state->pin.empty() || pin_hash.size() != kPinHashSize ||
-      CRYPTO_memcmp(pin_hash.data(), calculated_pin_hash, kPinHashSize) != 0) {
+      !crypto::SecureMemEqual(
+          pin_hash, base::span(calculated_pin_hash).first<kPinHashSize>())) {
     if (state->pin_retries == 0) {
       return CtapDeviceResponseCode::kCtap2ErrPinBlocked;
     }
@@ -604,10 +605,10 @@ std::vector<uint8_t> EncodeGetAssertionResponse(
     unsigned_extension_outputs.emplace(kExtensionLargeBlob,
                                        std::move(large_blob_ext));
   }
-  if (response.cmtg_key) {
+  if (response.cmtg_keys) {
     unsigned_extension_outputs.emplace(
-        cbor::Value(device::kExtensionCmtgKey),
-        cbor::Value(response.cmtg_key->signature));
+        cbor::Value(device::kExtensionCmtgKeys),
+        CmtgSignaturesAsCbor(*response.cmtg_keys));
   }
   if (!unsigned_extension_outputs.empty()) {
     response_map.emplace(8, cbor::Value(std::move(unsigned_extension_outputs)));
@@ -620,7 +621,7 @@ std::vector<uint8_t> GenerateAndEncryptToken(
     PINUVAuthProtocol pin_protocol,
     base::span<const uint8_t> shared_key,
     base::span<uint8_t, 32> pin_token) {
-  RAND_bytes(pin_token.data(), pin_token.size());
+  crypto::RandBytes(pin_token);
   return pin::ProtocolVersion(pin_protocol).Encrypt(shared_key, pin_token);
 }
 
@@ -819,8 +820,8 @@ VirtualCtap2Device::VirtualCtap2Device(scoped_refptr<State> state,
     extensions.emplace_back(device::kExtensionMinPINLength);
   }
 
-  if (config_.cmtg_key_support) {
-    extensions.emplace_back(device::kExtensionCmtgKey);
+  if (config.cmtg_key_support) {
+    extensions.emplace_back(device::kExtensionCmtgKeys);
   }
 
   if (config_.mtc_debug_support) {
@@ -1055,14 +1056,16 @@ std::optional<CtapDeviceResponseCode> VirtualCtap2Device::OnReset(
   auto state = NewReferenceToState();
   // Keep the shared State, observers, transport, and test controls alive.
   // Moving the credentials also keeps IDs valid during observer notifications.
-  State::RegistrationsMap removed;
-  removed.swap(state->registrations);
+  State::NonResidentRegistrationsMap removed_non_resident;
+  removed_non_resident.swap(state->non_resident_registrations);
+  State::ResidentRegistrationsMap removed_resident;
+  removed_resident.swap(state->resident_registrations);
   request_state_.Reset();
   state->pin.clear();
   state->pin_retries = kMaxPinRetries;
   state->pin_retries_since_insertion = 0;
   state->soft_locked = false;
-  RAND_bytes(state->pin_token, sizeof(state->pin_token));
+  crypto::RandBytes(state->pin_token);
   state->pin_uv_token_permissions = 0;
   state->pin_uv_token_rpid.reset();
   state->force_pin_change = false;
@@ -1110,10 +1113,18 @@ std::optional<CtapDeviceResponseCode> VirtualCtap2Device::OnReset(
     device_info_->remaining_discoverable_credentials =
         remaining_resident_credentials();
   }
-  for (const auto& [id, registration] : removed) {
+  for (const auto& [id, registration] : removed_non_resident) {
     state->NotifyCredentialDeleted(id);
     if (!weak_this) {
       return std::nullopt;
+    }
+  }
+  for (const auto& [key, entries] : removed_resident) {
+    for (const auto& [id, registration] : entries) {
+      state->NotifyCredentialDeleted(id);
+      if (!weak_this) {
+        return std::nullopt;
+      }
     }
   }
   return CtapDeviceResponseCode::kSuccess;
@@ -1456,7 +1467,7 @@ std::optional<CtapDeviceResponseCode> VirtualCtap2Device::OnMakeCredential(
   if (request.cmtg_key) {
     if (!config_.cmtg_key_support) {
       DLOG(ERROR)
-          << "Rejecting makeCredential due to unexpected cmtgKey extension";
+          << "Rejecting makeCredential due to unexpected cmtgKeys extension";
       return CtapDeviceResponseCode::kCtap2ErrUnsupportedExtension;
     }
     if (!mutable_state()->simulate_cmtg_key_failure) {
@@ -1480,8 +1491,8 @@ std::optional<CtapDeviceResponseCode> VirtualCtap2Device::OnMakeCredential(
       new_hmac_key->first.fill(config_.make_credential_hmac_key_byte->first);
       new_hmac_key->second.fill(config_.make_credential_hmac_key_byte->second);
     } else {
-      RAND_bytes(new_hmac_key->first.data(), new_hmac_key->first.size());
-      RAND_bytes(new_hmac_key->second.data(), new_hmac_key->second.size());
+      crypto::RandBytes(new_hmac_key->first);
+      crypto::RandBytes(new_hmac_key->second);
     }
 
     if (request.hmac_secret_mc && config_.hmac_secret_mc_support) {
@@ -1675,14 +1686,14 @@ std::optional<CtapDeviceResponseCode> VirtualCtap2Device::OnMakeCredential(
                                 /*counter=*/1);
   if (request.resident_key_required) {
     // If there's already a registration for this RP and user ID, delete it.
-    for (const auto& reg : mutable_state()->registrations) {
-      if (reg.second.is_resident &&
-          rp_id_hash == reg.second.application_parameter &&
-          reg.second.user->id == request.user.id) {
-        std::vector<uint8_t> cred_id = reg.first;
-        mutable_state()->registrations.erase(reg.first);
-        mutable_state()->NotifyCredentialDeleted(cred_id);
-        break;
+    auto it = mutable_state()->resident_registrations.find(
+        {rp_id_hash, request.user.id});
+    if (it != mutable_state()->resident_registrations.end()) {
+      std::vector<State::ResidentCredentialEntry> evicted =
+          std::move(it->second);
+      mutable_state()->resident_registrations.erase(it);
+      for (const auto& entry : evicted) {
+        mutable_state()->NotifyCredentialDeleted(entry.first);
       }
     }
 
@@ -1725,13 +1736,13 @@ std::optional<CtapDeviceResponseCode> VirtualCtap2Device::OnMakeCredential(
 
   if (request.large_blob_key) {
     registration.large_blob_key.emplace();
-    RAND_bytes(registration.large_blob_key->data(),
-               registration.large_blob_key->size());
+    crypto::RandBytes(*registration.large_blob_key);
   }
 
-  std::optional<CmtgKeyResponse> cmtg_key_response;
+  std::optional<std::vector<CmtgKeyResponse>> cmtg_key_responses;
   if (cmtg_key) {
-    cmtg_key_response = MakeCmtgKeyResponse(*cmtg_key, sign_buffer);
+    cmtg_key_responses.emplace();
+    cmtg_key_responses->push_back(MakeCmtgKeyResponse(*cmtg_key, sign_buffer));
     registration.cmtg_keys.emplace_back(std::move(cmtg_key));
   }
 
@@ -1791,7 +1802,7 @@ std::optional<CtapDeviceResponseCode> VirtualCtap2Device::OnMakeCredential(
   *response = ConstructMakeCredentialResponse(
       std::move(attestation_cert), sig, std::move(authenticator_data),
       enterprise_attestation_requested, supports_large_blob, prf_enabled,
-      std::move(prf_results), std::move(cmtg_key_response), attestation_alg,
+      std::move(prf_results), std::move(cmtg_key_responses), attestation_alg,
       std::move(mtc_debug_response), effective_attestation_format);
   return CtapDeviceResponseCode::kSuccess;
 }
@@ -1877,12 +1888,13 @@ std::optional<CtapDeviceResponseCode> VirtualCtap2Device::OnGetAssertion(
   // that way. Thus this code mirrors that to better reflect reality.
   if (!request_map.contains(cbor::Value(3))) {
     DCHECK(config_.resident_key_support);
-    for (auto& registration : mutable_state()->registrations) {
-      if (registration.second.is_resident &&
-          registration.second.application_parameter == rp_id_hash) {
-        DCHECK(!registration.second.is_u2f);
-        found_registrations.emplace_back(registration.first,
-                                         &registration.second);
+    for (auto& [key, entries] : mutable_state()->resident_registrations) {
+      if (key.first == rp_id_hash) {
+        for (auto& entry : entries) {
+          CHECK(entry.second.is_resident);
+          CHECK(!entry.second.is_u2f);
+          found_registrations.emplace_back(entry.first, &entry.second);
+        }
       }
     }
   }
@@ -2057,8 +2069,9 @@ std::optional<CtapDeviceResponseCode> VirtualCtap2Device::OnGetAssertion(
         FidoTransportProtocol::kUsbHumanInterfaceDevice);
 
     if (selected_cmtg_key) {
-      assertion.cmtg_key =
-          MakeCmtgKeyResponse(*selected_cmtg_key, signature_buffer);
+      assertion.cmtg_keys.emplace();
+      assertion.cmtg_keys->push_back(
+          MakeCmtgKeyResponse(*selected_cmtg_key, signature_buffer));
     }
 
     bool include_credential;
@@ -2487,9 +2500,7 @@ CtapDeviceResponseCode VirtualCtap2Device::OnCredentialManagement(
         return pin_status;
       }
 
-      const size_t num_resident = std::ranges::count_if(
-          mutable_state()->registrations,
-          [](const auto& it) { return it.second.is_resident; });
+      const size_t num_resident = mutable_state()->NumResidentRegistrations();
       response_map.emplace(
           static_cast<int>(CredentialManagementResponseKey::
                                kExistingResidentCredentialsCount),
@@ -2643,10 +2654,9 @@ CtapDeviceResponseCode VirtualCtap2Device::OnCredentialManagement(
       if (!credential_id) {
         return CtapDeviceResponseCode::kCtap2ErrCBORUnexpectedType;
       }
-      if (!mutable_state()->registrations.contains(credential_id->id)) {
+      if (!mutable_state()->EraseRegistration(credential_id->id)) {
         return CtapDeviceResponseCode::kCtap2ErrNoCredentials;
       }
-      mutable_state()->registrations.erase(credential_id->id);
       *response = {};
       return CtapDeviceResponseCode::kSuccess;
     }
@@ -2684,7 +2694,9 @@ CtapDeviceResponseCode VirtualCtap2Device::OnCredentialManagement(
       if (!credential_id) {
         return CtapDeviceResponseCode::kCtap2ErrMissingParameter;
       }
-      if (!mutable_state()->registrations.contains(credential_id->id)) {
+      RegistrationData* registration =
+          mutable_state()->FindRegistration(credential_id->id);
+      if (!registration) {
         return CtapDeviceResponseCode::kCtap2ErrNoCredentials;
       }
 
@@ -2700,7 +2712,11 @@ CtapDeviceResponseCode VirtualCtap2Device::OnCredentialManagement(
         return CtapDeviceResponseCode::kCtap2ErrCBORUnexpectedType;
       }
 
-      mutable_state()->registrations[credential_id->id].user = new_user;
+      // Changing the user ID of a resident credential would desynchronize the
+      // `resident_registrations` map key.
+      CHECK(!registration->is_resident ||
+            (registration->user && new_user->id == registration->user->id));
+      registration->user = new_user;
       *response = {};
       return CtapDeviceResponseCode::kSuccess;
     }
@@ -3105,15 +3121,15 @@ CtapDeviceResponseCode VirtualCtap2Device::OnLargeBlobs(
 void VirtualCtap2Device::InitPendingRPs() {
   request_state_.Reset();
   absl::flat_hash_set<std::string> rp_ids;
-  for (const auto& registration : mutable_state()->registrations) {
-    if (!registration.second.is_resident) {
-      continue;
-    }
-    DCHECK(!registration.second.is_u2f);
-    DCHECK(registration.second.user);
-    DCHECK(registration.second.rp);
-    if (rp_ids.insert(registration.second.rp->id).second) {
-      request_state_.pending_rps.push_back(*registration.second.rp);
+  for (const auto& [key, entries] : mutable_state()->resident_registrations) {
+    for (const auto& entry : entries) {
+      CHECK(entry.second.is_resident);
+      CHECK(!entry.second.is_u2f);
+      CHECK(entry.second.user);
+      CHECK(entry.second.rp);
+      if (rp_ids.insert(entry.second.rp->id).second) {
+        request_state_.pending_rps.push_back(*entry.second.rp);
+      }
     }
   }
 }
@@ -3122,36 +3138,37 @@ void VirtualCtap2Device::InitPendingRegistrations(
     base::span<const uint8_t> rp_id_hash) {
   DCHECK_EQ(rp_id_hash.size(), kRpIdHashLength);
   request_state_.Reset();
-  for (const auto& registration : mutable_state()->registrations) {
-    if (!registration.second.is_resident ||
-        !std::ranges::equal(rp_id_hash,
-                            registration.second.application_parameter)) {
+  for (const auto& [key, entries] : mutable_state()->resident_registrations) {
+    if (!std::ranges::equal(rp_id_hash, key.first)) {
       continue;
     }
-    DCHECK(!registration.second.is_u2f && registration.second.user &&
-           registration.second.rp);
-    cbor::Value::MapValue response_map;
-    response_map.emplace(
-        static_cast<int>(CredentialManagementResponseKey::kUser),
-        *UserEntityAsCBOR(*registration.second.user,
-                          /* user_verification= */ true,
-                          config_.allow_invalid_utf8_in_credential_entities));
-    response_map.emplace(
-        static_cast<int>(CredentialManagementResponseKey::kCredentialID),
-        AsCBOR(PublicKeyCredentialDescriptor(CredentialType::kPublicKey,
-                                             registration.first)));
-    if (registration.second.large_blob_key) {
+    for (const auto& entry : entries) {
+      CHECK(entry.second.is_resident);
+      CHECK(!entry.second.is_u2f && entry.second.user && entry.second.rp);
+      cbor::Value::MapValue response_map;
       response_map.emplace(
-          static_cast<int>(CredentialManagementResponseKey::kLargeBlobKey),
-          cbor::Value(cbor::Value(*registration.second.large_blob_key)));
-    }
+          static_cast<int>(CredentialManagementResponseKey::kUser),
+          *UserEntityAsCBOR(*entry.second.user,
+                            /* user_verification= */ true,
+                            config_.allow_invalid_utf8_in_credential_entities));
+      response_map.emplace(
+          static_cast<int>(CredentialManagementResponseKey::kCredentialID),
+          AsCBOR(PublicKeyCredentialDescriptor(CredentialType::kPublicKey,
+                                               entry.first)));
+      if (entry.second.large_blob_key) {
+        response_map.emplace(
+            static_cast<int>(CredentialManagementResponseKey::kLargeBlobKey),
+            cbor::Value(cbor::Value(*entry.second.large_blob_key)));
+      }
 
-    std::optional<cbor::Value> cose_key = cbor::Reader::Read(
-        registration.second.private_key->GetPublicKey()->cose_key_bytes);
-    response_map.emplace(
-        static_cast<int>(CredentialManagementResponseKey::kPublicKey),
-        cose_key->GetMap());
-    request_state_.pending_registrations.emplace_back(std::move(response_map));
+      std::optional<cbor::Value> cose_key = cbor::Reader::Read(
+          entry.second.private_key->GetPublicKey()->cose_key_bytes);
+      response_map.emplace(
+          static_cast<int>(CredentialManagementResponseKey::kPublicKey),
+          cose_key->GetMap());
+      request_state_.pending_registrations.emplace_back(
+          std::move(response_map));
+    }
   }
 }
 
@@ -3195,13 +3212,7 @@ AttestedCredentialData VirtualCtap2Device::ConstructAttestedCredentialData(
 }
 
 size_t VirtualCtap2Device::remaining_resident_credentials() const {
-  size_t num_resident_keys = 0;
-  for (const auto& registration : mutable_state()->registrations) {
-    if (registration.second.is_resident) {
-      num_resident_keys++;
-    }
-  }
-
+  size_t num_resident_keys = mutable_state()->NumResidentRegistrations();
   DCHECK_LE(num_resident_keys, config_.resident_credential_storage);
   return config_.resident_credential_storage - num_resident_keys;
 }

@@ -139,14 +139,12 @@ void PermissionPromptBubbleTwoOriginsView::AddedToWidget() {
 
   title_container->AddChildView(std::move(favicon_container_));
 
-  // TODO(crbug.com/40064079): There might be a risk of URL spoofing from
-  // origins that are too large to fit in the bubble.
   auto label = std::make_unique<views::Label>(
       GetWindowTitle(), views::style::CONTEXT_DIALOG_TITLE);
   label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
   label->SetCollapseWhenHidden(true);
   label->SetMultiLine(true);
-  label->SetMaxLines(4);
+  label->SetAllowCharacterBreak(true);
   label->SetProperty(
       views::kFlexBehaviorKey,
       views::FlexSpecification(views::MinimumFlexSizeRule::kScaleToZero,
@@ -154,7 +152,7 @@ void PermissionPromptBubbleTwoOriginsView::AddedToWidget() {
                                /*adjust_height_for_width=*/true));
   title_container->AddChildView(std::move(label));
 
-  GetBubbleFrameView()->SetTitleView(std::move(title_container));
+  SetTitleView(std::move(title_container));
 }
 
 void PermissionPromptBubbleTwoOriginsView::Show() {

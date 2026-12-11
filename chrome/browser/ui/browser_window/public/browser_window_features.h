@@ -39,7 +39,6 @@ class ActorUiWindowController;
 class AvatarToolbarIphController;
 class BookmarkBarController;
 class BookmarksSidePanelCoordinator;
-class BookmarksServiceFeature;
 class BreadcrumbManagerBrowserAgent;
 
 class BrowserActions;
@@ -85,7 +84,6 @@ class FindBarController;
 class FindBarOwner;
 class FullscreenControlHost;
 class HistoryClustersSidePanelCoordinator;
-class HistorySidePanelCoordinator;
 class ImmersiveModeController;
 class IncognitoClearBrowsingDataDialogCoordinator;
 class InitialWebUIManager;
@@ -95,6 +93,7 @@ class IOSPromoController;
 class LocationBarModel;
 class MemorySaverOptInIPHController;
 class OmniboxLatencyTracker;
+class PickUpCujController;
 class ProfileMenuCoordinator;
 class OrganizerPanelController;
 class ReadingListSidePanelCoordinator;
@@ -237,10 +236,6 @@ class SessionRestoreInfobarController;
 }  // namespace session_restore_infobar
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 
-namespace sharing_hub {
-class SharingHubWindowController;
-}  // namespace sharing_hub
-
 namespace skills {
 class SkillsUiWindowController;
 }  // namespace skills
@@ -333,7 +328,6 @@ class BrowserWindowFeatures {
   std::unique_ptr<AvatarToolbarIphController> avatar_toolbar_iph_controller_;
 
   std::unique_ptr<BookmarkBarController> bookmark_bar_controller_;
-  std::unique_ptr<BookmarksServiceFeature> bookmarks_service_feature_;
   std::unique_ptr<BookmarksSidePanelCoordinator>
       bookmarks_side_panel_coordinator_;
 
@@ -416,7 +410,6 @@ class BrowserWindowFeatures {
       glic_split_button_controller_;
   std::unique_ptr<HistoryClustersSidePanelCoordinator>
       history_clusters_side_panel_coordinator_;
-  std::unique_ptr<HistorySidePanelCoordinator> history_side_panel_coordinator_;
   std::unique_ptr<IncognitoClearBrowsingDataDialogCoordinator>
       incognito_clear_browsing_data_dialog_coordinator_;
   std::unique_ptr<InitialWebUIManager> initial_web_ui_manager_;
@@ -442,6 +435,7 @@ class BrowserWindowFeatures {
       memory_saver_bubble_controller_;
   std::unique_ptr<tab_groups::MostRecentSharedTabUpdateStore>
       most_recent_shared_tab_update_store_;
+  std::unique_ptr<PickUpCujController> pick_up_cuj_controller_;
   std::unique_ptr<ProfileMenuCoordinator> profile_menu_coordinator_;
   std::unique_ptr<OrganizerPanelController> organizer_panel_controller_;
   std::unique_ptr<ReadingListSidePanelCoordinator>
@@ -452,8 +446,6 @@ class BrowserWindowFeatures {
   std::unique_ptr<SessionServiceBrowserHelper> session_service_browser_helper_;
   std::unique_ptr<tab_groups::SessionServiceTabGroupSyncObserver>
       session_service_tab_group_sync_observer_;
-  std::unique_ptr<sharing_hub::SharingHubWindowController>
-      sharing_hub_window_controller_;
   std::unique_ptr<SharingWindowController> sharing_window_controller_;
   std::unique_ptr<SidePanelRegistry> side_panel_registry_;
   std::unique_ptr<SigninViewController> signin_view_controller_;

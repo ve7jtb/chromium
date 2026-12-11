@@ -47,6 +47,12 @@ BASE_FEATURE(kAIPageContentMissingSubframesFailSilently,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_ANDROID)
+BASE_FEATURE(kAndroidCharacterFallbackCache, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE_PARAM(int,
+                   kAndroidCharacterFallbackCacheMaxEntries,
+                   &kAndroidCharacterFallbackCache,
+                   256);
+
 // If enabled, then use desktop page webprefs for Android devices that have
 // large displays, specifically tablets and desktops.
 BASE_FEATURE(kAndroidDesktopWebPrefsLargeDisplays,
@@ -82,6 +88,9 @@ BASE_FEATURE(kAndroidHandlePdfInIframe, base::FEATURE_DISABLED_BY_DEFAULT);
 // on Android.
 BASE_FEATURE(kAndroidKeyboardContextMenu, base::FEATURE_ENABLED_BY_DEFAULT);
 #endif
+
+BASE_FEATURE(kAsyncDetachInputDelegateOnDelayedRelease,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Avoids copying ResourceRequest::TrustedParams when possible.
 BASE_FEATURE(kAvoidTrustedParamsCopies, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -800,6 +809,11 @@ BASE_FEATURE(kGMSCoreEmoji, base::FEATURE_ENABLED_BY_DEFAULT);
 // Appends "&compat=none" to the GMS Core "Noto Color Emoji Compat" font query
 // so GMS Core can serve the plain 3D system emoji font when available.
 BASE_FEATURE(kGMSCoreEmojiCompatNone, base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE_PARAM(base::TimeDelta,
+                   kHTMLParserOptimizeRenderBlockingParsingBudget,
+                   &kHTMLParserOptimizeRenderBlockingParsing,
+                   base::Milliseconds(50));
 
 BASE_FEATURE_PARAM(std::string,
                    kHTMLParserYieldEventNameForPause,
@@ -1947,6 +1961,12 @@ BASE_FEATURE(kSetSelectionForAccessibilityHandlingInputEvent,
 // simdutf.
 BASE_FEATURE(kSimdutfTextCodecUtf8Decode, base::FEATURE_DISABLED_BY_DEFAULT);
 
+// Skips pointer hit-testing for canceled non-hovering active touches when
+// pointer dispatch is suppressed and the hit-test target is not needed.
+// Tracking bug: b/594642804.
+BASE_FEATURE(kSkipHitTestForCanceledNonHoveringPointers,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 // Skips redundant RemoteFrameHost::CheckCompleted() IPCs from
 // RemoteFrame::DidStopLoading() when the parent frame in the current renderer
 // process is a RemoteFrame, notifying any in-process LocalFrame ancestor
@@ -2254,8 +2274,8 @@ BASE_FEATURE(kEmulateLoadStartedForInspectorOncePerResource,
 // Whether force-showing interest is enabled.
 BASE_FEATURE(kDevToolsAllowInterestForcing, base::FEATURE_ENABLED_BY_DEFAULT);
 
-// Enable the 'unframed' display override for IWAs. go/unframed-explainer-doc.
-BASE_FEATURE(kUnframedIwa, base::FEATURE_ENABLED_BY_DEFAULT);
+BASE_FEATURE(kUnifiedOpaqueOriginTrustworthiness,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // If enabled, the usage of unload handlers causes a blocklisted reason for
 // BFCache. The purpose is to capture their source location.
@@ -2347,17 +2367,6 @@ BASE_FEATURE(kWebRtcPqcForDtls, base::FEATURE_ENABLED_BY_DEFAULT);
 // standards-compliant behavior does not cause regressions.
 BASE_FEATURE(kWebRtcSuppressDtlsStateChangeOnClose,
              base::FEATURE_ENABLED_BY_DEFAULT);
-
-BASE_FEATURE(kWebRtcUseMediaThreadTypes, base::FEATURE_ENABLED_BY_DEFAULT);
-
-BASE_FEATURE(kRendererMainIsDefaultThreadTypeForWebRTC,
-             "RendererMainIsNormalThreadTypeForWebRTC",
-#if BUILDFLAG(IS_ANDROID)
-             base::FEATURE_DISABLED_BY_DEFAULT
-#else   // BUILDFLAG(IS_ANDROID)
-             base::FEATURE_ENABLED_BY_DEFAULT
-#endif  // BUILDFLAG(IS_ANDROID)
-);
 
 
 // Controls scope extensions feature in web apps. Enables parsing of "site"

@@ -9,12 +9,13 @@
 #include "base/check.h"
 #include "base/check_op.h"
 #include "base/functional/callback_helpers.h"
-#include "base/logging.h"
+#include "base/not_fatal_until.h"
+#include "base/notreached.h"
+#include "build/build_config.h"
 #include "components/prefs/pref_service.h"
 #include "components/signin/internal/identity_manager/account_tracker_service.h"
 #include "components/signin/internal/identity_manager/primary_account_manager.h"
 #include "components/signin/public/base/signin_buildflags.h"
-#include "components/signin/public/base/signin_client.h"
 #include "components/signin/public/base/signin_metrics.h"
 #include "components/signin/public/base/signin_pref_names.h"
 #include "components/signin/public/base/signin_switches.h"
@@ -25,16 +26,13 @@ namespace signin {
 PrimaryAccountMutatorImpl::PrimaryAccountMutatorImpl(
     AccountTrackerService* account_tracker,
     PrimaryAccountManager* primary_account_manager,
-    PrefService* pref_service,
-    SigninClient* signin_client)
+    PrefService* pref_service)
     : account_tracker_(account_tracker),
       primary_account_manager_(primary_account_manager),
-      pref_service_(pref_service),
-      signin_client_(signin_client) {
+      pref_service_(pref_service) {
   DCHECK(account_tracker_);
   DCHECK(primary_account_manager_);
   DCHECK(pref_service_);
-  DCHECK(signin_client_);
 }
 
 PrimaryAccountMutatorImpl::~PrimaryAccountMutatorImpl() = default;
@@ -93,9 +91,10 @@ PrimaryAccountMutatorImpl::SetPrimaryAccount(
           signin::ConsentLevel::kSignin) &&
       account_info.GetAccountId() !=
           primary_account_manager_->GetPrimaryAccountId(
-              signin::ConsentLevel::kSignin) &&
-      !signin_client_->IsClearPrimaryAccountAllowed()) {
-    DVLOG(1) << "Changing the primary account is not allowed.";
+              signin::ConsentLevel::kSignin)) {
+    NOTREACHED(base::NotFatalUntil::M165)
+        << "Changing the primary account without signing out first is not "
+           "allowed.";
     return PrimaryAccountError::kPrimaryAccountChangeNotAllowed;
   }
 
@@ -105,11 +104,12 @@ PrimaryAccountMutatorImpl::SetPrimaryAccount(
   return PrimaryAccountError::kNoError;
 }
 
-#if !BUILDFLAG(IS_CHROMEOS)
+#if !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_ANDROID)
 // Users cannot revoke the Sync consent on Ash. They can only turn off all Sync
 // data types if they want. Revoking sync consent can lead to breakages in
 // IdentityManager dependencies like `chrome.identity` extension API - that
 // assume that an account will always be available at sync consent level in Ash.
+// Users also cannot revoke sync consent without signing out on Android.
 void PrimaryAccountMutatorImpl::RevokeSyncConsent(
     signin_metrics::ProfileSignout source_metric) {
   CHECK(!primary_account_manager_->IsCallingPrimaryAccountObservers());
@@ -119,7 +119,9 @@ void PrimaryAccountMutatorImpl::RevokeSyncConsent(
   DCHECK(primary_account_manager_->HasPrimaryAccount(ConsentLevel::kSync));
   primary_account_manager_->RevokeSyncConsent(source_metric);
 }
+#endif  // !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_ANDROID)
 
+#if !BUILDFLAG(IS_CHROMEOS)
 bool PrimaryAccountMutatorImpl::ClearPrimaryAccount(
     signin_metrics::ProfileSignout source_metric) {
   CHECK(!primary_account_manager_->IsCallingPrimaryAccountObservers());

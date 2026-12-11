@@ -61,13 +61,18 @@
 #include "components/viz/service/display_embedder/skia_output_surface_impl.h"
 #include "components/viz/service/frame_sinks/compositor_frame_sink_support.h"
 #include "components/viz/service/frame_sinks/frame_sink_manager_impl.h"
+#include "gpu/command_buffer/service/shared_context_state.h"
 #include "gpu/config/gpu_finch_features.h"
 #include "third_party/abseil-cpp/absl/functional/overload.h"
+#include "third_party/skia/include/gpu/ganesh/GrDirectContext.h"
+#include "third_party/skia/include/gpu/ganesh/GrTypes.h"
 #include "ui/gfx/geometry/transform.h"
 #include "ui/gfx/gpu_fence.h"
 #include "ui/gl/gl_bindings.h"
 #include "ui/gl/gl_context.h"
+#include "ui/gl/gl_display.h"
 #include "ui/gl/gl_share_group.h"
+#include "ui/gl/gl_surface.h"
 #include "ui/gl/gl_surface_egl.h"
 #include "ui/gl/init/gl_factory.h"
 
@@ -141,6 +146,45 @@ void MoveCopyRequests(CopyOutputRequestQueue* from,
                       CopyOutputRequestQueue* to) {
   std::move(from->begin(), from->end(), std::back_inserter(*to));
   from->clear();
+}
+
+// Purges unlocked Skia GPU resources on non-final teardown when another WebView
+// keeps `context_state` alive. WebView RenderThread has no
+// SingleThreadTaskRunner for GrCacheController::PurgeGrCache(), so unlocked
+// resources from a closed WebView would otherwise remain pinned in the shared
+// cache. Uses checkAsyncWorkCompletion() + purgeUnlockedResources() rather than
+// freeGpuResources() so active glyph atlases stay warm for surviving WebViews,
+// and flushes GL afterward so mobile drivers (e.g. Mali) reclaim deleted
+// allocations promptly even while surviving WebViews are idle.
+void PurgeSharedContextCacheOnTeardown(gpu::SharedContextState& context_state,
+                                       bool is_angle_over_gl) {
+  if (context_state.HasOneRef() || context_state.context_lost() ||
+      !context_state.gr_context()) {
+    return;
+  }
+  auto purge_and_flush = [&context_state]() {
+    context_state.gr_context()->checkAsyncWorkCompletion();
+    context_state.gr_context()->purgeUnlockedResources(
+        GrPurgeResourceOptions::kAllResources);
+    if (context_state.GrContextIsGL() && gl::g_current_gl_context) {
+      gl::g_current_gl_context->glFlushFn();
+    }
+  };
+  if (is_angle_over_gl) {
+    // On ANGLE, bracket GL work with external context acquire/release so ANGLE
+    // syncs from and restores HWUI's native GL state.
+    gl::GLSurface* surface =
+        context_state.context() ? context_state.surface() : nullptr;
+    if (surface && surface->GetHandle() && context_state.display() &&
+        context_state.MakeCurrent(surface)) {
+      eglAcquireExternalContextANGLE(context_state.display()->GetDisplay(),
+                                     surface->GetHandle());
+      purge_and_flush();
+      eglReleaseExternalContextANGLE(context_state.display()->GetDisplay());
+    }
+  } else if (context_state.MakeCurrent(nullptr)) {
+    purge_and_flush();
+  }
 }
 
 viz::BeginFrameArgs NewerBeginFrameArgs(const viz::BeginFrameArgs& args1,
@@ -767,10 +811,31 @@ void HardwareRenderer::InitializeOnViz(
 
 HardwareRenderer::~HardwareRenderer() {
   DCHECK_CALLED_ON_VALID_THREAD(render_thread_checker_);
-  output_surface_provider_.shared_context_state()->MakeCurrent(nullptr);
+  // Guard MakeCurrent() against a null or already-lost SharedContextState to
+  // avoid spurious error logs during lost-context teardown. On non-ANGLE GL,
+  // HWUI may have mutated native GL bindings since the last WebView draw, so
+  // reset Skia's cached GL state before tearing down `on_viz_` (whose
+  // ~SkiaOutputSurfaceImplOnGpu() destroys SharedImages and flushes Skia on
+  // the shared GrDirectContext).
+  if (gpu::SharedContextState* context_state =
+          output_surface_provider_.shared_context_state().get();
+      context_state && !context_state->context_lost() &&
+      context_state->MakeCurrent(nullptr) && context_state->GrContextIsGL() &&
+      !IsUsingANGLEOverGL()) {
+    context_state->PessimisticallyResetGrContext();
+  }
   if (on_viz_) {
     VizCompositorThreadRunnerWebView::GetInstance()->ScheduleOnVizAndBlock(
         base::DoNothingWithBoundArgs(std::move(on_viz_)));
+  }
+
+  if (gpu::SharedContextState* context_state =
+          output_surface_provider_.shared_context_state().get()) {
+    // Bind `context_state` before calling the helper so the temporary
+    // `scoped_refptr` returned by `shared_context_state()` is destroyed before
+    // `HasOneRef()` is checked, and `IsUsingANGLEOverGL()` only runs when
+    // `context_state` is non-null.
+    PurgeSharedContextCacheOnTeardown(*context_state, IsUsingANGLEOverGL());
   }
 
   // Reset draw constraints.

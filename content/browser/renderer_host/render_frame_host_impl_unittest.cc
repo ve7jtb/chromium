@@ -37,6 +37,7 @@
 #include "content/public/browser/webui_config_map.h"
 #include "content/public/common/content_features.h"
 #include "content/public/test/back_forward_cache_util.h"
+#include "content/public/test/browser_test_utils.h"
 #include "content/public/test/fake_local_frame.h"
 #include "content/public/test/test_browser_context.h"
 #include "content/public/test/test_navigation_throttle.h"
@@ -57,12 +58,16 @@
 #include "net/cookies/cookie_access_result.h"
 #include "net/cookies/cookie_change_dispatcher.h"
 #include "net/cookies/cookie_constants.h"
+#include "net/cookies/cookie_setting_override.h"
 #include "net/cookies/site_for_cookies.h"
+#include "net/storage_access_api/status.h"
 #include "services/network/public/cpp/connection_allowlist.h"
 #include "services/network/public/cpp/cors/origin_access_list.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/mojom/cors.mojom.h"
 #include "services/network/public/mojom/cors_origin_pattern.mojom.h"
+#include "services/network/public/mojom/trust_tokens.mojom.h"
+#include "services/network/public/mojom/url_response_head.mojom.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/features.h"
@@ -83,6 +88,7 @@
 #include "ui/gfx/geometry/vector2d.h"
 #include "url/gurl.h"
 #include "url/origin.h"
+#include "url/url_constants.h"
 #include "url/url_util.h"
 
 namespace content {
@@ -131,6 +137,9 @@ class MimeHandlerOverrideContentBrowserClient
     : public FirstPartyOverrideContentBrowserClient {
  public:
   void SetEffectiveTopFrame(RenderFrameHost* rfh) { effective_top_ = rfh; }
+  void SetSecureContextRootUrl(std::optional<GURL> url) {
+    secure_context_root_url_ = std::move(url);
+  }
 
   RenderFrameHost* GetEffectiveTopFrameForPartitioning(
       RenderFrameHost* render_frame_host) override {
@@ -142,11 +151,15 @@ class MimeHandlerOverrideContentBrowserClient
   bool IsSecureContextRoot(RenderFrameHost* parent_frame,
                            FrameTreeNodeId frame_tree_node_id,
                            const GURL& url) override {
+    if (secure_context_root_url_) {
+      return url == *secure_context_root_url_;
+    }
     return url.SchemeIs("chrome-extension");
   }
 
  private:
   raw_ptr<RenderFrameHost> effective_top_ = nullptr;
+  std::optional<GURL> secure_context_root_url_;
 };
 
 // A test class that forces kOriginKeyedProcessesByDefault off for tests that
@@ -1988,6 +2001,7 @@ class RenderFrameHostImplMimeHandlerTest : public RenderFrameHostImplTest {
     feature_list_.InitAndEnableFeature(
         net::features::kThirdPartyStoragePartitioning);
     url::AddStandardScheme("chrome-extension", url::SCHEME_WITH_HOST);
+    url::AddSecureScheme("chrome-extension");
     previous_client_ = SetBrowserClientForTesting(&modified_client_);
   }
 
@@ -2239,6 +2253,48 @@ TEST_F(RenderFrameHostImplMimeHandlerTest,
           .is_secure_context_root);
 }
 
+// `FrameTreeNode::AreAncestorsSecure()` must consult the commit-time replicated
+// `is_secure_context_root` bit rather than re-querying
+// `ContentBrowserClient::IsSecureContextRoot()` with the current URL, so that
+// same-document navigations cannot cause browser/renderer divergence.
+TEST_F(RenderFrameHostImplMimeHandlerTest,
+       AreAncestorsSecureUsesCommitTimeSecureContextRoot) {
+  constexpr char kHttpEmbedderUrl[] = "http://embedder.com/doc.pdf";
+  modified_client_.SetSecureContextRootUrl(GURL(kExtensionUrl));
+  Subtree tree = BuildEmbedderExtensionGrandchild(
+      GURL(kHttpEmbedderUrl), GURL(kExtensionUrl), GURL(kGrandchildUrl));
+  ASSERT_TRUE(tree.extension_frame->frame_tree_node()
+                  ->current_replication_state()
+                  .is_secure_context_root);
+  EXPECT_TRUE(tree.grandchild_frame->frame_tree_node()->AreAncestorsSecure());
+
+  // Same-document navigation changes `GetLastCommittedURL()` so a live
+  // `IsSecureContextRoot()` query returns false, while the commit-time
+  // replicated bit stays true.
+  NavigationSimulator::CreateRendererInitiated(
+      GURL(std::string(kExtensionUrl) + "#frag"), tree.extension_frame)
+      ->CommitSameDocument();
+  ASSERT_TRUE(tree.extension_frame->frame_tree_node()
+                  ->current_replication_state()
+                  .is_secure_context_root);
+  EXPECT_TRUE(tree.grandchild_frame->frame_tree_node()->AreAncestorsSecure());
+}
+
+// A secure-context root with an untrustworthy origin must still make
+// `AreAncestorsSecure()` return false for its descendants.
+TEST_F(RenderFrameHostImplMimeHandlerTest,
+       UntrustworthySecureContextRootAncestorsNotSecure) {
+  constexpr char kHttpRootUrl[] = "http://root.example/page.html";
+  modified_client_.SetSecureContextRootUrl(GURL(kHttpRootUrl));
+  TestRenderFrameHost* root = CommitEmbedder(GURL(kHttpRootUrl));
+  TestRenderFrameHost* child =
+      AppendAndMaybeCommit(root, "child", GURL(kGrandchildUrl));
+  ASSERT_TRUE(root->frame_tree_node()
+                  ->current_replication_state()
+                  .is_secure_context_root);
+  EXPECT_FALSE(child->frame_tree_node()->AreAncestorsSecure());
+}
+
 // Turns on the DBSC JS API, so that each commit computes
 // `can_use_device_bound_session_js_api`.
 class RenderFrameHostImplDeviceBoundSessionJsApiTest
@@ -2344,6 +2400,45 @@ TEST_F(RenderFrameHostImplTest, NotificationServiceBlockedForPdf) {
   pdf_rfh->CreateNotificationService(service.BindNewPipeAndPassReceiver());
 
   EXPECT_EQ("PDF renderers may not bind blink.mojom.NotificationService",
+            bad_message_observer.WaitForBadMessage());
+}
+
+TEST_F(RenderFrameHostImplTest, TrustTokenQueryAnswererBlockedForPdf) {
+  const GURL kUrl("https://foo.com/document.pdf");
+  mojo::FakeMessageDispatchContext fake_dispatch_context;
+  mojo::test::BadMessageObserver bad_message_observer;
+
+  // Verify that a standard non-PDF frame with a potentially trustworthy HTTPS
+  // origin can bind TrustTokenQueryAnswerer without reporting a bad message.
+  NavigationSimulator::NavigateAndCommitFromBrowser(contents(), kUrl);
+  ASSERT_FALSE(main_test_rfh()->GetSiteInstance()->IsPdf());
+  mojo::Remote<network::mojom::TrustTokenQueryAnswerer> allowed_answerer;
+  main_test_rfh()->BindTrustTokenQueryAnswerer(
+      allowed_answerer.BindNewPipeAndPassReceiver());
+  EXPECT_FALSE(bad_message_observer.got_bad_message());
+
+  // Verify that a frame in a PDF SiteInstance is blocked from binding
+  // TrustTokenQueryAnswerer. Construct the PDF SiteInstance directly rather
+  // than navigating with LoadURLParams::is_pdf + CreateFromPendingInFrame,
+  // because on Android NavigationRequest::NeedsUrlLoader() returns false for
+  // PDF navigations, moving the request immediately to the speculative RFH.
+  UrlInfo url_info(UrlInfoInit(kUrl).WithEmbedderIsolationInfo(
+      EmbedderIsolationInfo::CreateForPdf()));
+  scoped_refptr<SiteInstanceImpl> pdf_instance =
+      SiteInstanceImpl::CreateForUrlInfo(GetBrowserContext(), url_info,
+                                         /*is_guest=*/false,
+                                         /*is_fenced=*/false,
+                                         /*is_fixed_storage_partition=*/false);
+  std::unique_ptr<TestWebContents> pdf_web_contents =
+      TestWebContents::Create(GetBrowserContext(), pdf_instance);
+  TestRenderFrameHost* pdf_rfh = pdf_web_contents->GetPrimaryMainFrame();
+  ASSERT_TRUE(pdf_rfh->GetSiteInstance()->IsPdf());
+
+  mojo::Remote<network::mojom::TrustTokenQueryAnswerer> blocked_answerer;
+  pdf_rfh->BindTrustTokenQueryAnswerer(
+      blocked_answerer.BindNewPipeAndPassReceiver());
+
+  EXPECT_EQ("PDF renderers may not bind network.mojom.TrustTokenQueryAnswerer.",
             bad_message_observer.WaitForBadMessage());
 }
 
@@ -2773,6 +2868,142 @@ TEST_F(RenderFrameHostImplTest,
   main_frame_host->MoveWindowTo(gfx::Point(20, 20), base::DoNothing());
 
   EXPECT_EQ(2u, delegate.recorded_bounds().size());
+}
+
+namespace {
+
+// Makes `simulator` commit its response as an MHTML archive.
+void UseMhtmlResponse(NavigationSimulatorImpl* simulator) {
+  simulator->SetContentsMimeType("multipart/related");
+  simulator->set_response_postprocess_hook(
+      base::BindRepeating([](network::mojom::URLResponseHead& response) {
+        response.mime_type = "multipart/related";
+      }));
+}
+
+}  // namespace
+
+// Documents in MHTML frame trees should only get a data: factory in their
+// scheme-specific URLLoaderFactories, even though an MHTML archive loaded from
+// a file: URL commits an origin with a file: precursor.
+TEST_F(RenderFrameHostImplTest, MhtmlDocumentOnlyGetsDataSchemeFactory) {
+  // A regular file: document gets a file: factory.
+  NavigationSimulator::NavigateAndCommitFromBrowser(
+      contents(), GURL("file:///tmp/page.html"));
+  EXPECT_THAT(main_test_rfh()->last_commit_scheme_specific_factories(),
+              testing::Contains(url::kFileScheme));
+
+  auto simulator = NavigationSimulatorImpl::CreateBrowserInitiated(
+      GURL("file:///tmp/page.mhtml"), contents());
+  UseMhtmlResponse(simulator.get());
+  simulator->Commit();
+
+  ASSERT_TRUE(main_test_rfh()->is_mhtml_document());
+  EXPECT_EQ(url::kFileScheme, main_test_rfh()
+                                  ->GetLastCommittedOrigin()
+                                  .GetTupleOrPrecursorTupleIfOpaque()
+                                  .scheme());
+  EXPECT_THAT(main_test_rfh()->last_commit_scheme_specific_factories(),
+              testing::ElementsAre(url::kDataScheme));
+}
+
+// If an MHTML document ends up with an opaque origin whose precursor has a
+// WebUI scheme, a srcdoc child that inherits this origin shouldn't get a WebUI
+// factory.
+TEST_F(RenderFrameHostImplTest,
+       MhtmlSrcdocChildWithWebUIPrecursorGetsNoWebUIFactory) {
+  auto simulator = NavigationSimulatorImpl::CreateBrowserInitiated(
+      GURL("file:///tmp/page.mhtml"), contents());
+  UseMhtmlResponse(simulator.get());
+  simulator->Commit();
+  ASSERT_TRUE(main_test_rfh()->is_mhtml_document());
+
+  // Load a srcdoc child in the MHTML document.
+  auto* child = static_cast<TestRenderFrameHost*>(
+      RenderFrameHostTester::For(main_test_rfh())->AppendChild("child"));
+  auto srcdoc_simulator = NavigationSimulatorImpl::CreateRendererInitiated(
+      GURL(url::kAboutSrcdocURL), child);
+  srcdoc_simulator->SetInitiatorFrame(main_test_rfh());
+  srcdoc_simulator->Commit();
+  ASSERT_FALSE(srcdoc_simulator->HasFailed());
+  auto* srcdoc_frame = static_cast<TestRenderFrameHost*>(
+      srcdoc_simulator->GetFinalRenderFrameHost());
+  ASSERT_TRUE(srcdoc_frame->IsMhtmlSubframe());
+
+  // Give the MHTML document an opaque origin with a chrome:// precursor.
+  const url::Origin webui_precursor_origin =
+      url::Origin::Create(GURL("chrome://blob-internals/"))
+          .DeriveNewOpaqueOrigin();
+  main_test_rfh()->SetLastCommittedOriginForTesting(webui_precursor_origin);
+
+  // Navigate the srcdoc child to about:srcdoc again, with the child as the
+  // initiator. The new document inherits the MHTML document's origin.
+  auto reload_simulator = NavigationSimulatorImpl::CreateRendererInitiated(
+      GURL(url::kAboutSrcdocURL), srcdoc_frame);
+  reload_simulator->SetInitiatorFrame(srcdoc_frame);
+  reload_simulator->Commit();
+  ASSERT_FALSE(reload_simulator->HasFailed());
+  srcdoc_frame = static_cast<TestRenderFrameHost*>(
+      reload_simulator->GetFinalRenderFrameHost());
+
+  EXPECT_EQ(webui_precursor_origin.GetTupleOrPrecursorTupleIfOpaque(),
+            srcdoc_frame->GetLastCommittedOrigin()
+                .GetTupleOrPrecursorTupleIfOpaque());
+  EXPECT_THAT(srcdoc_frame->last_commit_scheme_specific_factories(),
+              testing::ElementsAre(url::kDataScheme));
+}
+
+// Regression test: if a self-initiated same-document history navigation is
+// restarted cross-document and then fails to commit an error page, the error
+// document must not inherit `kStorageAccessGrantEligible` from the stale
+// `commit_params().load_with_storage_access`.
+TEST_F(RenderFrameHostImplTest,
+       ErrorPageAfterCrossDocumentRestartDoesNotInheritStorageAccess) {
+  NavigationSimulator::NavigateAndCommitFromBrowser(contents(),
+                                                    GURL("https://a.test/#1"));
+  main_test_rfh()->SetStorageAccessApiStatus(
+      net::StorageAccessApiStatus::kAccessViaAPI);
+  ASSERT_TRUE(main_test_rfh()->GetCookieSettingOverrides().Has(
+      net::CookieSettingOverride::kStorageAccessGrantEligible));
+
+  NavigationSimulator::CreateRendererInitiated(GURL("https://a.test/#2"),
+                                               main_rfh())
+      ->CommitSameDocument();
+  ASSERT_TRUE(main_test_rfh()->GetCookieSettingOverrides().Has(
+      net::CookieSettingOverride::kStorageAccessGrantEligible));
+
+  // Start a self-initiated same-document history navigation back to #1.
+  DidStartNavigationObserver observer(contents());
+  static_cast<NavigationControllerImpl&>(contents()->GetController())
+      .GoToOffsetFromRenderer(
+          -1, main_test_rfh(),
+          /*soft_navigation_heuristics_task_id=*/std::nullopt,
+          /*actual_navigation_start=*/base::TimeTicks::Now());
+  ASSERT_NE(observer.navigation_handle(), nullptr);
+  NavigationRequest* request =
+      NavigationRequest::From(observer.navigation_handle());
+  ASSERT_TRUE(request->IsSameDocument());
+
+  // Restart the navigation cross-document, as happens if the renderer reports a
+  // document sequence number mismatch.
+  const base::UnguessableToken token =
+      request->commit_params().navigation_token;
+  main_test_rfh()->SimulateOnSameDocumentCommitProcessed(
+      token, /*should_replace_current_entry=*/false,
+      blink::mojom::CommitResult::RestartCrossDocument);
+
+  // Fail the restarted cross-document navigation and commit an error page.
+  auto restarted_simulator =
+      NavigationSimulator::CreateFromPending(contents()->GetController());
+  ASSERT_NE(restarted_simulator, nullptr);
+  restarted_simulator->Fail(net::ERR_FAILED);
+  restarted_simulator->CommitErrorPage();
+
+  auto* error_rfh = static_cast<RenderFrameHostImpl*>(
+      restarted_simulator->GetFinalRenderFrameHost());
+  ASSERT_TRUE(error_rfh->IsErrorDocument());
+  EXPECT_FALSE(error_rfh->GetCookieSettingOverrides().Has(
+      net::CookieSettingOverride::kStorageAccessGrantEligible));
 }
 
 }  // namespace content

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -123,6 +124,7 @@
 #include "components/lens/lens_metadata.mojom.h"
 #include "components/lens/lens_overlay_permission_utils.h"
 #include "components/lens/lens_testing_utils.h"
+#include "components/lens/lens_url_utils.h"
 #include "components/omnibox/browser/aim_eligibility_service_features.h"
 #include "components/pdf/browser/pdf_frame_util.h"
 #include "components/policy/core/browser/url_list/url_list_policy_pref_names.h"
@@ -152,12 +154,14 @@
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/render_view_host.h"
 #include "content/public/browser/render_widget_host.h"
+#include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_delegate.h"
 #include "content/public/common/content_features.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/download_test_observer.h"
+#include "content/public/test/hit_test_region_observer.h"
 #include "content/public/test/test_navigation_observer.h"
 #include "content/public/test/test_utils.h"
 #include "media/base/media_switches.h"
@@ -194,6 +198,8 @@
 #include "ui/base/ui_base_types.h"
 #include "ui/gfx/codec/jpeg_codec.h"
 #include "ui/gfx/codec/png_codec.h"
+#include "ui/gfx/geometry/point_conversions.h"
+#include "ui/gfx/geometry/point_f.h"
 #include "url/gurl.h"
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -209,10 +215,22 @@
 #endif
 
 #if BUILDFLAG(IS_CHROMEOS)
+#include "ash/public/cpp/clipboard_history_controller.h"
 #include "ash/wm/window_pin_util.h"
+#include "base/task/sequenced_task_runner.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/test/test_simple_task_runner.h"
 #include "chrome/browser/ash/boca/on_task/on_task_locked_controller.h"
 #include "chrome/browser/ui/chromeos/locked_state/locked_state_controller.h"
+#include "chromeos/ui/clipboard_history/clipboard_history_types.h"
 #include "ui/aura/window.h"
+#include "ui/base/clipboard/clipboard_buffer.h"
+#include "ui/base/clipboard/scoped_clipboard_writer.h"
+#include "ui/events/keycodes/keyboard_codes.h"
+#include "ui/events/test/event_generator.h"
+#include "ui/strings/grit/ui_strings.h"
+#include "ui/views/controls/menu/menu_controller.h"
+#include "ui/views/controls/menu/menu_item_view.h"
 #endif
 
 #if defined(USE_AURA)
@@ -884,6 +902,450 @@ IN_PROC_BROWSER_TEST_F(GlicContextMenuStaleDocumentBrowserTest,
 
   histogram_tester.ExpectUniqueSample(kTextSelectionHistogram, 1, 1);
 }
+
+// Loads a page with a cross-site subframe, for tests of which frame a paste
+// from the context menu lands in.
+class ContextMenuPasteTargetBrowserTestBase
+    : public ContextMenuBrowserTestBase {
+ protected:
+  // The id of the iframe that holds the cross-site subframe.
+  static constexpr char kSubframeId[] = "child-0";
+
+  // Loads an a.com page with a cross-site subframe, and gives the page focus.
+  void SetUpOnMainThread() override {
+    ContextMenuBrowserTestBase::SetUpOnMainThread();
+    host_resolver()->AddRule("*", "127.0.0.1");
+    embedded_test_server()->ServeFilesFromSourceDirectory("content/test/data");
+    ASSERT_TRUE(embedded_test_server()->Start());
+
+    ASSERT_TRUE(ui_test_utils::NavigateToURL(
+        browser(), embedded_test_server()->GetURL(
+                       "a.com", "/cross_site_iframe_factory.html?a(b)")));
+    ASSERT_TRUE(subframe());
+    main_frame()->GetRenderWidgetHost()->Focus();
+    // A renderer focuses the main frame if its page gains focus with no frame
+    // focused. Wait for that so it can't undo the test's focus changes.
+    main_frame()->ForEachRenderFrameHost([](content::RenderFrameHost* frame) {
+      ASSERT_TRUE(
+          content::ExecJs(frame, "", content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+    });
+  }
+
+  WebContents* web_contents() {
+    return browser()->GetTabStripModel()->GetActiveWebContents();
+  }
+
+  content::RenderFrameHost* main_frame() {
+    return web_contents()->GetPrimaryMainFrame();
+  }
+
+  content::RenderFrameHost* subframe() {
+    return content::ChildFrameAt(main_frame(), 0);
+  }
+
+  // Adds a viewport-filling textarea to `frame`.
+  void AddTextarea(content::RenderFrameHost* frame) {
+    ASSERT_TRUE(content::ExecJs(frame, R"(
+      window.textarea = document.createElement('textarea');
+      textarea.style.cssText = 'position:fixed;inset:0;width:100%;height:100%';
+      document.body.appendChild(textarea);
+    )",
+                                content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  }
+
+  // Also focuses the textarea, which makes `frame` the focused frame.
+  void AddFocusedTextarea(content::RenderFrameHost* frame) {
+    ASSERT_NO_FATAL_FAILURE(AddTextarea(frame));
+    ASSERT_TRUE(content::ExecJs(frame, "textarea.focus();",
+                                content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+    ASSERT_TRUE(base::test::RunUntil(
+        [&] { return web_contents()->GetFocusedFrame() == frame; }));
+  }
+
+  // Creates the menu that a right click on `frame`'s textarea would open.
+  std::unique_ptr<TestRenderViewContextMenu> CreateMenuForTextarea(
+      content::RenderFrameHost* frame) {
+    content::ContextMenuParams params;
+    params.is_editable = true;
+    params.edit_flags = blink::ContextMenuDataEditFlags::kCanPaste;
+    auto menu = std::make_unique<TestRenderViewContextMenu>(*frame, params);
+    menu->Init();
+    return menu;
+  }
+
+  // Returns the text in `frame`'s textarea once the frame's widget has handled
+  // its input, which includes paste commands.
+  content::EvalJsResult GetPastedText(content::RenderFrameHost* frame) {
+    content::RunUntilInputProcessed(frame->GetRenderWidgetHost());
+    return content::EvalJs(frame, "textarea.value",
+                           content::EXECUTE_SCRIPT_NO_USER_GESTURE);
+  }
+};
+
+// The context menu must drop its paste commands unless the document it was
+// opened on is still the focused frame. Parameterized on the paste command.
+class ContextMenuPasteTargetBrowserTest
+    : public ContextMenuPasteTargetBrowserTestBase,
+      public testing::WithParamInterface<int> {
+ protected:
+  static constexpr char kClipboardText[] = "text copied from another app";
+
+  void SetUpOnMainThread() override {
+    ContextMenuPasteTargetBrowserTestBase::SetUpOnMainThread();
+    clipboard_.emplace();
+    clipboard_->SetText(kClipboardText);
+  }
+
+  void TearDownOnMainThread() override {
+    clipboard_.reset();
+    ContextMenuPasteTargetBrowserTestBase::TearDownOnMainThread();
+  }
+
+  int command_id() const { return GetParam(); }
+
+  // Executes the paste command on `menu` and expects it to be dropped.
+  void ExecuteAndExpectDropped(TestRenderViewContextMenu& menu) {
+    ASSERT_FALSE(web_contents()->HasRecentInteraction());
+    menu.ExecuteCommand(command_id(), /*event_flags=*/0);
+    // WebContents::Paste() records an interaction that allows clipboard reads.
+    EXPECT_FALSE(web_contents()->HasRecentInteraction());
+  }
+
+  // Right-clicks `point`, in main frame widget coordinates, and executes the
+  // paste command on the menu that opens.
+  void RightClickAndPaste(const gfx::PointF& point) {
+    ContextMenuWaiter menu_waiter(command_id());
+    content::SimulateMouseClickAt(web_contents(), /*modifiers=*/0,
+                                  blink::WebMouseEvent::Button::kRight,
+                                  gfx::ToFlooredPoint(point));
+    menu_waiter.WaitForMenuOpenAndClose();
+    EXPECT_THAT(menu_waiter.GetCapturedEnabledCommandIds(),
+                testing::Contains(command_id()));
+  }
+
+ private:
+  std::optional<content::BrowserTestClipboardScope> clipboard_;
+};
+
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    ContextMenuPasteTargetBrowserTest,
+    testing::Values(IDC_CONTENT_CONTEXT_PASTE,
+                    IDC_CONTENT_CONTEXT_PASTE_AND_MATCH_STYLE),
+    [](const testing::TestParamInfo<int>& info) -> std::string {
+      return info.param == IDC_CONTENT_CONTEXT_PASTE ? "Paste"
+                                                     : "PasteAndMatchStyle";
+    });
+
+IN_PROC_BROWSER_TEST_P(ContextMenuPasteTargetBrowserTest,
+                       DroppedWhenParentTakesFocusFromCrossSiteSubframe) {
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(subframe()));
+  std::unique_ptr<TestRenderViewContextMenu> menu =
+      CreateMenuForTextarea(subframe());
+
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(main_frame()));
+
+  ASSERT_NO_FATAL_FAILURE(ExecuteAndExpectDropped(*menu));
+  EXPECT_EQ("", GetPastedText(main_frame()));
+  EXPECT_EQ("", GetPastedText(subframe()));
+}
+
+// RenderFrameHost::IsFocused() is still true for the main frame here.
+IN_PROC_BROWSER_TEST_P(ContextMenuPasteTargetBrowserTest,
+                       DroppedWhenCrossSiteSubframeTakesFocusFromMainFrame) {
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(main_frame()));
+  std::unique_ptr<TestRenderViewContextMenu> menu =
+      CreateMenuForTextarea(main_frame());
+
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(subframe()));
+
+  ASSERT_NO_FATAL_FAILURE(ExecuteAndExpectDropped(*menu));
+  EXPECT_EQ("", GetPastedText(main_frame()));
+  EXPECT_EQ("", GetPastedText(subframe()));
+}
+
+// The new document is in the same frame, which is still focused.
+IN_PROC_BROWSER_TEST_P(ContextMenuPasteTargetBrowserTest,
+                       DroppedWhenSourceSubframeNavigates) {
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(subframe()));
+  std::unique_ptr<TestRenderViewContextMenu> menu =
+      CreateMenuForTextarea(subframe());
+
+  ASSERT_TRUE(content::NavigateIframeToURL(
+      web_contents(), kSubframeId,
+      embedded_test_server()->GetURL("c.com", "/title1.html")));
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(subframe()));
+
+  ASSERT_NO_FATAL_FAILURE(ExecuteAndExpectDropped(*menu));
+  EXPECT_EQ("", GetPastedText(subframe()));
+}
+
+IN_PROC_BROWSER_TEST_P(ContextMenuPasteTargetBrowserTest,
+                       DroppedWhenSourceSubframeRemoved) {
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(subframe()));
+  std::unique_ptr<TestRenderViewContextMenu> menu =
+      CreateMenuForTextarea(subframe());
+
+  content::RenderFrameDeletedObserver deleted_observer(subframe());
+  ASSERT_TRUE(content::ExecJs(main_frame(),
+                              "document.querySelector('iframe').remove();",
+                              content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  ASSERT_TRUE(deleted_observer.WaitUntilDeleted());
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(main_frame()));
+
+  ASSERT_NO_FATAL_FAILURE(ExecuteAndExpectDropped(*menu));
+  EXPECT_EQ("", GetPastedText(main_frame()));
+}
+
+// A right click focuses the clicked frame before the menu opens.
+IN_PROC_BROWSER_TEST_P(ContextMenuPasteTargetBrowserTest,
+                       PastesAfterRightClickInMainFrame) {
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(subframe()));
+  ASSERT_NO_FATAL_FAILURE(AddTextarea(main_frame()));
+
+  // The main frame's textarea covers the subframe.
+  RightClickAndPaste(gfx::PointF(5, 5));
+
+  EXPECT_EQ(kClipboardText, GetPastedText(main_frame()));
+}
+
+IN_PROC_BROWSER_TEST_P(ContextMenuPasteTargetBrowserTest,
+                       PastesAfterRightClickInCrossSiteSubframe) {
+  ASSERT_NO_FATAL_FAILURE(AddTextarea(subframe()));
+  content::WaitForHitTestData(subframe());
+
+  // The textarea fills the subframe, so the center of the iframe is over it.
+  RightClickAndPaste(
+      content::GetCenterCoordinatesOfElementWithId(main_frame(), kSubframeId));
+
+  EXPECT_EQ(kClipboardText, GetPastedText(subframe()));
+}
+
+#if BUILDFLAG(IS_CHROMEOS)
+// On ChromeOS the context menu can also paste an item from clipboard history,
+// either from its "Paste from clipboard" submenu or from the standalone
+// clipboard history menu that the submenu can open. Ash delivers these pastes
+// from a posted task, so they must be dropped unless the document the menu was
+// opened on is still the focused frame when the paste is delivered.
+class ContextMenuClipboardHistoryPasteTargetBrowserTest
+    : public ContextMenuPasteTargetBrowserTestBase {
+ protected:
+  static constexpr std::string_view kClipboardText =
+      "text copied from another app";
+
+  // Adds `kClipboardText` to clipboard history.
+  void SetUpOnMainThread() override {
+    ContextMenuPasteTargetBrowserTestBase::SetUpOnMainThread();
+    ui::ScopedClipboardWriter(ui::ClipboardBuffer::kCopyPaste)
+        .WriteText(base::ASCIIToUTF16(kClipboardText));
+    ASSERT_TRUE(base::test::RunUntil([] {
+      return ash::ClipboardHistoryController::Get()->HasAvailableHistoryItems();
+    }));
+    // Ash pastes only into the active window.
+    ASSERT_TRUE(browser()->GetWindow()->IsActive());
+  }
+
+  // Returns the "Paste from clipboard" submenu of `menu`, or null if it is
+  // missing or disabled.
+  ui::MenuModel* GetClipboardHistorySubmenu(TestRenderViewContextMenu& menu) {
+    std::optional<std::pair<ui::MenuModel*, size_t>> model_and_index =
+        menu.GetMenuModelAndItemIndex(IDC_CONTENT_PASTE_FROM_CLIPBOARD);
+    if (!model_and_index) {
+      return nullptr;
+    }
+    auto [model, index] = *model_and_index;
+    return model->IsEnabledAt(index) ? model->GetSubmenuModelAt(index)
+                                     : nullptr;
+  }
+
+  // Chooses the clipboard history item in `menu`'s submenu.
+  void ChooseItemInSubmenu(TestRenderViewContextMenu& menu) {
+    ui::MenuModel* submenu = GetClipboardHistorySubmenu(menu);
+    ASSERT_TRUE(submenu);
+    // The submenu lists one item per clipboard history item, then "Show
+    // clipboard history".
+    ASSERT_EQ(2u, submenu->GetItemCount());
+    submenu->ActivatedAt(0);
+  }
+
+  // Chooses "Show clipboard history" in `menu`'s submenu, which opens Ash's
+  // standalone clipboard history menu.
+  void ShowStandaloneMenu(TestRenderViewContextMenu& menu) {
+    ui::MenuModel* submenu = GetClipboardHistorySubmenu(menu);
+    ASSERT_TRUE(submenu);
+    ASSERT_EQ(2u, submenu->GetItemCount());
+    ASSERT_EQ(IDS_APP_SHOW_CLIPBOARD_HISTORY, submenu->GetCommandIdAt(1));
+    submenu->ActivatedAt(1);
+    ASSERT_TRUE(views::MenuController::GetActiveInstance());
+  }
+
+  // Chooses the clipboard history item in the standalone menu with the Enter
+  // key, once the menu has selected it.
+  void ChooseItemInStandaloneMenu() {
+    ASSERT_TRUE(base::test::RunUntil([] {
+      views::MenuController* controller =
+          views::MenuController::GetActiveInstance();
+      // The menu selects its first item right after it shows.
+      return controller && controller->GetSelectedMenuItem() &&
+             controller->GetSelectedMenuItem()->GetParentMenuItem();
+    }));
+    ui::test::EventGenerator(
+        browser()->GetWindow()->GetNativeWindow()->GetRootWindow())
+        .PressAndReleaseKey(ui::VKEY_RETURN);
+  }
+
+  // Runs the task that Ash posts to deliver the paste of a chosen item.
+  void RunPasteTask(const base::HistogramTester& histograms) {
+    // Ash records the chosen item before it posts the task.
+    histograms.ExpectTotalCount(
+        "Ash.ClipboardHistory.ContextMenu.MenuOptionSelected", 1);
+    base::RunLoop run_loop;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, run_loop.QuitClosure());
+    run_loop.Run();
+  }
+
+  void ExpectDropped(const base::HistogramTester& histograms) {
+    // Ash records the paste source only for a paste that it delivers.
+    histograms.ExpectTotalCount("Ash.ClipboardHistory.PasteSource", 0);
+    // WebContents::Paste() records an interaction that allows clipboard reads.
+    EXPECT_FALSE(web_contents()->HasRecentInteraction());
+    EXPECT_EQ("", GetPastedText(main_frame()));
+    EXPECT_EQ("", GetPastedText(subframe()));
+  }
+
+  // Expects the paste in `frame`'s textarea, and in no other textarea.
+  void ExpectPastedInto(content::RenderFrameHost* frame,
+                        const base::HistogramTester& histograms,
+                        chromeos::clipboard_history::ShowSource paste_source) {
+    histograms.ExpectUniqueSample("Ash.ClipboardHistory.PasteSource",
+                                  paste_source, 1);
+    EXPECT_EQ(frame == main_frame() ? kClipboardText : "",
+              GetPastedText(main_frame()));
+    EXPECT_EQ(frame == subframe() ? kClipboardText : "",
+              GetPastedText(subframe()));
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(ContextMenuClipboardHistoryPasteTargetBrowserTest,
+                       SubmenuPasteDroppedWhenParentTakesFocusFromSubframe) {
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(subframe()));
+  std::unique_ptr<TestRenderViewContextMenu> menu =
+      CreateMenuForTextarea(subframe());
+
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(main_frame()));
+
+  base::HistogramTester histograms;
+  ASSERT_NO_FATAL_FAILURE(ChooseItemInSubmenu(*menu));
+  RunPasteTask(histograms);
+  ExpectDropped(histograms);
+}
+
+// Ash delivers the paste from a task that it posts after the item is chosen.
+// Focus that moves in between must not receive the paste.
+IN_PROC_BROWSER_TEST_F(ContextMenuClipboardHistoryPasteTargetBrowserTest,
+                       SubmenuPasteDroppedWhenParentTakesFocusBeforeDelivery) {
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(subframe()));
+  std::unique_ptr<TestRenderViewContextMenu> menu =
+      CreateMenuForTextarea(subframe());
+
+  base::HistogramTester histograms;
+  // Holds the task that Ash posts to deliver the paste.
+  auto delivery_task_runner =
+      base::MakeRefCounted<base::TestSimpleTaskRunner>();
+  {
+    base::SingleThreadTaskRunner::CurrentHandleOverrideForTesting
+        task_runner_override(delivery_task_runner);
+    ASSERT_NO_FATAL_FAILURE(ChooseItemInSubmenu(*menu));
+  }
+  ASSERT_TRUE(delivery_task_runner->HasPendingTask());
+
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(main_frame()));
+
+  delivery_task_runner->RunPendingTasks();
+  ExpectDropped(histograms);
+}
+
+// Ash pastes into whichever view has focus, so focus that leaves the
+// WebContents before delivery must not receive the paste, even though the
+// source frame is still the focused frame within the WebContents.
+IN_PROC_BROWSER_TEST_F(ContextMenuClipboardHistoryPasteTargetBrowserTest,
+                       SubmenuPasteDroppedWhenFocusLeavesWebContents) {
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(main_frame()));
+  ASSERT_NO_FATAL_FAILURE(AddTextarea(subframe()));
+  std::unique_ptr<TestRenderViewContextMenu> menu =
+      CreateMenuForTextarea(main_frame());
+
+  base::HistogramTester histograms;
+  // Holds the task that Ash posts to deliver the paste.
+  auto delivery_task_runner =
+      base::MakeRefCounted<base::TestSimpleTaskRunner>();
+  {
+    base::SingleThreadTaskRunner::CurrentHandleOverrideForTesting
+        task_runner_override(delivery_task_runner);
+    ASSERT_NO_FATAL_FAILURE(ChooseItemInSubmenu(*menu));
+  }
+  ASSERT_TRUE(delivery_task_runner->HasPendingTask());
+
+  chrome::FocusLocationBar(browser());
+  ASSERT_FALSE(main_frame()->GetView()->HasFocus());
+  ASSERT_EQ(main_frame(), web_contents()->GetFocusedFrame());
+
+  delivery_task_runner->RunPendingTasks();
+  ExpectDropped(histograms);
+}
+
+IN_PROC_BROWSER_TEST_F(ContextMenuClipboardHistoryPasteTargetBrowserTest,
+                       SubmenuPastesIntoFocusedSubframe) {
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(subframe()));
+  ASSERT_NO_FATAL_FAILURE(AddTextarea(main_frame()));
+  std::unique_ptr<TestRenderViewContextMenu> menu =
+      CreateMenuForTextarea(subframe());
+
+  base::HistogramTester histograms;
+  ASSERT_NO_FATAL_FAILURE(ChooseItemInSubmenu(*menu));
+  RunPasteTask(histograms);
+  ExpectPastedInto(
+      subframe(), histograms,
+      chromeos::clipboard_history::ShowSource::kRenderViewContextSubmenu);
+}
+
+// The standalone menu doesn't open from a cross-site subframe, whose
+// RenderFrameHost has no native view to anchor it to. But a cross-site subframe
+// can take focus while the menu is open on the main frame.
+IN_PROC_BROWSER_TEST_F(ContextMenuClipboardHistoryPasteTargetBrowserTest,
+                       StandaloneMenuPasteDroppedWhenSubframeTakesFocus) {
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(main_frame()));
+  std::unique_ptr<TestRenderViewContextMenu> menu =
+      CreateMenuForTextarea(main_frame());
+  ASSERT_NO_FATAL_FAILURE(ShowStandaloneMenu(*menu));
+
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(subframe()));
+  // The standalone menu stays open when the page moves focus.
+  ASSERT_TRUE(views::MenuController::GetActiveInstance());
+
+  base::HistogramTester histograms;
+  ASSERT_NO_FATAL_FAILURE(ChooseItemInStandaloneMenu());
+  RunPasteTask(histograms);
+  ExpectDropped(histograms);
+}
+
+IN_PROC_BROWSER_TEST_F(ContextMenuClipboardHistoryPasteTargetBrowserTest,
+                       StandaloneMenuPastesIntoFocusedMainFrame) {
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(main_frame()));
+  ASSERT_NO_FATAL_FAILURE(AddTextarea(subframe()));
+  std::unique_ptr<TestRenderViewContextMenu> menu =
+      CreateMenuForTextarea(main_frame());
+  ASSERT_NO_FATAL_FAILURE(ShowStandaloneMenu(*menu));
+
+  base::HistogramTester histograms;
+  ASSERT_NO_FATAL_FAILURE(ChooseItemInStandaloneMenu());
+  RunPasteTask(histograms);
+  ExpectPastedInto(
+      main_frame(), histograms,
+      chromeos::clipboard_history::ShowSource::kRenderViewContextMenu);
+}
+#endif  // BUILDFLAG(IS_CHROMEOS)
 
 // TODO(crbug.com/455524503): De-flake and re-enable on ChromeOS.
 #if BUILDFLAG(IS_CHROMEOS)
@@ -3001,15 +3463,8 @@ IN_PROC_BROWSER_TEST_F(ContextMenuBrowserTest, OpenProfileNoneReferrer) {
 class LensBrowserBaseTest : public InProcessBrowserTest {
  protected:
   void SetUp() override {
-    // The test server must start first, so that we know the port that the test
-    // server is using.
     ASSERT_TRUE(embedded_test_server()->Start());
-    feature_list_.InitWithFeaturesAndParameters(
-        {
-            {lens::features::kLensStandalone,
-             {{lens::features::kHomepageURLForLens.name, GetLensURL().spec()}}},
-        },
-        /*disabled_features=*/{lens::features::kLensOverlay});
+    feature_list_.InitAndDisableFeature(lens::features::kLensOverlay);
     InProcessBrowserTest::SetUp();
   }
   void SetUpOnMainThread() override {
@@ -3068,7 +3523,7 @@ class LensBrowserBaseTest : public InProcessBrowserTest {
   }
 
   GURL GetLensURL() {
-    return GURL(lens::features::GetHomepageURLForLens() + "upload");
+    return GURL(std::string(lens::kHomepageURLForLens) + "upload");
   }
 
   GURL GetNonGoogleRegionSearchURL() {

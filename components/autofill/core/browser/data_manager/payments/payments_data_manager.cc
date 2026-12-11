@@ -19,6 +19,7 @@
 #include "base/check.h"
 #include "base/check_op.h"
 #include "base/containers/extend.h"
+#include "base/containers/flat_set.h"
 #include "base/containers/span.h"
 #include "base/containers/to_vector.h"
 #include "base/feature_list.h"
@@ -43,6 +44,7 @@
 #include "components/autofill/core/browser/data_model/payments/credit_card_cloud_token_data.h"
 #include "components/autofill/core/browser/data_model/payments/ewallet.h"
 #include "components/autofill/core/browser/data_model/payments/payment_instrument.h"
+#include "components/autofill/core/browser/foundations/autofill_client.h"
 #include "components/autofill/core/browser/geo/autofill_country.h"
 #include "components/autofill/core/browser/integrators/optimization_guide/autofill_optimization_guide_decider.h"
 #include "components/autofill/core/browser/metrics/autofill_metrics.h"
@@ -79,6 +81,7 @@
 #include "components/sync/service/sync_user_settings.h"
 #include "components/webdata/common/web_data_results.h"
 #include "components/webdata/common/web_data_service_base.h"
+#include "url/gurl.h"
 #include "url/origin.h"
 
 #if BUILDFLAG(IS_ANDROID)
@@ -928,7 +931,7 @@ PaymentsDataManager::GetCreditCardCloudTokenData() const {
 
 std::vector<const AutofillOfferData*> PaymentsDataManager::GetAutofillOffers()
     const {
-  if (!IsAutofillWalletImportEnabled() || !IsAutofillPaymentMethodsEnabled()) {
+  if (!IsAutofillWalletImportEnabled() || !IsAutofillOffersEnabled()) {
     return {};
   }
   return base::ToVector<const AutofillOfferData*>(
@@ -955,7 +958,7 @@ PaymentsDataManager::GetActiveAutofillPromoCodeOffers() const {
   // TODO(crbug.com/546252995): Drop empty promo codes at the sync
   // bridge / disk loading level instead of filtering them here.
   std::erase_if(active_promo_code_offers, [](const AutofillOfferData* offer) {
-    return !offer->IsActive() || offer->GetPromoCode().empty();
+    return !offer->IsActive() || offer->promo_code().empty();
   });
   return active_promo_code_offers;
 }
@@ -982,6 +985,15 @@ PaymentsDataManager::GetActiveAutofillPromoCodeOffersForOrigin(
                 [&origin](const AutofillOfferData* offer) {
                   return !offer->IsEligibleForOrigin(origin);
                 });
+  // `GetAutofillOffers()` only checks global policy rules, so check
+  // site-specific ones for `origin` here.
+  if (!promo_code_offers_for_origin.empty() && pref_service_ &&
+      AutofillPolicyService::IsAutofillTypeBlockedByPolicyFromPref(
+          *pref_service_, origin,
+          AutofillPolicyService::
+              GetOffersAndLoyaltyCardsPolicyDataCategory())) {
+    return {};
+  }
   return promo_code_offers_for_origin;
 }
 
@@ -1079,6 +1091,16 @@ void PaymentsDataManager::SetPrefService(PrefService* pref_service) {
       prefs::kAutofillBnplEnabled,
       base::BindRepeating(&PaymentsDataManager::OnBnplEnabledPrefChange,
                           base::Unretained(this)));
+  // `GetAutofillOffers()` depends on this pref, so observers must be notified
+  // when it changes.
+  pref_registrar_.Add(prefs::kAutofillOffersAndLoyaltyCardsEnabled,
+                      base::BindRepeating(&PaymentsDataManager::NotifyObservers,
+                                          base::Unretained(this)));
+  // The `AutofillSettings` policy can block payments data and offers, so
+  // observers must be notified when it changes.
+  pref_registrar_.Add(prefs::kAutofillTypesBlocked,
+                      base::BindRepeating(&PaymentsDataManager::NotifyObservers,
+                                          base::Unretained(this)));
 }
 
 bool PaymentsDataManager::IsAutofillBnplPrefEnabled() const {
@@ -1158,6 +1180,17 @@ bool PaymentsDataManager::IsAutofillPaymentMethodsEnabled() const {
   return !AutofillPolicyService::IsAutofillTypeBlockedByPolicyFromPref(
       *pref_service_, GURL(),
       AutofillClient::AutofillPolicyDataCategory::kPayments);
+}
+
+bool PaymentsDataManager::IsAutofillOffersEnabled() const {
+  const AutofillClient::AutofillPolicyDataCategory category =
+      AutofillPolicyService::GetOffersAndLoyaltyCardsPolicyDataCategory();
+  if (category == AutofillClient::AutofillPolicyDataCategory::kPayments) {
+    return IsAutofillPaymentMethodsEnabled();
+  }
+  return pref_service_ &&
+         !AutofillPolicyService::IsAutofillTypeBlockedByPolicyFromPref(
+             *pref_service_, GURL(), category);
 }
 
 bool PaymentsDataManager::IsAutofillHasSeenIbanPrefEnabled() const {
@@ -2280,8 +2313,9 @@ void PaymentsDataManager::ProcessCardArtUrlChanges() {
   }
   if (!updated_urls.empty()) {
     image_fetcher_->FetchCreditCardArtImagesForURLs(
-        updated_urls, {AutofillImageFetcherBase::ImageSize::kSmall,
-                       AutofillImageFetcherBase::ImageSize::kLarge});
+        base::flat_set<GURL>(std::move(updated_urls)).extract(),
+        {AutofillImageFetcherBase::ImageSize::kSmall,
+         AutofillImageFetcherBase::ImageSize::kLarge});
   }
 }
 
@@ -2322,7 +2356,8 @@ void PaymentsDataManager::OnMaskedBankAccountsRefreshed() {
     updated_urls.emplace_back(display_icon_url);
   }
   if (!updated_urls.empty() && image_fetcher_) {
-    image_fetcher_->FetchPixAccountImagesForURLs(updated_urls);
+    image_fetcher_->FetchPixAccountImagesForURLs(
+        base::flat_set<GURL>(std::move(updated_urls)).extract());
   }
 }
 
@@ -2347,7 +2382,7 @@ void PaymentsDataManager::OnPaymentInstrumentsRefreshed(
   }
   if (!updated_urls.empty()) {
     image_fetcher_->FetchCreditCardArtImagesForURLs(
-        updated_urls,
+        base::flat_set<GURL>(std::move(updated_urls)).extract(),
         base::span_from_ref(AutofillImageFetcherBase::ImageSize::kLarge));
   }
 }

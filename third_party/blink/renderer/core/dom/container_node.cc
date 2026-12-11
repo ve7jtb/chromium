@@ -23,8 +23,8 @@
 
 #include "third_party/blink/renderer/core/dom/container_node.h"
 
-#include <algorithm>
 
+#include "base/check_deref.h"
 #include "base/compiler_specific.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_get_html_options.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_union_sethtmlunsafeoptions_trustedhtmlparseroptions.h"
@@ -105,48 +105,23 @@ namespace blink {
 
 namespace {
 
-// This class is helpful to detect necessity of
-// RecheckNodeInsertionStructuralPrereq() after removeChild*() inside
-// InsertBefore(), AppendChild(), and ReplaceChild().
-//
-// After removeChild*(), we can detect necessity of
-// RecheckNodeInsertionStructuralPrereq() by
-//  - DOM tree version of |node_document_| was increased by at most one.
-//  - If |node| and |parent| are in different documents, Document for
-//    |parent| must not be changed.
+// Detects whether synchronous events (e.g. `blur`, `unload`) dispatched during
+// child removal inside InsertBefore(), AppendChild(), AppendChildren(), or
+// ReplaceChild() mutated any DOM tree, requiring
+// RecheckNodeInsertionStructuralPrereq().
 class DOMTreeMutationDetector {
   STACK_ALLOCATED();
 
  public:
-  DOMTreeMutationDetector(const Node& node, const Node& parent)
-      : node_(&node),
-        node_document_(&node.GetDocument()),
-        parent_document_(&parent.GetDocument()),
-        parent_(&parent),
-        original_node_document_version_(node_document_->DomTreeVersion()),
-        original_parent_document_version_(parent_document_->DomTreeVersion()) {}
+  DOMTreeMutationDetector()
+      : original_global_tree_version_(Document::GlobalTreeVersion()) {}
 
-  bool NeedsRecheck() {
-    if (node_document_ != node_->GetDocument()) {
-      return false;
-    }
-    if (node_document_->DomTreeVersion() > original_node_document_version_ + 1)
-      return false;
-    if (parent_document_ != parent_->GetDocument())
-      return false;
-    if (node_document_ == parent_document_)
-      return true;
-    return parent_document_->DomTreeVersion() ==
-           original_parent_document_version_;
+  bool NeedsRecheck() const {
+    return Document::GlobalTreeVersion() > original_global_tree_version_ + 1;
   }
 
  private:
-  const Node* const node_;
-  Document* const node_document_;
-  Document* const parent_document_;
-  const Node* const parent_;
-  const uint64_t original_node_document_version_;
-  const uint64_t original_parent_document_version_;
+  const uint64_t original_global_tree_version_;
 };
 
 // Out-of-line so the virtual call does not bloat or increase register pressure
@@ -447,23 +422,37 @@ void ContainerNode::InsertNodeVector(
       DCHECK(target_node);
       DCHECK(!target_node->parentNode());
       Node& child = *target_node;
+      Document& document = GetDocument();
+      const bool is_state_preserving_atomic_move =
+          document.IsNodeBeingAtomicallyMoved(child);
+      auto suspend_atomic_move =
+          Document::SuspendAtomicMoveSubtreeScope::SuspendUnlessMovingNode(
+              document, child);
       mutator(*this, child, next);
       ChildListMutationScope(*this).ChildAdded(child);
-      if (RuntimeEnabledFeatures::
-              SendSlotChangeSignalAfterNodeInsertedEnabled()) {
-        probe::DidInsertDOMNode(&child);
-        NotifyNodeInsertedInternal(child, post_insertion_notification_targets);
-        if (GetDocument().MayContainShadowRoots()) {
-          child.CheckSlotChangeAfterInserted();
-        }
-      } else {
-        if (GetDocument().MayContainShadowRoots()) {
-          child.CheckSlotChangeAfterInserted();
-        }
-        probe::DidInsertDOMNode(&child);
-        NotifyNodeInsertedInternal(child, post_insertion_notification_targets);
-      }
+      NotifyNodeInsertedWithSlotChangeSignal(
+          child, is_state_preserving_atomic_move
+                     ? nullptr
+                     : &post_insertion_notification_targets);
     }
+  }
+}
+
+void ContainerNode::NotifyNodeInsertedWithSlotChangeSignal(
+    Node& child,
+    NodeVector* post_insertion_notification_targets) {
+  if (RuntimeEnabledFeatures::SendSlotChangeSignalAfterNodeInsertedEnabled()) {
+    probe::DidInsertDOMNode(&child);
+    NotifyNodeInsertedInternal(child, post_insertion_notification_targets);
+    if (GetDocument().MayContainShadowRoots()) {
+      child.CheckSlotChangeAfterInserted();
+    }
+  } else {
+    if (GetDocument().MayContainShadowRoots()) {
+      child.CheckSlotChangeAfterInserted();
+    }
+    probe::DidInsertDOMNode(&child);
+    NotifyNodeInsertedInternal(child, post_insertion_notification_targets);
   }
 }
 
@@ -471,6 +460,13 @@ void ContainerNode::DidInsertNodeVector(
     const NodeVector& targets,
     Node* next,
     const NodeVector& post_insertion_notification_targets) {
+  // Atomic moves only ever insert a single node, so multi-node insertions
+  // always suspend atomic-move tracking.
+  auto suspend_atomic_move =
+      targets.size() == 1
+          ? Document::SuspendAtomicMoveSubtreeScope::SuspendUnlessMovingNode(
+                GetDocument(), *targets[0])
+          : Document::SuspendAtomicMoveSubtreeScope::Suspend(GetDocument());
   Node* unchanged_previous =
       targets.size() > 0 ? targets[0]->previousSibling() : nullptr;
   for (const auto& target_node : targets) {
@@ -547,12 +543,12 @@ void ContainerNode::InsertBefore(const VectorOf<Node>& new_children,
       ref_child = new_child->nextSibling();
     }
 
-    DOMTreeMutationDetector detector(*new_child, *this);
+    DOMTreeMutationDetector detector;
     new_child->remove(exception_state);
     if (exception_state.HadException()) {
       return;
     }
-    if (!detector.NeedsRecheck() &&
+    if (detector.NeedsRecheck() &&
         !RecheckNodeInsertionStructuralPrereq(new_children, ref_child,
                                               exception_state)) {
       return;
@@ -563,7 +559,7 @@ void ContainerNode::InsertBefore(const VectorOf<Node>& new_children,
   // 5. Insert node into parent before reference child.
   NodeVector post_insertion_notification_targets;
   {
-    SlotAssignmentRecalcForbiddenScope forbid_slot_recalc(GetDocument());
+    SlotAssignmentRecalcForbiddenScope forbid_slot_recalc;
     ChildListMutationScope mutation(*this);
     InsertNodeVector(new_children, ref_child, AdoptAndInsertBefore(),
                      post_insertion_notification_targets);
@@ -600,11 +596,11 @@ Node* ContainerNode::InsertBefore(Node* new_child,
 
   // 4. Adopt node into parent’s node document.
   NodeVector targets;
-  DOMTreeMutationDetector detector(*new_child, *this);
+  DOMTreeMutationDetector detector;
   if (!CollectChildrenAndRemoveFromOldParent(*new_child, targets,
                                              exception_state))
     return new_child;
-  if (!detector.NeedsRecheck()) {
+  if (detector.NeedsRecheck()) {
     if (!RecheckNodeInsertionStructuralPrereq(targets, ref_child,
                                               exception_state))
       return new_child;
@@ -613,7 +609,7 @@ Node* ContainerNode::InsertBefore(Node* new_child,
   // 5. Insert node into parent before reference child.
   NodeVector post_insertion_notification_targets;
   {
-    SlotAssignmentRecalcForbiddenScope forbid_slot_recalc(GetDocument());
+    SlotAssignmentRecalcForbiddenScope forbid_slot_recalc;
     ChildListMutationScope mutation(*this);
     InsertNodeVector(targets, ref_child, AdoptAndInsertBefore(),
                      post_insertion_notification_targets);
@@ -637,7 +633,7 @@ void ContainerNode::InsertBeforeCommon(Node& next_child, Node& new_child) {
   SlotAssignmentRecalcInProgressScope::CheckNotActive(
       SlotAssignmentInvariant::kNoDOMMutation);
   // Use insertBefore if you need to handle reparenting.
-  DCHECK(!new_child.parentNode());
+  CHECK(!new_child.parentNode());
   DCHECK(!new_child.HasNextSibling());
   DCHECK(!new_child.HasPreviousSibling());
   DCHECK(!new_child.IsShadowRoot());
@@ -673,6 +669,7 @@ void ContainerNode::AppendChildCommon(Node& child) {
   // See InsertBeforeCommon().
   SlotAssignmentRecalcInProgressScope::CheckNotActive(
       SlotAssignmentInvariant::kNoDOMMutation);
+  CHECK(!child.parentNode());
 
   child.SetParentNode(this);
   if (lastChild()) {
@@ -774,12 +771,12 @@ void ContainerNode::ReplaceChild(const VectorOf<Node>& new_children,
     // Though the following CollectChildrenAndRemoveFromOldParent() also calls
     // RemoveChild(), we'd like to call RemoveChild() here to make a separated
     // MutationRecord.
-    DOMTreeMutationDetector detector(*new_child, *this);
+    DOMTreeMutationDetector detector;
     new_child->remove(exception_state);
     if (exception_state.HadException()) {
       return;
     }
-    if (!detector.NeedsRecheck()) {
+    if (detector.NeedsRecheck()) {
       needs_recheck = true;
     }
   }
@@ -797,22 +794,12 @@ void ContainerNode::ReplaceChild(const VectorOf<Node>& new_children,
     //    1. Set removedNodes to a list solely containing child.
     //    2. Remove child from its parent with the suppress observers flag set.
     if (ContainerNode* old_child_parent = old_child->parentNode()) {
-      DOMTreeMutationDetector detector(*old_child, *this);
+      DOMTreeMutationDetector detector;
       old_child_parent->RemoveChild(old_child, exception_state);
       if (exception_state.HadException()) {
         return;
       }
-      if (!detector.NeedsRecheck()) {
-        needs_recheck = true;
-      }
-      // The detector above only watches this node's document. Synchronous
-      // event handlers run during the removal (e.g. `blur`) could have
-      // inserted one of `new_children` into a different document, so a
-      // recheck is needed if any of them is not in this document.
-      if (!needs_recheck &&
-          std::ranges::any_of(new_children, [this](const Node* child) {
-            return child->GetDocument() != GetDocument();
-          })) {
+      if (detector.NeedsRecheck()) {
         needs_recheck = true;
       }
     }
@@ -822,7 +809,7 @@ void ContainerNode::ReplaceChild(const VectorOf<Node>& new_children,
       return;
     }
 
-    SlotAssignmentRecalcForbiddenScope forbid_slot_recalc(GetDocument());
+    SlotAssignmentRecalcForbiddenScope forbid_slot_recalc;
 
     // 10. Adopt node into parent’s node document.
     // 14. Insert node into parent before reference child with the suppress
@@ -872,12 +859,13 @@ Node* ContainerNode::ReplaceChild(Node* new_child,
   // RemoveChild(), we'd like to call RemoveChild() here to make a separated
   // MutationRecord.
   if (ContainerNode* new_child_parent = new_child->parentNode()) {
-    DOMTreeMutationDetector detector(*new_child, *this);
+    DOMTreeMutationDetector detector;
     new_child_parent->RemoveChild(new_child, exception_state);
     if (exception_state.HadException())
       return nullptr;
-    if (!detector.NeedsRecheck())
+    if (detector.NeedsRecheck()) {
       needs_recheck = true;
+    }
   }
 
   NodeVector targets;
@@ -894,23 +882,24 @@ Node* ContainerNode::ReplaceChild(Node* new_child,
     //    1. Set removedNodes to a list solely containing child.
     //    2. Remove child from its parent with the suppress observers flag set.
     if (ContainerNode* old_child_parent = old_child->parentNode()) {
-      DOMTreeMutationDetector detector(*old_child, *this);
+      DOMTreeMutationDetector detector;
       old_child_parent->RemoveChild(old_child, exception_state);
       if (exception_state.HadException())
         return nullptr;
-      if (!detector.NeedsRecheck())
+      if (detector.NeedsRecheck()) {
         needs_recheck = true;
+      }
     }
 
-    SlotAssignmentRecalcForbiddenScope forbid_slot_recalc(GetDocument());
+    SlotAssignmentRecalcForbiddenScope forbid_slot_recalc;
 
     // 13. Let nodes be node’s children if node is a DocumentFragment node, and
     // a list containing solely node otherwise.
-    DOMTreeMutationDetector detector(*new_child, *this);
+    DOMTreeMutationDetector detector;
     if (!CollectChildrenAndRemoveFromOldParent(*new_child, targets,
                                                exception_state))
       return old_child;
-    if (!detector.NeedsRecheck() || needs_recheck) {
+    if (detector.NeedsRecheck() || needs_recheck) {
       if (!RecheckNodeInsertionStructuralPrereq(targets, next, exception_state))
         return old_child;
     }
@@ -944,8 +933,9 @@ void ContainerNode::WillRemoveChild(Node& child) {
 
   // Only disconnect subframes in the non-state-preserving-atomic-move case,
   // i.e., the traditional case where we intend to *fully* remove a node from
-  // the tree, instead of atomically re-inserting it.
-  if (!GetDocument().StatePreservingAtomicMoveInProgress()) {
+  // the tree, instead of atomically re-inserting it. Collateral removals
+  // triggered inside DOM hooks during an atomic move still disconnect frames.
+  if (!GetDocument().IsNodeBeingAtomicallyMoved(child)) {
     CHECK_EQ(GetDocument(), child.GetDocument());
     ChildFrameDisconnector(
         child, ChildFrameDisconnector::DisconnectReason::kDisconnectSelf)
@@ -984,14 +974,11 @@ void ContainerNode::WillRemoveChildren() {
     probe::WillRemoveDOMNode(&child);
   }
 
-  // Only disconnect subframes in the non-state-preserving-atomic-move case,
-  // i.e., the traditional case where we intend to *fully* remove a node from
-  // the tree, instead of atomically re-inserting it.
-  if (!GetDocument().StatePreservingAtomicMoveInProgress()) {
-    ChildFrameDisconnector(
-        *this, ChildFrameDisconnector::DisconnectReason::kDisconnectSelf)
-        .Disconnect(ChildFrameDisconnector::kDescendantsOnly);
-  }
+  // `RemoveChildren()` is never an atomic move (`moveBefore()` moves a single
+  // node), so always disconnect subframes even during a nested removal.
+  ChildFrameDisconnector(
+      *this, ChildFrameDisconnector::DisconnectReason::kDisconnectSelf)
+      .Disconnect(ChildFrameDisconnector::kDescendantsOnly);
 }
 
 LayoutBox* ContainerNode::GetLayoutBoxForScrolling() const {
@@ -1052,6 +1039,10 @@ bool ContainerNode::RemoveChildInternal(Node& old_child,
   // originating element without being linked in its child list).
   CHECK(IsInParentChildList(old_child));
 
+  auto suspend_atomic_move =
+      Document::SuspendAtomicMoveSubtreeScope::SuspendUnlessMovingNode(
+          GetDocument(), old_child);
+
   GetDocument().RemoveFocusedElementOfSubtree(old_child);
 
   // Events fired when blurring currently focused node might have moved this
@@ -1096,6 +1087,7 @@ bool ContainerNode::RemoveChildInternal(Node& old_child,
   Node* prev = old_child.previousSibling();
   Node* next = old_child.nextSibling();
   {
+    SlotAssignmentRecalcForbiddenScope forbid_slot_recalc;
     StyleEngine::DOMRemovalScope style_scope(engine);
     RemoveBetween(prev, next, old_child);
     NotifyNodeRemoved(old_child);
@@ -1125,6 +1117,125 @@ Node* ContainerNode::RemoveChild(Node* old_child) {
   return RemoveChild(old_child, ASSERT_NO_EXCEPTION);
 }
 
+namespace {
+
+void RestoreConnectedFlagSubtree(Node& root) {
+  for (Node& node : NodeTraversal::InclusiveDescendantsOf(root)) {
+    node.RestoreConnectedFlagForAtomicMove();
+    if (ShadowRoot* shadow_root = node.GetShadowRoot()) {
+      RestoreConnectedFlagSubtree(*shadow_root);
+    }
+  }
+}
+
+}  // namespace
+
+void ContainerNode::MoveNode(Node& node, Node* ref_child) {
+  Document& document = GetDocument();
+  ContainerNode& old_parent = CHECK_DEREF(node.parentNode());
+  CHECK(document.IsNodeBeingAtomicallyMoved(node));
+  CHECK(ScriptForbiddenScope::IsScriptForbidden());
+  CHECK_EQ(old_parent.isConnected(), isConnected());
+  CHECK(IsInParentChildList(node));
+
+  {
+    // Unlike `RemoveChildInternal()`, both `ScriptForbiddenScope` and
+    // `IsNodeBeingAtomicallyMoved(node)` are active here, so
+    // `RemoveFocusedElementOfSubtree()` does not clear focus / fire `blur` and
+    // `WillRemoveChild()` skips `ChildFrameDisconnector`. Neither can dispatch
+    // events or run script, so `node.parentNode()` cannot change.
+    EventDispatchForbiddenScope assert_no_event_dispatch;
+    document.RemoveFocusedElementOfSubtree(node);
+    old_parent.WillRemoveChild(node);
+  }
+  CHECK_EQ(node.parentNode(), &old_parent);
+
+  if (!old_parent.GetForceReattachLayoutTree() &&
+      ShouldMergeCombinedTextAfterRemoval(node)) [[unlikely]] {
+    old_parent.SetForceReattachLayoutTree();
+  }
+
+  probe::WillInsertDOMNode(this);
+
+  Node* old_prev = node.previousSibling();
+  Node* old_next = node.nextSibling();
+  StyleEngine& engine = document.GetStyleEngine();
+  {
+    StyleEngine::DetachLayoutTreeScope detach_scope(engine);
+    {
+      SlotAssignmentRecalcForbiddenScope forbid_slot_recalc;
+      EventDispatchForbiddenScope assert_no_event_dispatch;
+
+      // 1. Unlink from `old_parent` and run `RemovedFrom()` notifications.
+      {
+        TreeOrderedMap::RemoveScope tree_remove_scope;
+        StyleEngine::DOMRemovalScope style_scope(engine);
+        old_parent.RemoveBetween(old_prev, old_next, node);
+        old_parent.NotifyNodeRemoved(node);
+      }
+
+      // Notify `StyleEngine` while `node` is still disconnected (before
+      // `RestoreConnectedFlagSubtree()`) so `StyleInvalidationRoot` and
+      // `StyleRecalcRoot` clear stale child-dirty bits on `old_parent`'s
+      // ancestors if the root was inside the moved subtree.
+      engine.ChildrenRemoved(old_parent);
+
+      // 2. Relink into `this` before `ref_child`. Both `ScriptForbiddenScope`
+      // and `EventDispatchForbiddenScope` were held across step 1, so script
+      // could not mutate the tree (hence no `DOMTreeMutationDetector` /
+      // `RecheckNodeInsertionStructuralPrereq` is needed). Verify that internal
+      // `RemovedFrom()` hooks did not re-insert `node` or detach `ref_child`.
+      CHECK(!node.parentNode());
+      CHECK(!ref_child || ref_child->parentNode() == this);
+      if (ref_child) {
+        AdoptAndInsertBefore()(*this, node, ref_child);
+      } else {
+        AdoptAndAppendChild()(*this, node, nullptr);
+      }
+      if (node.IsContainerNode() || node.IsTextNode()) {
+        node.ClearFlatTreeNodeDataIfHostChanged(*this);
+      }
+      ChildListMutationScope(*this).ChildAdded(node);
+
+      // 3. Restore `kIsConnectedFlag` across the moved subtree before running
+      // `InsertedInto()` notifications so hooks never observe a
+      // half-disconnected state.
+      if (isConnected()) {
+        RestoreConnectedFlagSubtree(node);
+      }
+
+      // 4. Notify inserted into `this` (passing null for post-insertion
+      // targets because atomic moves must not run post-insertion steps).
+      NotifyNodeInsertedWithSlotChangeSignal(
+          node, /*post_insertion_notification_targets=*/nullptr);
+
+      // Mark both hosts dirty for slot assignment before leaving the forbidden
+      // scope so neither `ChildrenChanged()` sees stale slot state.
+      // `Element::ChildrenChanged()` will also call
+      // `SetNeedsAssignmentRecalc()` again (a cheap no-op once already dirty),
+      // but both hosts must be marked before the first `ChildrenChanged()`
+      // runs.
+      if (ShadowRoot* old_shadow_root = old_parent.GetShadowRoot()) {
+        old_shadow_root->SetNeedsAssignmentRecalc();
+      }
+      if (ShadowRoot* new_shadow_root = GetShadowRoot()) {
+        new_shadow_root->SetNeedsAssignmentRecalc();
+      }
+    }
+
+    // Both `old_parent` and `this` now reflect the final DOM tree, so it is
+    // safe to run `ChildrenChanged()` notifications outside the forbidden
+    // scopes.
+    old_parent.ChildrenChanged(ChildrenChange::ForRemoval(
+        node, old_prev, old_next, ChildrenChangeSource::kAPI));
+  }
+
+  ChildrenChanged(ChildrenChange::ForInsertion(node, node.previousSibling(),
+                                               node.nextSibling(),
+                                               ChildrenChangeSource::kAPI));
+  SoftNavigationHeuristics::InsertedNode(&node, /*container_node=*/this);
+}
+
 void ContainerNode::RemoveBetween(Node* previous_child,
                                   Node* next_child,
                                   Node& old_child) {
@@ -1136,7 +1247,7 @@ void ContainerNode::RemoveBetween(Node* previous_child,
   DCHECK_EQ(old_child.parentNode(), this);
 
   if (InActiveDocument()) {
-    if (!GetDocument().StatePreservingAtomicMoveInProgress()) {
+    if (!GetDocument().IsNodeBeingAtomicallyMoved(old_child)) {
       old_child.DetachLayoutTree();
     } else if (IsInShadowTree() &&
                GetDocument().StatePreservingAtomicMoveBetweenTrees() &&
@@ -1187,6 +1298,9 @@ void ContainerNode::RemoveChildren() {
   if (!first_child_)
     return;
 
+  auto suspend_atomic_move =
+      Document::SuspendAtomicMoveSubtreeScope::Suspend(GetDocument());
+
   // Do any prep work needed before actually starting to detach
   // and remove... e.g. stop loading frames, fire unload events.
   WillRemoveChildren();
@@ -1214,6 +1328,7 @@ void ContainerNode::RemoveChildren() {
     StyleEngine::DetachLayoutTreeScope detach_scope(engine);
     bool has_element_child = false;
     {
+      SlotAssignmentRecalcForbiddenScope forbid_slot_recalc;
       StyleEngine::DOMRemovalScope style_scope(engine);
       EventDispatchForbiddenScope assert_no_event_dispatch;
       ScriptForbiddenScope forbid_script;
@@ -1252,12 +1367,12 @@ void ContainerNode::AppendChildren(const VectorOf<Node>& new_children,
     // If there's exactly one child then Node::ConvertNodeUnionsIntoNodes
     // didn't remove it from the old parent.
     Node* new_child = new_children[0];
-    DOMTreeMutationDetector detector(*new_child, *this);
+    DOMTreeMutationDetector detector;
     new_child->remove(exception_state);
     if (exception_state.HadException()) {
       return;
     }
-    if (!detector.NeedsRecheck() &&
+    if (detector.NeedsRecheck() &&
         !RecheckNodeInsertionStructuralPrereq(new_children, nullptr,
                                               exception_state)) {
       return;
@@ -1266,7 +1381,7 @@ void ContainerNode::AppendChildren(const VectorOf<Node>& new_children,
 
   NodeVector post_insertion_notification_targets;
   {
-    SlotAssignmentRecalcForbiddenScope forbid_slot_recalc(GetDocument());
+    SlotAssignmentRecalcForbiddenScope forbid_slot_recalc;
     ChildListMutationScope mutation(*this);
     InsertNodeVector(new_children, nullptr, AdoptAndAppendChild(),
                      post_insertion_notification_targets);
@@ -1286,11 +1401,11 @@ Node* ContainerNode::AppendChild(Node* new_child,
   }
 
   NodeVector targets;
-  DOMTreeMutationDetector detector(*new_child, *this);
+  DOMTreeMutationDetector detector;
   if (!CollectChildrenAndRemoveFromOldParent(*new_child, targets,
                                              exception_state))
     return new_child;
-  if (!detector.NeedsRecheck()) {
+  if (detector.NeedsRecheck()) {
     if (!RecheckNodeInsertionStructuralPrereq(targets, nullptr,
                                               exception_state))
       return new_child;
@@ -1298,7 +1413,7 @@ Node* ContainerNode::AppendChild(Node* new_child,
 
   NodeVector post_insertion_notification_targets;
   {
-    SlotAssignmentRecalcForbiddenScope forbid_slot_recalc(GetDocument());
+    SlotAssignmentRecalcForbiddenScope forbid_slot_recalc;
     ChildListMutationScope mutation(*this);
     InsertNodeVector(targets, nullptr, AdoptAndAppendChild(),
                      post_insertion_notification_targets);
@@ -1365,7 +1480,7 @@ void ContainerNode::ParserAppendChildInDocumentFragment(Node* new_child) {
   // TODO(sky): This has to happen for every add. It seems like it should be
   // better factored.
   ChildListMutationScope(*this).ChildAdded(*new_child);
-  probe::DidInsertDOMNode(this);
+  probe::DidInsertDOMNode(new_child);
 }
 
 void ContainerNode::ParserFinishedBuildingDocumentFragment(
@@ -1439,13 +1554,23 @@ void ContainerNode::NotifyNodeInserted(Node& root,
 #endif
   DCHECK(!root.IsShadowRoot());
 
-  if (GetDocument().MayContainShadowRoots())
+  Document& document = GetDocument();
+  const bool is_state_preserving_atomic_move =
+      document.IsNodeBeingAtomicallyMoved(root);
+  auto suspend_atomic_move =
+      Document::SuspendAtomicMoveSubtreeScope::SuspendUnlessMovingNode(document,
+                                                                       root);
+
+  if (document.MayContainShadowRoots()) {
     root.CheckSlotChangeAfterInserted();
+  }
 
   probe::DidInsertDOMNode(&root);
 
   NodeVector post_insertion_notification_targets;
-  NotifyNodeInsertedInternal(root, post_insertion_notification_targets);
+  NotifyNodeInsertedInternal(root, is_state_preserving_atomic_move
+                                       ? nullptr
+                                       : &post_insertion_notification_targets);
 
   ChildrenChanged(ChildrenChange::ForInsertion(root, root.previousSibling(),
                                                root.nextSibling(), source));
@@ -1463,9 +1588,7 @@ void ContainerNode::NotifyNodeInserted(Node& root,
 DISABLE_CFI_PERF
 void ContainerNode::NotifyNodeInsertedInternal(
     Node& root,
-    NodeVector& post_insertion_notification_targets) {
-  const bool is_state_preserving_atomic_insert =
-      GetDocument().StatePreservingAtomicMoveInProgress();
+    NodeVector* post_insertion_notification_targets) {
   EventDispatchForbiddenScope assert_no_event_dispatch;
   ScriptForbiddenScope forbid_script;
 
@@ -1478,14 +1601,14 @@ void ContainerNode::NotifyNodeInsertedInternal(
     }
 
     // Only tag the target as one that we need to call post-insertion steps on
-    // if it is being *fully* inserted, and not re-inserted as part of a
-    // state-preserving atomic move. That's because the post-insertion steps can
+    // if `post_insertion_notification_targets` is non-null (i.e., a full
+    // insertion, not a state-preserving atomic move). Post-insertion steps can
     // run script and modify the frame tree, neither of which are allowed in a
     // state-preserving atomic move.
     if (Node::kInsertionShouldCallDidNotifySubtreeInsertions ==
             node.InsertedInto(*this) &&
-        !is_state_preserving_atomic_insert) {
-      post_insertion_notification_targets.push_back(&node);
+        post_insertion_notification_targets) {
+      post_insertion_notification_targets->push_back(&node);
     }
     if (ShadowRoot* shadow_root = node.GetShadowRoot()) {
       NotifyNodeInsertedInternal(*shadow_root,
@@ -1533,11 +1656,18 @@ void ContainerNode::AttachLayoutTree(AttachContext& context) {
   ClearChildNeedsReattachLayoutTree();
 }
 
-void ContainerNode::DetachLayoutTree(bool performing_reattach) {
-  for (Node* child = firstChild(); child; child = child->nextSibling())
-    child->DetachLayoutTree(performing_reattach);
-  Node::DetachLayoutTree(performing_reattach,
+void ContainerNode::DetachLayoutTree(DetachReason reason) {
+  for (Node* child = firstChild(); child; child = child->nextSibling()) {
+    child->DetachLayoutTree(reason);
+  }
+  Node::DetachLayoutTree(reason,
                          /*dom_children_already_detached=*/true);
+}
+
+bool ContainerNode::ChildrenChange::IsStatePreservingAtomicMove() const {
+  return (IsChildInsertion() || IsChildRemoval()) && sibling_changed &&
+         sibling_changed->GetDocument().IsNodeBeingAtomicallyMoved(
+             *sibling_changed);
 }
 
 void ContainerNode::ChildrenChanged(const ChildrenChange& change) {
@@ -1566,7 +1696,7 @@ void ContainerNode::ChildrenChanged(const ChildrenChange& change) {
   if (!InActiveDocument())
     return;
   if (Element* element = inserted_node->ParentOrShadowHostElement()) {
-    if (GetDocument().StatePreservingAtomicMoveInProgress()) {
+    if (GetDocument().IsNodeBeingAtomicallyMoved(*inserted_node)) {
       // This is always safe, since `inserted_node` is either an element or text
       // node, whose style can be dirtied.
       inserted_node->FlatTreeParentChanged();

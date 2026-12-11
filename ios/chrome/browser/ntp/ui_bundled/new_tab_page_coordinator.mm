@@ -32,6 +32,7 @@
 #import "components/safety_check/safety_check_pref_names.h"
 #import "components/search/search.h"
 #import "components/search_engines/template_url_service.h"
+#import "components/segmentation_platform/embedder/home_modules/tips_manager/signal_constants.h"
 #import "components/signin/public/base/consent_level.h"
 #import "components/signin/public/base/signin_metrics.h"
 #import "components/signin/public/identity_manager/identity_manager.h"
@@ -76,7 +77,6 @@
 #import "ios/chrome/browser/content_suggestions/ui/content_suggestions_consumer.h"
 #import "ios/chrome/browser/content_suggestions/ui/content_suggestions_view_controller.h"
 #import "ios/chrome/browser/context_menu/ui_bundled/link_preview/link_preview_coordinator.h"
-#import "ios/chrome/browser/default_browser/model/utils.h"
 #import "ios/chrome/browser/discover_feed/model/discover_feed_observer_bridge.h"
 #import "ios/chrome/browser/discover_feed/model/discover_feed_service.h"
 #import "ios/chrome/browser/discover_feed/model/discover_feed_service_factory.h"
@@ -182,6 +182,8 @@
 #import "ios/chrome/browser/signin/model/system_identity_manager.h"
 #import "ios/chrome/browser/supervised_user/model/family_link_user_capabilities_observer_bridge.h"
 #import "ios/chrome/browser/sync/model/sync_service_factory.h"
+#import "ios/chrome/browser/tips_manager/model/tips_manager_ios.h"
+#import "ios/chrome/browser/tips_manager/model/tips_manager_ios_factory.h"
 #import "ios/chrome/browser/toolbar/legacy/ui_bundled/public/fakebox_focuser.h"
 #import "ios/chrome/browser/toolbar/tab_group/coordinator/tab_group_indicator_coordinator.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_browser_agent.h"
@@ -1816,6 +1818,7 @@
     RecordHomeAction(IOSHomeActionType::kAimInMostVisited,
                      [self isStartSurface]);
     [self.NTPMetricsRecorder recordAIMButtonTapped];
+    [self notifyAIModeUsedSignal];
   }
 }
 
@@ -1823,6 +1826,8 @@
   RecordHomeAction(IOSHomeActionType::kStandaloneAIMModule,
                    [self isStartSurface]);
   [self.NTPMetricsRecorder recordAIMButtonTapped];
+  [self notifyAIModeUsedSignal];
+  [self launchAIM];
 }
 
 - (void)shortcutTileOpened {
@@ -2040,6 +2045,21 @@
 
 #pragma mark - Private
 
+// Notifies `TipsManagerIOS` that the user engaged with AI Mode.
+- (void)notifyAIModeUsedSignal {
+  ProfileIOS* profile = self.profile;
+  if (!profile || profile->IsOffTheRecord()) {
+    return;
+  }
+  // `TipsManagerIOS` can be null in unit tests where its factory is not
+  // registered.
+  if (TipsManagerIOS* tipsManager =
+          TipsManagerIOSFactory::GetForProfile(profile)) {
+    tipsManager->NotifySignal(
+        segmentation_platform::tips_manager::signals::kAIModeUsed);
+  }
+}
+
 // Called when the browser view's visibility state changes.
 - (void)browserViewDidChangeToVisibilityState:
             (BrowserViewVisibilityState)currentState
@@ -2056,8 +2076,15 @@
   }
 }
 
-// Evaluates and triggers a contextual default browser promo if eligible.
+// Notifies the presenter of a contextual default browser promo opportunity.
 - (void)maybeShowContextualDefaultBrowserPromo {
+  // Contextual default browser promos are only shown in regular browsers; the
+  // Feature Engagement Tracker is redirected to the regular profile in
+  // Incognito, so an Incognito NTP must not trigger or consume the promo.
+  if ([self isOffTheRecord]) {
+    return;
+  }
+
   CommandDispatcher* dispatcher = self.browser->GetCommandDispatcher();
   if (![dispatcher
           dispatchingForProtocol:@protocol(
@@ -2065,11 +2092,21 @@
     return;
   }
 
-  id<ContextualDefaultBrowserPromoCommands> promoHandler =
-      HandlerForProtocol(dispatcher, ContextualDefaultBrowserPromoCommands);
-  feature_engagement::Tracker* tracker =
-      feature_engagement::TrackerFactory::GetForProfile(self.profile);
-  MaybeShowContextualDefaultBrowserPromo(tracker, promoHandler);
+  [HandlerForProtocol(dispatcher, ContextualDefaultBrowserPromoCommands)
+      maybeShowContextualDefaultBrowserPromo];
+}
+
+// Opens the AIM experience via composebox if eligible, otherwise via web.
+- (void)launchAIM {
+  if ([self canFocusComposeboxForAIM]) {
+    ComposeboxFocusParams* params = [[ComposeboxFocusParams alloc]
+        initWithEntrypoint:ComposeboxEntrypoint::kNTPAIMButton];
+
+    ShowComposebox(self.browser, params);
+    return;
+  }
+
+  [self openAIMWeb];
 }
 
 // Opens the AIM web page.
@@ -2678,16 +2715,8 @@
 - (void)openAIM {
   RecordHomeAction(IOSHomeActionType::kQuickActionAIM, [self isStartSurface]);
   [self.NTPMetricsRecorder recordAIMButtonTapped];
-
-  if ([self canFocusComposeboxForAIM]) {
-    ComposeboxFocusParams* params = [[ComposeboxFocusParams alloc]
-        initWithEntrypoint:ComposeboxEntrypoint::kNTPAIMButton];
-
-    ShowComposebox(self.browser, params);
-    return;
-  }
-
-  [self openAIMWeb];
+  [self notifyAIModeUsedSignal];
+  [self launchAIM];
 }
 
 - (void)openAIMImageGeneration {

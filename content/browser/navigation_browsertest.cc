@@ -241,6 +241,7 @@ class RenderFrameHostFactoryForHistoryBackInterceptor
       const blink::DocumentToken& document_token,
       base::UnguessableToken devtools_frame_token,
       const blink::InitiatorStateToken& initiator_state_token,
+      const base::UnguessableToken& devtools_navigation_token,
       bool renderer_initiated_creation,
       RenderFrameHostLifecycleStateImpl lifecycle_state,
       scoped_refptr<BrowsingContextState> browsing_context_state) override {
@@ -248,7 +249,7 @@ class RenderFrameHostFactoryForHistoryBackInterceptor
         site_instance, std::move(render_view_host), delegate, frame_tree,
         frame_tree_node, routing_id, std::move(frame_remote), frame_token,
         document_token, devtools_frame_token, initiator_state_token,
-        renderer_initiated_creation, lifecycle_state,
+        devtools_navigation_token, renderer_initiated_creation, lifecycle_state,
         std::move(browsing_context_state),
         frame_tree_node->frame_owner_element_type(), frame_tree_node->parent(),
         frame_tree_node->fenced_frame_status()));
@@ -9323,9 +9324,18 @@ IN_PROC_BROWSER_TEST_F(DeferSpeculativeRFHCreationTest,
   ASSERT_EQ(navigation_request->state(),
             NavigationRequest::NavigationState::WILL_START_REQUEST);
   ASSERT_FALSE(navigation_request->HasLoader());
-  ASSERT_FALSE(GetMainFrameSpeculativeRFH(web_contents));
-  ASSERT_EQ(navigation_request->GetAssociatedRFHType(),
-            NavigationRequest::AssociatedRenderFrameHostType::CURRENT);
+  if (ShouldSkipEarlyCommitPendingForCrashedFrame()) {
+    // Without the early commit for crashed frames, the speculative RFH stays
+    // speculative until the navigation commits.
+    ASSERT_TRUE(GetMainFrameSpeculativeRFH(web_contents));
+    ASSERT_EQ(navigation_request->GetAssociatedRFHType(),
+              NavigationRequest::AssociatedRenderFrameHostType::SPECULATIVE);
+  } else {
+    // The speculative RFH has already been committed by the early swap.
+    ASSERT_FALSE(GetMainFrameSpeculativeRFH(web_contents));
+    ASSERT_EQ(navigation_request->GetAssociatedRFHType(),
+              NavigationRequest::AssociatedRenderFrameHostType::CURRENT);
+  }
   ASSERT_TRUE(nav_manager.WaitForNavigationFinished());
   ASSERT_FALSE(GetMainFrameSpeculativeRFH(web_contents));
 }

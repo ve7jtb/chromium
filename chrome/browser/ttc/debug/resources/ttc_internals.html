@@ -16,15 +16,36 @@ found in the LICENSE file.
   <header>
     <h1>TTC internals</h1>
     <span id="transport-chip" class="chip idle"></span>
+    <button id="problems-badge" class="chip idle" hidden
+        title="Jump to problems"></button>
     <span id="session-id" class="mono"></span>
     <button id="copy-session-id" hidden>Copy</button>
+    <span class="spacer"></span>
+    <button id="export-json">Export JSON</button>
+    <button id="export-input-wav">Input WAV</button>
+    <button id="export-output-wav">Output WAV</button>
   </header>
 
+  <div id="banner" class="banner" hidden></div>
+  <div id="error-banner" class="banner error" hidden></div>
   <div id="empty-state" class="empty">
     No TTC session recorded yet. Start a TTC session; it is recorded
     automatically while the TTC debug tools flag is enabled, even if this page
     is closed.
   </div>
+
+  <section id="pipeline" class="pipeline" aria-label="Pipeline"></section>
+  <section id="counters" class="counters"></section>
+
+  <section id="problems-card" class="card">
+    <div class="card-header">
+      <h2>Problems</h2>
+      <span id="problems-summary" class="hint"></span>
+      <span class="spacer"></span>
+      <label><input type="checkbox" id="show-resolved"> Show resolved</label>
+    </div>
+    <div id="problems" class="problems"></div>
+  </section>
 
   <section id="events-card" class="card">
     <div class="card-header">

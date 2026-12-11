@@ -5,9 +5,12 @@
 #include "chrome/browser/ui/webui/side_panel/customize_chrome/customize_chrome_page_handler.h"
 
 #include <algorithm>
+#include <set>
 #include <utility>
 #include <vector>
 
+#include "base/check.h"
+#include "base/functional/callback.h"
 #include "base/metrics/field_trial_params.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
@@ -20,6 +23,7 @@
 #include "chrome/browser/enterprise/util/managed_browser_utils.h"
 #include "chrome/browser/extensions/settings_api_helpers.h"
 #include "chrome/browser/new_tab_page/modules/modules_constants.h"
+#include "chrome/browser/new_tab_page/modules/widget_platform/widget_platform_page_handler.h"
 #include "chrome/browser/new_tab_page/new_tab_page_util.h"
 #include "chrome/browser/new_tab_page/prefs/ntp_pref_names.h"
 #include "chrome/browser/profiles/profile.h"
@@ -50,6 +54,7 @@
 #include "components/search/ntp_features.h"
 #include "components/search_engines/template_url_service.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_user_data.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/buildflags/buildflags.h"
 #include "extensions/common/extension.h"
@@ -80,6 +85,35 @@ void OpenWebPage(Profile* profile, const GURL& url) {
   Navigate(&navigate_params);
 }
 
+// Holds the callback that closes the side panel a `WebContents` is shown in.
+// Stored as `WebContentsUserData` rather than a field on
+// `CustomizeChromePageHandler` because the embedder registers it when creating
+// the `WebContents`, before the WebUI commits or creates a page handler, and
+// the handler is recreated on reloads. This also scopes close permission to
+// that specific `WebContents`.
+class CloseSidePanelCallbackHolder
+    : public content::WebContentsUserData<CloseSidePanelCallbackHolder> {
+ public:
+  ~CloseSidePanelCallbackHolder() override = default;
+
+  const base::RepeatingClosure& callback() const { return callback_; }
+
+ private:
+  friend class content::WebContentsUserData<CloseSidePanelCallbackHolder>;
+
+  CloseSidePanelCallbackHolder(content::WebContents* web_contents,
+                               base::RepeatingClosure callback)
+      : content::WebContentsUserData<CloseSidePanelCallbackHolder>(
+            *web_contents),
+        callback_(std::move(callback)) {}
+
+  const base::RepeatingClosure callback_;
+
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(CloseSidePanelCallbackHolder);
+
 }  // namespace
 
 // static
@@ -99,6 +133,16 @@ bool CustomizeChromePageHandler::IsSupported(
   }
 
   return true;
+}
+
+// static
+void CustomizeChromePageHandler::SetCloseSidePanelCallback(
+    content::WebContents* web_contents,
+    base::RepeatingClosure callback) {
+  CHECK(callback);
+  CHECK(!CloseSidePanelCallbackHolder::FromWebContents(web_contents));
+  CloseSidePanelCallbackHolder::CreateForWebContents(web_contents,
+                                                     std::move(callback));
 }
 
 CustomizeChromePageHandler::CustomizeChromePageHandler(
@@ -143,14 +187,29 @@ CustomizeChromePageHandler::CustomizeChromePageHandler(
   OnBrowserWindowInterfaceChanged();
 
   pref_change_registrar_.Init(profile_->GetPrefs());
-  pref_change_registrar_.Add(
-      prefs::kNtpModulesVisible,
-      base::BindRepeating(&CustomizeChromePageHandler::UpdateModulesSettings,
-                          base::Unretained(this)));
-  pref_change_registrar_.Add(
-      prefs::kNtpDisabledModules,
-      base::BindRepeating(&CustomizeChromePageHandler::UpdateModulesSettings,
-                          base::Unretained(this)));
+  if (ntp::IsWidgetPlatformEnabled(profile_->GetPrefs())) {
+    pref_change_registrar_.Add(
+        ntp_prefs::kNtpWidgetPlatformPresets,
+        base::BindRepeating(&CustomizeChromePageHandler::UpdateModulesSettings,
+                            base::Unretained(this)));
+    pref_change_registrar_.Add(
+        ntp_prefs::kNtpFocusModeEnabled,
+        base::BindRepeating(&CustomizeChromePageHandler::UpdateModulesSettings,
+                            base::Unretained(this)));
+  } else {
+    pref_change_registrar_.Add(
+        prefs::kNtpModulesVisible,
+        base::BindRepeating(&CustomizeChromePageHandler::UpdateModulesSettings,
+                            base::Unretained(this)));
+    pref_change_registrar_.Add(
+        prefs::kNtpDisabledModules,
+        base::BindRepeating(&CustomizeChromePageHandler::UpdateModulesSettings,
+                            base::Unretained(this)));
+    pref_change_registrar_.Add(
+        prefs::kNtpHiddenModules,
+        base::BindRepeating(&CustomizeChromePageHandler::UpdateModulesSettings,
+                            base::Unretained(this)));
+  }
   pref_change_registrar_.Add(
       ntp_prefs::kNtpCustomLinksVisible,
       base::BindRepeating(
@@ -176,10 +235,6 @@ CustomizeChromePageHandler::CustomizeChromePageHandler(
       base::BindRepeating(
           &CustomizeChromePageHandler::UpdateMostVisitedSettings,
           base::Unretained(this)));
-  pref_change_registrar_.Add(
-      prefs::kNtpHiddenModules,
-      base::BindRepeating(&CustomizeChromePageHandler::UpdateModulesSettings,
-                          base::Unretained(this)));
 
   ntp_custom_background_service_observation_.Observe(
       ntp_custom_background_service_.get());
@@ -241,8 +296,10 @@ void CustomizeChromePageHandler::SetBackgroundImage(
   ntp_custom_background_service_->SetCustomBackgroundInfo(
       image_url, thumbnail_url, attribution_1, attribution_2, attribution_url,
       collection_id);
-  MaybeDisableExtensionOverridingNtp();
   NotifyCustomizationApplied();
+  // Must be last: disabling an NTP extension can synchronously close the active
+  // extension tab and destroy `this`.
+  MaybeDisableExtensionOverridingNtp();
 }
 
 void CustomizeChromePageHandler::SetDailyRefreshCollectionId(
@@ -253,8 +310,10 @@ void CustomizeChromePageHandler::SetDailyRefreshCollectionId(
       /* image_url */ GURL(), /* thumbnail_url */ GURL(),
       /* attribution_line_1= */ "", /* attribution_line_2= */ "",
       /* action_url= */ GURL(), collection_id);
-  MaybeDisableExtensionOverridingNtp();
   NotifyCustomizationApplied();
+  // Must be last: disabling an NTP extension can synchronously close the active
+  // extension tab and destroy `this`.
+  MaybeDisableExtensionOverridingNtp();
 }
 
 void CustomizeChromePageHandler::GetBackgroundCollections(
@@ -331,8 +390,10 @@ void CustomizeChromePageHandler::ChooseLocalCustomBackground(
 void CustomizeChromePageHandler::RemoveBackgroundImage() {
   if (ntp_custom_background_service_) {
     ntp_custom_background_service_->ResetCustomBackgroundInfo();
-    MaybeDisableExtensionOverridingNtp();
     NotifyCustomizationApplied();
+    // Must be last: disabling an NTP extension can synchronously close the
+    // active extension tab and destroy `this`.
+    MaybeDisableExtensionOverridingNtp();
   }
 }
 
@@ -630,6 +691,11 @@ void CustomizeChromePageHandler::UpdateFooterSettings() {
 }
 
 void CustomizeChromePageHandler::SetModulesVisible(bool visible) {
+  if (ntp::IsWidgetPlatformEnabled(profile_->GetPrefs())) {
+    ntp::SetFocusModeEnabled(profile_->GetPrefs(), !visible);
+    NotifyCustomizationApplied();
+    return;
+  }
   DisableModuleAutoRemoval(profile_, ntp_modules::kAllModulesId);
   profile_->GetPrefs()->SetBoolean(prefs::kNtpModulesVisible, visible);
   NotifyCustomizationApplied();
@@ -637,6 +703,11 @@ void CustomizeChromePageHandler::SetModulesVisible(bool visible) {
 
 void CustomizeChromePageHandler::SetModuleDisabled(const std::string& module_id,
                                                    bool disabled) {
+  if (ntp::IsWidgetPlatformEnabled(profile_->GetPrefs())) {
+    ntp::SetWidgetModulesDisabled(profile_->GetPrefs(), {module_id}, disabled);
+    NotifyCustomizationApplied();
+    return;
+  }
   DisableModuleAutoRemoval(profile_, module_id);
   ScopedListPrefUpdate update(profile_->GetPrefs(), prefs::kNtpDisabledModules);
   base::ListValue& list = update.Get();
@@ -651,16 +722,21 @@ void CustomizeChromePageHandler::SetModuleDisabled(const std::string& module_id,
 }
 
 void CustomizeChromePageHandler::UpdateModulesSettings() {
-  std::vector<std::string> disabled_module_ids;
-  for (const auto& id :
-       profile_->GetPrefs()->GetList(prefs::kNtpDisabledModules)) {
-    disabled_module_ids.push_back(id.GetString());
-  }
+  const PrefService* prefs = profile_->GetPrefs();
+  const bool widget_platform_enabled = ntp::IsWidgetPlatformEnabled(prefs);
 
+  std::set<std::string> enabled_module_ids;
+  std::vector<std::string> disabled_module_ids;
   std::vector<std::string> hidden_module_ids;
-  for (const auto& id :
-       profile_->GetPrefs()->GetList(prefs::kNtpHiddenModules)) {
-    hidden_module_ids.push_back(id.GetString());
+  if (widget_platform_enabled) {
+    enabled_module_ids = ntp::GetEnabledWidgetModuleIds(prefs);
+  } else {
+    for (const auto& id : prefs->GetList(prefs::kNtpDisabledModules)) {
+      disabled_module_ids.push_back(id.GetString());
+    }
+    for (const auto& id : prefs->GetList(prefs::kNtpHiddenModules)) {
+      hidden_module_ids.push_back(id.GetString());
+    }
   }
 
   std::vector<side_panel::mojom::ModuleSettingsPtr> modules_settings;
@@ -669,21 +745,27 @@ void CustomizeChromePageHandler::UpdateModulesSettings() {
     module_settings->id = module_id_detail.id_;
     module_settings->name =
         l10n_util::GetStringUTF8(module_id_detail.name_message_id_);
-    auto description_message_id = module_id_detail.description_message_id_;
-    if (description_message_id.has_value()) {
-      module_settings->description =
-          l10n_util::GetStringUTF8(description_message_id.value());
+    if (module_id_detail.description_message_id_.has_value()) {
+      module_settings->description = l10n_util::GetStringUTF8(
+          module_id_detail.description_message_id_.value());
     }
-    module_settings->enabled =
-        !std::ranges::contains(disabled_module_ids, module_settings->id);
-    module_settings->visible =
-        !std::ranges::contains(hidden_module_ids, module_settings->id);
+    if (widget_platform_enabled) {
+      module_settings->enabled =
+          enabled_module_ids.contains(module_settings->id);
+      module_settings->visible = true;
+    } else {
+      module_settings->enabled =
+          !std::ranges::contains(disabled_module_ids, module_settings->id);
+      module_settings->visible =
+          !std::ranges::contains(hidden_module_ids, module_settings->id);
+    }
     modules_settings.push_back(std::move(module_settings));
   }
-  page_->SetModulesSettings(
-      std::move(modules_settings),
-      profile_->GetPrefs()->IsManagedPreference(prefs::kNtpModulesVisible),
-      profile_->GetPrefs()->GetBoolean(prefs::kNtpModulesVisible));
+  const bool managed = prefs->IsManagedPreference(prefs::kNtpModulesVisible);
+  const bool visible = widget_platform_enabled
+                           ? !ntp::IsFocusModeEnabled(prefs)
+                           : prefs->GetBoolean(prefs::kNtpModulesVisible);
+  page_->SetModulesSettings(std::move(modules_settings), managed, visible);
 }
 
 void CustomizeChromePageHandler::UpdateScrollToSection() {
@@ -711,6 +793,15 @@ void CustomizeChromePageHandler::UpdateNtpManagedByName() {
   }
 
   page_->NtpManagedByNameUpdated(name, description);
+}
+
+void CustomizeChromePageHandler::CloseSidePanel() {
+  // Only the embedder of a side panel sets this callback. The page can also be
+  // loaded elsewhere, e.g. in a tab, where there is no side panel to close.
+  if (auto* holder =
+          CloseSidePanelCallbackHolder::FromWebContents(web_contents_)) {
+    holder->callback().Run();
+  }
 }
 
 void CustomizeChromePageHandler::MaybeDisableExtensionOverridingNtp() {
@@ -926,6 +1017,7 @@ void CustomizeChromePageHandler::OnFooterVisibilityUpdated(bool visible) {
 void CustomizeChromePageHandler::FileSelected(const ui::SelectedFileInfo& file,
                                               int index) {
   CHECK(choose_local_custom_background_callback_, base::NotFatalUntil::M162);
+  bool should_disable_extension = false;
   if (ntp_custom_background_service_) {
     // Use the default theme color if wallpaper search is disabled.
     // If wallpaper search is enabled, |ntp_custom_background_service_|
@@ -939,12 +1031,17 @@ void CustomizeChromePageHandler::FileSelected(const ui::SelectedFileInfo& file,
 
     profile_->set_last_selected_directory(file.path().DirName());
     ntp_custom_background_service_->SelectLocalBackgroundImage(file.path());
-    MaybeDisableExtensionOverridingNtp();
     NotifyCustomizationApplied();
+    should_disable_extension = true;
   }
   select_file_dialog_ = nullptr;
   LogEvent(NTP_BACKGROUND_UPLOAD_DONE);
   std::move(choose_local_custom_background_callback_).Run(true);
+  if (should_disable_extension) {
+    // Must be last: disabling an NTP extension can synchronously close the
+    // active extension tab and destroy `this`.
+    MaybeDisableExtensionOverridingNtp();
+  }
 }
 
 void CustomizeChromePageHandler::FileSelectionCanceled() {

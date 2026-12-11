@@ -16,10 +16,12 @@
 #include <vector>
 
 #include "base/check.h"
+#include "base/check_is_test.h"
 #include "base/containers/heap_array.h"
 #include "base/containers/queue.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
+#include "base/location.h"
 #include "base/logging.h"
 #include "base/memory/ref_counted_delete_on_sequence.h"
 #include "base/strings/string_util.h"
@@ -43,6 +45,8 @@ using content::BrowserThread;
 namespace printing {
 
 namespace {
+
+bool g_simulate_failure_getting_page_for_testing = false;
 
 // Class for converting PDF to another format for printing (Emf, Postscript).
 // Class lives on the UI thread.
@@ -80,24 +84,19 @@ class PdfConverterImpl : public PdfConverter {
    public:
     GetPageCallbackData(uint32_t page_index,
                         PdfConverter::GetPageCallback callback)
-        : page_index_(page_index), callback_(callback) {}
+        : page_index_(page_index), callback_(std::move(callback)) {}
 
     GetPageCallbackData(const GetPageCallbackData&) = delete;
     GetPageCallbackData& operator=(const GetPageCallbackData&) = delete;
 
-    GetPageCallbackData(GetPageCallbackData&& other) {
-      *this = std::move(other);
-    }
+    GetPageCallbackData(GetPageCallbackData&& other) = default;
+    GetPageCallbackData& operator=(GetPageCallbackData&& rhs) = default;
 
-    GetPageCallbackData& operator=(GetPageCallbackData&& rhs) {
-      page_index_ = rhs.page_index_;
-      callback_ = rhs.callback_;
-      return *this;
-    }
+    ~GetPageCallbackData() = default;
 
     uint32_t page_index() const { return page_index_; }
 
-    PdfConverter::GetPageCallback callback() const { return callback_; }
+    const PdfConverter::GetPageCallback& callback() const { return callback_; }
 
    private:
     uint32_t page_index_;
@@ -120,6 +119,7 @@ class PdfConverterImpl : public PdfConverter {
   void OnPageDone(base::ReadOnlySharedMemoryRegion emf_region,
                   float scale_factor);
 
+  void PostOnFailed(std::string_view error_message);
   void OnFailed(std::string_view error_message);
 
   const PdfRenderSettings settings_;
@@ -133,7 +133,6 @@ class PdfConverterImpl : public PdfConverter {
 
   // Queue of callbacks for GetPage() requests. Utility process should reply
   // with PageDone in the same order as requests were received.
-  // Use containers that keeps element pointers valid after push() and pop().
   using GetPageCallbacks = base::queue<GetPageCallbackData>;
   GetPageCallbacks get_page_callbacks_;
 
@@ -195,14 +194,14 @@ PdfConverterImpl::~PdfConverterImpl() {
 
 void PdfConverterImpl::Initialize(scoped_refptr<base::RefCountedMemory> data) {
   if (simulate_failure_initializing_conversion_) {
-    OnFailed("Failed to create PDF data mapping.");
+    PostOnFailed("Failed to create PDF data mapping.");
     return;
   }
 
   base::MappedReadOnlyRegion memory =
       base::ReadOnlySharedMemoryRegion::Create(data->size());
   if (!memory.IsValid()) {
-    OnFailed("Failed to create PDF data mapping.");
+    PostOnFailed("Failed to create PDF data mapping.");
     return;
   }
 
@@ -241,13 +240,18 @@ void PdfConverterImpl::GetPage(
     uint32_t page_index,
     PdfConverter::GetPageCallback get_page_callback) {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M162);
-  CHECK(pdf_to_emf_converter_.is_bound(), base::NotFatalUntil::M162);
+  if (g_simulate_failure_getting_page_for_testing) {
+    CHECK_IS_TEST();
+    pdf_to_emf_converter_.reset();
+  }
 
-  // Store callback before any OnFailed() call to make it called on failure.
-  get_page_callbacks_.push(GetPageCallbackData(page_index, get_page_callback));
+  // Store callback before any PostOnFailed() call to make it called on failure.
+  get_page_callbacks_.emplace(page_index, std::move(get_page_callback));
 
-  if (!pdf_to_emf_converter_)
-    return OnFailed("No PdfToEmfConverter.");
+  if (!pdf_to_emf_converter_) {
+    PostOnFailed("No PdfToEmfConverter.");
+    return;
+  }
 
   pdf_to_emf_converter_->ConvertPage(
       page_index, base::BindOnce(&PdfConverterImpl::OnPageDone,
@@ -258,10 +262,13 @@ void PdfConverterImpl::OnPageDone(base::ReadOnlySharedMemoryRegion emf_region,
                                   float scale_factor) {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M162);
 
-  if (get_page_callbacks_.empty())
-    return OnFailed("No get_page callbacks.");
+  if (get_page_callbacks_.empty()) {
+    OnFailed("No get_page callbacks.");
+    return;
+  }
 
-  GetPageCallbackData& data = get_page_callbacks_.front();
+  GetPageCallbackData data = std::move(get_page_callbacks_.front());
+  get_page_callbacks_.pop();
   std::unique_ptr<MetafilePlayer> metafile;
   if (emf_region.IsValid()) {
     base::ReadOnlySharedMemoryMapping mapping = emf_region.Map();
@@ -270,12 +277,8 @@ void PdfConverterImpl::OnPageDone(base::ReadOnlySharedMemoryRegion emf_region,
     }
   }
 
-  base::WeakPtr<PdfConverterImpl> weak_this = weak_ptr_factory_.GetWeakPtr();
   data.callback().Run(data.page_index(), scale_factor, std::move(metafile));
   // WARNING: the callback might have deleted `this`!
-  if (!weak_this)
-    return;
-  get_page_callbacks_.pop();
 }
 
 void PdfConverterImpl::Stop() {
@@ -283,6 +286,13 @@ void PdfConverterImpl::Stop() {
   // Disconnect interface ptrs so that the printing service process stop.
   pdf_to_emf_converter_factory_.reset();
   pdf_to_emf_converter_.reset();
+}
+
+void PdfConverterImpl::PostOnFailed(std::string_view error_message) {
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&PdfConverterImpl::OnFailed,
+                                weak_ptr_factory_.GetWeakPtr(),
+                                std::string(error_message)));
 }
 
 void PdfConverterImpl::OnFailed(std::string_view error_message) {
@@ -330,6 +340,16 @@ ScopedSimulateFailureCreatingTempFileForTests::
 ScopedSimulateFailureCreatingTempFileForTests::
     ~ScopedSimulateFailureCreatingTempFileForTests() {
   PdfConverterImpl::set_fail_when_initializing_conversion_for_tests(false);
+}
+
+ScopedSimulateFailureGettingPageForTests::
+    ScopedSimulateFailureGettingPageForTests() {
+  g_simulate_failure_getting_page_for_testing = true;
+}
+
+ScopedSimulateFailureGettingPageForTests::
+    ~ScopedSimulateFailureGettingPageForTests() {
+  g_simulate_failure_getting_page_for_testing = false;
 }
 
 }  // namespace printing

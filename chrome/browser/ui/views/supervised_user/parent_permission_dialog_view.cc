@@ -422,49 +422,6 @@ bool ParentPermissionDialogView::GetRepromptAfterIncorrectCredential() const {
   return reprompt_after_incorrect_credential_;
 }
 
-void ParentPermissionDialogView::AddedToWidget() {
-  ChromeLayoutProvider* provider = ChromeLayoutProvider::Get();
-  constexpr int icon_size = extension_misc::EXTENSION_ICON_SMALL;
-  auto message_container =
-      views::Builder<views::TableLayoutView>()
-          .AddColumn(views::LayoutAlignment::kCenter,
-                     views::LayoutAlignment::kStart,
-                     views::TableLayout::kFixedSize,
-                     views::TableLayout::ColumnSize::kFixed, icon_size, 0)
-          // Equalize padding on the left and the right of the icon.
-          .AddPaddingColumn(
-              views::TableLayout::kFixedSize,
-              provider->GetInsetsMetric(views::INSETS_DIALOG).left())
-          // Set a resize weight so that the message label will be expanded to
-          // the available width.
-          .AddColumn(views::LayoutAlignment::kStretch,
-                     views::LayoutAlignment::kStart, 1.0,
-                     views::TableLayout::ColumnSize::kUsePreferred, 0, 0)
-          .AddRows(1, views::TableLayout::kFixedSize, 0);
-
-  // Scale down to icon size, but allow smaller icons (don't scale up).
-  if (!params_->icon.isNull()) {
-    const gfx::ImageSkia& image = params_->icon;
-    gfx::Size size(image.width(), image.height());
-    auto icon = std::make_unique<views::ImageView>();
-    size.SetToMin(gfx::Size(icon_size, icon_size));
-    message_container.AddChild(
-        views::Builder<views::ImageView>().SetImageSize(size).SetImage(
-            ui::ImageModel::FromImageSkia(image)));
-  } else {
-    // Add an empty view if there is no icon. This is required to ensure the
-    // the label below still lands in the correct TableLayout column.
-    message_container.AddChild(views::Builder<views::View>());
-  }
-
-  CHECK(!params_->message.empty(), base::NotFatalUntil::M162);
-  message_container.AddChild(
-      views::Builder<views::View>(std::make_unique<MessageContentWrapper>(
-          views::BubbleFrameView::CreateDefaultTitleLabel(params_->message))));
-
-  GetBubbleFrameView()->SetTitleView(std::move(message_container).Build());
-}
-
 bool ParentPermissionDialogView::Cancel() {
   SendResultOnce(ParentPermissionDialog::Result::kParentPermissionCanceled);
   return true;
@@ -661,10 +618,51 @@ bool ParentPermissionDialogView::GetInvalidCredentialReceived() const {
 }
 
 void ParentPermissionDialogView::ShowDialogInternal() {
-  // The contents have to be created here, instead of during construction
-  // because they can potentially rely on the side effects of loading info
-  // from an extension.
+  // The contents and title view have to be created here, instead of during
+  // construction, because they can potentially rely on the side effects of
+  // loading info from an extension (including populating `params_->message`).
   CreateContents();
+
+  ChromeLayoutProvider* provider = ChromeLayoutProvider::Get();
+  constexpr int icon_size = extension_misc::EXTENSION_ICON_SMALL;
+  auto message_container =
+      views::Builder<views::TableLayoutView>()
+          .AddColumn(views::LayoutAlignment::kCenter,
+                     views::LayoutAlignment::kStart,
+                     views::TableLayout::kFixedSize,
+                     views::TableLayout::ColumnSize::kFixed, icon_size, 0)
+          // Equalize padding on the left and the right of the icon.
+          .AddPaddingColumn(
+              views::TableLayout::kFixedSize,
+              provider->GetInsetsMetric(views::INSETS_DIALOG).left())
+          // Set a resize weight so that the message label will be expanded to
+          // the available width.
+          .AddColumn(views::LayoutAlignment::kStretch,
+                     views::LayoutAlignment::kStart, 1.0,
+                     views::TableLayout::ColumnSize::kUsePreferred, 0, 0)
+          .AddRows(1, views::TableLayout::kFixedSize, 0);
+
+  // Scale down to icon size, but allow smaller icons (don't scale up).
+  if (!params_->icon.isNull()) {
+    const gfx::ImageSkia& image = params_->icon;
+    gfx::Size size(image.width(), image.height());
+    auto icon = std::make_unique<views::ImageView>();
+    size.SetToMin(gfx::Size(icon_size, icon_size));
+    message_container.AddChild(
+        views::Builder<views::ImageView>().SetImageSize(size).SetImage(
+            ui::ImageModel::FromImageSkia(image)));
+  } else {
+    // Add an empty view if there is no icon. This is required to ensure the
+    // the label below still lands in the correct TableLayout column.
+    message_container.AddChild(views::Builder<views::View>());
+  }
+
+  CHECK(!params_->message.empty(), base::NotFatalUntil::M162);
+  message_container.AddChild(
+      views::Builder<views::View>(std::make_unique<MessageContentWrapper>(
+          views::BubbleFrameView::CreateDefaultTitleLabel(params_->message))));
+
+  SetTitleView(std::move(message_container).Build());
   views::Widget* widget =
       params_->window ? constrained_window::CreateBrowserModalDialogViews(
                             this, params_->window)
@@ -679,16 +677,17 @@ void ParentPermissionDialogView::ShowDialogInternal() {
 
 void ParentPermissionDialogView::LoadParentEmailAddresses() {
   supervised_user::SupervisedUserService* service =
-      supervised_user::SupervisedUserServiceFactory::GetForProfile(params_->profile);
+      supervised_user::SupervisedUserServiceFactory::GetForProfile(
+          params_->profile);
 
   if (service->GetCustodian()) {
     parent_permission_email_addresses_.push_back(
-        base::UTF8ToUTF16(service->GetCustodian()->GetEmailAddress()));
+        base::UTF8ToUTF16(service->GetCustodian()->email_address()));
   }
 
   if (service->GetSecondCustodian()) {
     parent_permission_email_addresses_.push_back(
-        base::UTF8ToUTF16(service->GetSecondCustodian()->GetEmailAddress()));
+        base::UTF8ToUTF16(service->GetSecondCustodian()->email_address()));
   }
 }
 
@@ -706,18 +705,19 @@ void ParentPermissionDialogView::CloseWithReason(
 GaiaId ParentPermissionDialogView::GetParentObfuscatedGaiaID(
     const std::u16string& parent_email) const {
   supervised_user::SupervisedUserService* service =
-      supervised_user::SupervisedUserServiceFactory::GetForProfile(params_->profile);
+      supervised_user::SupervisedUserServiceFactory::GetForProfile(
+          params_->profile);
 
-  if (service->GetCustodian() && service->GetCustodian()->GetEmailAddress() ==
+  if (service->GetCustodian() && service->GetCustodian()->email_address() ==
                                      base::UTF16ToUTF8(parent_email)) {
-    return service->GetCustodian()->GetObfuscatedGaiaId();
+    return service->GetCustodian()->obfuscated_gaia_id();
   }
 
   CHECK(service->GetSecondCustodian() &&
-        service->GetSecondCustodian()->GetEmailAddress() ==
+        service->GetSecondCustodian()->email_address() ==
             base::UTF16ToUTF8(parent_email))
       << "Tried to get obfuscated gaia id for a non-custodian email address";
-  return service->GetSecondCustodian()->GetObfuscatedGaiaId();
+  return service->GetSecondCustodian()->obfuscated_gaia_id();
 }
 
 void ParentPermissionDialogView::StartReauthAccessTokenFetch(

@@ -7,11 +7,13 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "base/base64url.h"
+#include "base/containers/span.h"
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
@@ -29,13 +31,16 @@
 #include "content/browser/webid/delegation/jwt_signer.h"
 #include "content/browser/webid/delegation/sd_jwt.h"
 #include "content/browser/webid/test/mock_idp_network_request_manager.h"
+#include "content/browser/webid/test/mock_permission_delegate.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/common/content_features.h"
 #include "content/public/test/navigation_simulator.h"
+#include "content/public/test/test_browser_context.h"
 #include "content/public/test/test_renderer_host.h"
 #include "content/test/test_render_frame_host.h"
+#include "crypto/ecdsa_utils.h"
 #include "crypto/hash.h"
 #include "crypto/sign.h"
 #include "net/http/structured_headers.h"
@@ -65,7 +70,7 @@ void VerifyMessageSignature(const net::HttpRequestHeaders& extra_headers,
                             const std::string& path,
                             const std::string& expected_alg,
                             const std::string& post_data = "",
-                            sdjwt::Jwk* out_jwk = nullptr) {
+                            std::optional<sdjwt::Jwk>* out_jwk = nullptr) {
   // 1. Verify Content-Digest
   std::optional<std::string> content_digest_header =
       extra_headers.GetHeader("Content-Digest");
@@ -124,8 +129,7 @@ void VerifyMessageSignature(const net::HttpRequestHeaders& extra_headers,
 
   std::optional<crypto::keypair::PublicKey> public_key;
   crypto::sign::SignatureKind sig_kind;
-  sdjwt::Jwk jwk;
-  jwk.kty = *kty;
+  std::optional<sdjwt::Jwk> jwk;
 
   if (*kty == "OKP") {
     auto crv_it = std::ranges::find_if(sig_member_params, [](const auto& pair) {
@@ -135,7 +139,7 @@ void VerifyMessageSignature(const net::HttpRequestHeaders& extra_headers,
         << "Missing 'crv' parameter in Signature-Key";
     const std::string* crv = crv_it->second.GetIfString();
     ASSERT_TRUE(crv) << "'crv' parameter is not a string";
-    jwk.crv = *crv;
+    ASSERT_EQ(*crv, "Ed25519") << "Unsupported OKP curve: " << *crv;
 
     auto x_it = std::ranges::find_if(
         sig_member_params, [](const auto& pair) { return pair.first == "x"; });
@@ -143,7 +147,6 @@ void VerifyMessageSignature(const net::HttpRequestHeaders& extra_headers,
         << "Missing 'x' parameter in Signature-Key";
     const std::string* base64url_x = x_it->second.GetIfString();
     ASSERT_TRUE(base64url_x) << "'x' parameter is not a string";
-    jwk.x = *base64url_x;
 
     std::string x_bytes;
     ASSERT_TRUE(base::Base64UrlDecode(
@@ -152,6 +155,7 @@ void VerifyMessageSignature(const net::HttpRequestHeaders& extra_headers,
     ASSERT_EQ(x_bytes.size(), 32u) << "Invalid 'x' length";
     std::array<uint8_t, 32> public_key_array;
     std::copy(x_bytes.begin(), x_bytes.end(), public_key_array.begin());
+    jwk = sdjwt::Jwk::Ed25519(public_key_array);
     public_key =
         crypto::keypair::PublicKey::FromEd25519PublicKey(public_key_array);
     sig_kind = crypto::sign::SignatureKind::ED25519;
@@ -162,7 +166,6 @@ void VerifyMessageSignature(const net::HttpRequestHeaders& extra_headers,
         << "Missing 'n' parameter in Signature-Key";
     const std::string* base64url_n = n_it->second.GetIfString();
     ASSERT_TRUE(base64url_n) << "'n' parameter is not a string";
-    jwk.n = *base64url_n;
 
     auto e_it = std::ranges::find_if(
         sig_member_params, [](const auto& pair) { return pair.first == "e"; });
@@ -170,7 +173,6 @@ void VerifyMessageSignature(const net::HttpRequestHeaders& extra_headers,
         << "Missing 'e' parameter in Signature-Key";
     const std::string* base64url_e = e_it->second.GetIfString();
     ASSERT_TRUE(base64url_e) << "'e' parameter is not a string";
-    jwk.e = *base64url_e;
 
     std::string n_bytes, e_bytes;
     ASSERT_TRUE(base::Base64UrlDecode(
@@ -179,6 +181,8 @@ void VerifyMessageSignature(const net::HttpRequestHeaders& extra_headers,
     ASSERT_TRUE(base::Base64UrlDecode(
         *base64url_e, base::Base64UrlDecodePolicy::IGNORE_PADDING, &e_bytes))
         << "Failed to decode 'e' parameter";
+    jwk = sdjwt::Jwk::Rs256(base::as_byte_span(n_bytes),
+                            base::as_byte_span(e_bytes));
     public_key = crypto::keypair::PublicKey::FromRsaPublicKeyComponents(
         base::as_byte_span(n_bytes), base::as_byte_span(e_bytes));
     sig_kind = crypto::sign::SignatureKind::RSA_PKCS1_SHA256;
@@ -190,7 +194,6 @@ void VerifyMessageSignature(const net::HttpRequestHeaders& extra_headers,
         << "Missing 'alg' parameter in Signature-Key";
     const std::string* akp_alg = alg_it->second.GetIfString();
     ASSERT_TRUE(akp_alg) << "'alg' parameter is not a string";
-    jwk.alg = *akp_alg;
 
     auto pub_it = std::ranges::find_if(sig_member_params, [](const auto& pair) {
       return pair.first == "pub";
@@ -199,23 +202,63 @@ void VerifyMessageSignature(const net::HttpRequestHeaders& extra_headers,
         << "Missing 'pub' parameter in Signature-Key";
     const std::string* base64url_pub = pub_it->second.GetIfString();
     ASSERT_TRUE(base64url_pub) << "'pub' parameter is not a string";
-    jwk.pub = *base64url_pub;
 
     std::optional<std::vector<uint8_t>> pub_bytes = base::Base64UrlDecode(
         *base64url_pub, base::Base64UrlDecodePolicy::IGNORE_PADDING);
     ASSERT_TRUE(pub_bytes) << "Failed to decode 'pub' parameter";
     if (*akp_alg == "ML-DSA-44") {
+      jwk = sdjwt::Jwk::Mldsa44(*pub_bytes);
       public_key = crypto::keypair::PublicKey::FromMldsa44PublicKey(*pub_bytes);
       sig_kind = crypto::sign::SignatureKind::MLDSA_44;
     } else if (*akp_alg == "ML-DSA-65") {
+      jwk = sdjwt::Jwk::Mldsa65(*pub_bytes);
       public_key = crypto::keypair::PublicKey::FromMldsa65PublicKey(*pub_bytes);
       sig_kind = crypto::sign::SignatureKind::MLDSA_65;
     } else if (*akp_alg == "ML-DSA-87") {
+      jwk = sdjwt::Jwk::Mldsa87(*pub_bytes);
       public_key = crypto::keypair::PublicKey::FromMldsa87PublicKey(*pub_bytes);
       sig_kind = crypto::sign::SignatureKind::MLDSA_87;
     } else {
       FAIL() << "Unsupported AKP alg: " << *akp_alg;
     }
+  } else if (*kty == "EC") {
+    auto crv_it = std::ranges::find_if(sig_member_params, [](const auto& pair) {
+      return pair.first == "crv";
+    });
+    ASSERT_NE(crv_it, sig_member_params.end())
+        << "Missing 'crv' parameter in Signature-Key";
+    const std::string* crv = crv_it->second.GetIfString();
+    ASSERT_TRUE(crv) << "'crv' parameter is not a string";
+    ASSERT_EQ(*crv, "P-256") << "Unsupported EC curve: " << *crv;
+
+    auto x_it = std::ranges::find_if(
+        sig_member_params, [](const auto& pair) { return pair.first == "x"; });
+    ASSERT_NE(x_it, sig_member_params.end())
+        << "Missing 'x' parameter in Signature-Key";
+    const std::string* base64url_x = x_it->second.GetIfString();
+    ASSERT_TRUE(base64url_x) << "'x' parameter is not a string";
+
+    auto y_it = std::ranges::find_if(
+        sig_member_params, [](const auto& pair) { return pair.first == "y"; });
+    ASSERT_NE(y_it, sig_member_params.end())
+        << "Missing 'y' parameter in Signature-Key";
+    const std::string* base64url_y = y_it->second.GetIfString();
+    ASSERT_TRUE(base64url_y) << "'y' parameter is not a string";
+
+    std::optional<std::vector<uint8_t>> x_bytes = base::Base64UrlDecode(
+        *base64url_x, base::Base64UrlDecodePolicy::IGNORE_PADDING);
+    std::optional<std::vector<uint8_t>> y_bytes = base::Base64UrlDecode(
+        *base64url_y, base::Base64UrlDecodePolicy::IGNORE_PADDING);
+    ASSERT_TRUE(x_bytes && x_bytes->size() == 32u) << "Invalid 'x' parameter";
+    ASSERT_TRUE(y_bytes && y_bytes->size() == 32u) << "Invalid 'y' parameter";
+    jwk = sdjwt::Jwk::Es256(*x_bytes, *y_bytes);
+    std::array<uint8_t, 65> point;
+    point[0] = 0x04;
+    auto [x_dest, y_dest] = base::span(point).subspan<1, 64>().split_at<32>();
+    x_dest.copy_from(*x_bytes);
+    y_dest.copy_from(*y_bytes);
+    public_key = crypto::keypair::PublicKey::FromEcP256Point(point);
+    sig_kind = crypto::sign::SignatureKind::ECDSA_SHA256;
   } else {
     FAIL() << "Unsupported kty: " << *kty;
   }
@@ -316,13 +359,24 @@ void VerifyMessageSignature(const net::HttpRequestHeaders& extra_headers,
       signature_key_header->c_str(),
       base::NumberToString(*created_time).c_str());
 
-  ASSERT_TRUE(crypto::sign::Verify(sig_kind, *public_key,
-                                   base::as_byte_span(signature_base),
-                                   base::as_byte_span(*signature_bytes)))
-      << "Signature verification failed";
+  if (public_key->IsEc()) {
+    std::optional<std::vector<uint8_t>> der_sig =
+        crypto::ConvertEcdsaRawSignatureToDer(
+            *public_key, base::as_byte_span(*signature_bytes));
+    ASSERT_TRUE(der_sig) << "Invalid raw ECDSA signature";
+    ASSERT_TRUE(crypto::sign::Verify(
+        sig_kind, *public_key, base::as_byte_span(signature_base), *der_sig))
+        << "Signature verification failed";
+  } else {
+    ASSERT_TRUE(crypto::sign::Verify(sig_kind, *public_key,
+                                     base::as_byte_span(signature_base),
+                                     base::as_byte_span(*signature_bytes)))
+        << "Signature verification failed";
+  }
 
   if (out_jwk) {
     *out_jwk = std::move(jwk);
+    ASSERT_TRUE(out_jwk->has_value());
   }
 }
 
@@ -373,6 +427,24 @@ class EmailVerificationRequestTest : public RenderViewHostTestHarness {
   EmailVerificationRequestTest() = default;
 
  protected:
+  std::unique_ptr<BrowserContext> CreateBrowserContext() override {
+    class PermissionTestBrowserContext : public TestBrowserContext {
+     public:
+      explicit PermissionTestBrowserContext(
+          FederatedIdentityPermissionContextDelegate* delegate)
+          : delegate_(delegate) {}
+      FederatedIdentityPermissionContextDelegate*
+      GetFederatedIdentityPermissionContext() override {
+        return delegate_;
+      }
+
+     private:
+      raw_ptr<FederatedIdentityPermissionContextDelegate> delegate_;
+    };
+    return std::make_unique<PermissionTestBrowserContext>(
+        &mock_permission_delegate_);
+  }
+
   // Drives a full CheckIfVerifiable() + Verify() against an issuer that
   // advertises `signing_alg_values_supported` and signs the EVT with
   // `issuer_key` under the header `alg` `evt_alg`, verifying that the browser
@@ -395,6 +467,7 @@ class EmailVerificationRequestTest : public RenderViewHostTestHarness {
 
   const url::Origin kRpOrigin =
       url::Origin::Create(GURL("https://rp.example.com"));
+  NiceMock<MockPermissionDelegate> mock_permission_delegate_;
   data_decoder::test::InProcessDataDecoder in_process_data_decoder_;
 };
 
@@ -507,28 +580,24 @@ void EmailVerificationRequestTest::RunVerificationWithKey(
               const net::HttpRequestHeaders& extra_headers,
               EmailVerifierNetworkRequestManager::TokenRequestCallback
                   callback) {
-            sdjwt::Jwk verified_public_key;
+            std::optional<sdjwt::Jwk> verified_public_key;
             // Whatever the issuer advertised, the browser conveys the
             // fully-specified identifier in `Signature-Key`.
             ASSERT_NO_FATAL_FAILURE(VerifyMessageSignature(
                 extra_headers, "issuer.example.com", "/token",
                 expected_signature_key_alg, post_data, &verified_public_key));
+            ASSERT_TRUE(verified_public_key);
 
             sdjwt::SdJwt token;
-            sdjwt::Header h;
-            h.typ = "evt+jwt";
-            h.kid = "test_kid";
-            h.alg = evt_alg;
+            sdjwt::Header h(evt_alg, "evt+jwt", "test_kid");
             sdjwt::Payload p;
             p.iss = url::Origin::Create(kIssuerUrl).Serialize();
             p.email = kEmail;
             p.email_verified = true;
             p.iat = base::Time::Now();
-            sdjwt::ConfirmationKey cnf;
             // The issuer echoes back the key the browser conveyed, `alg`
             // included.
-            cnf.jwk = verified_public_key;
-            p.cnf = cnf;
+            p.cnf = sdjwt::ConfirmationKey(std::move(*verified_public_key));
 
             auto signer = sdjwt::CreateJwtSigner(issuer_key);
             sdjwt::Jwt issued_jwt;
@@ -574,7 +643,7 @@ void EmailVerificationRequestTest::RunVerificationWithKey(
   auto kb_header = sdjwt::Header::From(*base::JSONReader::ReadDict(
       kb_jwt->header.value(), base::JSON_PARSE_CHROMIUM_EXTENSIONS));
   ASSERT_TRUE(kb_header);
-  *out_kb_jwt_alg = kb_header->alg;
+  *out_kb_jwt_alg = std::string(kb_header->GetAlg());
 }
 
 TEST_F(EmailVerificationRequestTest, SuccessfulVerification) {
@@ -682,24 +751,20 @@ TEST_F(EmailVerificationRequestTest, SuccessfulVerification) {
         ASSERT_TRUE(email);
         EXPECT_EQ(*email, kEmail);
 
-        sdjwt::Jwk verified_public_key;
+        std::optional<sdjwt::Jwk> verified_public_key;
         ASSERT_NO_FATAL_FAILURE(VerifyMessageSignature(
             extra_headers, "issuer.example.com", "/token", "Ed25519", post_data,
             &verified_public_key));
+        ASSERT_TRUE(verified_public_key);
 
         sdjwt::SdJwt token;
-        sdjwt::Header h;
-        h.typ = "evt+jwt";
-        h.kid = "test_kid";
-        h.alg = "EdDSA";
+        sdjwt::Header h("EdDSA", "evt+jwt", "test_kid");
         sdjwt::Payload p;
         p.iss = url::Origin::Create(kIssuerUrl).Serialize();
         p.email = kEmail;
         p.email_verified = true;
         p.iat = base::Time::Now();
-        sdjwt::ConfirmationKey cnf;
-        cnf.jwk = verified_public_key;
-        p.cnf = cnf;
+        p.cnf = sdjwt::ConfirmationKey(std::move(*verified_public_key));
 
         auto key = crypto::keypair::PrivateKey::GenerateEd25519();
         auto signer = sdjwt::CreateJwtSigner(issuer_key);
@@ -776,9 +841,8 @@ TEST_F(EmailVerificationRequestTest, SuccessfulVerification) {
 }
 
 // The browser has to pick an Ed25519 key whichever spelling the issuer
-// advertises, and default to one when the issuer advertises nothing. Before
-// this was fixed only "EdDSA" matched, so a conformant issuer advertising
-// "Ed25519" got no key at all and every verification failed.
+// advertises. Before this was fixed only "EdDSA" matched, so a conformant
+// issuer advertising "Ed25519" got no key at all and every verification failed.
 TEST_F(EmailVerificationRequestTest, Ed25519AlgorithmSelection) {
   const struct {
     const char* name;
@@ -788,9 +852,6 @@ TEST_F(EmailVerificationRequestTest, Ed25519AlgorithmSelection) {
       {"fully-specified", {"Ed25519"}, "Ed25519"},
       // Issuers that have not migrated yet advertise and sign with "EdDSA".
       {"polymorphic", {"EdDSA"}, "EdDSA"},
-      // `signing_alg_values_supported` is optional and defaults to Ed25519
-      // rather than being an error.
-      {"unadvertised", {}, "Ed25519"},
   };
 
   for (const auto& test_case : kCases) {
@@ -828,6 +889,72 @@ TEST_F(EmailVerificationRequestTest, MldsaAlgorithmSelection) {
         &status, &kb_jwt_alg));
     EXPECT_EQ(status, EmailVerificationRequestResult::kSuccess);
     EXPECT_EQ(kb_jwt_alg, test_case.alg);
+  }
+}
+
+// When an issuer advertises multiple algorithms, the browser selects according
+// to its own preference order (ML-DSA-44 > ML-DSA-65 > ML-DSA-87 > RS256 >
+// ES256 > Ed25519) regardless of the order advertised by the issuer, ignoring
+// unsupported entries.
+TEST_F(EmailVerificationRequestTest, AlgorithmPreferenceOrder) {
+  const struct {
+    const char* name;
+    std::vector<std::string> advertised;
+    const char* expected_alg;
+    crypto::keypair::PrivateKey (*generate_issuer_key)();
+  } kCases[] = {
+      {"prefers post-quantum ML-DSA-44 over classical algorithms",
+       {"RS256", "ES256", "Ed25519", "ML-DSA-44"},
+       "ML-DSA-44",
+       &crypto::keypair::PrivateKey::GenerateMldsa44},
+      {"prefers ML-DSA-44 over ML-DSA-65 and ML-DSA-87",
+       {"Ed25519", "ML-DSA-87", "ML-DSA-65", "ML-DSA-44"},
+       "ML-DSA-44",
+       &crypto::keypair::PrivateKey::GenerateMldsa44},
+      {"prefers ML-DSA-65 over ML-DSA-87 and classical algorithms",
+       {"RS256", "ML-DSA-87", "ML-DSA-65"},
+       "ML-DSA-65",
+       &crypto::keypair::PrivateKey::GenerateMldsa65},
+      {"prefers ML-DSA-87 over classical algorithms",
+       {"RS256", "Ed25519", "ML-DSA-87"},
+       "ML-DSA-87",
+       &crypto::keypair::PrivateKey::GenerateMldsa87},
+      {"prefers RS256 over ES256 and Ed25519",
+       {"Ed25519", "ES256", "RS256"},
+       "RS256",
+       &crypto::keypair::PrivateKey::GenerateRsa2048},
+      {"prefers RS256 over legacy EdDSA",
+       {"EdDSA", "RS256"},
+       "RS256",
+       &crypto::keypair::PrivateKey::GenerateRsa2048},
+      {"prefers ES256 over Ed25519 when Ed25519 is listed first",
+       {"Ed25519", "ES256"},
+       "ES256",
+       &crypto::keypair::PrivateKey::GenerateEcP256},
+      {"prefers ES256 over Ed25519 when ES256 is listed first",
+       {"ES256", "Ed25519"},
+       "ES256",
+       &crypto::keypair::PrivateKey::GenerateEcP256},
+      {"ignores unsupported algorithms before supported ones",
+       {"HS256", "none", "Ed25519"},
+       "Ed25519",
+       &crypto::keypair::PrivateKey::GenerateEd25519},
+      {"falls back to Ed25519 via legacy EdDSA when nothing higher is offered",
+       {"HS256", "EdDSA"},
+       "Ed25519",
+       &crypto::keypair::PrivateKey::GenerateEd25519},
+  };
+
+  for (const auto& test_case : kCases) {
+    SCOPED_TRACE(test_case.name);
+    auto status =
+        EmailVerificationRequestResult::kWellKnownUnsupportedSigningAlgorithm;
+    std::string kb_jwt_alg;
+    ASSERT_NO_FATAL_FAILURE(RunVerificationWithKey(
+        test_case.generate_issuer_key(), test_case.advertised,
+        test_case.expected_alg, test_case.expected_alg, &status, &kb_jwt_alg));
+    EXPECT_EQ(status, EmailVerificationRequestResult::kSuccess);
+    EXPECT_EQ(kb_jwt_alg, test_case.expected_alg);
   }
 }
 
@@ -875,7 +1002,6 @@ TEST_F(EmailVerificationRequestTest, IssuerLogoIsDownloaded) {
                 GURL("https://issuer.example.com/token");
             well_known.jwks_uri = GURL("https://issuer.example.com/jwks");
             well_known.signing_alg_values_supported.push_back("EdDSA");
-            well_known.brand_icon_url = kLogoUrl;
             std::move(callback).Run(FetchStatus{ParseStatus::kSuccess},
                                     well_known);
           }));
@@ -885,6 +1011,7 @@ TEST_F(EmailVerificationRequestTest, IssuerLogoIsDownloaded) {
           [&](IdpNetworkRequestManager::FetchWellKnownCallback callback) {
             IdpNetworkRequestManager::WellKnown well_known;
             well_known.accounts = kAccountsEndpoint;
+            well_known.brand_icon_url = kLogoUrl;
             std::move(callback).Run(FetchStatus{ParseStatus::kSuccess},
                                     well_known);
           }));
@@ -964,7 +1091,6 @@ TEST_F(EmailVerificationRequestTest, IssuerLogoDownloadFailureIsIgnored) {
                 GURL("https://issuer.example.com/token");
             well_known.jwks_uri = GURL("https://issuer.example.com/jwks");
             well_known.signing_alg_values_supported.push_back("EdDSA");
-            well_known.brand_icon_url = kLogoUrl;
             std::move(callback).Run(FetchStatus{ParseStatus::kSuccess},
                                     well_known);
           }));
@@ -974,6 +1100,7 @@ TEST_F(EmailVerificationRequestTest, IssuerLogoDownloadFailureIsIgnored) {
           [&](IdpNetworkRequestManager::FetchWellKnownCallback callback) {
             IdpNetworkRequestManager::WellKnown well_known;
             well_known.accounts = kAccountsEndpoint;
+            well_known.brand_icon_url = kLogoUrl;
             std::move(callback).Run(FetchStatus{ParseStatus::kSuccess},
                                     well_known);
           }));
@@ -1140,7 +1267,6 @@ TEST_F(EmailVerificationRequestTest, IssuerLogoIsFetchedIfEmailDoesNotMatch) {
                 GURL("https://issuer.example.com/token");
             well_known.jwks_uri = GURL("https://issuer.example.com/jwks");
             well_known.signing_alg_values_supported.push_back("EdDSA");
-            well_known.brand_icon_url = kLogoUrl;
             std::move(callback).Run(FetchStatus{ParseStatus::kSuccess},
                                     well_known);
           }));
@@ -1150,6 +1276,7 @@ TEST_F(EmailVerificationRequestTest, IssuerLogoIsFetchedIfEmailDoesNotMatch) {
           [&](IdpNetworkRequestManager::FetchWellKnownCallback callback) {
             IdpNetworkRequestManager::WellKnown well_known;
             well_known.accounts = kAccountsEndpoint;
+            well_known.brand_icon_url = kLogoUrl;
             std::move(callback).Run(FetchStatus{ParseStatus::kSuccess},
                                     well_known);
           }));
@@ -1187,6 +1314,202 @@ TEST_F(EmailVerificationRequestTest, IssuerLogoIsFetchedIfEmailDoesNotMatch) {
   // The email is not verifiable, so no result, and no logo, is returned.
   EXPECT_FALSE(future.Get<0>().has_value());
   EXPECT_EQ(future.Get<1>(), EmailVerificationRequestResult::kUserLoggedOut);
+}
+
+// When the issuer's login status is explicitly logged-out, neither
+// .well-known/web-identity nor the issuer logo is fetched.
+TEST_F(EmailVerificationRequestTest,
+       LoggedOutStatusSkipsWebIdentityAndLogoFetch) {
+  NavigateAndCommit(GURL("https://rp.example.com"));
+
+  auto mock_dns_request_ptr = std::make_unique<NiceMock<MockDnsRequest>>();
+  NiceMock<MockDnsRequest>* mock_dns_request = mock_dns_request_ptr.get();
+  auto mock_network_manager_ptr =
+      std::make_unique<NiceMock<MockEmailVerifierNetworkRequestManager>>();
+  NiceMock<MockEmailVerifierNetworkRequestManager>* mock_network_manager =
+      mock_network_manager_ptr.get();
+  auto mock_idp_network_manager_ptr =
+      std::make_unique<NiceMock<MockIdpNetworkRequestManager>>();
+  NiceMock<MockIdpNetworkRequestManager>* mock_idp_network_manager =
+      mock_idp_network_manager_ptr.get();
+  EmailVerificationRequest email_verification_request(
+      std::move(mock_network_manager_ptr),
+      std::move(mock_idp_network_manager_ptr), std::move(mock_dns_request_ptr),
+      static_cast<RenderFrameHostImpl&>(*main_rfh()));
+
+  const std::string kEmail = "test@example.com";
+  const GURL kIssuerUrl = GURL("https://issuer.example.com");
+
+  EXPECT_CALL(mock_permission_delegate_,
+              GetIdpSigninStatus(url::Origin::Create(kIssuerUrl)))
+      .WillOnce(Return(false));
+
+  EXPECT_CALL(*mock_dns_request,
+              SendRequest("_email-verification.example.com", _))
+      .WillOnce(WithArgs<1>([](DnsRequest::DnsRequestCallback callback) {
+        std::move(callback).Run(
+            std::vector<std::string>{"iss=issuer.example.com"});
+      }));
+
+  EXPECT_CALL(*mock_network_manager, FetchWellKnown(kIssuerUrl, _))
+      .WillOnce(WithArgs<1>(
+          [](EmailVerifierNetworkRequestManager::FetchWellKnownCallback
+                 callback) {
+            EmailVerifierNetworkRequestManager::WellKnown well_known;
+            well_known.issuance_endpoint =
+                GURL("https://issuer.example.com/token");
+            well_known.jwks_uri = GURL("https://issuer.example.com/jwks");
+            std::move(callback).Run(FetchStatus{ParseStatus::kSuccess},
+                                    well_known);
+          }));
+
+  EXPECT_CALL(*mock_idp_network_manager, FetchWellKnown).Times(0);
+  EXPECT_CALL(*mock_idp_network_manager, DownloadAndDecodeImage).Times(0);
+
+  base::test::TestFuture<std::optional<EmailVerifier::Result>,
+                         blink::mojom::EmailVerificationRequestResult,
+                         base::TimeDelta>
+      future;
+  email_verification_request.CheckIfVerifiable(kEmail, base::DoNothing(),
+                                               future.GetCallback());
+  EXPECT_FALSE(future.Get<0>().has_value());
+  EXPECT_EQ(future.Get<1>(), EmailVerificationRequestResult::kUserLoggedOut);
+}
+
+// A .well-known/web-identity file missing accounts_endpoint fails without
+// downloading the issuer logo.
+TEST_F(EmailVerificationRequestTest,
+       WebIdentityWellKnownMissingAccountsEndpointSkipsLogoFetch) {
+  NavigateAndCommit(GURL("https://rp.example.com"));
+
+  auto mock_dns_request_ptr = std::make_unique<NiceMock<MockDnsRequest>>();
+  NiceMock<MockDnsRequest>* mock_dns_request = mock_dns_request_ptr.get();
+  auto mock_network_manager_ptr =
+      std::make_unique<NiceMock<MockEmailVerifierNetworkRequestManager>>();
+  NiceMock<MockEmailVerifierNetworkRequestManager>* mock_network_manager =
+      mock_network_manager_ptr.get();
+  auto mock_idp_network_manager_ptr =
+      std::make_unique<NiceMock<MockIdpNetworkRequestManager>>();
+  NiceMock<MockIdpNetworkRequestManager>* mock_idp_network_manager =
+      mock_idp_network_manager_ptr.get();
+  EmailVerificationRequest email_verification_request(
+      std::move(mock_network_manager_ptr),
+      std::move(mock_idp_network_manager_ptr), std::move(mock_dns_request_ptr),
+      static_cast<RenderFrameHostImpl&>(*main_rfh()));
+
+  const std::string kEmail = "test@example.com";
+  const GURL kIssuerUrl = GURL("https://issuer.example.com");
+
+  EXPECT_CALL(*mock_dns_request,
+              SendRequest("_email-verification.example.com", _))
+      .WillOnce(WithArgs<1>([](DnsRequest::DnsRequestCallback callback) {
+        std::move(callback).Run(
+            std::vector<std::string>{"iss=issuer.example.com"});
+      }));
+
+  EXPECT_CALL(*mock_network_manager, FetchWellKnown(kIssuerUrl, _))
+      .WillOnce(WithArgs<1>(
+          [](EmailVerifierNetworkRequestManager::FetchWellKnownCallback
+                 callback) {
+            EmailVerifierNetworkRequestManager::WellKnown well_known;
+            well_known.issuance_endpoint =
+                GURL("https://issuer.example.com/token");
+            well_known.jwks_uri = GURL("https://issuer.example.com/jwks");
+            std::move(callback).Run(FetchStatus{ParseStatus::kSuccess},
+                                    well_known);
+          }));
+
+  EXPECT_CALL(*mock_idp_network_manager, FetchWellKnown(kIssuerUrl, _))
+      .WillOnce(WithArgs<1>(
+          [](IdpNetworkRequestManager::FetchWellKnownCallback callback) {
+            IdpNetworkRequestManager::WellKnown well_known;
+            well_known.brand_icon_url =
+                GURL("https://issuer.example.com/logo.png");
+            std::move(callback).Run(FetchStatus{ParseStatus::kSuccess},
+                                    well_known);
+          }));
+
+  EXPECT_CALL(*mock_idp_network_manager, DownloadAndDecodeImage).Times(0);
+  EXPECT_CALL(*mock_idp_network_manager, SendAccountsRequest).Times(0);
+
+  base::test::TestFuture<std::optional<EmailVerifier::Result>,
+                         blink::mojom::EmailVerificationRequestResult,
+                         base::TimeDelta>
+      future;
+  email_verification_request.CheckIfVerifiable(kEmail, base::DoNothing(),
+                                               future.GetCallback());
+  EXPECT_FALSE(future.Get<0>().has_value());
+  EXPECT_EQ(future.Get<1>(),
+            EmailVerificationRequestResult::kWellKnownMissingAccountsEndpoint);
+}
+
+// A .well-known/web-identity file with a cross-origin accounts_endpoint fails
+// without downloading the issuer logo.
+TEST_F(EmailVerificationRequestTest,
+       WebIdentityWellKnownCrossOriginAccountsEndpointSkipsLogoFetch) {
+  NavigateAndCommit(GURL("https://rp.example.com"));
+
+  auto mock_dns_request_ptr = std::make_unique<NiceMock<MockDnsRequest>>();
+  NiceMock<MockDnsRequest>* mock_dns_request = mock_dns_request_ptr.get();
+  auto mock_network_manager_ptr =
+      std::make_unique<NiceMock<MockEmailVerifierNetworkRequestManager>>();
+  NiceMock<MockEmailVerifierNetworkRequestManager>* mock_network_manager =
+      mock_network_manager_ptr.get();
+  auto mock_idp_network_manager_ptr =
+      std::make_unique<NiceMock<MockIdpNetworkRequestManager>>();
+  NiceMock<MockIdpNetworkRequestManager>* mock_idp_network_manager =
+      mock_idp_network_manager_ptr.get();
+  EmailVerificationRequest email_verification_request(
+      std::move(mock_network_manager_ptr),
+      std::move(mock_idp_network_manager_ptr), std::move(mock_dns_request_ptr),
+      static_cast<RenderFrameHostImpl&>(*main_rfh()));
+
+  const std::string kEmail = "test@example.com";
+  const GURL kIssuerUrl = GURL("https://issuer.example.com");
+
+  EXPECT_CALL(*mock_dns_request,
+              SendRequest("_email-verification.example.com", _))
+      .WillOnce(WithArgs<1>([](DnsRequest::DnsRequestCallback callback) {
+        std::move(callback).Run(
+            std::vector<std::string>{"iss=issuer.example.com"});
+      }));
+
+  EXPECT_CALL(*mock_network_manager, FetchWellKnown(kIssuerUrl, _))
+      .WillOnce(WithArgs<1>(
+          [](EmailVerifierNetworkRequestManager::FetchWellKnownCallback
+                 callback) {
+            EmailVerifierNetworkRequestManager::WellKnown well_known;
+            well_known.issuance_endpoint =
+                GURL("https://issuer.example.com/token");
+            well_known.jwks_uri = GURL("https://issuer.example.com/jwks");
+            std::move(callback).Run(FetchStatus{ParseStatus::kSuccess},
+                                    well_known);
+          }));
+
+  EXPECT_CALL(*mock_idp_network_manager, FetchWellKnown(kIssuerUrl, _))
+      .WillOnce(WithArgs<1>(
+          [](IdpNetworkRequestManager::FetchWellKnownCallback callback) {
+            IdpNetworkRequestManager::WellKnown well_known;
+            well_known.accounts = GURL("https://other.example.com/accounts");
+            well_known.brand_icon_url =
+                GURL("https://issuer.example.com/logo.png");
+            std::move(callback).Run(FetchStatus{ParseStatus::kSuccess},
+                                    well_known);
+          }));
+
+  EXPECT_CALL(*mock_idp_network_manager, DownloadAndDecodeImage).Times(0);
+  EXPECT_CALL(*mock_idp_network_manager, SendAccountsRequest).Times(0);
+
+  base::test::TestFuture<std::optional<EmailVerifier::Result>,
+                         blink::mojom::EmailVerificationRequestResult,
+                         base::TimeDelta>
+      future;
+  email_verification_request.CheckIfVerifiable(kEmail, base::DoNothing(),
+                                               future.GetCallback());
+  EXPECT_FALSE(future.Get<0>().has_value());
+  EXPECT_EQ(
+      future.Get<1>(),
+      EmailVerificationRequestResult::kWellKnownAccountsEndpointCrossOrigin);
 }
 
 TEST_F(EmailVerificationRequestTest, CaseInsensitiveEmailMatch) {
@@ -1295,23 +1618,20 @@ TEST_F(EmailVerificationRequestTest, CaseInsensitiveEmailMatch) {
         ASSERT_TRUE(email);
         EXPECT_EQ(*email, kEmail);
 
-        sdjwt::Jwk verified_public_key;
+        std::optional<sdjwt::Jwk> verified_public_key;
         ASSERT_NO_FATAL_FAILURE(VerifyMessageSignature(
             extra_headers, "issuer.example.com", "/token", "RS256", post_data,
             &verified_public_key));
+        ASSERT_TRUE(verified_public_key);
 
         sdjwt::SdJwt token;
-        sdjwt::Header h;
-        h.typ = "evt+jwt";
-        h.alg = "RS256";
+        sdjwt::Header h("RS256", "evt+jwt");
         sdjwt::Payload p;
         p.iss = url::Origin::Create(kIssuerUrl).Serialize();
         p.email = kEmail;
         p.iat = base::Time::Now();
         p.email_verified = true;
-        sdjwt::ConfirmationKey cnf;
-        cnf.jwk = verified_public_key;
-        p.cnf = cnf;
+        p.cnf = sdjwt::ConfirmationKey(std::move(*verified_public_key));
 
         auto signer = sdjwt::CreateJwtSigner(issuer_key);
 
@@ -1686,6 +2006,105 @@ TEST_F(EmailVerificationRequestTest, UnsupportedSigningAlgorithm) {
   email_verification_request_.Verify(*issuer, kNonce, future.GetCallback());
   std::optional<std::string> token = future.Get<0>();
   EXPECT_FALSE(token.has_value());
+
+  histogram_tester.ExpectUniqueSample("Blink.Evp.Status.IsVerifiable",
+                                      EmailVerificationRequestResult::kSuccess,
+                                      1);
+  histogram_tester.ExpectUniqueSample(
+      "Blink.Evp.Status.Verify",
+      EmailVerificationRequestResult::kWellKnownUnsupportedSigningAlgorithm, 1);
+  EXPECT_EQ(1, static_cast<TestRenderFrameHost*>(main_rfh())
+                   ->GetEmailVerificationRequestIssueCount(
+                       EmailVerificationRequestResult::
+                           kWellKnownUnsupportedSigningAlgorithm));
+}
+
+TEST_F(EmailVerificationRequestTest, MissingSigningAlgValuesSupported) {
+  base::HistogramTester histogram_tester;
+  NavigateAndCommit(GURL("https://rp.example.com"));
+
+  auto mock_dns_request_ptr = std::make_unique<NiceMock<MockDnsRequest>>();
+  NiceMock<MockDnsRequest>* mock_dns_request_ = mock_dns_request_ptr.get();
+  auto mock_network_manager_ptr =
+      std::make_unique<NiceMock<MockEmailVerifierNetworkRequestManager>>();
+  NiceMock<MockEmailVerifierNetworkRequestManager>* mock_network_manager_ =
+      mock_network_manager_ptr.get();
+  auto mock_idp_network_manager_ptr =
+      std::make_unique<NiceMock<MockIdpNetworkRequestManager>>();
+  NiceMock<MockIdpNetworkRequestManager>* mock_idp_network_manager_ =
+      mock_idp_network_manager_ptr.get();
+  EmailVerificationRequest email_verification_request_(
+      std::move(mock_network_manager_ptr),
+      std::move(mock_idp_network_manager_ptr), std::move(mock_dns_request_ptr),
+      static_cast<RenderFrameHostImpl&>(*main_rfh()));
+
+  const std::string kEmail = "test@example.com";
+  const std::string kNonce = "test_nonce";
+  const GURL kIssuerUrl = GURL("https://issuer.example.com");
+  const GURL kIssuanceEndpoint = GURL("https://issuer.example.com/token");
+  const GURL kAccountsEndpoint = GURL("https://issuer.example.com/accounts");
+
+  EXPECT_CALL(*mock_dns_request_,
+              SendRequest("_email-verification.example.com", _))
+      .WillOnce(WithArgs<1>([&](DnsRequest::DnsRequestCallback callback) {
+        std::move(callback).Run(
+            std::vector<std::string>{"iss=issuer.example.com"});
+      }));
+
+  EXPECT_CALL(*mock_network_manager_, FetchWellKnown(kIssuerUrl, _))
+      .WillOnce(WithArgs<1>(
+          [&](EmailVerifierNetworkRequestManager::FetchWellKnownCallback
+                  callback) {
+            EmailVerifierNetworkRequestManager::WellKnown well_known;
+            well_known.issuance_endpoint = kIssuanceEndpoint;
+            // Omit signing_alg_values_supported; Verify() must reject rather
+            // than silently defaulting to an algorithm.
+            std::move(callback).Run(FetchStatus{ParseStatus::kSuccess},
+                                    well_known);
+          }));
+
+  EXPECT_CALL(*mock_idp_network_manager_, FetchWellKnown(kIssuerUrl, _))
+      .WillOnce(WithArgs<1>(
+          [&](IdpNetworkRequestManager::FetchWellKnownCallback callback) {
+            IdpNetworkRequestManager::WellKnown well_known;
+            well_known.accounts = kAccountsEndpoint;
+            std::move(callback).Run(FetchStatus{ParseStatus::kSuccess},
+                                    well_known);
+          }));
+
+  EXPECT_CALL(*mock_idp_network_manager_,
+              SendAccountsRequest(_, kAccountsEndpoint, _))
+      .WillOnce(WithArgs<2>(
+          [&](IdpNetworkRequestManager::AccountsRequestCallback callback) {
+            IdpNetworkRequestManager::AccountsResponse response;
+            auto account = base::MakeRefCounted<IdentityRequestAccount>(
+                "id", "email", "name", kEmail, "name", "given_name", GURL(),
+                "phone", "username", std::vector<std::string>(),
+                std::vector<std::string>(), std::vector<std::string>(),
+                std::vector<std::string>());
+            response.accounts.push_back(account);
+            std::move(callback).Run(FetchStatus{ParseStatus::kSuccess},
+                                    std::move(response));
+            return true;
+          }));
+
+  EXPECT_CALL(*mock_network_manager_, SendTokenRequest).Times(0);
+
+  base::test::TestFuture<std::optional<EmailVerifier::Result>,
+                         blink::mojom::EmailVerificationRequestResult,
+                         base::TimeDelta>
+      is_verifiable;
+  email_verification_request_.CheckIfVerifiable(kEmail, base::DoNothing(),
+                                                is_verifiable.GetCallback());
+  auto issuer = is_verifiable.Get<0>();
+  ASSERT_TRUE(issuer.has_value());
+
+  base::test::TestFuture<std::optional<std::string>,
+                         blink::mojom::EmailVerificationRequestResult,
+                         base::TimeDelta>
+      future;
+  email_verification_request_.Verify(*issuer, kNonce, future.GetCallback());
+  EXPECT_FALSE(future.Get<0>().has_value());
 
   histogram_tester.ExpectUniqueSample("Blink.Evp.Status.IsVerifiable",
                                       EmailVerificationRequestResult::kSuccess,
@@ -2185,10 +2604,7 @@ TEST_P(EmailVerificationRequestJwksErrorTest, VerifyFailsOnJwksError) {
                     EmailVerifierNetworkRequestManager::TokenRequestCallback
                         callback) {
         auto issuer_key = crypto::keypair::PrivateKey::GenerateEd25519();
-        sdjwt::Header h;
-        h.typ = "evt+jwt";
-        h.kid = "test_kid";
-        h.alg = "EdDSA";
+        sdjwt::Header h("EdDSA", "evt+jwt", "test_kid");
         sdjwt::Payload p;
         p.iss = url::Origin::Create(kIssuerUrl).Serialize();
         p.email = "test@issuer.example.com";

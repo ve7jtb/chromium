@@ -49,6 +49,7 @@ class TtcMesClient
   void Connect(Observer* observer) override;
   void SendToolSetUpdate(const std::vector<ToolDefinition>& tools) override;
   void SendAudioChunk(base::span<const int16_t> audio_data) override;
+  void SendAudioStreamEnd() override;
   void SendTextInput(const std::string& text) override;
   void SendContextUpdate(PageContextUpdate update) override;
   void ReportPlaybackStatus(base::TimeDelta playback_progress,
@@ -83,8 +84,8 @@ class TtcMesClient
       optimization_guide::OptimizationGuideModelStreamingResult result);
   void OnSetupTimeout();
   // Passes the calls in `batch` to the observer together. If a call can't be
-  // converted, it and the calls after it are answered with errors and left
-  // out.
+  // converted, it, the calls after it, and any later batches in the same model
+  // turn are answered with errors without being passed on.
   void HandleToolCallBatch(
       const optimization_guide::proto::ToolCallBatch& batch);
   void OnToolExecutionComplete(const std::string& call_id,
@@ -113,6 +114,7 @@ class TtcMesClient
 
   std::unique_ptr<optimization_guide::RemoteModelExecutionSession> session_;
   bool is_transport_connected_ = false;
+  bool current_turn_parse_failed_ = false;
 
   std::string session_id_;
 

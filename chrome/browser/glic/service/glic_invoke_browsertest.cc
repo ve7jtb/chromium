@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 
 #include "base/functional/bind.h"
 #include "base/functional/function_ref.h"
@@ -32,8 +33,9 @@
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/glic/host/glic.mojom-shared.h"
 #include "chrome/browser/glic/host/glic.mojom.h"
-#include "chrome/browser/glic/host/glic_no_webview_contents_manager.h"
 #include "chrome/browser/glic/host/glic_web_contents_manager.h"
+#include "chrome/browser/glic/host/glic_web_contents_manager_impl.h"
+#include "chrome/browser/glic/host/host.h"
 #include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/public/glic_cui_tracker.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
@@ -676,7 +678,7 @@ IN_PROC_BROWSER_TEST_F(GlicInvokeBrowserTest, InvokeWithAutoSubmitHidden) {
   // BUT the panel must NOT be showing and its visibility must be HIDDEN.
   EXPECT_FALSE(instance->IsShowing());
   EXPECT_OK(
-      WaitForWebUiContentsVisibility(instance, content::Visibility::HIDDEN));
+      WaitForActiveContentsVisibility(instance, content::Visibility::HIDDEN));
 }
 
 #if BUILDFLAG(IS_ANDROID)
@@ -936,6 +938,47 @@ IN_PROC_BROWSER_TEST_F(GlicInvokeOffscreenRenderingBrowserTest,
       [&]() { return instance->is_offscreen_rendering_active_for_testing(); },
       true));
   ExpectHibernateThenShowStopsOffscreenRendering(*instance, *tab);
+}
+
+IN_PROC_BROWSER_TEST_F(
+    GlicInvokeOffscreenRenderingBrowserTest,
+    AwaitingResponseKeepsOffscreenRenderingActiveUntilStopped) {
+  tabs::TabInterface* tab = GetTabListInterface()->GetActiveTab();
+  ASSERT_OK_AND_ASSIGN(GlicInstanceImpl * instance, OpenGlicForActiveTab());
+
+  // Panel is visible, so offscreen rendering is inactive.
+  EXPECT_FALSE(instance->is_offscreen_rendering_active_for_testing());
+
+  // Closing the panel while awaiting a response only attaches offscreen
+  // rendering once Chrome is in the background. Mark the instance non-blank
+  // first so closing does not arm the 1-second blank-instance deletion timer.
+  PreventDeletionOnClose(instance);
+  instance->OnConversationStatusChanged(
+      mojom::ConversationStatus::NewResponding(std::monostate{}),
+      Host::InstanceDelegate::ConversationStatusSource::kExplicit);
+  instance->CloseAllEmbedders({});
+  ASSERT_OK(WaitForGlicClose(instance));
+  EXPECT_FALSE(instance->is_offscreen_rendering_active_for_testing());
+
+  NotifyAndFlushApplicationState(
+      base::android::APPLICATION_STATE_HAS_STOPPED_ACTIVITIES);
+  EXPECT_TRUE(base::test::RunUntil(
+      [&]() { return instance->is_offscreen_rendering_active_for_testing(); }));
+
+  // Completing the response detaches offscreen rendering.
+  instance->OnConversationStatusChanged(
+      mojom::ConversationStatus::NewResponseReady(std::monostate{}),
+      Host::InstanceDelegate::ConversationStatusSource::kExplicit);
+  EXPECT_FALSE(instance->is_offscreen_rendering_active_for_testing());
+
+  // Re-entering kResponding while hidden re-attaches offscreen rendering, and
+  // showing the panel detaches it.
+  instance->OnConversationStatusChanged(
+      mojom::ConversationStatus::NewResponding(std::monostate{}),
+      Host::InstanceDelegate::ConversationStatusSource::kExplicit);
+  EXPECT_TRUE(instance->is_offscreen_rendering_active_for_testing());
+  instance->Show(ShowOptions::ForSidePanel(*tab));
+  EXPECT_FALSE(instance->is_offscreen_rendering_active_for_testing());
 }
 #endif
 
@@ -1647,7 +1690,7 @@ IN_PROC_BROWSER_TEST_F(GlicInvokeNeverReadyClientBrowserTest,
 #if !BUILDFLAG(IS_CHROMEOS)
 // Signing out while the client is still loading must remove the instance and
 // end the invocation with `kInstanceDestroyedSignedOut` rather than letting
-// `GlicNoWebviewContentsManager::OnProfileReadyStateChanged()` fail it first
+// `GlicWebContentsManagerImpl::OnProfileReadyStateChanged()` fail it first
 // with `kClientLoadError` (`UNAVAILABLE`).
 IN_PROC_BROWSER_TEST_F(GlicInvokeNeverReadyClientBrowserTest,
                        SignOutWhileLoadingEndsWithInstanceDestroyedSignedOut) {
@@ -1775,7 +1818,7 @@ IN_PROC_BROWSER_TEST_F(GlicInvokeNeverReadyClientBrowserTest,
   CreateAndActivateTab(GURL("about:blank"));
   ASSERT_OK(WaitForGlicClose(instance));
 
-  auto* manager = static_cast<GlicNoWebviewContentsManager*>(
+  auto* manager = static_cast<GlicWebContentsManagerImpl*>(
       instance->host().contents_manager());
   ASSERT_TRUE(manager);
   ASSERT_TRUE(base::test::RunUntil([&]() {
@@ -1815,7 +1858,7 @@ IN_PROC_BROWSER_TEST_F(GlicInvokeNeverReadyClientBrowserTest,
   EXPECT_FALSE(instance->IsHibernated());
   EXPECT_TRUE(instance->IsInvoking());
 
-  auto* manager = static_cast<GlicNoWebviewContentsManager*>(
+  auto* manager = static_cast<GlicWebContentsManagerImpl*>(
       instance->host().contents_manager());
   ASSERT_TRUE(manager);
   ASSERT_TRUE(base::test::RunUntil([&]() {
@@ -3561,10 +3604,10 @@ IN_PROC_BROWSER_TEST_F(GlicInvokeNativeFreAndroidBrowserTest,
   coordinator().Invoke(std::move(options));
 
   EXPECT_TRUE(success_future.Wait());
-  histogram_tester.ExpectUniqueSample("Glic.Fre.Android.SelectionOutcome",
+  histogram_tester.ExpectUniqueSample("Glic.Fre.Android.SelectionOutcome2",
                                       NativeFreSelectionOutcome::kNative, 1);
   histogram_tester.ExpectUniqueSample(
-      "Glic.Consumer.Fre.Android.SelectionOutcome",
+      "Glic.Consumer.Fre.Android.SelectionOutcome2",
       NativeFreSelectionOutcome::kNative, 1);
   GlicInstanceImpl* instance = GetInstanceForTab(tab);
   ASSERT_TRUE(instance);
@@ -3591,7 +3634,7 @@ IN_PROC_BROWSER_TEST_F(GlicInvokeNativeFreAndroidBrowserTest,
   coordinator().Invoke(std::move(options));
 
   EXPECT_TRUE(success_future.Wait());
-  histogram_tester.ExpectTotalCount("Glic.Fre.Android.SelectionOutcome", 0);
+  histogram_tester.ExpectTotalCount("Glic.Fre.Android.SelectionOutcome2", 0);
 }
 
 IN_PROC_BROWSER_TEST_F(GlicInvokeNativeFreAndroidBrowserTest,
@@ -3611,7 +3654,7 @@ IN_PROC_BROWSER_TEST_F(GlicInvokeNativeFreAndroidBrowserTest,
 
   EXPECT_TRUE(success_future.Wait());
   histogram_tester.ExpectUniqueSample(
-      "Glic.Fre.Android.SelectionOutcome",
+      "Glic.Fre.Android.SelectionOutcome2",
       NativeFreSelectionOutcome::kWebFreOverride, 1);
   GlicInstanceImpl* instance = GetInstanceForTab(tab);
   ASSERT_TRUE(instance);
@@ -3641,7 +3684,7 @@ IN_PROC_BROWSER_TEST_F(GlicInvokeNativeFreAndroidBrowserTest,
 
   EXPECT_TRUE(success_future.Wait());
   histogram_tester.ExpectUniqueSample(
-      "Glic.Fre.Android.SelectionOutcome",
+      "Glic.Fre.Android.SelectionOutcome2",
       NativeFreSelectionOutcome::kWebSpecialCase, 1);
   GlicInstanceImpl* instance = GetInstanceForTab(tab);
   ASSERT_TRUE(instance);
@@ -3674,7 +3717,7 @@ IN_PROC_BROWSER_TEST_F(
   coordinator().Invoke(std::move(options1));
 
   histogram_tester.ExpectUniqueSample(
-      "Glic.Fre.Android.SelectionOutcome",
+      "Glic.Fre.Android.SelectionOutcome2",
       NativeFreSelectionOutcome::kWebSpecialCase, 1);
   EXPECT_FALSE(base::FieldTrialList::IsTrialActive(trial->trial_name()));
 
@@ -3686,7 +3729,7 @@ IN_PROC_BROWSER_TEST_F(
 
   EXPECT_EQ(error_future2.Get(), GlicInvokeError::kInvokeInProgress);
   histogram_tester.ExpectUniqueSample(
-      "Glic.Fre.Android.SelectionOutcome",
+      "Glic.Fre.Android.SelectionOutcome2",
       NativeFreSelectionOutcome::kWebSpecialCase, 1);
   EXPECT_FALSE(base::FieldTrialList::IsTrialActive(trial->trial_name()));
 
@@ -4355,7 +4398,8 @@ IN_PROC_BROWSER_TEST_F(GlicInvokeBrowserTest,
   tabs::TabInterface* tab = GetTabListInterface()->GetActiveTab();
   ASSERT_OK_AND_ASSIGN(auto* instance, OpenGlicForActiveTabAndWaitIdle());
   ASSERT_OK(DisconnectWebClient(instance));
-  instance->host().ClientLoadErrorOccurred(ClientLoadErrorReason::kSignIn);
+  instance->host().ClientLoadErrorOccurred(
+      {.reason = ClientLoadErrorReason::kSignIn});
   instance->host().SetClientLoadFailed(ClientLoadErrorReason::kSignIn);
   ASSERT_EQ(instance->host().client_load_error_reason(),
             ClientLoadErrorReason::kSignIn);
@@ -4379,10 +4423,9 @@ IN_PROC_BROWSER_TEST_F(GlicInvokeBrowserTest,
   EXPECT_EQ(error_future.Get(), GlicInvokeError::kClientLoadError);
 }
 
-// Transitioning directly from `kSignIn` to `kUnknown` (such as `/sorry/`
-// `kGuestError`) overwrites the prior reason rather than misclassifying the
-// failure as `kSignInRequired`, and `ClearClientLoadFailed()` withdraws the
-// failure.
+// Transitioning directly from `kSignIn` to `kUnknown` overwrites the prior
+// reason rather than misclassifying the failure as `kSignInRequired`, and
+// `ClearClientLoadFailed()` withdraws the failure.
 IN_PROC_BROWSER_TEST_F(GlicInvokeBrowserTest,
                        UnknownFailureOverwritesPriorSignInReason) {
   tabs::TabInterface* tab = GetTabListInterface()->GetActiveTab();
@@ -4427,6 +4470,10 @@ IN_PROC_BROWSER_TEST_F(GlicInvokeInitFailureBrowserTest,
   tabs::TabInterface* tab = GetTabListInterface()->GetActiveTab();
 
   GlicHistogramTester histogram_tester;
+#if BUILDFLAG(STRUCTURED_METRICS_ENABLED)
+  metrics::structured::TestStructuredMetricsRecorder recorder;
+  recorder.Initialize();
+#endif
   base::test::TestFuture<GlicInvokeError> error_future;
   base::test::TestFuture<GlicInvokeError, std::string> diagnostics_future;
 
@@ -4443,6 +4490,24 @@ IN_PROC_BROWSER_TEST_F(GlicInvokeInitFailureBrowserTest,
                 GlicInvokeError::kClientLoadError,
                 std::string("stage=WAIT_FOR_CLIENT_READY;load_state_at_start="
                             "LOADING;load_error=CLIENT_ERROR")));
+#if BUILDFLAG(STRUCTURED_METRICS_ENABLED)
+  EXPECT_EQ(GetInvokeTerminatedMetric(recorder, "WebClientState"),
+            static_cast<int>(metrics::structured::events::v2::glic::
+                                 GlicWebClientState::CLIENT_ERROR));
+  EXPECT_EQ(
+      GetInvokeTerminatedMetric(recorder, "GuestState"),
+      static_cast<int>(
+          metrics::structured::events::v2::glic::GlicGuestState::LOADING));
+  std::optional<int64_t> invocation_id =
+      GetInvokeStartedMetric(recorder, "InvocationId");
+  ASSERT_TRUE(invocation_id.has_value());
+  EXPECT_EQ(
+      GetSingleEventIntMetric(
+          recorder.GetEvents(),
+          metrics::structured::events::v2::glic::ClientLoadError().event_name(),
+          "InvocationId"),
+      invocation_id);
+#endif
   histogram_tester.ExpectUniqueSample("Glic.InvokeResult2",
                                       GlicInvokeError::kClientLoadError, 1);
   histogram_tester.ExpectUniqueSample("Glic.InvokeResult2.OsButton",

@@ -828,6 +828,9 @@ Called by update_extension_histograms.py.-->
   <int value="583" label="RUNTIME_ON_EXTENSION_LOADED"/>
   <int value="584" label="ENTERPRISE_WEBRTC_ON_SNAPSHOT_TRUNCATED"/>
   <int value="585" label="AUTOFILL_PRIVATE_ON_LOYALTY_CARDS_CHANGED"/>
+  <int value="586" label="AGENT_ON_FLYOUT_ACTION"/>
+  <int value="587" label="GLIC_PRIVATE_ON_PINNED_TABS_CHANGED"/>
+  <int value="588" label="GLIC_PRIVATE_ON_TAB_FAVICON_CHANGED"/>
 </enum>
 
 <!-- LINT.ThenChange(//extensions/browser/extension_event_histogram_value.h:HistogramValue) -->
@@ -966,7 +969,7 @@ Called by update_extension_histograms.py.-->
   <int value="110" label="TABS_GETCURRENT"/>
   <int value="111" label="FONTSETTINGS_CLEARDEFAULTFIXEDFONTSIZE"/>
   <int value="112" label="MEDIAPLAYERPRIVATE_CLOSEWINDOW"/>
-  <int value="113" label="WEBREQUESTINTERNAL_ADDEVENTLISTENER"/>
+  <int value="113" label="DELETED_WEBREQUESTINTERNAL_ADDEVENTLISTENER"/>
   <int value="114" label="DELETED_CLOUDPRINTPRIVATE_GETPRINTERS"/>
   <int value="115" label="STORAGE_SET"/>
   <int value="116" label="FONTSETTINGS_GETDEFAULTFONTSIZE"/>
@@ -2953,6 +2956,26 @@ Called by update_extension_histograms.py.-->
   <int value="1996" label="AUTOFILLPRIVATE_GETWALLETDIRECTOFFERLIST"/>
   <int value="1997" label="SIDEBAR_GETLAYOUT"/>
   <int value="1998" label="GLICPRIVATE_HASACTIVEACTUATIONTAB"/>
+  <int value="1999" label="AGENT_SETCONVERSATIONS"/>
+  <int value="2000" label="AGENT_SETSHORTCUTS"/>
+  <int value="2001" label="DRIVER_GETNAVIGABLEID"/>
+  <int value="2002" label="DRIVER_GETTABID"/>
+  <int value="2003" label="AGENT_UPDATECONVERSATION"/>
+  <int value="2004" label="PDFVIEWERPRIVATE_REPORTEDITPDFCUJEVENT"/>
+  <int value="2005" label="AGENT_STARTTASK"/>
+  <int value="2006" label="AGENT_SETTASKPERMISSIONS"/>
+  <int value="2007" label="AGENT_STOPTASK"/>
+  <int value="2008" label="AGENT_ATTACHSESSION"/>
+  <int value="2009" label="GLICPRIVATE_SWITCHCONVERSATION"/>
+  <int value="2010" label="GLICPRIVATE_REGISTERCONVERSATION"/>
+  <int value="2011" label="GLICPRIVATE_GETMODELQUALITYCLIENTID"/>
+  <int value="2012" label="GLICPRIVATE_GETCONTEXTUPLOADCONFIG"/>
+  <int value="2013" label="GLICPRIVATE_OPENPINNEDTABPICKER"/>
+  <int value="2014" label="GLICPRIVATE_GETPINNEDTABS"/>
+  <int value="2015" label="GLICPRIVATE_GETTABFAVICONBYID"/>
+  <int value="2016" label="GLICPRIVATE_UNPINTABS"/>
+  <int value="2017" label="GLICPRIVATE_UNPINALLTABS"/>
+  <int value="2018" label="GLICPRIVATE_GETCONTEXTFROMTAB"/>
 </enum>
 
 <!-- LINT.ThenChange(//extensions/browser/extension_function_histogram_value.h:HistogramValue) -->
@@ -3354,6 +3377,7 @@ Called by update_extension_permission.py.-->
   <int value="273" label="kPublicSuffix"/>
   <int value="274" label="kEnterpriseWebrtc"/>
   <int value="275" label="kMimeTypesHandlerPdf"/>
+  <int value="276" label="kDriver"/>
 </enum>
 
 <enum name="ExtensionPinReason">

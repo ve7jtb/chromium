@@ -261,7 +261,9 @@ public class LocationBarMediator
     private final FuseboxCoordinator mFuseboxCoordinator;
     private final FuseboxGuidedTourController mFuseboxGuidedTourController;
     private final Callback<@AutocompleteRequestType Integer> mAutocompleteRequestTypeObserver =
-            this::onAutocompleteRequestTypeChanged;
+            _ -> onAutocompleteRequestTypeChanged();
+    private final Callback<@FulfillmentMode Integer> mFulfillmentModeObserver =
+            this::onFulfillmentModeChanged;
     private final Callback<@DisplayState Integer> mDisplayStateObserver =
             this::onDisplayStateChanged;
     private final SettableMonotonicObservableSupplier<SearchEngineService>
@@ -355,8 +357,9 @@ public class LocationBarMediator
     private @Nullable SearchEngineService mSearchEngineService;
     private @Nullable AddToHomescreenCoordinator mAddToHomescreenCoordinatorForTesting;
     private @Nullable AutocompleteInput mCurrentInput;
+    private @Nullable FuseboxSessionState mCurrentSession;
     private @Nullable FuseboxAttachmentModelList mFuseboxAttachmentModelList;
-    private @Nullable Callback<Boolean> mOnSpecializedFuseboxModeActivatedCallback;
+    private @Nullable Callback<@FulfillmentMode Integer> mOnFulfillmentModeChangedCallback;
     private boolean mMiniOriginMode;
     private LocationBarSelectionController mSelectionController;
     private boolean mIsTextWrapping;
@@ -505,7 +508,8 @@ public class LocationBarMediator
                         mActivationChipVisibilitySupplier,
                         mActivationChipSelectedSupplier,
                         mProfileSupplier,
-                        (hint) -> mUrlCoordinator.setUrlBarHintText(hint));
+                        (hint) -> mUrlCoordinator.setUrlBarHintText(hint),
+                        (a11yHint) -> mUrlCoordinator.setAccessibilityHintText(a11yHint));
         mActivationChipSelectedSupplier.addSyncObserver(mActivationChipSelectedObserver);
 
         @PageClassification
@@ -727,6 +731,11 @@ public class LocationBarMediator
         mDeferredFocusCurrentTab = false;
         if (mUrlTextWrappingSupplier != null) {
             mUrlTextWrappingSupplier.removeObserver(mTextWrappingObserver);
+        }
+        if (mCurrentSession != null) {
+            disconnectObservers(mCurrentSession);
+            mCurrentSession = null;
+            mCurrentInput = null;
         }
     }
 
@@ -1281,22 +1290,27 @@ public class LocationBarMediator
         if (mCurrentInput == null) return; // session not started yet.
 
         if (OmniboxCapabilities.hasDesktopExperience(mContext)) {
-            // Should only have been visible when in any aim type.
-            assert ToolModeUtils.isAimRequest(mCurrentInput.getRequestType());
-
+            @AutocompleteRequestType int requestType = mCurrentInput.getRequestType();
+            boolean isAimRequest = ToolModeUtils.isAimRequest(requestType);
             boolean hasAttachments = fuseboxHasAttachments();
-            boolean hasCustomTool =
-                    mCurrentInput.getRequestType() != AutocompleteRequestType.AI_MODE;
+            boolean hasCustomTool = isAimRequest && requestType != AutocompleteRequestType.AI_MODE;
             boolean hasText = !TextUtils.isEmpty(mCurrentInput.getUserText());
 
-            // The first button press removes everything else, but stays in AI Mode.
+            // The first button press removes everything else, staying in AI Mode only when the
+            // session is fulfilling in AI Mode.
             if (hasAttachments || hasCustomTool || hasText) {
+                boolean isFulfillingInAim =
+                        assumeNonNull(mCurrentSession).getFulfillmentModeSupplier().get()
+                                == FulfillmentMode.AIM;
                 if (mFuseboxAttachmentModelList != null) {
                     mFuseboxAttachmentModelList.clear();
                 }
-                mCurrentInput.setRequestType(AutocompleteRequestType.AI_MODE);
+                mCurrentInput.setRequestType(
+                        isFulfillingInAim
+                                ? AutocompleteRequestType.AI_MODE
+                                : AutocompleteRequestType.SEARCH);
                 clearText();
-            } else {
+            } else if (isAimRequest) {
                 exitAiMode();
             }
         } else {
@@ -1482,8 +1496,7 @@ public class LocationBarMediator
 
         // If we're switching tab (active -> active), just reanchor observer.
         if (mCurrentInput != null) {
-            mCurrentInput.getRequestTypeSupplier().removeObserver(mAutocompleteRequestTypeObserver);
-            mCurrentInput.getDisplayStateSupplier().removeObserver(mDisplayStateObserver);
+            disconnectObservers(assumeNonNull(mCurrentSession));
         }
         // To avoid the async gap between now and on activate, null out here as well.
         setAttachmentModelList(null);
@@ -1491,6 +1504,7 @@ public class LocationBarMediator
         // Acquire AutocompleteInput now, in case the `activate()` call below runs synchronously.
         // This guarantees that any calls to onSuggestionsChanged() will see the correct
         // mCurrentInput instance.
+        mCurrentSession = session;
         mCurrentInput = session.getAutocompleteInput();
 
         // See if there's any existing user selection that we can pick and work with.
@@ -1776,14 +1790,13 @@ public class LocationBarMediator
     }
 
     /**
-     * Sets a listener to be notified when a specialized Fusebox mode is activated.
+     * Sets a listener to be notified when the active session's {@link FulfillmentMode} changes.
      *
-     * @param onSpecializedFuseboxModeActivatedCallback The callback to be invoked with a boolean
-     *     indicating whether a specialized mode is active.
+     * @param onFulfillmentModeChangedCallback Notified of {@link FulfillmentMode} changes.
      */
-    /* package */ void setOnSpecializedFuseboxModeActivatedListener(
-            @Nullable Callback<Boolean> onSpecializedFuseboxModeActivatedCallback) {
-        mOnSpecializedFuseboxModeActivatedCallback = onSpecializedFuseboxModeActivatedCallback;
+    void setOnFulfillmentModeChangedListener(
+            @Nullable Callback<@FulfillmentMode Integer> onFulfillmentModeChangedCallback) {
+        mOnFulfillmentModeChangedCallback = onFulfillmentModeChangedCallback;
     }
 
     /**
@@ -2301,8 +2314,9 @@ public class LocationBarMediator
                         && !OmniboxCapabilities.hasDesktopExperience(mContext);
         if (isParentedToSuggestionsContainer()) {
             showDeleteButton |=
-                    mCurrentInput != null
-                            && !mCurrentInput.isConventionalRequestType()
+                    mCurrentSession != null
+                            && mCurrentSession.getFulfillmentModeSupplier().get()
+                                    == FulfillmentMode.AIM
                             && !OmniboxFeatures.isStatefulAiModeButtonEnabled();
         }
 
@@ -2511,8 +2525,8 @@ public class LocationBarMediator
             return false;
         }
 
-        // Check the install state last: getAppInstallState() may make synchronous PackageManager
-        // IPCs, so only query it for pages that could otherwise show the install button.
+        // Check the install state last: getAppInstallState() can be expensive and can start a
+        // PackageManager query, so only ask for pages that could otherwise show the install button.
         return mLocationBarDataProvider.getAppInstallState() == AppInstallState.NOT_INSTALLED;
     }
 
@@ -2679,20 +2693,23 @@ public class LocationBarMediator
         mOmniboxChipManager.setOmniboxFocused(focused);
     }
 
-    private void onAutocompleteRequestTypeChanged(@AutocompleteRequestType int type) {
-        boolean isSpecializedRequestType =
-                mCurrentInput != null && !mCurrentInput.isConventionalRequestType();
-        if (mOnSpecializedFuseboxModeActivatedCallback != null) {
-            mOnSpecializedFuseboxModeActivatedCallback.onResult(
-                    type != AutocompleteRequestType.SEARCH);
-        }
+    private void onAutocompleteRequestTypeChanged() {
         updateButtonVisibility();
-        mLocationBarLayout.onSpecializedFuseboxModeActivated(isSpecializedRequestType);
         updateAlwaysShowAiModeCallback();
         mSelectionController.reset();
         updateScrimOpacity(
                 mAutocompleteCoordinator != null
                         && mAutocompleteCoordinator.getSuggestionCount() != 0);
+    }
+
+    private void onFulfillmentModeChanged(@FulfillmentMode int fulfillmentMode) {
+        if (mOnFulfillmentModeChangedCallback != null) {
+            mOnFulfillmentModeChangedCallback.onResult(fulfillmentMode);
+        }
+        mLocationBarLayout.onFulfillmentModeChanged(fulfillmentMode);
+        updateDeleteButtonVisibility();
+        updateNavigateButtonVisibility();
+        updateActivationChip();
     }
 
     /**
@@ -2842,13 +2859,18 @@ public class LocationBarMediator
             }
         }
 
+        // Only accept inline autocomplete when forward Tab is moving into the AI Mode activation
+        // chip (which immediately follows the URL bar in selectableViews), not when tabbing into
+        // suggestions or other buttons.
         if (isForwardTab
                 && mSelectionController.getSelectedView() == mUrlBarSelectableView
-                && mUrlCoordinator.hasAutocomplete()) {
+                && mUrlCoordinator.hasAutocomplete()
+                && mActivationChipSelectableView.isVisible()) {
             mUrlCoordinator.maybeAcceptInlineSuggestion(event);
         }
 
-        if (mSelectionController.getSelectedView() == mFuseboxAttachmentsSelectableView) {
+        if (mSelectionController.getSelectedView() == mFuseboxAttachmentsSelectableView
+                && mFuseboxAttachmentsSelectableView.isVisible()) {
             boolean fuseboxHandled = mFuseboxCoordinator.handleKeyEvent(keyCode, event);
             if (fuseboxHandled) return true;
         }
@@ -2884,13 +2906,21 @@ public class LocationBarMediator
         }
 
         if (isActivation) {
+            SelectableView selectedView = mSelectionController.getSelectedView();
+            if (!selectedView.isVisible()) {
+                mSelectionController.reset();
+                selectedView = mSelectionController.getSelectedView();
+                if (!KeyNavigationUtil.isEnter(event)) {
+                    return false;
+                }
+            }
             if (KeyNavigationUtil.isEnter(event)
-                    && mSelectionController.getSelectedView() == mUrlBarSelectableView
+                    && selectedView == mUrlBarSelectableView
                     && OmniboxFeatures.sOmniboxSearchPrefetchOnEnterKeyDown.isEnabled()) {
                 mAutocompleteCoordinator.prefetchDefaultMatch(
                         event.getEventTime(), NavigationPredictor.ENTER_KEY_DOWN);
             }
-            mSelectionController.getSelectedView().handleActivationEvent(event);
+            selectedView.handleActivationEvent(event);
             return true;
         }
 
@@ -3245,7 +3275,9 @@ public class LocationBarMediator
         if (mAutocompleteCoordinator == null || mCurrentInput == null || mIsReparenting) return;
 
         AutocompleteInput input = mCurrentInput;
+        FuseboxSessionState session = assumeNonNull(mCurrentSession);
         mCurrentInput = null;
+        mCurrentSession = null;
 
         // Step down SUGGESTIONS -> DRAFTING when suspending input (e.g. tab switch)
         // so that backgrounded sessions retain their drafting state with popover hidden.
@@ -3282,7 +3314,7 @@ public class LocationBarMediator
             mScrimHandler.setVisibility(
                     false, /* animate= */ OmniboxCapabilities.areAnimationsEnabled());
         }
-        disconnectObservers(input);
+        disconnectObservers(session);
         mFuseboxGuidedTourController.endInput();
         mFuseboxCoordinator.endInput();
         mHintTextUpdater.endInput();
@@ -3399,6 +3431,9 @@ public class LocationBarMediator
         mCurrentInput
                 .getRequestTypeSupplier()
                 .addSyncObserverAndCallIfNonNull(mAutocompleteRequestTypeObserver);
+        assumeNonNull(mCurrentSession)
+                .getFulfillmentModeSupplier()
+                .addSyncObserverAndCallIfNonNull(mFulfillmentModeObserver);
         mCurrentInput
                 .getDisplayStateSupplier()
                 .addSyncObserverAndCallIfNonNull(mDisplayStateObserver);
@@ -3408,8 +3443,15 @@ public class LocationBarMediator
         mCurrentInput.getPreviewMatchUrlSupplier().addSyncObserver(mPreviewMatchUrlObserver);
     }
 
-    private void disconnectObservers(AutocompleteInput input) {
+    /**
+     * Unregisters session observers attached by {@link #connectObservers()}.
+     *
+     * @param session The {@link FuseboxSessionState} whose observers should be removed.
+     */
+    private void disconnectObservers(FuseboxSessionState session) {
+        AutocompleteInput input = session.getAutocompleteInput();
         input.getRequestTypeSupplier().removeObserver(mAutocompleteRequestTypeObserver);
+        session.getFulfillmentModeSupplier().removeObserver(mFulfillmentModeObserver);
         input.getDisplayStateSupplier().removeObserver(mDisplayStateObserver);
         input.getSiteSearchDataSupplier().removeObserver(mSiteSearchDataObserver);
         input.getPreviewMatchUrlSupplier().removeObserver(mPreviewMatchUrlObserver);
@@ -3895,34 +3937,39 @@ public class LocationBarMediator
     }
 
     /**
-     * Derives how the AI Mode button should be presented from the current request type and whether
-     * there is content to submit. Without {@link OmniboxFeatures#isStatefulAiModeButtonEnabled()},
-     * the button is only ever {@link AiModeButtonState#HIDDEN} or {@link
-     * AiModeButtonState#VISIBLE_INACTIVE}.
+     * Derives how the AI Mode button should be presented from where the current query will be
+     * fulfilled and whether there is content to submit. Without {@link
+     * OmniboxFeatures#isStatefulAiModeButtonEnabled()}, the button is only ever {@link
+     * AiModeButtonState#HIDDEN} or {@link AiModeButtonState#VISIBLE_INACTIVE}.
      */
     /* package */ @AiModeButtonState
     int computeAiModeButtonState() {
         if (!isAiModeButtonEligible()) return AiModeButtonState.HIDDEN;
 
-        @AutocompleteRequestType int requestType = mCurrentInput.getRequestType();
-        if (requestType == AutocompleteRequestType.SEARCH) {
-            return AiModeButtonState.VISIBLE_INACTIVE;
-        }
-        if (OmniboxFeatures.isStatefulAiModeButtonEnabled()
-                && ToolModeUtils.isAimRequest(requestType)) {
+        if (mCurrentSession.getFulfillmentModeSupplier().get() == FulfillmentMode.AIM) {
+            if (!OmniboxFeatures.isStatefulAiModeButtonEnabled()) {
+                return AiModeButtonState.HIDDEN;
+            }
             return hasTextOrAttachments()
                     ? AiModeButtonState.VISIBLE_SEND
                     : AiModeButtonState.VISIBLE_ACTIVE;
         }
-        // AI Mode without the stateful button, or any other request type.
+        // Queries fulfilled on the SRP keep the button unpressed, even for implicit AI Mode or
+        // SRP-routed tools.
+        @AutocompleteRequestType int requestType = mCurrentInput.getRequestType();
+        if (requestType == AutocompleteRequestType.SEARCH
+                || ToolModeUtils.isAimRequest(requestType)) {
+            return AiModeButtonState.VISIBLE_INACTIVE;
+        }
         return AiModeButtonState.HIDDEN;
     }
 
     /** Returns whether the AI Mode button may be shown at all, regardless of the request type. */
-    @EnsuresNonNullIf("mCurrentInput")
+    @EnsuresNonNullIf({"mCurrentInput", "mCurrentSession"})
     private boolean isAiModeButtonEligible() {
         if (!(mIsFuseboxEligible || mAiModeButtonUiConfig != null)
                 || mCurrentInput == null
+                || mCurrentSession == null
                 || !mWindowHasFocusSupplier.get()
                 || mFuseboxCoordinator.getFuseboxLayoutModeSupplier().get()
                         != FuseboxLayoutMode.SUGGESTIONS_POPOVER
@@ -4047,7 +4094,14 @@ public class LocationBarMediator
         OmniboxMetrics.recordAimEntrypointActivatedUserTextPresent(isGoogle, userTextPresent);
         OmniboxMetrics.recordAimEntrypointActivatedViaKeyboard(isGoogle, viaKeyboard);
 
-        mCurrentInput.setRequestType(AutocompleteRequestType.AI_MODE);
+        FuseboxSessionState session = FuseboxSessionState.from(mLocationBarDataProvider);
+        if (session != null) {
+            session.enterExplicitAimMode();
+        }
+        // Like desktop, keep an active tool (e.g. an SRP-routed one) and only route it to AI Mode.
+        if (!ToolModeUtils.isAimRequest(mCurrentInput.getRequestType())) {
+            mCurrentInput.setRequestType(AutocompleteRequestType.AI_MODE);
+        }
         FuseboxMetrics.notifyAiModeActivated(AiModeActivationSource.DEDICATED_BUTTON);
 
         if (maybeLoadAiModeNavigationUrl()) return;

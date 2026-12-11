@@ -147,6 +147,47 @@ const FormFieldData* FindFocusableField(const FormData& form,
   return it != form.fields().end() && it->is_focusable() ? &*it : nullptr;
 }
 
+// Returns whether 'input' events in a field of `field_type` are reported to
+// Autofill through `AutofillDriverIOS::TextFieldValueChanged()`.
+bool ShouldReportInputEvents(
+    autofill::FormActivityParams::FieldType field_type) {
+  using enum autofill::FormActivityParams::FieldType;
+  switch (field_type) {
+    case kText:
+    case kObfuscated:
+      return true;
+    // The other text field types. Sites often use them to show a specific
+    // keyboard, e.g. "tel" for a card number.
+    case kEmail:
+    case kNumber:
+    case kSearch:
+    case kTel:
+    case kUrl:
+      return base::FeatureList::IsEnabled(
+          kAutofillSubmissionDetectionIframesIos);
+    case kUnknown:
+    case kButton:
+    case kCheckbox:
+    case kColor:
+    case kContentEditable:
+    case kDate:
+    case kDateTimeLocal:
+    case kFile:
+    case kHidden:
+    case kImage:
+    case kMonth:
+    case kRadio:
+    case kRange:
+    case kReset:
+    case kSelectOne:
+    case kSubmit:
+    case kTime:
+    case kWeek:
+      return false;
+  }
+  NOTREACHED();
+}
+
 autofill::AutofillSuggestionTriggerSource GetSuggestionTriggerSource(
     ActivityType type,
     const FormFieldData& field) {
@@ -583,14 +624,12 @@ bool HasGuid(const Suggestion::Payload& payload) {
                     withValue:(const std::u16string)value
                    actionType:(FieldActionType)actionType
                       inFrame:(web::WebFrame*)frame {
-  CHECK(actionType == FieldActionType::kReplaceAll ||
-        actionType == FieldActionType::kReplaceSelectionForAtMemory)
+  CHECK(actionType == FieldActionType::kReplaceAll)
       << "Unexpected action type: " << std::to_underlying(actionType);
   base::DictValue data;
   data.Set("renderer_id", static_cast<int>(field.value()));
   data.Set("value", value);
-  data.Set("should_insert_at_cursor",
-           actionType == FieldActionType::kReplaceSelectionForAtMemory);
+  data.Set("should_insert_at_cursor", false);
 
   const auto callback =
       [](__weak AutofillAgent* agent, SuggestionHandledCompletion completion,
@@ -708,7 +747,11 @@ bool HasGuid(const Suggestion::Payload& payload) {
   web::WebFramesManager* frames_manager =
       AutofillJavaScriptFeature::GetInstance()->GetWebFramesManager(_webState);
   web::WebFrame* frame = frames_manager->GetFrameWithId(frameID);
-  [self sendData:std::move(*_pendingFormData) toFrame:frame];
+  // Skip filling if the frame or its driver was deleted while hidden.
+  if (frame &&
+      autofill::AutofillDriverIOS::FromWebStateAndWebFrame(_webState, frame)) {
+    [self sendData:std::move(*_pendingFormData) toFrame:frame];
+  }
   _pendingFormData.reset();
 }
 
@@ -829,12 +872,11 @@ bool HasGuid(const Suggestion::Payload& payload) {
     return;
   }
 
-  // We are only interested in 'input' events in order to notify the autofill
-  // manager for metrics purposes.
+  // Only 'input' events in some field types are reported, for metrics and to
+  // track the last form that the user edited, which form submission detection
+  // relies on.
   if (params.type != ActivityType::kInput ||
-      (params.field_type != autofill::FormActivityParams::FieldType::kText &&
-       params.field_type !=
-           autofill::FormActivityParams::FieldType::kObfuscated)) {
+      !ShouldReportInputEvents(params.field_type)) {
     return;
   }
 

@@ -576,9 +576,13 @@ export class CommandProcessor extends EventEmitter<CommandProcessorEventsMap> {
 
       // Session module
       // keep-sorted start block=yes
-      case 'goog:session.setAcl':
-        return await this.#sessionProcessor.setAcl(
-          this.#parser.parseSetAclParams(command.params),
+      case 'goog:session.requestAccess':
+        return await this.#sessionProcessor.requestAccess(
+          this.#parser.parseRequestAccessParams(command.params),
+        );
+      case 'goog:session.revokeAccess':
+        return this.#sessionProcessor.revokeAccess(
+          this.#parser.parseRevokeAccessParams(command.params),
         );
       case 'session.end':
         throw new UnsupportedOperationException(

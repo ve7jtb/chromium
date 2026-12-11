@@ -14,26 +14,28 @@ import android.net.Uri;
 import android.text.TextUtils;
 
 import org.chromium.base.ContextUtils;
+import org.chromium.base.ServiceLoaderUtil;
 import org.chromium.base.ThreadUtils;
 import org.chromium.base.metrics.RecordUserAction;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
-import org.chromium.chrome.browser.IntentHandler;
 import org.chromium.chrome.browser.app.bookmarks.BookmarkActivity;
 import org.chromium.chrome.browser.app.bookmarks.BookmarkEditActivity;
 import org.chromium.chrome.browser.app.bookmarks.BookmarkFolderPickerActivity;
-import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
-import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
+import org.chromium.chrome.browser.intents.BrowserIntentUtils;
+import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileTokenUtils;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabId;
 import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tabmodel.AsyncTabCreationParams;
-import org.chromium.chrome.browser.tabmodel.document.ChromeAsyncTabLauncher;
+import org.chromium.chrome.browser.tabmodel.AsyncTabLauncher;
+import org.chromium.chrome.browser.tabmodel.AsyncTabLauncherFactory;
 import org.chromium.chrome.browser.url_constants.UrlConstantResolver;
 import org.chromium.chrome.browser.url_constants.UrlConstantResolverFactory;
 import org.chromium.components.bookmarks.BookmarkId;
+import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.content_public.browser.LoadUrlParams;
 import org.chromium.ui.base.DeviceFormFactor;
 
@@ -49,8 +51,9 @@ public class BookmarkManagerOpenerImpl implements BookmarkManagerOpener {
         ThreadUtils.assertOnUiThread();
         String url = getFirstUrlToLoad(folderId, profile);
 
-        if (ChromeSharedPreferences.getInstance()
-                .contains(ChromePreferenceKeys.BOOKMARKS_LAST_USED_URL)) {
+        if (!TextUtils.isEmpty(
+                UserPrefs.get(profile.getOriginalProfile())
+                        .getString(Pref.BOOKMARKS_LAST_USED_URL))) {
             RecordUserAction.record("MobileBookmarkManagerReopenBookmarksInSameSession");
         }
 
@@ -131,10 +134,9 @@ public class BookmarkManagerOpenerImpl implements BookmarkManagerOpener {
     @Override
     public String getLastUsedUrl(Profile profile) {
         UrlConstantResolver resolver = UrlConstantResolverFactory.getForProfile(profile);
-        return ChromeSharedPreferences.getInstance()
-                .readString(
-                        ChromePreferenceKeys.BOOKMARKS_LAST_USED_URL,
-                        resolver.getBookmarksPageUrl());
+        String url =
+                UserPrefs.get(profile.getOriginalProfile()).getString(Pref.BOOKMARKS_LAST_USED_URL);
+        return TextUtils.isEmpty(url) ? resolver.getBookmarksPageUrl() : url;
     }
 
     private void showBookmarkManagerOnPhone(
@@ -147,15 +149,15 @@ public class BookmarkManagerOpenerImpl implements BookmarkManagerOpener {
         intent.setData(Uri.parse(url));
         // Lets BookmarkActivity reopen the manager as a child tab if the display becomes tablet
         // width.
-        intent.putExtra(IntentHandler.EXTRA_PARENT_TAB_ID, parentTabId);
+        intent.putExtra(BrowserIntentUtils.EXTRA_PARENT_TAB_ID, parentTabId);
         if (activity != null) {
             // Start from an existing activity.
-            intent.putExtra(IntentHandler.EXTRA_PARENT_COMPONENT, activity.getComponentName());
+            intent.putExtra(BrowserIntentUtils.EXTRA_PARENT_COMPONENT, activity.getComponentName());
             activity.startActivity(intent);
         } else {
             // Start a new task.
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            IntentHandler.startActivityForTrustedIntent(intent);
+            BrowserIntentUtils.startActivityForTrustedIntent(/* context= */ null, intent);
         }
     }
 
@@ -171,7 +173,10 @@ public class BookmarkManagerOpenerImpl implements BookmarkManagerOpener {
                 parentComponent != null
                         ? new AsyncTabCreationParams(loadUrlParams, parentComponent)
                         : new AsyncTabCreationParams(loadUrlParams);
-        ChromeAsyncTabLauncher delegate = new ChromeAsyncTabLauncher(incognito, activity);
+        AsyncTabLauncherFactory factory =
+                ServiceLoaderUtil.maybeCreate(AsyncTabLauncherFactory.class);
+        assert factory != null;
+        AsyncTabLauncher delegate = factory.create(incognito, activity);
         delegate.launchNewTab(params, TabLaunchType.FROM_CHROME_UI, parentTabId);
     }
 

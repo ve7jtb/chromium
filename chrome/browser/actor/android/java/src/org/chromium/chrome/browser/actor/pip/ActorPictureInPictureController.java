@@ -39,12 +39,12 @@ import org.chromium.chrome.browser.actor.ActorTaskId;
 import org.chromium.chrome.browser.actor.ActorTaskState;
 import org.chromium.chrome.browser.actor.ActorUtils;
 import org.chromium.chrome.browser.actor.StoppedReason;
-import org.chromium.chrome.browser.actor.background_tabs.OffscreenRenderingManager;
 import org.chromium.chrome.browser.actor.foreground_service.ActorForegroundServiceManager;
 import org.chromium.chrome.browser.actor.notifications.ActorBroadcastReceiver;
 import org.chromium.chrome.browser.actor.notifications.ActorNotificationFactory;
 import org.chromium.chrome.browser.actor.ui.R;
 import org.chromium.chrome.browser.notifications.NotificationConstants;
+import org.chromium.chrome.browser.offscreen_rendering.OffscreenRenderingManager;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileTokenUtils;
 import org.chromium.chrome.browser.tab.Tab;
@@ -69,7 +69,6 @@ public class ActorPictureInPictureController
                 PictureInPictureDelegate.OnPictureInPictureEventListener {
 
     private static final String TAG = "ActorPiPController";
-    private static final int REQUEST_CODE_PAUSE_RESUME = 101;
     private static final long PIP_EXIT_DELAY_MS = TimeUnit.MINUTES.toMillis(1);
 
     private final ComponentActivity mActivity;
@@ -85,6 +84,7 @@ public class ActorPictureInPictureController
 
     private @Nullable ActorKeyedService mActorService;
     private boolean mInActorPiP;
+    private boolean mIsPipEnabled;
     private @Nullable ActorPictureInPictureOverlayCoordinator mPipOverlayCoordinator;
     private @Nullable Runnable mExitPipRunnable;
     private @Nullable Runnable mTabSelectRunnable;
@@ -150,13 +150,14 @@ public class ActorPictureInPictureController
         }
     }
 
-    /** Checks if there are active Actor tasks. */
+    /** Checks if there are active Actor tasks and background actuation is not enabled. */
     public boolean shouldEnterPip() {
         if (!ActorUtils.isActorPipSupported()) return false;
         if (mActivity.isFinishing() || mActivity.isDestroyed()) return false;
         ActorKeyedService service = maybeGetActorService();
-        if (service == null) return false;
-        return service.getActiveTasksCount() > 0;
+        if (service == null || service.getActiveTasksCount() <= 0) return false;
+        // Checked last because it queries NotificationManager over Binder on the UI thread.
+        return !ActorUtils.isBackgroundActuationEnabled();
     }
 
     /** Returns the current tab being acted upon by the active Actor task. */
@@ -198,15 +199,21 @@ public class ActorPictureInPictureController
     public void updatePipState() {
         if (mActivity.isFinishing() || mActivity.isDestroyed()) return;
         boolean active = shouldEnterPip();
+        if (!active && !mIsPipEnabled) {
+            return;
+        }
         // The Jetpack PiP library handles auto-entry (setAutoEnterEnabled) internally
         // on Android 12+ when setEnabled(true) is called.
         try {
             mPipDelegate.setEnabled(active);
             if (active) {
                 mPipDelegate.setAspectRatio(new Rational(16, 9));
+                updatePausePlayActions();
+            } else {
+                mPipDelegate.setActions(Collections.emptyList());
             }
-            updatePausePlayActions();
             mPipDelegate.commit();
+            mIsPipEnabled = active;
         } catch (IllegalStateException | IllegalArgumentException e) {
             Log.e(TAG, "Failed to update PiP state", e);
         }
@@ -320,10 +327,14 @@ public class ActorPictureInPictureController
 
         Intent intent = createIntentForPauseResumeAction(taskId, actionName);
 
+        // Use taskId as the requestCode alongside the profile-scoped intent identifier so
+        // pre-registering PictureInPictureParams on another Activity does not reuse a shared
+        // PendingIntent and overwrite another Activity's live or pre-registered PiP RemoteAction
+        // extras under FLAG_UPDATE_CURRENT.
         PendingIntent pendingIntent =
                 PendingIntent.getBroadcast(
                         mActivity,
-                        REQUEST_CODE_PAUSE_RESUME,
+                        taskId,
                         intent,
                         PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
 
@@ -400,6 +411,7 @@ public class ActorPictureInPictureController
                 };
         mHandler.post(mTabSelectRunnable);
 
+        // TODO(crbug.com/595223129): Skip this when a BackgroundSession owns mActingTab.
         stopOffscreenRendering();
         hideOverlay();
         updatePipState();
@@ -470,8 +482,13 @@ public class ActorPictureInPictureController
         }
 
         if (mActorService != null) {
-            for (ActorTask task : mActorService.getActiveTasks()) {
-                mActorService.stopTask(task.getId(), StoppedReason.SHUTDOWN);
+            // With background actuation, tasks outlive the activity and continue in the
+            // foreground service. Check for active tasks first to skip the Binder IPC when idle.
+            List<ActorTask> activeTasks = mActorService.getActiveTasks();
+            if (!activeTasks.isEmpty() && !ActorUtils.isBackgroundActuationEnabled()) {
+                for (ActorTask task : activeTasks) {
+                    mActorService.stopTask(task.getId(), StoppedReason.SHUTDOWN);
+                }
             }
             mActorService.removeObserver(this);
             mActorService = null;
@@ -482,7 +499,14 @@ public class ActorPictureInPictureController
         if (!mActivity.isFinishing() && !mActivity.isDestroyed()) {
             mPipDelegate.setEnabled(false).setActions(Collections.emptyList()).commit();
         }
-        OffscreenRenderingManager.getInstance().destroy();
+        mIsPipEnabled = false;
+        // Only release the acting tab; other tabs may still be rendering offscreen for background
+        // actuation.
+        if (mActingTab != null && mActingTab.getWebContents() != null) {
+            // TODO(crbug.com/595223129): Skip this when a BackgroundSession owns mActingTab.
+            OffscreenRenderingManager.getInstance().stopOffscreenRendering(mActingTab);
+        }
+        mActingTab = null;
     }
 
     @VisibleForTesting

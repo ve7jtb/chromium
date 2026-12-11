@@ -218,7 +218,8 @@ PhysicalRect LayoutSVGRoot::ComputeContentsVisualOverflow() const {
   if (ClipsToContentBox()) {
     return PhysicalRect();
   }
-  gfx::RectF content_visual_rect = VisualRectInLocalSVGCoordinates();
+  gfx::RectF content_visual_rect = content_.ComputeVisualOverflowRect(
+      SVGContentContainer::OverflowRectOption::kExcludeFilters);
   content_visual_rect =
       local_to_border_box_transform_.MapRect(content_visual_rect);
   // Condition the visual overflow rect to avoid being clipped/culled
@@ -232,8 +233,8 @@ PhysicalRect LayoutSVGRoot::ComputeContentsVisualOverflow() const {
 
 PhysicalRect LayoutSVGRoot::VisualOverflowRectIncludingFilters() const {
   NOT_DESTROYED();
-  gfx::RectF content_visual_rect =
-      content_.ComputeVisualOverflowRectIncludingFilters();
+  gfx::RectF content_visual_rect = content_.ComputeVisualOverflowRect(
+      SVGContentContainer::OverflowRectOption::kIncludeFilters);
   content_visual_rect =
       local_to_border_box_transform_.MapRect(content_visual_rect);
   PhysicalRect rect = PhysicalRect::EnclosingRect(content_visual_rect);
@@ -251,7 +252,7 @@ void LayoutSVGRoot::PaintReplaced(const PaintInfo& paint_info,
 
 void LayoutSVGRoot::WillBeDestroyed(const ComputedStyle* style) {
   NOT_DESTROYED();
-  SVGResources::ClearEffects(*this, style);
+  svg_resources::ClearEffects(*this, style);
   LayoutReplaced::WillBeDestroyed(style);
 }
 
@@ -307,7 +308,7 @@ void LayoutSVGRoot::StyleDidChange(
   if (old_style && StyleChangeAffectsIntrinsicSize(*old_style))
     IntrinsicSizingInfoChanged();
 
-  SVGResources::UpdateEffects(*this, diff, old_style);
+  svg_resources::UpdateEffects(*this, diff, old_style);
 
   if (!Parent())
     return;
@@ -399,7 +400,7 @@ PositionWithAffinity LayoutSVGRoot::PositionForPoint(
   absolute_point =
       local_to_border_box_transform_.Inverse().MapPoint(absolute_point);
   LayoutObject* closest_descendant =
-      SVGLayoutSupport::FindClosestLayoutSVGText(this, absolute_point);
+      svg_layout_support::FindClosestLayoutSVGText(*this, absolute_point);
 
   if (!closest_descendant)
     return LayoutReplaced::PositionForPoint(point);

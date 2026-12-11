@@ -288,7 +288,7 @@ vars = {
   # binary available on `PATH`, or absolute path.
   'reapi_credential_helper': Str(''),
   # siso CIPD package version.
-  'siso_version': 'git_revision:253ebfc3d644e5234cd410d225fc164a93f9d733',
+  'siso_version': 'git_revision:96f37400f55b6eaacaba203b60abd92796e729e4',
 
   # CPython 3 CIPD package version for Siso hermetic toolchain.
   'cpython3_version': 'version:3@3.11.9.chromium.39',
@@ -298,11 +298,11 @@ vars = {
   'rewrapper_cfg_project': Str(''),
 
   # screen-ai CIPD packages
-  'screen_ai_linux': 'version:153.08',
-  'screen_ai_macos_amd64': 'version:153.08',
-  'screen_ai_macos_arm64': 'version:153.08',
-  'screen_ai_windows_amd64': 'version:153.08',
-  'screen_ai_windows_386': 'version:153.08',
+  'screen_ai_linux': 'version:153.11',
+  'screen_ai_macos_amd64': 'version:153.11',
+  'screen_ai_macos_arm64': 'version:153.11',
+  'screen_ai_windows_amd64': 'version:153.11',
+  'screen_ai_windows_386': 'version:153.11',
 
   # download libaom test data
   'download_libaom_testdata': False,
@@ -324,19 +324,19 @@ vars = {
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling V8
   # and whatever else without interference from each other.
-  'src_internal_revision': 'f264b5a361d14f3d0f39bd1348b0667425d09469',
+  'src_internal_revision': '86cfe8a10e533deac3e33abe53c05d177742588e',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling Skia
   # and whatever else without interference from each other.
-  'skia_revision': 'c5c16ba9e51320a36056c5bffa282eea08d311e2',
+  'skia_revision': '2455b46c43a07da37f9b63cec265dd6aec02ab97',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling V8
   # and whatever else without interference from each other.
-  'v8_revision': 'a0d5102bce3c39b0c77a196e4a7907c3d0391c8c',
+  'v8_revision': 'cae36b1d5ecf6b95793328c87836ae65730bebf0',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling ANGLE
   # and whatever else without interference from each other.
-  'angle_revision': '1cc6de10109fc458f5aed2c7f82209c153c9a1cf',
+  'angle_revision': '50f333a4556975f3b77a14d70d9257c6af277340',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling SwiftShader
   # and whatever else without interference from each other.
@@ -344,31 +344,31 @@ vars = {
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling PDFium
   # and whatever else without interference from each other.
-  'pdfium_revision': '9469fd74d12d2ed03cbbf600962d95cb032bf7b9',
+  'pdfium_revision': 'd1427a0dcec8a15670d7943ae23b8a66d6a8610e',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling BoringSSL
   # and whatever else without interference from each other.
-  'boringssl_revision': 'cbe110d5db5f2d62c54b1093f92f02e7c234876c',
+  'boringssl_revision': 'e03ce00244c9e38f60a52245d3c8a4e4669780ea',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling Fuchsia sdk
   # and whatever else without interference from each other.
-  'fuchsia_version': 'version:34.20261130.5.1',
+  'fuchsia_version': 'version:34.20261208.0.1',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling googletest
   # and whatever else without interference from each other.
-  'googletest_revision': 'd8a8cd5ba501883131dfe41e39ee33759371b6e0',
+  'googletest_revision': 'c502cb4da473fc2596097cd49317690171900688',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling lss
   # and whatever else without interference from each other.
-  'lss_revision': '29164a80da4d41134950d76d55199ea33fbb9613',
+  'lss_revision': 'b4205548fe543c342787e15901f3bc7fad83bbb2',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling breakpad
   # and whatever else without interference from each other.
-  'breakpad_revision': 'f84221ebb0e1789ff6db2f51eaeb637c2b4e0aec',
+  'breakpad_revision': '98ef9987d967ac578462967e8de32ac7a36d7240',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling freetype
   # and whatever else without interference from each other.
-  'freetype_revision': '6065d6a40effdef3d5756642378c2b683dfc51d5',
+  'freetype_revision': 'bc3f61f410d19c9acd274f0068c292046fce0cb1',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling HarfBuzz
   # and whatever else without interference from each other.
@@ -384,23 +384,23 @@ vars = {
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling catapult
   # and whatever else without interference from each other.
-  'catapult_revision': '7f84c6c0ac0ca1c6ee5e395b5e7269d5d81ada7f',
+  'catapult_revision': 'a032bcc32586851c979ec1a444711d457b66cd57',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling CrossBench
   # and whatever else without interference from each other.
-  'crossbench_revision': '2145256ba6179f3148a5943c4e4bf0b97660412a',
+  'crossbench_revision': '47db631dd4078bed09f6b77c97872ce7650c02f5',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling CrossBench
   # and whatever else without interference from each other.
-  'crossbench_web_tests_revision': '02e5ef4d454fe5ff29cba9c6809492a49454a106',
+  'crossbench_web_tests_revision': 'cdd4209734ba892253127bca6a86a71eedaa911a',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling libFuzzer
   # and whatever else without interference from each other.
-  'libfuzzer_revision': 'dbe5bfb371c7e09c0fce372594e40c41f134bad4',
+  'libfuzzer_revision': 'a0f9b3342ad2ff2b106b12ed388772a903d7c3b4',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling fuzztest
   # and whatever else without interference from each other.
-  'fuzztest_revision': 'd8463604e7679f556910cd26e41abc765998580e',
+  'fuzztest_revision': 'f69cffd00ccc17ddc331351abf5f0f8ccd7455c9',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling domato
   # and whatever else without interference from each other.
@@ -408,7 +408,7 @@ vars = {
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling devtools-frontend
   # and whatever else without interference from each other.
-  'devtools_frontend_revision': '9680a6bd2f5c7c65ff58ad81e28f3e392ca06768',
+  'devtools_frontend_revision': '9f928100374da17847a334a07e421eea93cf2dc8',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling libprotobuf-mutator
   # and whatever else without interference from each other.
@@ -442,11 +442,11 @@ vars = {
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling jdk_version
   # and whatever else without interference from each other.
-  'jdk_version': 'version:2@jdk-25.0.5.1+2.44c1d2b856.cr0',
+  'jdk_version': 'version:2@jdk-25.0.5.1+2.3e88f80738.cr0',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling feed
   # and whatever else without interference from each other.
-  'dawn_revision': 'f84fe5cde72af6b329fead0972c4a2b3d2cda4db',
+  'dawn_revision': '0b5b98004c6b86a24753dc84df697a55e2a2078a',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling feed
   # and whatever else without interference from each other.
@@ -466,7 +466,7 @@ vars = {
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling jetstream-main
   # and whatever else without interference from each other.
-  'jetstream_main_revision': 'dfbd2ff0658b3920842e8afddfdbfbc7670ef38a',
+  'jetstream_main_revision': '0643805aac80e8165b00f068b6670f8da3d0c6fb',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling jetstream-v2.2
   # and whatever else without interference from each other.
@@ -482,15 +482,15 @@ vars = {
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling crabbyavif
   # and whatever else without interference from each other.
-  'crabbyavif_revision': 'fc43fef7beed13866665bd270bf9054de5b06ea9',
+  'crabbyavif_revision': '6ab9469382d89c944af20f386d8433315ab9e1e4',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling openh264rs
   # and whatever else without interference from each other.
-  'openh264rs_revision': 'd78eb10955405c7a221d952065475c3e258236e7',
+  'openh264rs_revision': '1fd00856ae23b8ea452e9b0f28f51dbc4b2d6553',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling Speedometer main
   # and whatever else without interference from each other.
-  'speedometer_main_revision': '693a8c6a91731e5d7fddc80c95b565365672cf7d',
+  'speedometer_main_revision': 'a9ba16a2e6536c0d0aa44d3af271154d96ba12d0',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling Speedometer v3.1
   # and whatever else without interference from each other.
@@ -518,7 +518,7 @@ vars = {
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling ukey2
   # and whatever else without interference from each other.
-  'ukey2_revision': '10fc737aa901e873a3367e7e26b88eb01cd55d69',
+  'ukey2_revision': '428e5c534a0fbd45fcfa1914f402b7cfd5c872f5',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling feed
   # and whatever else without interference from each other.
@@ -530,7 +530,7 @@ vars = {
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling feed
   # and whatever else without interference from each other.
-  'libcxxabi_revision':    '436e053d43b2e30e5d93176175ac3f6a6b6a2a2a',
+  'libcxxabi_revision':    '2c724179b05bf30cbde94b8220485d0b0912f977',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling feed
   # and whatever else without interference from each other.
@@ -550,23 +550,23 @@ vars = {
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling webpagereplay
   # and whatever else without interference from each other.
-  'webpagereplay_revision': 'dd6cdfbf37191ab315566a02c3c4e85b71ee57ba',
+  'webpagereplay_revision': '0b511b6a8a03b9ae91a2d8fe2cd36ff5ba3785f2',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling llvm-libc
   # and whatever else without interference from each other.
-  'llvm_libc_revision':    'd41b6c52f62d4b2b5046e03fc5b4fa6cb9a34428',
+  'llvm_libc_revision':    '754f144b16c5952b51d95028f8e105e2cbfbc636',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling llvm-libc
   # and whatever else without interference from each other.
-  'compiler_rt_revision': '5f9a65e161fef9ff85a7875f00518bdac3d3750b',
+  'compiler_rt_revision': '3293d63326c5fee78fcc14d60a965bba543ab9d4',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling clusterfuzz-data
   # and whatever else without interference from each other.
-  'clusterfuzz_data_revision':'47e6c0f52fd8d524f1398b9fd0eab170fb6bbd37',
+  'clusterfuzz_data_revision':'66e093e401119f58fdc674512604ae320c550ba7',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling agents-internal
   # and whatever else without interference from each other.
-  'agents_internal_revision': 'da6d7444b99f4154aa3506656467c82e023930a6',
+  'agents_internal_revision': '23f677b000320ba214270c87d46786016db03485',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling agents-public
   # and whatever else without interference from each other.
@@ -574,10 +574,10 @@ vars = {
 
   # If you change this, also update the libc++ revision in
   # //buildtools/deps_revisions.gni.
-  'libcxx_revision':       '70601fd5b8dcb9f0ebf02fa290998c04484c40c7',
+  'libcxx_revision':       '9eef546d253af069690a233e59cb7951cbd1a181',
 
   # GN CIPD package version.
-  'gn_version': 'git_revision:7926047a5a5c3ba784610aaf1a5d04f9f14b83f9',
+  'gn_version': 'git_revision:8bd5f7a61c5b59296a1826b1a1062cd7d9eb78ae',
 
   # CIPD version of the src/third_party/swift-toolchain/* packages. Override
   # it in .gclient custom_vars to try a different Swift release without
@@ -1245,10 +1245,10 @@ deps = {
     'condition': 'checkout_gpu_meet_effects and non_git_source',
     'objects': [
       {
-        'object_name': 'meet-gpu-tests/1037634042.tar.gz',
-        'sha256sum': '46b0ce0e31718b6a005c6e53ca45f0d3204bf8faf0c1de57e809940d0eb4974d',
-        'size_bytes': 92475488,
-        'generation': 1796633914744985,
+        'object_name': 'meet-gpu-tests/1039316781.tar.gz',
+        'sha256sum': '0b0f01b0fc7e0131230c44b22130d2e137f0463aa13c3d221959ae3d341e1c60',
+        'size_bytes': 92437369,
+        'generation': 1796806686859257,
       },
     ],
   },
@@ -1325,7 +1325,7 @@ deps = {
       'packages': [
           {
               'package': 'chromium/android_webview/tools/cts_archive',
-              'version': 'oW6-jyOPGwPJeLlaldYwrxZoYqzXpjO1OZUdyF3Qq7sC',
+              'version': 'khUWcsrVsyx_JBwD11LksKGd48OuadqqUSxcsC7UiWkC',
           },
       ],
       # TODO: crbug.com/487671154 - add back non_git_source condtion once we can
@@ -1577,7 +1577,7 @@ deps = {
       'packages': [
         {
           'package': 'chromium/third_party/updater/chromium_linux64',
-          'version': 'version:2@1759020',
+          'version': 'version:2@1764002',
         },
       ],
   },
@@ -1588,7 +1588,7 @@ deps = {
       'packages': [
         {
           'package': 'chromium/third_party/updater/chromium_mac_amd64',
-          'version': 'version:2@1759034',
+          'version': 'version:2@1763006',
         },
       ],
   },
@@ -1599,7 +1599,7 @@ deps = {
       'packages': [
         {
           'package': 'chromium/third_party/updater/chromium_mac_arm64',
-          'version': 'version:2@1759038',
+          'version': 'version:2@1763014',
         },
       ],
   },
@@ -1610,7 +1610,7 @@ deps = {
       'packages': [
         {
           'package': 'chromium/third_party/updater/chromium_win_arm64',
-          'version': 'version:2@1759068',
+          'version': 'version:2@1763112',
         },
       ],
   },
@@ -1621,7 +1621,7 @@ deps = {
       'packages': [
         {
           'package': 'chromium/third_party/updater/chromium_win_x86',
-          'version': 'version:2@1759075',
+          'version': 'version:2@1763058',
         },
       ],
   },
@@ -1632,7 +1632,7 @@ deps = {
       'packages': [
         {
           'package': 'chromium/third_party/updater/chromium_win_x86_64',
-          'version': 'version:2@1759036',
+          'version': 'version:2@1763052',
         },
       ],
   },
@@ -1732,7 +1732,7 @@ deps = {
       'packages': [
         {
           'package': 'chromium/third_party/enterprise_companion/chromium_linux64',
-          'version': '2CHTa2rgvulLl7wb6UJhdzxZEZuRcFQdSNFt6K1UqBgC',
+          'version': 'QcRPoUkOnYpMkn_K0FimseTYm-5JquOuFkRQPmkwS6cC',
         },
       ],
   },
@@ -1743,7 +1743,7 @@ deps = {
       'packages': [
         {
           'package': 'chromium/third_party/enterprise_companion/chromium_mac_amd64',
-          'version': 'L2s2UBVnYmzBLbDJOTSuiD8YChhZ1SibH0_2_XRWzFEC',
+          'version': 'RNwS4frFxmMPpx1ex4KLd88gMBAxaWP7iBVdP9yRDQgC',
         },
       ],
   },
@@ -1754,7 +1754,7 @@ deps = {
       'packages': [
         {
           'package': 'chromium/third_party/enterprise_companion/chromium_mac_arm64',
-          'version': 'LX_sgQSSdynbtkaKjimIvyM11Px-dnH57BgTW_nY5iIC',
+          'version': 'glHHOmcfb5rl_SMDPC8jXFvYfryB87ga_SyHltc-eAgC',
         },
       ],
   },
@@ -1765,7 +1765,7 @@ deps = {
       'packages': [
         {
           'package': 'chromium/third_party/enterprise_companion/chromium_win_x86',
-          'version': 'vJUencHcG6oVJsU9Tzf3q9BtE5eZjLcTGv_nXTjKdCMC',
+          'version': 'VLCj2jr3YWdcBlqsP0VEmOpVZNqjyQCRgPhCOWQMRWMC',
         },
       ],
   },
@@ -1776,13 +1776,13 @@ deps = {
       'packages': [
         {
           'package': 'chromium/third_party/enterprise_companion/chromium_win_x86_64',
-          'version': 'Q1rXtzFyxvX5bz3Qg0xET2Xd2V5e7jjI5p81IjldCWMC',
+          'version': '3BWcP8EBR918u8vvSlS8cAfBpYaMWCIlvKJF9tldkHgC',
         },
       ],
   },
 
   'src/chrome/test/data/autofill/captured_sites/artifacts': {
-    'url': Var('chrome_git') + '/chrome/test/captured_sites/autofill.git' + '@' + '2a9fb59b5ff65eb3ce98946af93cf96b838bf04b',
+    'url': Var('chrome_git') + '/chrome/test/captured_sites/autofill.git' + '@' + 'aa4eecb3a02666087e8e0b84b30decdc905bd66b',
     'condition': 'checkout_chromium_autofill_test_dependencies',
   },
 
@@ -1812,7 +1812,7 @@ deps = {
     'packages': [
       {
         'package': 'chromium/chrome/test/data/variations/cipd',
-        'version': 'S681xlGnlbf68t_3DjbL-Gv-NsfxIqsr9k-sK9igidgC',
+        'version': 'lnOgBFJ8xVaXCBObZ261bTpRdxtrcCNqQ6bdMQ4qotAC',
       },
     ],
     'condition': 'non_git_source',
@@ -1824,16 +1824,16 @@ deps = {
 
   'src/clank': {
     'url': Var('chrome_git') + '/clank/internal/apps.git' + '@' +
-    '82656c53c9fbf9c5c063496df892f4a2aa020aba',
+    'b8b566111034e84723926cbabee69fad5bf1b176',
     'condition': 'checkout_android and checkout_src_internal',
   },
 
   'src/docs/website': {
-    'url': Var('chromium_git') + '/website.git' + '@' + 'c975122c41f81ddb74f198a15d27912513baf70b',
+    'url': Var('chromium_git') + '/website.git' + '@' + '383bc1028337e94b62d685c1bbe5672cdad8234f',
   },
 
   'src/ios/third_party/earl_grey2/src': {
-      'url': Var('chromium_git') + '/external/github.com/google/EarlGrey.git' + '@' + 'bea162ae0bb77d12ea871702817e62168f28a482',
+      'url': Var('chromium_git') + '/external/github.com/google/EarlGrey.git' + '@' + 'a95dde797980bb559afdf28dc581f90130da81d8',
       'condition': 'checkout_ios',
   },
 
@@ -1928,7 +1928,7 @@ deps = {
     'packages': [
       {
           'package': 'chromium/third_party/androidx',
-          'version': 'NpmSXS1Cq7r-gnoaBCgK6yWK5mUeMwKqTM5teXPUIFsC',
+          'version': '5r1BMTNCJ_8-KBwsdVUV180-lcjp9D9-TC0EjR_sHDIC',
       },
     ],
     'condition': 'checkout_android and non_git_source',
@@ -2010,7 +2010,7 @@ deps = {
       'packages': [
           {
                'package': 'chromium/third_party/android_build_tools/error_prone',
-               'version': 'pqbDuWsdkN5Gqwjt8L2qKCE-cd-oBCaQSODhaGKWxx8C',
+               'version': 'ZORWVcb3BGrUyFlO-qgWFphd55XDR4NRwZpD8wMQQ1QC',
           },
       ],
       'condition': 'checkout_android and non_git_source',
@@ -2032,7 +2032,7 @@ deps = {
       'packages': [
           {
                'package': 'chromium/third_party/android_build_tools/lint',
-               'version': '0S7Yxq9byZ51dX9PBZgCJbp3-Ma886Qi0pxtM7gZVjcC',
+               'version': 'ZyG7bLCukL1YVZmB1Jmk06QNXoRaoYMovgAhkhG5HnIC',
           },
       ],
       'condition': 'checkout_android and non_git_source',
@@ -2095,7 +2095,7 @@ deps = {
     Var('chromium_git') + '/external/github.com/google/anonymous-tokens.git' + '@' + 'a3101cb168162fcafc493a3cf375703302e13362',
 
   'src/third_party/tink/src':
-    Var('chromium_git') + '/external/github.com/tink-crypto/tink-cc.git' + '@' + '2cea4a55ef712fa9e271821a2fae516bd9653421',
+    Var('chromium_git') + '/external/github.com/tink-crypto/tink-cc.git' + '@' + '85ed2ff92bea107c13062978295efbde0dc3c036',
 
 
     'src/third_party/blink/renderer/core/css/perftest_data': {
@@ -2194,7 +2194,7 @@ deps = {
     Var('chromium_git') + '/external/github.com/google/benchmark.git' + '@' + 'a6b4a9f00b36c19af9997d68a1cf6e0b5b3d032c',
 
   'src/third_party/libpfm4/src':
-    Var('chromium_git') + '/external/git.code.sf.net/p/perfmon2/libpfm4.git' + '@' + '186a658c3e1e49b0ee3da414a7db8ba971a00cb5',
+    Var('chromium_git') + '/external/git.code.sf.net/p/perfmon2/libpfm4.git' + '@' + '61a897b0d571638244cea6e180258fe0d08e681a',
 
   # Download test data for Maps telemetry_gpu_integration_test.
   'src/tools/perf/page_sets/maps_perf_test/dataset': {
@@ -2238,14 +2238,14 @@ deps = {
 
   # Dependency for ChromeVox.
   'src/third_party/chromevox/third_party/sre/src': {
-      'url': Var('chromium_git') + '/external/github.com/zorkow/speech-rule-engine.git' + '@' + '370dc7c7c6692e03b14585d7521cb2bb70727f7e',
+      'url': Var('chromium_git') + '/external/github.com/zorkow/speech-rule-engine.git' + '@' + '74f836530ef71e18c697b31699b7a28722df96e7',
       'condition': 'checkout_chromeos',
   },
 
   # Tools used when building Chrome for Chrome OS. This affects both the Simple
   # Chrome workflow, as well as the chromeos-chrome ebuild.
   'src/third_party/chromite': {
-      'url': Var('chromium_git') + '/chromiumos/chromite.git' + '@' + '81583997ae715df4349727e4eb04494dbb8e3483',
+      'url': Var('chromium_git') + '/chromiumos/chromite.git' + '@' + '13dca73187f6e977e5f932f584130cdb36a6d390',
       'condition': 'checkout_chromeos',
   },
 
@@ -2277,7 +2277,7 @@ deps = {
     Var('chromium_git') + '/chromium/web-tests.git' + '@' + Var('crossbench_web_tests_revision'),
 
   'src/third_party/depot_tools':
-    Var('chromium_git') + '/chromium/tools/depot_tools.git' + '@' + 'd18cd705fdb3541d6ff3dd5202c1e0b30f7383fc',
+    Var('chromium_git') + '/chromium/tools/depot_tools.git' + '@' + 'c6a4cff6cc713342fa494c0b527a718a9df9211f',
 
   'src/third_party/devtools-frontend/src':
     Var('chromium_git') + '/devtools/devtools-frontend' + '@' + Var('devtools_frontend_revision'),
@@ -2289,7 +2289,7 @@ deps = {
     Var('chromium_git') + '/external/github.com/jk-jeon/dragonbox.git' + '@' + 'beeeef91cf6fef89a4d4ba5e95d47ca64ccb3a44',
 
   'src/third_party/eigen3/src':
-    Var('chromium_git') + '/external/gitlab.com/libeigen/eigen.git' + '@' + 'd921798dd733c012ea1714758ea4a81aad7efbd7',
+    Var('chromium_git') + '/external/gitlab.com/libeigen/eigen.git' + '@' + '772a510a3b6f7f94cd12dc287795c9e32fc94052',
 
   'src/third_party/emoji-metadata/src': {
     'url': Var('chromium_git') + '/external/github.com/googlefonts/emoji-metadata' + '@' + '173b9b26e8fcbcbe64e1ecbf073a21a96b95c6b1',
@@ -2368,7 +2368,7 @@ deps = {
     'condition': 'checkout_instrumented_libraries',
   },
 
-  'src/third_party/emoji-segmenter/src':
+  'src/third_party/emoji-segmenter/upstream':
     Var('chromium_git') + '/external/github.com/google/emoji-segmenter.git' + '@' + Var('emoji_segmenter_revision'),
 
   'src/third_party/oak/src':
@@ -2378,10 +2378,10 @@ deps = {
     Var('chromium_git') + '/external/github.com/khaledhosny/ots.git' + '@' + Var('ots_revision'),
 
   'src/third_party/libgav1/src':
-    Var('chromium_git') + '/codecs/libgav1.git' + '@' + '9f78a5b81409f4880ec0c96cd422851aab9d6d74',
+    Var('chromium_git') + '/codecs/libgav1.git' + '@' + 'a0774c7f2b727de2bf028f61e9e9318ea7b9212c',
 
   'src/third_party/google-truth/src': {
-      'url': Var('chromium_git') + '/external/github.com/google/truth.git' + '@' + 'f68d7ffb60ca25efa482ca7081e11dbfec46cfe2',
+      'url': Var('chromium_git') + '/external/github.com/google/truth.git' + '@' + 'd14afb50ac7301e34e61eb3cc5a7ae05e648fdd2',
       'condition': 'checkout_android',
   },
 
@@ -2611,7 +2611,7 @@ deps = {
     Var('chromium_git') + '/external/libaddressinput.git' + '@' + '81eb9628382b07d371d8ea0b11badf7de3857fd5',
 
   'src/third_party/libaom/source/libaom':
-    Var('aomedia_git') + '/aom.git' + '@' +  'a0c87e28f64a977689e00d2b35af880cd872396f',
+    Var('aomedia_git') + '/aom.git' + '@' +  '48e07e4beb9a0527c55cb66a7091b672f2a4a17b',
 
   'src/third_party/crabbyavif/src':
     Var('chromium_git') + '/external/github.com/webmproject/CrabbyAvif.git' + '@' + Var('crabbyavif_revision'),
@@ -2707,7 +2707,7 @@ deps = {
   },
 
   'src/third_party/libphonenumber/src':
-    Var('chromium_git') + '/external/libphonenumber.git' + '@' + '7a77e5638a2ad6124b80459024fb56094cb7510b',
+    Var('chromium_git') + '/external/libphonenumber.git' + '@' + '733ac30050cc1486ad73f7e30ec51edd3bd1e8c3',
 
   'src/third_party/libprotobuf-mutator/src':
     Var('chromium_git') + '/external/github.com/google/libprotobuf-mutator.git' + '@' +  Var('libprotobuf-mutator'),
@@ -2728,7 +2728,7 @@ deps = {
     Var('chromium_git') + '/webm/libwebp.git' + '@' +  '68dd1c3040d500f56fe7ffb754b1813fb64b5887',
 
   'src/third_party/libyuv':
-    Var('chromium_git') + '/libyuv/libyuv.git' + '@' + '880aafb04485a7d0cc3cd2f5333dd6374921f316',
+    Var('chromium_git') + '/libyuv/libyuv.git' + '@' + '3883727f99e069481e9324d22b2912ad0d25e619',
 
   'src/third_party/lss': {
       'url': Var('chromium_git') + '/linux-syscall-support.git' + '@' + Var('lss_revision'),
@@ -2762,7 +2762,7 @@ deps = {
   },
 
   'src/third_party/material_color_utilities/src': {
-      'url': Var('chromium_git') + '/external/github.com/material-foundation/material-color-utilities.git' + '@' + '0f07b68759989d4e065b806229daba6ad000695d',
+      'url': Var('chromium_git') + '/external/github.com/material-foundation/material-color-utilities.git' + '@' + 'e7dd2e6b54aa20d9a820aa11598a020e04ff9aa1',
   },
 
   'src/third_party/microsoft_dxheaders/src': {
@@ -2844,7 +2844,7 @@ deps = {
     Var('chromium_git') + '/chromium/third_party/openh264rs.git' + '@' + Var('openh264rs_revision'),
 
   'src/third_party/openscreen/src':
-    Var('chromium_git') + '/openscreen' + '@' + 'f6712e306ccc5fe2920d72fe0a32c6affc4178fe',
+    Var('chromium_git') + '/openscreen' + '@' + 'dd57df508f463f65df35ee297564707969e1e789',
 
   'src/third_party/openxr/src': {
     'url': Var('chromium_git') + '/external/github.com/KhronosGroup/OpenXR-SDK' + '@' + '57af7fc61f9f2d492580cb28aab6d0ea59d8d417',
@@ -2870,7 +2870,7 @@ deps = {
     Var('pdfium_git') + '/pdfium.git' + '@' +  Var('pdfium_revision'),
 
   'src/third_party/perfetto':
-    Var('chromium_git') + '/external/github.com/google/perfetto.git' + '@' + '74f90b62d22176a043fd55a4b0624f8a7f77d034',
+    Var('chromium_git') + '/external/github.com/google/perfetto.git' + '@' + 'e215c30a0c4a972ec28433b09690252a33f14820',
 
   'src/base/tracing/test/data': {
     'bucket': 'perfetto',
@@ -3035,7 +3035,7 @@ deps = {
     Var('chromium_git') + '/external/github.com/protocolbuffers/protobuf-javascript' + '@' + 'eb59fef711c3d090d54b988b99b7c067d6b7e3a8',
 
   'src/third_party/pthreadpool/src':
-    Var('chromium_git') + '/external/github.com/google/pthreadpool.git' + '@' + '29d52fac2d329118e0223a9348c5ca761bceda5e',
+    Var('chromium_git') + '/external/github.com/google/pthreadpool.git' + '@' + 'cac5991fea67b24859bb4aa2386c1b582be5947f',
 
   # Dependency of skia.
   'src/third_party/pyelftools': {
@@ -3062,13 +3062,13 @@ deps = {
   },
 
   'src/third_party/re2/src':
-    Var('chromium_git') + '/external/github.com/google/re2.git' + '@' + '2da0056814cf180480a19f5cf811e7e1c054bf6d',
+    Var('chromium_git') + '/external/github.com/google/re2.git' + '@' + 'f8d59480c652c6ced3de7de5a54f43769c6feb1a',
 
   'src/third_party/r8/cipd': {
       'packages': [
           {
               'package': 'chromium/third_party/r8',
-              'version': 'EIkO7SAbiz-8HsNnNqRBvWAOWuC4O_ERGRx1erXiuQgC',
+              'version': 'SqDwP8ww9U5FGMdt-BFXkya3SoXXzTtjforxg6mrBvgC',
           },
       ],
       'condition': 'checkout_android and non_git_source',
@@ -3202,11 +3202,11 @@ deps = {
     Var('chromium_git') + '/external/github.com/GoogleChromeLabs/text-fragments-polyfill.git' + '@' + 'e0ee000fa189a546344d59956349a167ea10c829',
 
   'src/third_party/tflite/src':
-    Var('chromium_git') + '/external/github.com/tensorflow/tensorflow.git' + '@' + 'f7ceedcae0304c970ed57d997e895c1fa9b21958',
+    Var('chromium_git') + '/external/github.com/tensorflow/tensorflow.git' + '@' + '7bd4522d2cd8b1bd53bbf218e179c0c0448b0bb1',
   'src/third_party/litert/src':
-    Var('chromium_git') + '/external/github.com/google-ai-edge/LiteRT.git' + '@' + 'fbf22b083d405c25842f9c24201062ace0b6bacb',
+    Var('chromium_git') + '/external/github.com/google-ai-edge/LiteRT.git' + '@' + '058e8f165e1d1fbf2655f2027358a056c7716136',
   'src/third_party/ml_drift/src':
-    Var('chromium_git') + '/external/github.com/google-ai-edge/ml-drift.git' + '@' + '45b98cecf9c62f507fc1a557cf7eb52f05f2d192',
+    Var('chromium_git') + '/external/github.com/google-ai-edge/ml-drift.git' + '@' + 'a575efa02cd528d9e3bbe7f6e1d2d865fcd6cb3a',
   'src/third_party/turbine/cipd': {
       'packages': [
           {
@@ -3265,16 +3265,16 @@ deps = {
       ],
   },
 
-  'src/third_party/vulkan-deps': '{chromium_git}/vulkan-deps@5118d285843e7ceb9158054d3020b2e89c57b66c',
+  'src/third_party/vulkan-deps': '{chromium_git}/vulkan-deps@a09407c3bbe8f3fee356aa8c23a8fcf814f14969',
   'src/third_party/glslang/src': '{chromium_git}/external/github.com/KhronosGroup/glslang@bdf00b727b3a622573203bff0b6db503518905ad',
   'src/third_party/spirv-cross/src': '{chromium_git}/external/github.com/KhronosGroup/SPIRV-Cross@b8fcf307f1f347089e3c46eb4451d27f32ebc8d3',
-  'src/third_party/spirv-headers/src': '{chromium_git}/external/github.com/KhronosGroup/SPIRV-Headers@fb7d5ab23313c09950e95d55d88366a2ce6f40c6',
-  'src/third_party/spirv-tools/src': '{chromium_git}/external/github.com/KhronosGroup/SPIRV-Tools@58239f33b7dc29c1ed9c4d1eba6a4713bde04160',
-  'src/third_party/vulkan-headers/src': '{chromium_git}/external/github.com/KhronosGroup/Vulkan-Headers@73622037ccd882a139502ab40c5e01e73bf14808',
+  'src/third_party/spirv-headers/src': '{chromium_git}/external/github.com/KhronosGroup/SPIRV-Headers@7944ae8122329d77f6618b5984bd95335828eb1a',
+  'src/third_party/spirv-tools/src': '{chromium_git}/external/github.com/KhronosGroup/SPIRV-Tools@9c5bc9d91a93e80d07d5c175b2a69ebbe8d43db0',
+  'src/third_party/vulkan-headers/src': '{chromium_git}/external/github.com/KhronosGroup/Vulkan-Headers@69adb3b9f65bd88e3b1794dc04dd3a9de660f13b',
   'src/third_party/vulkan-loader/src': '{chromium_git}/external/github.com/KhronosGroup/Vulkan-Loader@bf7b4584ba10b662d1e45640313412a7dda7240e',
-  'src/third_party/vulkan-tools/src': '{chromium_git}/external/github.com/KhronosGroup/Vulkan-Tools@3013c784b9227d953e405510c176fe6145c01da4',
+  'src/third_party/vulkan-tools/src': '{chromium_git}/external/github.com/KhronosGroup/Vulkan-Tools@f1598c17c9e3ad6375e03f44425281dac635df55',
   'src/third_party/vulkan-utility-libraries/src': '{chromium_git}/external/github.com/KhronosGroup/Vulkan-Utility-Libraries@b4017aa3e6fed086b9147825265bd9e5616e5148',
-  'src/third_party/vulkan-validation-layers/src': '{chromium_git}/external/github.com/KhronosGroup/Vulkan-ValidationLayers@bc01de6b6e499a9c0a24ff6f60c6b0c1c71c5b37',
+  'src/third_party/vulkan-validation-layers/src': '{chromium_git}/external/github.com/KhronosGroup/Vulkan-ValidationLayers@6f5ce56736ad99c182499aaca634509291ba5e63',
 
   'src/third_party/vulkan_memory_allocator':
     Var('chromium_git') + '/external/github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git' + '@' + '82a9d47e4f9d91f0e32d2b6acd9714fcee1933a0',
@@ -3308,13 +3308,13 @@ deps = {
     Var('chromium_git') + '/external/khronosgroup/webgl.git' + '@' + '714857a28445e8f5d8d6ae1c78498578009534d8',
 
   'src/third_party/webgpu-cts/src':
-    Var('chromium_git') + '/external/github.com/gpuweb/cts.git' + '@' + '6b2c55827d10d15875fb196dd968e5d477e9d5d1',
+    Var('chromium_git') + '/external/github.com/gpuweb/cts.git' + '@' + '5fc72b9cba4d48d844644dc275affadae97ab1ce',
 
   'src/third_party/webpagereplay':
     Var('chromium_git') + '/webpagereplay.git' + '@' + Var('webpagereplay_revision'),
 
   'src/third_party/webrtc':
-    Var('webrtc_git') + '/src.git' + '@' + '7582fe4ba984c34c1313e9b3f55df043ce2e50c4',
+    Var('webrtc_git') + '/src.git' + '@' + '1804d65b9373040ca88e21a77d80babadf602cd1',
 
   # Wuffs' canonical repository is at github.com/google/wuffs, but we use
   # Skia's mirror of Wuffs, the same as in upstream Skia's DEPS file.
@@ -3333,7 +3333,7 @@ deps = {
   },
 
   'src/third_party/xnnpack/src':
-    Var('chromium_git') + '/external/github.com/google/XNNPACK.git' + '@' + '1ae1018de2121b7516898a70726196f76c4a0a03',
+    Var('chromium_git') + '/external/github.com/google/XNNPACK.git' + '@' + '2ec7989041573ee03af92899c87fcdc39b081367',
 
   'src/third_party/libei/src': {
       'url': Var('chromium_git') + '/external/gitlab.freedesktop.org/libinput/libei.git' + '@' + 'a9bf31da06f06bfce73702191c3db93aae289459',
@@ -3347,7 +3347,7 @@ deps = {
       'packages': [
         {
           'package': 'skia/tools/goldctl/linux-amd64',
-          'version': 'Yf3onSC2ZiV9qCPMfTJDqszCB04Zl5Dji1SVdwUZ6DgC',
+          'version': '_L8QAEl6FYV2ox5cUbZb8-3Bir5ZCxiKLXcXoUAePCwC',
         },
       ],
       'dep_type': 'cipd',
@@ -3357,7 +3357,7 @@ deps = {
       'packages': [
         {
           'package': 'skia/tools/goldctl/windows-amd64',
-          'version': 'GrjvUlq5a7ZcWywt1CoSQzGu3n-QGz0slXwjhmfxxfsC',
+          'version': 'NsHHaZ5TQG9MlMqMEDCtswhIZd8tdsaqN-Ya-ja3MkcC',
         },
       ],
       'dep_type': 'cipd',
@@ -3368,7 +3368,7 @@ deps = {
       'packages': [
         {
           'package': 'skia/tools/goldctl/mac-amd64',
-          'version': 'BnaZNILZrb6Rq9iuy2QONwdr_6eY18P1GJCkk0jLmxoC',
+          'version': 'WH9U_J33zz4848d7Bcbc90e0susujo8Iz-qT1-NfYmYC',
         },
       ],
       'dep_type': 'cipd',
@@ -3379,7 +3379,7 @@ deps = {
       'packages': [
         {
           'package': 'skia/tools/goldctl/mac-arm64',
-          'version': 'NTXbOdbWS_a1x2CTuOZA1Pj1hVUvzwhnHzn2HNO_fUoC',
+          'version': 'd7FVARa8BvvlqdLVoHeX4aIxXijzWgQusyUrNJGNdesC',
         },
       ],
       'dep_type': 'cipd',
@@ -3443,7 +3443,7 @@ deps = {
     'packages': [
       {
         'package': 'chromeos_internal/apps/boca_receiver_app/app',
-        'version': 'MHb9cxJBKkg2zPOOLXJTFiYPgUnW1EdxHbytVqXi3xwC',
+        'version': 'bSRBa-NQz9IZsfd0uh771W2jzkNjD3tqiu1Sr08AFlwC',
       },
     ],
     'condition': 'checkout_chromeos and checkout_src_internal',
@@ -3454,7 +3454,7 @@ deps = {
     'packages': [
       {
         'package': 'chromeos_internal/apps/boca_app/app',
-        'version': 'J742iAGM4S2GCofowXTxJWejV0Repk8ltC-6feznoLMC',
+        'version': 'NRBS5O-UkUeiZqnS9-LKJRUbUvgjFmSXg3Vu7OY2dvEC',
       },
     ],
     'condition': 'checkout_chromeos and checkout_src_internal',
@@ -3465,7 +3465,7 @@ deps = {
     'packages': [
       {
         'package': 'chromeos_internal/apps/help_app/app',
-        'version': 'Z759ddMyyfBh26JKaQkTNpkLLET1hnR-v96xhiPkf6oC',
+        'version': 'sVrkTwS2NOz8NoHH1Qs5EARTkTmL5Lg2zl5RleDxaGgC',
       },
     ],
     'condition': 'checkout_chromeos and checkout_src_internal',
@@ -3476,7 +3476,7 @@ deps = {
     'packages': [
       {
         'package': 'chromeos_internal/apps/media_app/app',
-        'version': '80RCnTYHYJkP8KjIoy1njQDZBX4H_iUc3G4yCKKBZFgC',
+        'version': 'lP_2X1_iNgS8_xTKbWlsYO6GTYYJpjnpSigWoS8hC2IC',
       },
     ],
     'condition': 'checkout_chromeos and checkout_src_internal',
@@ -3509,7 +3509,7 @@ deps = {
     'packages': [
       {
         'package': 'chromeos_internal/apps/projector_app/app',
-        'version': '41arRHUT_8hI7898SZF1UIASFm4is_c0ACVv7tL_oKkC',
+        'version': '4jzlKtsYCbQNgmp7USZajr_FpySxJ2SMYU9I0u4rGtUC',
       },
     ],
     'condition': 'checkout_chromeos and checkout_src_internal',
@@ -3596,7 +3596,7 @@ deps = {
 
   'src/chrome/app/theme/google_chrome': {
       'url': Var('chrome_git') + '/chrome/theme/google_chrome.git' + '@' +
-        'bb6c969d243daa681adeb8ca9b0a694e27c0135a',
+        '6e84b6ddb23be11b69bbf9c60dd656a48f697dc8',
       'condition': 'checkout_src_internal',
   },
 
@@ -3727,7 +3727,7 @@ deps = {
 
   'src/chrome/common/request_header_integrity/internal': {
       'url': Var('chrome_git') + '/chrome/browser/request_header_integrity/internal.git' + '@' +
-        'df537bca34f889e41721db7e10f8bde7bb2f2c1b',
+        '5c087cd47a8b957e3615f96f68541b542f812af7',
       'condition': 'checkout_src_internal',
   },
 
@@ -3824,7 +3824,7 @@ deps = {
 
   'src/components/autofill/core/browser/form_parsing/internal_resources': {
       'url': Var('chrome_git') + '/chrome/components/autofill_regex_patterns.git' + '@' +
-        '4283d7386e297e26dda906af8381d390dba4d0a8',
+        'f4fd8d5b5139d75797f9a6bb94bc109835df8756',
       'condition': 'checkout_src_internal',
   },
 
@@ -3853,7 +3853,7 @@ deps = {
 
   'src/components/optimization_guide/internal': {
       'url': Var('chrome_git') + '/chrome/components/optimization_guide.git' + '@' +
-        '569dae564cc0e93d62416537967c8b3735e6798b',
+        'f85595fc422d44de820145ac6ff37f75c8f84dae',
       'condition': 'checkout_src_internal',
   },
 
@@ -3931,7 +3931,7 @@ deps = {
 
   'src/ios_internal':  {
       'url': Var('chrome_git') + '/chrome/ios_internal.git' + '@' +
-        '7bf5a283f4a2bee621035678f17101d076662ca0',
+        '89276251c17c4241bcabd99dad84cdd490a8f054',
       'condition': 'checkout_ios and checkout_src_internal',
   },
 

@@ -30,6 +30,9 @@ const NSTimeInterval kCollapseAnimationDuration = 0.45;
 
 }  // namespace
 
+@interface ActuationTaskCardView () <UITextViewDelegate>
+@end
+
 @implementation ActuationTaskCardView {
   GradientView* _gradientView;
   UIImageView* _headerImageView;
@@ -37,7 +40,8 @@ const NSTimeInterval kCollapseAnimationDuration = 0.45;
   UILabel* _expandedTitleLabel;
   UIView* _titleContainerView;
   UIButton* _chevronButton;
-  UILabel* _subtitleLabel;
+  UITextView* _subtitleTextView;
+  UILabel* _footnoteLabel;
   ChromeButton* _actionButton;
   UIStackView* _mainStack;
 
@@ -96,6 +100,18 @@ const NSTimeInterval kCollapseAnimationDuration = 0.45;
   return _actionButton.title;
 }
 
+- (void)setButtonIcon:(UIImage*)buttonIcon {
+  _buttonIcon = buttonIcon;
+  if (!buttonIcon) {
+    _actionButton.primaryButtonImage = PrimaryButtonImageNone;
+    return;
+  }
+  UIButtonConfiguration* configuration = _actionButton.configuration;
+  configuration.image = buttonIcon;
+  _actionButton.configuration = configuration;
+  _actionButton.primaryButtonImage = PrimaryButtonImageCustom;
+}
+
 - (void)setHeaderIcon:(UIImage*)headerIcon {
   _headerImageView.image = headerIcon;
   _headerImageView.hidden = (headerIcon == nil);
@@ -106,21 +122,30 @@ const NSTimeInterval kCollapseAnimationDuration = 0.45;
 }
 
 - (void)setSubtitle:(NSString*)subtitle {
-  _subtitleLabel.text = subtitle;
-  _subtitleLabel.hidden = (subtitle.length == 0);
+  _subtitleTextView.text = subtitle;
+  _subtitleTextView.hidden = (subtitle.length == 0);
 }
 
 - (NSString*)subtitle {
-  return _subtitleLabel.text;
+  return _subtitleTextView.text;
 }
 
 - (void)setAttributedSubtitle:(NSAttributedString*)attributedSubtitle {
-  _subtitleLabel.attributedText = attributedSubtitle;
-  _subtitleLabel.hidden = (attributedSubtitle.length == 0);
+  _subtitleTextView.attributedText = attributedSubtitle;
+  _subtitleTextView.hidden = (attributedSubtitle.length == 0);
 }
 
 - (NSAttributedString*)attributedSubtitle {
-  return _subtitleLabel.attributedText;
+  return _subtitleTextView.attributedText;
+}
+
+- (void)setAttributedFootnote:(NSAttributedString*)attributedFootnote {
+  _footnoteLabel.attributedText = attributedFootnote;
+  _footnoteLabel.hidden = (attributedFootnote.length == 0);
+}
+
+- (NSAttributedString*)attributedFootnote {
+  return _footnoteLabel.attributedText;
 }
 
 - (void)setCollapsed:(BOOL)collapsed {
@@ -193,6 +218,33 @@ const NSTimeInterval kCollapseAnimationDuration = 0.45;
 // Dispatches action to the delegate.
 - (void)didTapActionButton {
   [self.delegate taskCardViewDidTapActionButton:self];
+}
+
+#pragma mark - UITextViewDelegate
+
+- (UIAction*)textView:(UITextView*)textView
+    primaryActionForTextItem:(UITextItem*)textItem
+               defaultAction:(UIAction*)defaultAction {
+  // If we detect a link was tapped, notify the delegate.
+  NSURL* URL = textItem.link;
+  if (textItem.contentType != UITextItemContentTypeLink || !URL ||
+      ![self.delegate
+          respondsToSelector:@selector(taskCardView:didTapLinkWithURL:)]) {
+    return nil;
+  }
+  __weak __typeof(self) weakSelf = self;
+  return [UIAction actionWithHandler:^(UIAction* action) {
+    [weakSelf.delegate taskCardView:weakSelf didTapLinkWithURL:URL];
+  }];
+}
+
+- (UITextItemMenuConfiguration*)textView:(UITextView*)textView
+            menuConfigurationForTextItem:(UITextItem*)textItem
+                             defaultMenu:(UIMenu*)defaultMenu {
+  // Suppresses the system link menu, whose actions (e.g. opening the link or
+  // adding it to the Reading List) bypass the delegate and may hand the link to
+  // another browser.
+  return nil;
 }
 
 #pragma mark - Private
@@ -279,13 +331,31 @@ const NSTimeInterval kCollapseAnimationDuration = 0.45;
   headerStack.alignment = UIStackViewAlignmentTop;
   headerStack.spacing = kSpacingSmall;
 
-  _subtitleLabel = [[UILabel alloc] init];
-  _subtitleLabel.numberOfLines = 0;
-  _subtitleLabel.font =
+  // A non-editable text view rather than a label so links can be tapped.
+  _subtitleTextView = [[UITextView alloc] init];
+  _subtitleTextView.editable = NO;
+  _subtitleTextView.scrollEnabled = NO;
+  _subtitleTextView.backgroundColor = UIColor.clearColor;
+  _subtitleTextView.textContainerInset = UIEdgeInsetsZero;
+  _subtitleTextView.textContainer.lineFragmentPadding = 0;
+  _subtitleTextView.font =
       [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
-  _subtitleLabel.textColor = [UIColor colorNamed:kTextSecondaryColor];
-  _subtitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-  _subtitleLabel.hidden = YES;
+  _subtitleTextView.textColor = [UIColor colorNamed:kTextSecondaryColor];
+  _subtitleTextView.linkTextAttributes =
+      @{NSForegroundColorAttributeName : [UIColor colorNamed:kBlueColor]};
+  _subtitleTextView.delegate = self;
+  _subtitleTextView.translatesAutoresizingMaskIntoConstraints = NO;
+  _subtitleTextView.hidden = YES;
+
+  _footnoteLabel = [[UILabel alloc] init];
+  _footnoteLabel.numberOfLines = 0;
+  _footnoteLabel.lineBreakMode = NSLineBreakByWordWrapping;
+  _footnoteLabel.font =
+      [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+  _footnoteLabel.adjustsFontForContentSizeCategory = YES;
+  _footnoteLabel.textColor = [UIColor colorNamed:kTextSecondaryColor];
+  _footnoteLabel.translatesAutoresizingMaskIntoConstraints = NO;
+  _footnoteLabel.hidden = YES;
 
   _actionButton = [[ChromeButton alloc] initWithStyle:ChromeButtonStylePrimary];
   _actionButton.accessibilityIdentifier =
@@ -295,10 +365,16 @@ const NSTimeInterval kCollapseAnimationDuration = 0.45;
                     action:@selector(didTapActionButton)
           forControlEvents:UIControlEventTouchUpInside];
 
+  UIStackView* contentStack = [[UIStackView alloc] initWithArrangedSubviews:@[
+    headerStack, _subtitleTextView, _footnoteLabel
+  ]];
+  contentStack.axis = UILayoutConstraintAxisVertical;
+  contentStack.spacing = kSpacingMedium;
+
   _mainStack = [[UIStackView alloc]
-      initWithArrangedSubviews:@[ headerStack, _subtitleLabel, _actionButton ]];
+      initWithArrangedSubviews:@[ contentStack, _actionButton ]];
   _mainStack.axis = UILayoutConstraintAxisVertical;
-  _mainStack.spacing = kSpacingMedium;
+  _mainStack.spacing = kSpacingLarge;
   _mainStack.translatesAutoresizingMaskIntoConstraints = NO;
   [self addSubview:_mainStack];
 }

@@ -15,6 +15,7 @@
 #include <numeric>
 #include <optional>
 #include <queue>
+#include <ranges>
 #include <set>
 #include <string>
 #include <tuple>
@@ -529,11 +530,7 @@ int AutocompleteController::ApplyPiecewiseScoringTransform(
     double ml_score,
     std::vector<std::pair<double, int>> break_points) {
   // Start and end points for the line segment whose domain contains `ml_score`.
-  std::pair<double, int> start;
-  std::pair<double, int> end;
-  for (size_t i = 0; i < break_points.size() - 1; i++) {
-    start = break_points[i];
-    end = break_points[i + 1];
+  for (auto [start, end] : std::views::pairwise(break_points)) {
     if (ml_score <= end.first) {
       double m = (end.second - start.second) / (end.first - start.first);
       double b = end.second - m * end.first;
@@ -829,11 +826,11 @@ void AutocompleteController::Stop(AutocompleteStopReason stop_reason) {
   UpdateResult(UpdateType::kStop);
   CancelNotifyChangedRequest();
 
-  const bool non_empty_result =
-      !published_result_.empty() || published_result_.has_contextual_chips();
+  const bool popup_may_be_open = !published_result_.empty() ||
+                                 published_result_.show_popup_without_matches();
   if (stop_reason == AutocompleteStopReason::kClobbered) {
     internal_result_.Reset();
-    if (non_empty_result) {
+    if (popup_may_be_open) {
       // Pass `notify_default_match` as false to clear only the popup and not
       // the edit. Passing true would, e.g., discard the selected suggestion
       // when closing the omnibox.
@@ -1659,6 +1656,14 @@ void AutocompleteController::UpdateResult(UpdateType update_type,
   const bool mia_enabled =
       AimEligibilityService::IsAimAllowedByPolicy(provider_client_->GetPrefs());
   const bool is_incognito = provider_client_->IsOffTheRecord();
+  const bool can_show_mobile_contextual_suggestions =
+      input_.IsZeroSuggest() && !is_incognito && !is_lens_active &&
+      OmniboxFieldTrial::IsMobileContextualSuggestionsEligible(
+          input_.current_page_classification(), template_url_service_) &&
+      (autocomplete_provider_client()->IsLensEnabled() ||
+       autocomplete_provider_client()
+           ->CanFulfillContextualSuggestionsWithoutLens()) &&
+      autocomplete_provider_client()->ShouldSendContextualUrlSuggestParam();
 
   if (update_type == UpdateType::kSyncPass ||
       update_type == UpdateType::kAsyncPass ||
@@ -1666,7 +1671,8 @@ void AutocompleteController::UpdateResult(UpdateType update_type,
     internal_result_.SortAndCull(
         input_, template_url_service_, triggered_feature_service_,
         is_lens_active, can_show_contextual_suggestions, mia_enabled,
-        is_incognito, old_result.default_match_to_preserve);
+        is_incognito, old_result.default_match_to_preserve,
+        can_show_mobile_contextual_suggestions);
     internal_result_.TransferOldMatches(input_,
                                         &old_result.matches_to_transfer);
   }
@@ -1674,7 +1680,8 @@ void AutocompleteController::UpdateResult(UpdateType update_type,
   internal_result_.SortAndCull(
       input_, template_url_service_, triggered_feature_service_, is_lens_active,
       can_show_contextual_suggestions, mia_enabled, is_incognito,
-      old_result.default_match_to_preserve);
+      old_result.default_match_to_preserve,
+      can_show_mobile_contextual_suggestions);
 
   if (update_type == UpdateType::kSyncPass) {
     StartExpireTimer();
@@ -1682,13 +1689,11 @@ void AutocompleteController::UpdateResult(UpdateType update_type,
   }
 
   PostProcessMatches();
-  // TODO (crbug.com/555355466): Refactor or remove this logic when we remove
-  // OB simplification code paths.
-  const auto* client = autocomplete_provider_client();
-  internal_result_.set_has_contextual_chips(
-      client->IsOmniboxNextAimPopupEnabled() &&
-      (client->IsLensEnabled() || client->IsAskGShowChipEnabled() ||
-       can_show_contextual_suggestions));
+  // Allows the omnibox popup to show without matches until the result is
+  // cleared, while the AI Mode popup feature is enabled. The popup decides
+  // whether it has content to show (AskG chips or the "+" button).
+  internal_result_.set_show_popup_without_matches(
+      autocomplete_provider_client()->IsOmniboxNextAimPopupEnabled());
 
   bool default_match_changed = CheckWhetherDefaultMatchChanged(
       old_result.last_default_match,

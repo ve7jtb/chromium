@@ -309,6 +309,19 @@ class CORE_EXPORT AXObjectCache : public GarbageCollected<AXObjectCache> {
   // Gets the node on which this cache considers to have accessibility focus.
   virtual Node* GetAccessibilityFocus() const = 0;
 
+  // Returns true if another element targets `element` via aria-owns,
+  // aria-controls, aria-details, aria-labelledby, aria-labeledby, or
+  // aria-describedby.
+  virtual bool HasReverseAriaRelation(const Element& element) const = 0;
+
+  // Returns true if the document tree (including same-origin child frames)
+  // contains an offscreen or visually hidden active aria-live region and an
+  // offscreen, visually hidden, or focused text-input proxy. CSS style-only
+  // visibility changes on an already-tracked proxy without DOM, attribute,
+  // aria-hidden, or focus updates are intentionally not tracked to avoid
+  // per-style-recalc overhead.
+  virtual bool HasCustomAppA11yMechanism() const = 0;
+
  protected:
   friend class ScopedBlinkAXEventIntent;
   FRIEND_TEST_ALL_PREFIXES(ScopedBlinkAXEventIntentTest, SingleIntent);

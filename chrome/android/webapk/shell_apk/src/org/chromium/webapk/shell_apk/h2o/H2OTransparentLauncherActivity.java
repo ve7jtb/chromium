@@ -40,13 +40,12 @@ public class H2OTransparentLauncherActivity extends TransparentLauncherActivity 
             // H2OTransparentHostBrowserLauncherActivity}, tapping the app icon
             // brings the WebAPK activity stack to the foreground and does not create a
             // new activity stack.
-            Context appContext = getApplicationContext();
             H2OLauncher.copyIntentExtrasAndLaunch(
-                    appContext,
+                    this,
                     getIntent(),
                     params.getSelectedShareTargetActivityClassName(),
                     params.getLaunchTimeMs(),
-                    new ComponentName(appContext, SplashActivity.class));
+                    new ComponentName(this, SplashActivity.class));
             return;
         }
 
@@ -66,9 +65,11 @@ public class H2OTransparentLauncherActivity extends TransparentLauncherActivity 
         // if the wrong component is enabled) to handle the case where both components are enabled.
         ComponentName relaunchComponent = null;
         if (shouldLaunchSplash) {
-            // Relaunch if H2OOpaqueMainActivity is disabled.
-            if (!H2OOpaqueMainActivity.checkComponentEnabled(
-                    appContext, params.isNewStyleWebApk())) {
+            // Relaunch if H2OOpaqueMainActivity is disabled, except for share intents which go
+            // directly to SplashActivity to preserve share metadata and URI read grants.
+            if (params.getSelectedShareTargetActivityClassName() == null
+                    && !H2OOpaqueMainActivity.checkComponentEnabled(
+                            appContext, params.isNewStyleWebApk())) {
                 relaunchComponent = new ComponentName(appContext, H2OMainActivity.class);
             }
         } else {
@@ -83,7 +84,7 @@ public class H2OTransparentLauncherActivity extends TransparentLauncherActivity 
         }
 
         H2OLauncher.copyIntentExtrasAndLaunch(
-                getApplicationContext(),
+                this,
                 getIntent(),
                 params.getSelectedShareTargetActivityClassName(),
                 /* launchTimeMs= */ -1,

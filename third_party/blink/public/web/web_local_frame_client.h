@@ -149,11 +149,6 @@ struct WebPictureInPictureWindowOptions;
 struct WebPluginParams;
 struct WebWindowFeatures;
 
-enum class SyncCondition {
-  kNotForced,  // Sync only if the value has changed since the last call.
-  kForced,     // Force a sync even if the value is unchanged.
-};
-
 // The reason a WebLocalFrame is being detached. See
 // `WebLocalFrameClient::WillDetach()` for more details.
 enum class DetachReason {
@@ -253,8 +248,8 @@ class BLINK_EXPORT WebLocalFrameClient {
   // `complete_creation()`, and return the created frame.
   //
   // `complete_creation` takes the newly-created `WebLocalFrame` as well as the
-  // `DocumentToken`, `BrowserInterfaceBroker` and `sandbox_origin_token` to use
-  // for the initial empty document.
+  // `DocumentToken`, `BrowserInterfaceBroker`, `sandbox_origin_token`, and
+  // `devtools_navigation_token` to use for the initial empty document.
   //
   // `name` is the browsing context name and `unique_name` is the pre-computed
   // quasi-stable frame unique name. `is_created_by_script` indicates whether
@@ -269,7 +264,8 @@ class BLINK_EXPORT WebLocalFrameClient {
       const DocumentToken&,
       const InitiatorStateToken& initiator_state_token,
       CrossVariantMojoRemote<mojom::BrowserInterfaceBrokerInterfaceBase>,
-      std::unique_ptr<base::UnguessableToken> sandbox_origin_token)>;
+      std::unique_ptr<base::UnguessableToken> sandbox_origin_token,
+      const base::UnguessableToken& devtools_navigation_token)>;
   virtual WebLocalFrame* CreateChildFrame(
       mojom::TreeScopeType,
       const WebString& name,
@@ -303,9 +299,6 @@ class BLINK_EXPORT WebLocalFrameClient {
   // This frame has been detached. Embedders should release any resources
   // associated with this frame.
   virtual void FrameDetached(DetachReason detach_reason) {}
-
-  // This frame's name has changed.
-  virtual void DidChangeName(const WebString& name) {}
 
   // Navigational queries ------------------------------------------------
 
@@ -482,12 +475,8 @@ class BLINK_EXPORT WebLocalFrameClient {
   // These methods allow the client to intercept editing operations.
 
   // Called when the selection may have changed (Note, that due to
-  // http://crbug.com/632920 the selection may not have changed). Additionally,
-  // in some circumstances the browser selection may be known to not match the
-  // last synced value, in which case SyncCondition::kForced is passed to force
-  // an update even if the selection appears unchanged since the last call.
-  virtual void DidChangeSelection(bool is_selection_empty,
-                                  SyncCondition force_sync) {}
+  // http://crbug.com/632920 the selection may not have changed).
+  virtual void DidChangeSelection(bool is_selection_empty) {}
   virtual void DidChangeContents() {}
 
   // UI ------------------------------------------------------------------
@@ -660,13 +649,6 @@ class BLINK_EXPORT WebLocalFrameClient {
                                                     v8::Isolate*) {
     return v8::Local<v8::Object>();
   }
-
-  // Update the current frame selection to the browser if it has changed since
-  // the last call. Note that this only synchronizes the selection, if the
-  // TextInputState may have changed call DidChangeSelection instead.
-  // If the browser selection may not match the last synced
-  // value, SyncCondition::kForced can be passed to force a sync.
-  virtual void SyncSelectionIfRequired(SyncCondition force_sync) {}
 
   // TODO(https://crbug.com/787252): Remove the methods below and use the
   // Supplement mechanism.

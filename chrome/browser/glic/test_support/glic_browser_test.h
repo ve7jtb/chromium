@@ -35,9 +35,9 @@
 #include "chrome/browser/glic/common/local_hotkey_manager.h"
 #include "chrome/browser/glic/glic_enums.h"
 #include "chrome/browser/glic/host/glic.mojom-shared.h"
-#include "chrome/browser/glic/host/glic_no_webview_contents_manager.h"
 #include "chrome/browser/glic/host/glic_overlay.mojom.h"
 #include "chrome/browser/glic/host/glic_overlay_ui.h"
+#include "chrome/browser/glic/host/glic_web_contents_manager_impl.h"
 #include "chrome/browser/glic/host/glic_web_contents_warming_pool.h"
 #include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
@@ -570,6 +570,9 @@ class GlicBrowserTestMixin : public T {
   }
 
   // Keeps a blank instance alive on close without registering a conversation.
+  // Because this submits input without a conversation ID, the instance is also
+  // ineligible for hibernation while
+  // `kGlicPreventHibernationBeforeConversationId` is enabled.
   void PreventBlankDeletionOnClose(GlicInstanceImpl* instance = nullptr) {
     if (!instance) {
       instance = GetOnlyGlicInstance();
@@ -696,8 +699,8 @@ class GlicBrowserTestMixin : public T {
     RETURN_IF_ERROR(
         WaitForSidePanelState(tab, GlicSidePanelCoordinator::State::kClosed));
 
-    return WaitForWebUiContentsVisibility(weak_instance.get(),
-                                          content::Visibility::HIDDEN);
+    return WaitForActiveContentsVisibility(weak_instance.get(),
+                                           content::Visibility::HIDDEN);
   }
 
   [[nodiscard]] TestResult<> FocusGlic(GlicInstanceImpl* instance) {
@@ -878,10 +881,10 @@ class GlicBrowserTestMixin : public T {
 
   content::Visibility GetContentsVisibility(GlicInstanceImpl* instance) {
     EXPECT_TRUE(instance);
-    content::WebContents* webui_contents =
+    content::WebContents* active_contents =
         instance->host().active_web_contents();
-    return webui_contents ? webui_contents->GetVisibility()
-                          : content::Visibility::HIDDEN;
+    return active_contents ? active_contents->GetVisibility()
+                           : content::Visibility::HIDDEN;
   }
 
   std::string VisibilityAsString(content::Visibility visibility) {
@@ -896,13 +899,13 @@ class GlicBrowserTestMixin : public T {
     return "UNKNOWN";
   }
 
-  [[nodiscard]] TestResult<> WaitForWebUiContentsVisibility(
+  [[nodiscard]] TestResult<> WaitForActiveContentsVisibility(
       GlicInstanceImpl* instance,
       content::Visibility visibility) {
     return RunUntilEqual(
         [&]() { return VisibilityAsString(GetContentsVisibility(instance)); },
         VisibilityAsString(visibility),
-        "Timeout waiting for webui WebContents visibility to be " +
+        "Timeout waiting for active WebContents visibility to be " +
             VisibilityAsString(visibility));
   }
 
@@ -949,7 +952,7 @@ class GlicBrowserTestMixin : public T {
     content::WebContents* contents = tab->GetContents();
     std::string link_id = "simulator-link";
     std::string script = base::StringPrintf(
-        R"(
+        R"js(
           (() => {
             const meta = document.createElement('meta');
             meta.name = 'viewport';
@@ -968,7 +971,7 @@ class GlicBrowserTestMixin : public T {
             a.style.zIndex = '9999';
             document.body.appendChild(a);
           })();
-        )",
+        )js",
         link_id.c_str());
 
     content::RenderFrameSubmissionObserver frame_observer(contents);
@@ -1028,23 +1031,15 @@ class GlicBrowserTestMixin : public T {
           "Timeout waiting for embedder to bind"));
       RETURN_IF_ERROR(
           WaitForSidePanelState(tab, GlicSidePanelCoordinator::State::kPeek));
-      return WaitForWebUiContentsVisibility(instance,
-                                            content::Visibility::HIDDEN);
+      return WaitForActiveContentsVisibility(instance,
+                                             content::Visibility::HIDDEN);
     } else {
       RETURN_IF_ERROR(RunUntilEqual(
           [&]() { return instance->GetActiveEmbedderTabForTesting(); }, tab,
           "Timeout waiting for active embedder to match tab"));
-      return WaitForWebUiContentsVisibility(instance,
-                                            content::Visibility::VISIBLE);
+      return WaitForActiveContentsVisibility(instance,
+                                             content::Visibility::VISIBLE);
     }
-  }
-
-  [[nodiscard]] TestResult<> WaitForWebUiState(mojom::WebUiState state) {
-    if (state == mojom::WebUiState::kReady) {
-      return WaitForGlicClient();
-    }
-    return base::unexpected(
-        "WaitForWebUiState does not work with GlicNoWebview");
   }
 
   [[nodiscard]] TestResult<> WaitForErrorPanelType(
@@ -1065,7 +1060,7 @@ class GlicBrowserTestMixin : public T {
           if (!target) {
             return "no instance";
           }
-          auto* manager = static_cast<GlicNoWebviewContentsManager*>(
+          auto* manager = static_cast<GlicWebContentsManagerImpl*>(
               target->host().contents_manager());
           if (!manager) {
             return "no contents manager";
@@ -1081,7 +1076,7 @@ class GlicBrowserTestMixin : public T {
     RETURN_IF_ERROR(WaitForErrorPanelType(error_panel_type, instance));
     GlicInstanceImpl* target = GetInstanceImpl(instance);
     if (target) {
-      auto* manager = static_cast<GlicNoWebviewContentsManager*>(
+      auto* manager = static_cast<GlicWebContentsManagerImpl*>(
           target->host().contents_manager());
       if (manager && manager->overlay_contents()) {
         if (!content::WaitForLoadStop(manager->overlay_contents())) {
@@ -1093,10 +1088,10 @@ class GlicBrowserTestMixin : public T {
   }
 
   [[nodiscard]] TestResult<> WaitForDisplayState(
-      GlicNoWebviewContentsManager::DisplayState display_state,
+      GlicWebContentsManagerImpl::DisplayState display_state,
       GlicInstance* instance = nullptr) {
     auto to_string =
-        [](GlicNoWebviewContentsManager::DisplayState state) -> std::string {
+        [](GlicWebContentsManagerImpl::DisplayState state) -> std::string {
       std::stringstream ss;
       ss << state;
       return ss.str();
@@ -1107,7 +1102,7 @@ class GlicBrowserTestMixin : public T {
           if (!target) {
             return "no instance";
           }
-          auto* manager = static_cast<GlicNoWebviewContentsManager*>(
+          auto* manager = static_cast<GlicWebContentsManagerImpl*>(
               target->host().contents_manager());
           if (!manager) {
             return "no contents manager";
@@ -1122,24 +1117,24 @@ class GlicBrowserTestMixin : public T {
   [[nodiscard]] TestResult<> WaitUntilGuestIsShowing(
       GlicInstance* instance = nullptr) {
     return WaitForDisplayState(
-        GlicNoWebviewContentsManager::DisplayState::kShowingGuest, instance);
+        GlicWebContentsManagerImpl::DisplayState::kShowingGuest, instance);
   }
 
   [[nodiscard]] TestResult<> WaitForGuestState(
-      GlicNoWebviewContentsManager::GuestState guest_state,
+      GlicWebContentsManagerImpl::GuestState guest_state,
       GlicInstance* instance = nullptr) {
     auto to_string =
-        [](GlicNoWebviewContentsManager::GuestState state) -> std::string {
+        [](GlicWebContentsManagerImpl::GuestState state) -> std::string {
       switch (state) {
-        case GlicNoWebviewContentsManager::GuestState::kLoading:
+        case GlicWebContentsManagerImpl::GuestState::kLoading:
           return "kLoading";
-        case GlicNoWebviewContentsManager::GuestState::kReady:
+        case GlicWebContentsManagerImpl::GuestState::kReady:
           return "kReady";
-        case GlicNoWebviewContentsManager::GuestState::kLogin:
+        case GlicWebContentsManagerImpl::GuestState::kLogin:
           return "kLogin";
-        case GlicNoWebviewContentsManager::GuestState::kGuestError:
+        case GlicWebContentsManagerImpl::GuestState::kGuestError:
           return "kGuestError";
-        case GlicNoWebviewContentsManager::GuestState::kSecurityInterstitial:
+        case GlicWebContentsManagerImpl::GuestState::kSecurityInterstitial:
           return "kSecurityInterstitial";
       }
     };
@@ -1149,7 +1144,7 @@ class GlicBrowserTestMixin : public T {
           if (!target) {
             return "no instance";
           }
-          auto* manager = static_cast<GlicNoWebviewContentsManager*>(
+          auto* manager = static_cast<GlicWebContentsManagerImpl*>(
               target->host().contents_manager());
           if (!manager) {
             return "no contents manager";

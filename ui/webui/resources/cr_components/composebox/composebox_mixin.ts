@@ -161,7 +161,6 @@ export const ComposeboxEmbedderMixin =
               reflect: true,
               type: Boolean,
             },
-            showTypedSuggestWithContext: {type: Boolean},
             showVoiceSearch: {type: Boolean},
             suggestionActivityEnabled: {type: Boolean},
             isOblongShape: {type: Boolean},
@@ -181,6 +180,7 @@ export const ComposeboxEmbedderMixin =
             tabStateUnificationEnabled: {type: Boolean},
             transcript: {type: String},
             hasVoiceSearchError: {type: Boolean},
+            isVoicePermissionPromptOpen: {type: Boolean},
             voiceSearchCoherenceEnabled: {type: Boolean},
             isListening: {type: Boolean, reflect: true},
             tabFaviconChipsToCoinsEnabled: {type: Boolean},
@@ -240,8 +240,9 @@ export const ComposeboxEmbedderMixin =
         accessor recentTabId: number|null = null;
         // If voice search error scrim is showing:
         accessor hasVoiceSearchError: boolean = false;
-        // Voice search is listening if there is no error and voice search
-        // overlay is open (and active).
+        accessor isVoicePermissionPromptOpen: boolean = false;
+        // Voice search is listening if there is no error, no permission prompt
+        // is showing, and voice search overlay is open (and active).
         accessor isListening: boolean = false;
         accessor voiceSearchCoherenceEnabled: boolean = false;
 
@@ -358,7 +359,6 @@ export const ComposeboxEmbedderMixin =
             loadTimeData.getBoolean('composeboxShowZps');
         accessor dropdownNeeded: boolean = true;
         accessor showFileCarousel: boolean = false;
-        accessor showTypedSuggestWithContext: boolean = false;
         accessor isOblongShape: boolean = false;
         accessor webuiOmniboxSimplificationEnabled: boolean = false;
         searchboxListenerIds: number[] = [];
@@ -637,11 +637,17 @@ export const ComposeboxEmbedderMixin =
             this.updateInputPlaceholder();
           }
 
-          // Listening is true if there is no error and voice search is open.
+          if (changedProperties.has('inVoiceSearchMode') &&
+              !this.inVoiceSearchMode) {
+            this.isVoicePermissionPromptOpen = false;
+          }
+          // Listening is true if there is no error, no permission prompt, and
+          // voice search is open.
           if (changedProperties.has('inVoiceSearchMode') ||
-              changedProperties.has('hasVoiceSearchError')) {
-            this.isListening =
-                this.inVoiceSearchMode && !this.hasVoiceSearchError;
+              changedProperties.has('hasVoiceSearchError') ||
+              changedProperties.has('isVoicePermissionPromptOpen')) {
+            this.isListening = this.inVoiceSearchMode &&
+                !this.hasVoiceSearchError && !this.isVoicePermissionPromptOpen;
           }
 
           if (!this.hasUpdated) {
@@ -811,6 +817,7 @@ export const ComposeboxEmbedderMixin =
               this.shadowRoot?.querySelector<SearchAnimatedGlowElement>(
                   '#animatedSearchElement');
 
+          this.isVoicePermissionPromptOpen = e.detail.isOpened;
           if (e.detail.isOpened) {
             // Update composebox height/width defaults to be larger
             // for permission prompt showing.
@@ -831,31 +838,53 @@ export const ComposeboxEmbedderMixin =
             if (e.detail.height > 0 && e.detail.width > 0) {
               this.fire('voice-permission-prompt-changed', e.detail);
             }
-            // Not listening if no permission granted. Needed to turn off
-            // animation.
-            this.isListening = false;
 
             // Hide the audio wave animation.
             if (audioAnimation) {
               audioAnimation.classList.add(PERMISSION_PROMPT_CSS_CLASS);
             }
           } else {
-            // Listening is set as `true` if permission is granted.
-            this.isListening =
-                this.inVoiceSearchMode && !this.hasVoiceSearchError;
             this.fire('voice-permission-prompt-changed', e.detail);
+            this.clearVoicePermissionPromptDom_();
+          }
+        }
 
-            if (audioAnimation) {
-              audioAnimation.classList.remove(PERMISSION_PROMPT_CSS_CLASS);
-            }
+        private clearVoicePermissionPromptDom_() {
+          const voiceSearchElement =
+              this.shadowRoot?.querySelector<ComposeboxVoiceSearchElement>(
+                  '#voiceSearch');
+          const audioAnimation =
+              this.shadowRoot?.querySelector<SearchAnimatedGlowElement>(
+                  '#animatedSearchElement');
 
-            if (voiceSearchElement) {
-              voiceSearchElement.classList.remove(PERMISSION_PROMPT_CSS_CLASS);
-              voiceSearchElement.style.removeProperty(
-                  '--cr_composebox_minimum_height');
-              voiceSearchElement.style.removeProperty(
-                  '--cr_composebox_minimum_width');
-            }
+          if (audioAnimation) {
+            audioAnimation.classList.remove(PERMISSION_PROMPT_CSS_CLASS);
+          }
+
+          if (voiceSearchElement) {
+            voiceSearchElement.classList.remove(PERMISSION_PROMPT_CSS_CLASS);
+            voiceSearchElement.style.removeProperty(
+                '--cr_composebox_minimum_height');
+            voiceSearchElement.style.removeProperty(
+                '--cr_composebox_minimum_width');
+          }
+        }
+
+        private clearVoicePermissionPromptState_() {
+          this.clearVoicePermissionPromptDom_();
+          const voiceSearchElement =
+              this.shadowRoot?.querySelector<ComposeboxVoiceSearchElement>(
+                  '#voiceSearch');
+          if (voiceSearchElement) {
+            voiceSearchElement.isPermissionPromptOpen = false;
+          }
+          if (this.isVoicePermissionPromptOpen) {
+            this.isVoicePermissionPromptOpen = false;
+            this.fire('voice-permission-prompt-changed', {
+              isOpened: false,
+              height: 0,
+              width: 0,
+            });
           }
         }
 
@@ -1722,7 +1751,7 @@ export const ComposeboxEmbedderMixin =
         async handleFuseboxAction(request: ComposeboxFuseboxActionRequest) {
           const action = request.fuseboxAction;
           let text = request.suggestion;
-          if (action?.queryActionOverride) {
+          if (action) {
             switch (action.queryActionOverride) {
               case QueryActionOverride.kHint:
                 // An empty suggestion keeps the default placeholder instead of
@@ -1734,8 +1763,10 @@ export const ComposeboxEmbedderMixin =
               case QueryActionOverride.kPaste:
                 this.focusInput();
                 break;
-              default:
+              case QueryActionOverride.kDefault:
                 break;
+              default:
+                assertNotReachedCase(action.queryActionOverride);
             }
           }
           const fuseboxActionState: ComposeboxState = {
@@ -1915,12 +1946,14 @@ export const ComposeboxEmbedderMixin =
 
           const selected =
               suggestions.filter(tab => selectedTabIds.has(tab.tabId));
-          const restored = suggestions.filter(
-              tab => restoredTabIds.has(tab.tabId) &&
-                  !selectedTabIds.has(tab.tabId));
-          const other = suggestions.filter(
-              tab => !selectedTabIds.has(tab.tabId) &&
-                  !restoredTabIds.has(tab.tabId));
+          const restored = suggestions.filter(tab => {
+            return restoredTabIds.has(tab.tabId) &&
+                !selectedTabIds.has(tab.tabId);
+          });
+          const other = suggestions.filter(tab => {
+            return !selectedTabIds.has(tab.tabId) &&
+                !restoredTabIds.has(tab.tabId);
+          });
 
           return [...selected, ...restored, ...other];
         }
@@ -2746,6 +2779,7 @@ export const ComposeboxEmbedderMixin =
               /* shouldBlockAutoSuggestedTabs= */ false);
           this.clearAutocompleteMatches();
           this.resetToolsAndModels();
+          this.clearVoicePermissionPromptState_();
           // <if expr="not is_android">
           // Smart tab sharing choices are per session, but the browser-side
           // state outlives the page's session (e.g. a warm popup), so ask the
@@ -3303,8 +3337,10 @@ export const ComposeboxEmbedderMixin =
 
         voiceSearchEndCleanup() {
           this.inVoiceSearchMode = false;
+          this.hasVoiceSearchError = false;
           this.animationState = GlowAnimationState.VOICE_EXITED;
           this.transcript = '';
+          this.clearVoicePermissionPromptState_();
         }
 
         onVoiceSearchFinalResult(e: CustomEvent<string>) {
@@ -3347,7 +3383,7 @@ export const ComposeboxEmbedderMixin =
         }
 
         onVoiceSearchError(e: CustomEvent<boolean>) {
-          this.hasVoiceSearchError = true;
+          this.hasVoiceSearchError = !e.detail;
           // For contextual tasks composebox voice metrics:
           if (e.detail) {
             // An error that canceled voice search.
@@ -3401,12 +3437,13 @@ export const ComposeboxEmbedderMixin =
           // suggestions.
           const suggestions =
               new Map(this.tabSuggestions.map(tab => [tab.tabId, tab]));
-          return this.inputModel.getSharedTabs().map(
-              tab => ({
-                ...tab,
-                isLoading: tab.isLoading ||
-                    (suggestions.get(tab.tabId)?.isLoading ?? false),
-              }));
+          return this.inputModel.getSharedTabs().map(tab => {
+            return {
+              ...tab,
+              isLoading: tab.isLoading ||
+                  (suggestions.get(tab.tabId)?.isLoading ?? false),
+            };
+          });
         }
 
         hasTabs(): boolean {
@@ -3479,12 +3516,6 @@ export const ComposeboxEmbedderMixin =
           }
 
           if (this.showTypedSuggest && this.lastQueriedInput.trim()) {
-            // If context is present, but not enabled, continue to avoid showing
-            // the dropdown.
-            if (!this.showTypedSuggestWithContext &&
-                this.attachedContext.size > 0) {
-              return false;
-            }
             // Do not show the dropdown for multiline input or if only the
             // verbatim match is present (we always expect a verbatim match for
             // typed suggest, so we ensure the length of the matches is >1).
@@ -3540,7 +3571,6 @@ export interface ComposeboxEmbedderMixinInterface extends I18nMixinLitInterface,
   recentTabId: number|null;
   attachmentFileTypes: string[];
   imageFileTypes: string[];
-  showTypedSuggestWithContext: boolean;
   queryZpsOnLoad: boolean;
   closeOnEscape: boolean;
   clearAllInputsWhenSubmittingQuery: boolean;
@@ -3597,6 +3627,7 @@ export interface ComposeboxEmbedderMixinInterface extends I18nMixinLitInterface,
   haveReceivedSynchronousAutocompleteResponse: boolean;
   lensSendRawFileMediaTypesEnabled: boolean;
   hasVoiceSearchError: boolean;
+  isVoicePermissionPromptOpen: boolean;
   isListening: boolean;
   voiceSearchCoherenceEnabled: boolean;
   energyEffectEnabled: boolean;

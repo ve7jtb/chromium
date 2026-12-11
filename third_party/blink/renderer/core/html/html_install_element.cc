@@ -5,15 +5,18 @@
 #include "third_party/blink/renderer/core/html/html_install_element.h"
 
 #include "base/notreached.h"
+#include "third_party/blink/public/common/frame/user_activation_update_scope.h"
 #include "third_party/blink/public/mojom/web_install/web_install.mojom-blink.h"
 #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
 #include "third_party/blink/public/platform/task_type.h"
 #include "third_party/blink/public/strings/grit/permission_element_strings.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_install_result.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_install_result_event_init.h"
+#include "third_party/blink/renderer/core/css/style_change_reason.h"
 #include "third_party/blink/renderer/core/dom/attribute.h"
 #include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/dom/events/event.h"
+#include "third_party/blink/renderer/core/frame/local_frame.h"
 #include "third_party/blink/renderer/core/frame/web_feature.h"
 #include "third_party/blink/renderer/core/html/html_capability_element_base.h"
 #include "third_party/blink/renderer/core/html/html_permission_icon_element.h"
@@ -37,6 +40,7 @@ HTMLInstallElement::InstallResult ToInstallResult(
     mojom::blink::WebInstallServiceResult result) {
   switch (result) {
     case mojom::blink::WebInstallServiceResult::kAbortError:
+    case mojom::blink::WebInstallServiceResult::kMissingActivationError:
       return HTMLInstallElement::InstallResult::kAbortError;
     case mojom::blink::WebInstallServiceResult::kDataError:
       return HTMLInstallElement::InstallResult::kDataError;
@@ -79,11 +83,6 @@ void HTMLInstallElement::Trace(Visitor* visitor) const {
 }
 
 void HTMLInstallElement::UpdateAppearance() {
-  if (IsInCanvasSubtree()) {
-    OnIsInstalledResult(false);
-    return;
-  }
-
   // If no attributes were provided, check if the current document is already
   // installed.
   if (!FastHasAttribute(html_names::kManifestidAttr) &&
@@ -116,11 +115,18 @@ HTMLInstallElement::CreateEmbeddedPermissionRequestDescriptor() {
   return descriptor;
 }
 
+bool HTMLInstallElement::ClearSensitiveStateForCanvas() {
+  if (!show_as_launch_) {
+    return false;
+  }
+  ApplyAppearance(/*show_as_launch=*/false);
+  return true;
+}
+
 void HTMLInstallElement::OnIsInstalledResult(bool is_installed) {
   // If this element points to an app that is already installed in the browser
   // process, the element will present itself as a launch button.
-  show_as_launch_ = is_installed && !IsInCanvasSubtree();
-
+  //
   // This is posted as a task, as similar code in
   // `HTMLGeolocationElement::UpdateAppearance` would crash due to DCHECKs being
   // hit for calling setInnerText during layout.
@@ -129,45 +135,57 @@ void HTMLInstallElement::OnIsInstalledResult(bool is_installed) {
   // <geolocation> too.
   GetDocument()
       .GetTaskRunner(TaskType::kInternalDefault)
-      ->PostTask(FROM_HERE,
-                 BindOnce(&HTMLInstallElement::UpdateAppearanceTask,
-                          WrapWeakPersistent(this), show_as_launch_));
+      ->PostTask(FROM_HERE, BindOnce(&HTMLInstallElement::UpdateAppearanceTask,
+                                     WrapWeakPersistent(this), is_installed));
 }
 
 void HTMLInstallElement::UpdateAppearanceTask(bool is_installed) {
-  is_installed = is_installed && !IsInCanvasSubtree();
-  show_as_launch_ = is_installed;
+  ApplyAppearance(is_installed);
+}
+
+void HTMLInstallElement::ApplyAppearance(bool show_as_launch) {
+  const bool show_as_launch_changed = show_as_launch_ != show_as_launch;
+  show_as_launch_ = show_as_launch;
 
   // TODO(crbug.com/467103133): Render site-specific information.
   uint16_t message_id =
-      GetTranslatedMessageID(is_installed ? IDS_PERMISSION_REQUEST_LAUNCH
-                                          : IDS_PERMISSION_REQUEST_INSTALL,
+      GetTranslatedMessageID(show_as_launch_ ? IDS_PERMISSION_REQUEST_LAUNCH
+                                             : IDS_PERMISSION_REQUEST_INSTALL,
                              ComputeInheritedLanguage().ToAsciiLower());
   String inner_text = GetLocale().QueryString(message_id);
   CHECK(message_id);
   permission_text_span()->setInnerText(inner_text);
   UpdateIcon(mojom::blink::PermissionName::WEB_APP_INSTALLATION);
+  // Ensure DidRecalcStyle() runs so installed state is cleared under canvas.
+  if (show_as_launch_changed) {
+    SetNeedsStyleRecalc(kLocalStyleChange, StyleChangeReasonForTracing::Create(
+                                               style_change_reason::kControl));
+  }
 }
 
 void HTMLInstallElement::UpdateIcon(mojom::blink::PermissionName permission) {
-  permission_internal_icon()->SetIcon(show_as_launch_
-                                          ? PermissionIconType::kLaunch
-                                          : PermissionIconType::kInstall);
+  permission_internal_icon()->SetIconImmediately(
+      show_as_launch_ ? PermissionIconType::kLaunch
+                      : PermissionIconType::kInstall);
 }
 
 bool HTMLInstallElement::IsURLAttribute(const Attribute& attr) const {
   return attr.GetName() == html_names::kManifestidAttr ||
          attr.GetName() == html_names::kManifestAttr ||
-         HTMLElement::IsURLAttribute(attr);
+         HTMLCapabilityElementBase::IsURLAttribute(attr);
 }
 
-void HTMLInstallElement::DidChangeIsInCanvasSubtree(
-    CanvasSubtreePropagation propagation_behavior) {
-  // Reachable from slot assignment recalc; see "Recalc hooks" in
-  // slot_assignment.h.
-  // UpdateAppearance() posts the DOM update as a task.
-  HTMLCapabilityElementBase::DidChangeIsInCanvasSubtree(propagation_behavior);
-  UpdateAppearance();
+void HTMLInstallElement::DidRecalcStyle(const StyleRecalcChange change) {
+  HTMLCapabilityElementBase::DidRecalcStyle(change);
+  // Hide installed state when under canvas, to prevent leaking this
+  // information to javascript. Clearing updates the user-agent shadow tree,
+  // which isn't allowed during style recalc, so it is deferred to the document
+  // lifecycle before paint. There is no need to handle the case when an
+  // element is moved outside a canvas subtree, and it is okay to leave the
+  // installed state hidden.
+  if (HasInCanvasSubtreeStyle() && show_as_launch_) {
+    GetDocument().ScheduleClearSensitiveStateForCanvas(*this);
+  }
 }
 
 void HTMLInstallElement::RunActivationBehavior(
@@ -219,6 +237,13 @@ HTMLInstallElement::WebInstallService() {
 
 void HTMLInstallElement::OnConnectionError() {
   service_.reset();
+  is_install_in_progress_ = false;
+}
+
+bool HTMLInstallElement::HasBlockingPendingRequest() const {
+  // `HeapMojoRemote` resets without invoking `OnConnectionError()` if the
+  // original execution context is destroyed after cross-document adoption.
+  return is_install_in_progress_ && service_.is_bound();
 }
 
 void HTMLInstallElement::OnActivated() {
@@ -232,37 +257,29 @@ void HTMLInstallElement::OnActivated() {
     return;
   }
 
-  // Only absent target attributes select the current-document flow. A present
-  // but empty manifest should instead reach attribute validation and fail.
-  if (!FastHasAttribute(html_names::kManifestidAttr) &&
-      !FastHasAttribute(html_names::kManifestAttr)) {
-    WebInstallService()->ElementInstallFromManifest(
-        /*options=*/nullptr,
-        BindOnce(&HTMLInstallElement::OnManifestInstallResult,
-                 WrapWeakPersistent(this)));
-    return;
-  }
-
-  // A manifest attribute was set (but may still be invalid). Initiate the
-  // browser's manifest install flow, which directly fetches the manifest file.
+  mojom::blink::ManifestInstallOptionsPtr options;
   if (FastHasAttribute(html_names::kManifestAttr)) {
-    mojom::blink::ManifestInstallOptionsPtr options =
-        GetCheckedManifestInstallOptions();
+    // A manifest attribute was set (but may still be invalid). Validate it
+    // before starting the browser's manifest install flow.
+    options = GetCheckedManifestInstallOptions();
     if (!options) {
       DispatchInstallResultEvent(InstallResult::kDataError);
       return;
     }
-
-    WebInstallService()->ElementInstallFromManifest(
-        std::move(options),
-        BindOnce(&HTMLInstallElement::OnManifestInstallResult,
-                 WrapWeakPersistent(this)));
+  } else if (FastHasAttribute(html_names::kManifestidAttr)) {
+    // Only the manifest ID was set, which is considered an error case.
+    DispatchInstallResultEvent(InstallResult::kDataError);
     return;
   }
 
-  // If we get here, only the manifest ID was set, which is considered an error
-  // case.
-  DispatchInstallResultEvent(InstallResult::kDataError);
+  // Only absent target attributes leave `options` null, selecting the
+  // current-document flow.
+  is_install_in_progress_ = true;
+  LocalFrame::ConsumeTransientUserActivation(
+      GetDocument().GetFrame(), UserActivationUpdateScope::kCurrentRenderer);
+  WebInstallService()->ElementInstallFromManifest(
+      std::move(options), BindOnce(&HTMLInstallElement::OnManifestInstallResult,
+                                   WrapWeakPersistent(this)));
 }
 
 mojom::blink::ManifestInstallOptionsPtr
@@ -270,7 +287,10 @@ HTMLInstallElement::GetCheckedManifestInstallOptions() {
   // Read the raw attribute, strip surrounding whitespace, and resolve the URL
   // if possible.
   KURL manifest_url = GetNonEmptyURLAttribute(html_names::kManifestAttr);
-  if (!manifest_url.IsValid()) {
+  // The dangling-markup state does not survive serialization over Mojo, so the
+  // browser process cannot detect it. Reject here, before the URL is sent, to
+  // keep injected markup from being captured in the manifest request URL.
+  if (!manifest_url.IsValid() || manifest_url.PotentiallyDanglingMarkup()) {
     return nullptr;
   }
 
@@ -306,6 +326,7 @@ void HTMLInstallElement::DispatchInstallResultEvent(
 
 void HTMLInstallElement::OnManifestInstallResult(
     mojom::blink::WebInstallServiceResult result) {
+  is_install_in_progress_ = false;
   DispatchInstallResultEvent(ToInstallResult(result));
 }
 

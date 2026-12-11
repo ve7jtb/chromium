@@ -30,6 +30,8 @@ namespace features {
 // alongside the definition of their values in the .cc file.
 GPU_CONFIG_EXPORT BASE_DECLARE_FEATURE(kAggressiveShaderCacheLimits);
 
+GPU_CONFIG_EXPORT BASE_DECLARE_FEATURE(kAlwaysExitOnContextLost);
+
 #if BUILDFLAG(IS_ANDROID)
 GPU_CONFIG_EXPORT BASE_DECLARE_FEATURE(kAndroidSurfaceControl);
 GPU_CONFIG_EXPORT BASE_DECLARE_FEATURE(kEnableAndroidSandboxedGpuProcess);
@@ -307,6 +309,8 @@ GPU_CONFIG_EXPORT BASE_DECLARE_FEATURE(kVulkanImaginationDiscardableMSAA);
 GPU_CONFIG_EXPORT BASE_DECLARE_FEATURE(kWrappedSkiaBackingExclusiveAccess);
 
 GPU_CONFIG_EXPORT BASE_DECLARE_FEATURE(kEnforceProduceDawnBufferUsage);
+
+GPU_CONFIG_EXPORT BASE_DECLARE_FEATURE(kBlockWebGL);
 
 }  // namespace features
 

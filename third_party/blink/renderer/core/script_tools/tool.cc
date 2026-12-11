@@ -7,13 +7,65 @@
 #include "third_party/blink/renderer/bindings/core/v8/script_value.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_tool_annotations.h"
 #include "third_party/blink/renderer/core/frame/dom_window.h"
+#include "third_party/blink/renderer/core/frame/frame.h"
+#include "third_party/blink/renderer/core/script_tools/json_helpers.h"
 #include "third_party/blink/renderer/platform/bindings/script_state.h"
 #include "third_party/blink/renderer/platform/bindings/v8_binding.h"
 #include "third_party/blink/renderer/platform/weborigin/security_origin.h"
+#include "v8/include/v8-exception.h"
 
 namespace blink {
 
-Tool::Tool(DOMWindow* source,
+// static
+Tool* Tool::TryCreate(ScriptState& script_state,
+                      const mojom::blink::ExposedScriptTool& exposed_tool) {
+  CHECK(script_state.ContextIsValid());
+
+  // The frame can be gone if its document was discarded since the browser sent
+  // `exposed_tool`.
+  Frame* frame = Frame::ResolveFrame(exposed_tool.tool_owner_frame_token);
+  if (!frame) {
+    return nullptr;
+  }
+
+  // Parsing the schemas below should never fail: `registerTool()` only accepts
+  // schemas whose serialization `JSONStringToScriptObject()` parses back to an
+  // object, and Blink generates declarative tools' schemas as JSON objects. But
+  // these schemas come from the browser, which relays them from whichever
+  // renderer registered the tool, and a compromised renderer can send anything.
+  // So return null for a tool whose schema doesn't parse instead of CHECKing: a
+  // bad tool from another process must not crash this one.
+  ScriptValue input_schema;
+  ScriptValue output_schema;
+  if (const mojom::blink::NaturalLanguageProperties*
+          natural_language_properties =
+              exposed_tool.tool->natural_language_properties.get()) {
+    if (!natural_language_properties->input_schema.IsNull()) {
+      v8::TryCatch try_catch(script_state.GetIsolate());
+      input_schema = JSONStringToScriptObject(
+          &script_state, natural_language_properties->input_schema);
+      if (try_catch.HasCaught() || input_schema.IsEmpty()) {
+        return nullptr;
+      }
+    }
+
+    if (!natural_language_properties->output_schema.IsNull()) {
+      v8::TryCatch try_catch(script_state.GetIsolate());
+      output_schema = JSONStringToScriptObject(
+          &script_state, natural_language_properties->output_schema);
+      if (try_catch.HasCaught() || output_schema.IsEmpty()) {
+        return nullptr;
+      }
+    }
+  }
+
+  return MakeGarbageCollected<Tool>(
+      PassKey(), frame->DomWindow(), exposed_tool.origin,
+      exposed_tool.tool->Clone(), input_schema, output_schema);
+}
+
+Tool::Tool(PassKey,
+           DOMWindow* source,
            scoped_refptr<const SecurityOrigin> origin,
            mojom::blink::ScriptToolPtr script_tool,
            const ScriptValue& input_schema,

@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/check.h"
 #include "base/containers/adapters.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
@@ -406,11 +407,6 @@ class BubbleDialogDelegate::BubbleWidgetObserver : public WidgetObserver {
   }
   ~BubbleWidgetObserver() override = default;
 
-  void OnWidgetClosing(Widget* widget) override {
-    owner_->OnBubbleWidgetClosing();
-    owner_->OnWidgetClosing(widget);
-  }
-
   void OnWidgetDestroying(Widget* widget) override {
     owner_->OnWidgetDestroying(widget);
   }
@@ -418,6 +414,8 @@ class BubbleDialogDelegate::BubbleWidgetObserver : public WidgetObserver {
   void OnWidgetDestroyed(Widget* widget) override {
     CHECK(observation_.IsObservingSource(widget), base::NotFatalUntil::M163);
     observation_.Reset();
+    // Backstop if a subclass skips `WidgetDelegate::WindowClosing()`.
+    owner_->HandleBubbleWidgetClosing();
     owner_->OnWidgetDestroyed(widget);
   }
 
@@ -535,7 +533,23 @@ BubbleDialogDelegate::BubbleDialogDelegate(BubbleAnchor anchor,
                 bubble_created_time));
       },
       base::Unretained(this), *bubble_created_time_));
+  // Run close cleanup synchronously on `Widget::Close()`, or during
+  // `WindowClosing()` on `Widget::CloseNow()` and native teardown.
+  // SAFETY: `WidgetDelegate` owns both callbacks.
+  RegisterWindowWillCloseCallback(
+      RegisterWillCloseCallbackPassKey(),
+      base::BindOnce(&BubbleDialogDelegate::HandleBubbleWidgetClosing,
+                     base::Unretained(this)));
+  RegisterWindowClosingCallback(
+      base::BindOnce(&BubbleDialogDelegate::HandleBubbleWidgetClosing,
+                     base::Unretained(this)));
 }
+
+BubbleDialogDelegate::BubbleDialogDelegate(BubbleAnchor anchor)
+    : BubbleDialogDelegate(anchor, BubbleBorder::TOP_LEFT) {}
+
+BubbleDialogDelegate::BubbleDialogDelegate(View* anchor_view)
+    : BubbleDialogDelegate(BubbleAnchor(anchor_view)) {}
 
 BubbleDialogDelegate::BubbleDialogDelegate(View* anchor_view,
                                            BubbleBorder::Arrow arrow,
@@ -644,6 +658,9 @@ Widget* BubbleDialogDelegateView::CreateBubble(
   return CreateBubble(base::WrapUnique(delegate_view), ownership);
 }
 
+BubbleDialogDelegateView::BubbleDialogDelegateView(BubbleAnchor anchor)
+    : BubbleDialogDelegateView(anchor, BubbleBorder::TOP_LEFT) {}
+
 BubbleDialogDelegateView::BubbleDialogDelegateView(BubbleAnchor anchor,
                                                    BubbleBorder::Arrow arrow,
                                                    BubbleBorder::Shadow shadow,
@@ -676,8 +693,7 @@ std::unique_ptr<FrameView> BubbleDialogDelegate::CreateFrameView(
   const FrameMargins& margin = frame_margins();
   auto frame = std::make_unique<BubbleDialogFrameView>(margin.title);
 
-  frame->SetFootnoteMargins(margin.footnote);
-  frame->SetFootnoteView(DisownFootnoteView());
+  ConfigureBubbleFrameView(frame.get());
   frame->set_use_anchor_window_bounds(use_anchor_window_bounds_);
   if (available_screen_bounds_callback_) {
     frame->set_available_screen_bounds_callback(
@@ -735,6 +751,15 @@ const View* BubbleDialogDelegateView::AsView(AsViewPassKey) const {
   return this;
 }
 
+void BubbleDialogDelegate::HandleBubbleWidgetClosing() {
+  if (bubble_widget_closing_handled_) {
+    return;
+  }
+
+  bubble_widget_closing_handled_ = true;
+  OnBubbleWidgetClosing();
+}
+
 void BubbleDialogDelegate::OnBubbleWidgetClosing() {
   // To prevent keyboard focus traversal issues, the anchor view's
   // kAnchoredDialogKey property is cleared immediately upon Close(). This
@@ -784,6 +809,12 @@ void BubbleDialogDelegate::OnAnchorWidgetBoundsChanged() {
   if (GetBubbleFrameView()) {
     SizeToContents();
   }
+}
+
+void BubbleDialogDelegate::SetAutosize(bool autosize) {
+  CHECK(!GetWidget())
+      << "SetAutosize() must be called before the bubble's widget is created.";
+  autosize_ = autosize;
 }
 
 BubbleBorder::Shadow BubbleDialogDelegate::GetShadow() const {

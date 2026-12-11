@@ -55,6 +55,8 @@
   E_CPONLY(kColorActorUiScrimMiddle) \
   E_CPONLY(kColorActorUiScrimEnd) \
   E_CPONLY(kColorActorUiMagicCursor) \
+  E_CPONLY(kColorActorUiChipBackground) \
+  E_CPONLY(kColorActorUiChipForeground) \
   /* Content settings activity indicators popup dialog colors */ \
   E_CPONLY(kColorActivityIndicatorForeground) \
   E_CPONLY(kColorActivityIndicatorSubtitleForeground) \
@@ -436,6 +438,7 @@
   E_CPONLY(kColorNewTabPageModuleIconContainerBackground) \
   E_CPONLY(kColorNewTabPageModuleItemBackground) \
   E_CPONLY(kColorNewTabPageModuleItemBackgroundHovered) \
+  E_CPONLY(kColorNewTabPageModuleLaunchpadErrorForeground) \
   E_CPONLY(kColorNewTabPageModuleLaunchpadSuccessBackground) \
   E_CPONLY(kColorNewTabPageModuleLaunchpadSuccessForeground) \
   E_CPONLY(kColorNewTabPageModuleScrollButtonBackground) \
@@ -462,6 +465,14 @@
   E_CPONLY(kColorNewTabPageMostVisitedTileBackground) \
   E_CPONLY(kColorNewTabPageMostVisitedTileBackgroundThemed) \
   E_CPONLY(kColorNewTabPageMostVisitedTileBackgroundUnthemed) \
+  E_CPONLY(kColorNewTabPageOnboardingBannerAccent) \
+  E_CPONLY(kColorNewTabPageOnboardingBannerBackground) \
+  E_CPONLY(kColorNewTabPageOnboardingBannerCardBackground) \
+  E_CPONLY(kColorNewTabPageOnboardingBannerOutline) \
+  E_CPONLY(kColorNewTabPageOnboardingBannerPrimaryButtonForeground) \
+  E_CPONLY(kColorNewTabPageOnboardingBannerPrimaryButtonHoverBackground) \
+  E_CPONLY(kColorNewTabPageOnboardingBannerPrimaryForeground) \
+  E_CPONLY(kColorNewTabPageOnboardingBannerSecondaryForeground) \
   E_CPONLY(kColorNewTabPageOnThemeForeground) \
   E_CPONLY(kColorNewTabPageOverlayBackground) \
   E_CPONLY(kColorNewTabPageOverlayForeground) \
@@ -888,9 +899,6 @@
   E_CPONLY(kColorSavedTabGroupOutlinePurple) \
   E_CPONLY(kColorSavedTabGroupOutlineCyan) \
   E_CPONLY(kColorSavedTabGroupOutlineOrange) \
-  /* Screenshot captured bubble colors. */ \
-  E_CPONLY(kColorScreenshotCapturedImageBackground) \
-  E_CPONLY(kColorScreenshotCapturedImageBorder) \
   /* Settings columned section colors. */ \
   E_CPONLY(kColorSettingsColumnedSectionBackground) \
   E_CPONLY(kColorSettingsColumnedSectionDescriptionHeader) \

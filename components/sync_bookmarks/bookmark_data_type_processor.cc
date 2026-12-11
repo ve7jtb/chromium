@@ -21,6 +21,7 @@
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
 #include "components/bookmarks/browser/bookmark_node.h"
+#include "components/bookmarks/browser/bookmark_node_iterator.h"
 #include "components/sync/base/client_tag_hash.h"
 #include "components/sync/base/data_type.h"
 #include "components/sync/base/data_type_histogram.h"
@@ -47,7 +48,6 @@
 #include "components/sync_bookmarks/synced_bookmark_tracker.h"
 #include "components/sync_bookmarks/synced_bookmark_tracker_entity.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
-#include "ui/base/models/tree_node_iterator.h"
 
 namespace sync_bookmarks {
 
@@ -117,8 +117,7 @@ std::string_view ComputeServerDefinedUniqueTagForDebugging(
 
 size_t CountSyncableBookmarksFromModel(const BookmarkModelView* model) {
   size_t count = 0;
-  ui::TreeNodeIterator<const bookmarks::BookmarkNode> iterator(
-      model->root_node());
+  bookmarks::BookmarkNodeIterator iterator(model->root_node());
   // Does not count the root node.
   while (iterator.has_next()) {
     const bookmarks::BookmarkNode* node = iterator.Next();
@@ -224,6 +223,13 @@ void BookmarkDataTypeProcessor::OnCommitCompleted(
 
   bookmark_tracker_->set_data_type_state(type_state);
   schedule_save_closure_.Run();
+}
+
+void BookmarkDataTypeProcessor::OnCommitFailed(
+    syncer::SyncCommitError commit_error) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // Bookmark entities do not track transient in-flight commit sequence numbers;
+  // unsynced entities are automatically reconsidered on the next sync cycle.
 }
 
 void BookmarkDataTypeProcessor::OnUpdateReceived(
@@ -353,9 +359,9 @@ void BookmarkDataTypeProcessor::GetAllNodesForDebugging(
 
   const bookmarks::BookmarkNode* model_root_node = bookmark_model_->root_node();
   int i = 0;
-  for (const auto& child : model_root_node->children()) {
-    if (bookmark_model_->IsNodeSyncable(child.get())) {
-      AppendNodeAndChildrenForDebugging(child.get(), i++, &all_nodes);
+  for (const bookmarks::BookmarkNode* child : model_root_node->children()) {
+    if (bookmark_model_->IsNodeSyncable(child)) {
+      AppendNodeAndChildrenForDebugging(child, i++, &all_nodes);
     }
   }
 
@@ -1094,8 +1100,8 @@ void BookmarkDataTypeProcessor::AppendNodeAndChildrenForDebugging(
   all_nodes->Append(std::move(data_dictionary));
 
   int i = 0;
-  for (const auto& child : node->children()) {
-    AppendNodeAndChildrenForDebugging(child.get(), i++, all_nodes);
+  for (const bookmarks::BookmarkNode* child : node->children()) {
+    AppendNodeAndChildrenForDebugging(child, i++, all_nodes);
   }
 }
 

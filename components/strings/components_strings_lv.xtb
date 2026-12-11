@@ -138,7 +138,6 @@ Pretējā gadījumā šī iespēja būtu liegta saskaņā ar jūsu konfidenciali
 <translation id="1227224963052638717">Nezināma politika.</translation>
 <translation id="1227677022489889280">Norādiet pārvietošanas iemeslu (obligāti)</translation>
 <translation id="1228893227497259893">Nepareizs vienības identifikators</translation>
-<translation id="122989279399348496">Kamēr esat pierakstījies, <ph name="DOMAIN" /> var apstiprināt <ph name="EMAIL" /> atbalstītās vietnēs, lai jums nebūtu jāpārbauda iesūtne.</translation>
 <translation id="1230244617745022071"><ph name="SOURCE" /> (noteikta automātiski)</translation>
 <translation id="1232569758102978740">Bez nosaukuma</translation>
 <translation id="1234539281285007945">Lauks <ph name="FIELD_1" /> ir jāaizpilda obligāti.</translation>
@@ -204,7 +203,6 @@ Pretējā gadījumā šī iespēja būtu liegta saskaņā ar jūsu konfidenciali
           <ph name="LIST_ITEM" />jūsu interneta pakalpojumu sniedzējam.
         <ph name="END_LIST" /></translation>
 <translation id="133753543318803399">Izsniedzējvalsts</translation>
-<translation id="1337692097987160377">Koplietot šo cilni</translation>
 <translation id="1339601241726513588">Reģistrācijas domēns:</translation>
 <translation id="1340482604681802745">Saņemšanas adrese</translation>
 <translation id="1343830902827845050">Pierakstīšanās pārlūkā Chrome</translation>
@@ -547,7 +545,6 @@ Pretējā gadījumā šī iespēja būtu liegta saskaņā ar jūsu konfidenciali
 <translation id="1919367280705858090">Palīdzība par konkrētu kļūdas ziņojumu</translation>
 <translation id="1919526244108283799">400 x 600 mm</translation>
 <translation id="192020519938775529">{COUNT,plural, =0{Nav}=1{1 vietne}zero{# vietnes}one{# vietne}other{# vietnes}}</translation>
-<translation id="192095259937375524">Poga “Koplietot šo cilni”. Aktivizējiet, lai koplietotu šo cilni, piemēram, kopīgojot saiti, izveidojot kvadrātkodu, sākot apraidi vai citā veidā.</translation>
 <translation id="1924727005275031552">Jaunā</translation>
 <translation id="1927930548546198515">Chrome reģistrē, kā izmantojat šo funkciju, piemēram, jūsu pieprasījumus un rīcību, kad pieņemat vai ignorējat ieteikumus.</translation>
 <translation id="1932098463447129402">Nevis pirms</translation>
@@ -2912,6 +2909,7 @@ Varat arī sazināties ar vietnes īpašnieku un ieteikt jaunināt vietni uz pro
 <translation id="5841007907672481419">No: <ph name="TYPE_1" /></translation>
 <translation id="5843987376989109187">Šī valoda vēl netiek atbalstīta.
     <ph name="BEGIN_LINK" />Uzziniet vairāk<ph name="END_LINK" />.</translation>
+<translation id="5847430652732393677">Jūsu organizācija pārrauga tīkla datplūsmu.</translation>
 <translation id="5848445080378515710">Pēc pasūtījuma pārskatīšanas jums ir jāpierakstās <ph name="BNPL_ISSUER_NAME" /> kontā vai jāizveido šāds konts. Šis konts tiks automātiski saistīts lietotnē Google maks.</translation>
 <translation id="5848916806551637625">Pix konts tiks saistīts ar e-pasta adresi <ph name="ACCOUNT_EMAIL" />. Lai izslēgtu Pix kodu noteikšanu, pārejiet uz <ph name="BEGIN_LINK1" />Chrome iestatījumiem<ph name="END_LINK1" />.</translation>
 <translation id="5851548754964597211">Ciļņu saraksts</translation>
@@ -3340,6 +3338,7 @@ Varat arī sazināties ar vietnes īpašnieku un ieteikt jaunināt vietni uz pro
 <translation id="654687379535971584"><ph name="ORIGIN" />–<ph name="DESTINATION" /></translation>
 <translation id="6547208576736763147">Divi caurumi kreisajā pusē</translation>
 <translation id="6550245281449521513">Peles bloķēšana nav atļauta</translation>
+<translation id="6550289909915742225">Izdevīgi piedāvājumi un atlīdzības</translation>
 <translation id="6551737294564628267"><ph name="ATTRIBUTE_NAME" />, jaunums</translation>
 <translation id="6552244083450538912">Jūsu darbības var būt redzamas jūsu apmeklētajām vietnēm, darba devējam, mācību iestādei vai interneta pakalpojumu sniedzējam</translation>
 <translation id="6552566579578780089">Maksājumi</translation>
@@ -3828,7 +3827,6 @@ Papildu informācija:
 <translation id="7399616692258236448">Atrašanās vietu pieprasījumi tiek automātiski bloķēti visās vietnēs, izņemot tās, kurās atļāvāt to rādīšanu.</translation>
 <translation id="7400418766976504921">URL</translation>
 <translation id="7402375256128852434">Pievienojiet nesen atvērtās cilnes</translation>
-<translation id="7403392780200267761">Kopīgojiet šo cilni, piemēram, kopīgojot saiti, izveidojot kvadrātkodu, sākot apraidi vai citā veidā.</translation>
 <translation id="7403591733719184120">Jūsu <ph name="DEVICE_NAME" /> ierīce tiek pārvaldīta</translation>
 <translation id="7404785524901232736">{NUM_SOURCES,plural, =1{Ieteikums ir noņemts. Sākotnējais avots netiks dzēsts.}zero{Ieteikums ir noņemts. Sākotnējie avoti netiks dzēsti.}one{Ieteikums ir noņemts. Sākotnējie avoti netiks dzēsti.}other{Ieteikums ir noņemts. Sākotnējie avoti netiks dzēsti.}}</translation>
 <translation id="7405878640835614059"><ph name="ENROLLMENT_DOMAIN" /> instalēja lietojumprogrammas papildu funkcijām. Lietojumprogrammām ir piekļuve dažiem jūsu datiem.</translation>
@@ -4632,6 +4630,7 @@ Papildu informācija:
 <translation id="8755125092386286553">A4x9</translation>
 <translation id="875657606603537618">iegultais saturs</translation>
 <translation id="8757526089434340176">Pieejams Google Pay piedāvājums</translation>
+<translation id="8757610766390556726">Aizpildīt izdevīgus piedāvājumus un atlīdzības</translation>
 <translation id="8758529215314160755">Varat rediģēt savu vārdu savā <ph name="BEGIN_LINK" />Google kontā<ph name="END_LINK" /> (<ph name="ACCOUNT" />).</translation>
 <translation id="8759274551635299824">Kartes derīguma termiņš ir beidzies</translation>
 <translation id="87601671197631245">Šajā vietnē tiek izmantota novecojusi drošības konfigurācija, tādēļ var tikt atklāta jūsu informācija (piemēram, paroles, ziņojumi vai kredītkaršu dati), kad tā tiek nosūtīta uz šo vietni.</translation>
@@ -4782,7 +4781,6 @@ Papildu informācija:
 <translation id="901834265349196618">e-pasts</translation>
 <translation id="90196294733273307">Tika parādīts dialoglodziņš ar kredītkartes informāciju</translation>
 <translation id="9020742383383852663">A8</translation>
-<translation id="9021429684248523859"><ph name="SHARE_THIS_PAGE_FOCUSED_FRIENDLY_MATCH_TEXT" />. Lai kopīgotu šo cilni, piemēram, kopīgojot saiti, izveidojot kvadrātkodu, sākot apraidi vai citā veidā, nospiediet tabulēšanas taustiņu un pēc tam — taustiņu Enter.</translation>
 <translation id="902590795160480390">Notiek PDF faila ielāde</translation>
 <translation id="9026253329950610248">Google vietnes</translation>
 <translation id="9027020981272345766">Izmēģināt Chrome Enterprise Core</translation>

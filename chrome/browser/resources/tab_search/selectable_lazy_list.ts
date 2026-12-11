@@ -56,7 +56,7 @@ export class SelectableLazyListElement<T = any> extends CrLitElement {
           .restoreFocusElement="${this.selectedItem_}"
           .style="${this.getListPaddingStyle_()}"
           @keydown="${this.onKeyDown_}"
-          @viewport-filled="${this.updateSelectedItem_}"
+          @viewport-filled="${this.onViewportFilled_}"
           @fill-height-start="${this.onFillHeightStart_}"
           @fill-height-end="${this.onFillHeightEnd_}">
         </cr-lazy-list>`,
@@ -96,9 +96,15 @@ export class SelectableLazyListElement<T = any> extends CrLitElement {
   private firstSelectableIndex_: number = NO_SELECTION;
   private lastSelectableIndex_: number = NO_SELECTION;
   private viewportFillStartTime_: number = 0;
+  private isViewportFilled_: boolean = false;
+  private pendingScrollOnViewportFilled_: boolean = false;
 
   override willUpdate(changedProperties: PropertyValues<this>) {
     super.willUpdate(changedProperties);
+
+    if (changedProperties.has('items')) {
+      this.isViewportFilled_ = this.items.length === 0;
+    }
 
     if (changedProperties.has('items') ||
         changedProperties.has('isSelectable')) {
@@ -111,6 +117,8 @@ export class SelectableLazyListElement<T = any> extends CrLitElement {
           this.getPreviousSelectableIndex_(this.items.length);
       if (this.selected > this.lastSelectableIndex_) {
         this.selected = this.lastSelectableIndex_;
+      } else if (this.selected !== NO_SELECTION) {
+        this.selected = this.getNearestSelectableIndex_(this.selected);
       }
     }
   }
@@ -145,6 +153,16 @@ export class SelectableLazyListElement<T = any> extends CrLitElement {
                            item => this.isSelectable(item));
   }
 
+  private getNearestSelectableIndex_(index: number): number {
+    if (index >= 0 && index < this.items.length &&
+        this.isSelectable(this.items[index]!)) {
+      return index;
+    }
+    const next = this.getNextSelectableIndex_(index);
+    return next !== NO_SELECTION ? next :
+                                   this.getPreviousSelectableIndex_(index);
+  }
+
   private getDomItem_(index: number): HTMLElement|null {
     return this.querySelector<HTMLElement>(
         `cr-lazy-list > *:nth-child(${index + 1})`);
@@ -154,6 +172,14 @@ export class SelectableLazyListElement<T = any> extends CrLitElement {
     const list = this.querySelector<CrLazyListElement<T>>('cr-lazy-list');
     assert(list);
     return list;
+  }
+
+  private onViewportFilled_() {
+    this.isViewportFilled_ = true;
+    this.updateSelectedItem_();
+    if (this.pendingScrollOnViewportFilled_) {
+      this.onSelectedChanged_();
+    }
   }
 
   private updateSelectedItem_() {
@@ -278,18 +304,38 @@ export class SelectableLazyListElement<T = any> extends CrLitElement {
    * to the one selected, if existing.
    */
   private async onSelectedChanged_() {
-    if (this.selected === undefined) {
+    if (this.selected === undefined || this.selected === NO_SELECTION) {
+      this.pendingScrollOnViewportFilled_ = false;
       return;
     }
 
     const selectedIndex = this.selected;
+    if (!this.selectedItem_) {
+      await this.lazyList_().ensureItemRendered(selectedIndex);
+      if (this.selected !== selectedIndex) {
+        return;
+      }
+      this.updateSelectedItem_();
+    }
+    assert(this.selectedItem_);
+
     if (selectedIndex === this.firstSelectableIndex_) {
+      this.pendingScrollOnViewportFilled_ = false;
       this.scrollTo({top: 0, behavior: this.scrollBehavior});
       return;
     }
 
+    // Defer scrolling until cr-lazy-list has updated its container height;
+    // otherwise scrollIntoView() against a stale or 0px viewport height can
+    // scroll the selected item and items above it out of view.
+    if (!this.isViewportFilled_ || this.offsetHeight === 0) {
+      this.pendingScrollOnViewportFilled_ = true;
+      return;
+    }
+    this.pendingScrollOnViewportFilled_ = false;
+
     if (selectedIndex === this.lastSelectableIndex_) {
-      this.selectedItem_!.scrollIntoView({behavior: this.scrollBehavior});
+      this.selectedItem_.scrollIntoView({behavior: this.scrollBehavior});
       return;
     }
 
@@ -305,6 +351,13 @@ export class SelectableLazyListElement<T = any> extends CrLitElement {
     const nextItemIndex = this.getNextSelectableIndex_(this.selected);
     if (nextItemIndex !== NO_SELECTION) {
       const nextItem = await this.lazyList_().ensureItemRendered(nextItemIndex);
+      if (this.selected !== selectedIndex) {
+        return;
+      }
+      if (!this.isViewportFilled_ || this.offsetHeight === 0) {
+        this.pendingScrollOnViewportFilled_ = true;
+        return;
+      }
       if (nextItem.offsetTop + nextItem.offsetHeight >
           this.scrollTop + this.offsetHeight) {
         nextItem.scrollIntoView(
@@ -321,6 +374,14 @@ export class SelectableLazyListElement<T = any> extends CrLitElement {
     if (index === NO_SELECTION) {
       this.resetSelected();
       return;
+    }
+
+    if (index >= 0 && index < this.items.length) {
+      index = this.getNearestSelectableIndex_(index);
+      if (index === NO_SELECTION) {
+        this.resetSelected();
+        return;
+      }
     }
 
     if (index !== this.selected) {

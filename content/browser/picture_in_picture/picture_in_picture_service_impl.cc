@@ -7,7 +7,9 @@
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/memory/weak_ptr.h"
 #include "content/browser/picture_in_picture/video_picture_in_picture_window_controller_impl.h"
+#include "content/browser/renderer_host/document_associated_data.h"
 #include "content/browser/renderer_host/render_frame_host_impl.h"
 #include "content/public/browser/disallow_activation_reason.h"
 #include "content/public/browser/web_contents.h"
@@ -19,8 +21,22 @@ namespace content {
 namespace {
 
 bool IsFrameActive(RenderFrameHost& rfh) {
-  return !rfh.IsInactiveAndDisallowActivation(
-      DisallowActivationReasonId::kPictureInPictureService);
+  auto& rfh_impl = static_cast<RenderFrameHostImpl&>(rfh);
+  if (rfh_impl.IsInactiveAndDisallowActivation(
+          DisallowActivationReasonId::kPictureInPictureService)) {
+    return false;
+  }
+
+  if (!rfh_impl.IsActive() || !rfh_impl.IsRenderFrameLive() ||
+      rfh_impl.GetMainFrame()->document_associated_data().is_discarded() ||
+      rfh_impl.GetOutermostMainFrame()
+          ->document_associated_data()
+          .is_discarded()) {
+    return false;
+  }
+
+  WebContents* web_contents = WebContents::FromRenderFrameHost(&rfh);
+  return web_contents && !web_contents->IsBeingDestroyed();
 }
 
 }  // namespace
@@ -85,6 +101,14 @@ void PictureInPictureServiceImpl::StartSession(
   // and will be destroyed when the controller releases or runs the callback.
   immersive_confirmation_weak_factory_.InvalidateWeakPtrs();
 
+  // Reject sessions with an empty natural size before creating a PiP session or
+  // window, matching the other early-return failure paths by dropping the
+  // pending remotes and returning a null session via `callback`.
+  if (natural_size.IsEmpty()) {
+    std::move(callback).Run(mojo::NullRemote(), gfx::Size());
+    return;
+  }
+
   auto pending_session = std::make_unique<PendingSession>(
       player_id, std::move(player_remote), surface_id, natural_size,
       show_play_pause_button, std::move(observer), source_bounds,
@@ -100,6 +124,11 @@ void PictureInPictureServiceImpl::StartSession(
   }
 }
 
+base::WeakPtr<PictureInPictureServiceImpl>
+PictureInPictureServiceImpl::GetWeakPtr() {
+  return weak_factory_.GetWeakPtr();
+}
+
 void PictureInPictureServiceImpl::StartSessionInternal(
     std::unique_ptr<PictureInPictureServiceImpl::PendingSession>
         pending_session,
@@ -111,6 +140,8 @@ void PictureInPictureServiceImpl::StartSessionInternal(
   gfx::Size window_size;
   mojo::PendingRemote<blink::mojom::PictureInPictureSession> session_remote;
 
+  base::WeakPtr<PictureInPictureServiceImpl> weak_this =
+      weak_factory_.GetWeakPtr();
   auto result = GetController().StartSession(
       this,
       MediaPlayerId(render_frame_host().GetGlobalId(),
@@ -119,6 +150,12 @@ void PictureInPictureServiceImpl::StartSessionInternal(
       pending_session->natural_size, pending_session->show_play_pause_button,
       std::move(pending_session->observer), pending_session->source_bounds,
       std::move(immersive_options), &session_remote, &window_size);
+  // `StartSession()` may synchronously navigate or destroy the
+  // frame/WebContents (e.g. via delegate, window, or visibility observer
+  // hooks), deleting `this`.
+  if (!weak_this) {
+    return;
+  }
 
   if (result == PictureInPictureResult::kSuccess) {
     // Frames are to be blocklisted from the back-forward cache because the

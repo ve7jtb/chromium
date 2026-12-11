@@ -47,14 +47,19 @@ class MEDIA_EXPORT AudioBuffer
    public:
     explicit ExternalMemory(base::span<uint8_t> span);
     virtual ~ExternalMemory();
-    ExternalMemory(const ExternalMemory&);
-    ExternalMemory(ExternalMemory&&);
+    ExternalMemory(const ExternalMemory&) = delete;
+    ExternalMemory& operator=(const ExternalMemory&) = delete;
 
     base::span<uint8_t> span() { return span_; }
 
    protected:
     ExternalMemory();
-    base::raw_span<uint8_t, DanglingUntriaged> span_;
+    ExternalMemory(ExternalMemory&&);
+    ExternalMemory& operator=(ExternalMemory&&);
+
+    // Subclasses that own the backing storage must clear `span_` before
+    // destroying it.
+    base::raw_span<uint8_t> span_;
   };
 
 
@@ -207,9 +212,9 @@ class MEDIA_EXPORT AudioBuffer
 
   // Copy frames into `dest`. `frames_to_copy` is the number of frames to copy.
   // `source_frame_offset` specifies how many frames in the buffer to skip
-  // first. `dest_frame_offset` is the frame offset in `dest`. The frames are
-  // converted and clipped from their source format into planar float32 data
-  // (which is all that AudioBus handles).
+  // first. `dest_frame_offset` is the frame offset in `dest`. `dest`'s
+  // `is_bitstream_format()` must match `IsBitstreamFormat()`. For PCM formats,
+  // frames are converted and clipped into planar float32 data.
   void ReadFrames(int frames_to_copy,
                   int source_frame_offset,
                   int dest_frame_offset,

@@ -259,6 +259,14 @@ class VIEWS_EXPORT HWNDMessageHandler : public gfx::WindowImpl,
     return ignore_window_pos_changes_;
   }
 
+  const std::optional<gfx::Insets>& last_dwm_frame_insets_for_testing() const {
+    return last_dwm_frame_insets_;
+  }
+
+  size_t dwm_extend_frame_call_count_for_testing() const {
+    return dwm_extend_frame_call_count_for_testing_;
+  }
+
  protected:
   HWNDMessageHandler(HWNDMessageHandlerDelegate* delegate,
                      const std::string& debugging_id);
@@ -454,6 +462,10 @@ class VIEWS_EXPORT HWNDMessageHandler : public gfx::WindowImpl,
   // Adds or removes the frame extension into client area with
   // DwmExtendFrameIntoClientArea.
   void SetDwmFrameExtension(DwmFrameState state);
+
+  // Updates `last_dwm_frame_insets_` and calls
+  // `DwmExtendFrameIntoClientArea()`.
+  void ExtendDwmFrame(const gfx::Insets& insets);
 
   // Message Handlers ----------------------------------------------------------
 
@@ -724,12 +736,21 @@ class VIEWS_EXPORT HWNDMessageHandler : public gfx::WindowImpl,
   // current state, so we must maintain our own state tracking.
   void UpdateRawInputButtonState(const RAWINPUT* const input);
 
+  // Invokes `delegate_->HandleClose()` asynchronously after `OnClose()` so a
+  // re-entrant `WM_CLOSE` cannot synchronously tear down views or tabs
+  // underneath an active call stack.
+  void HandleCloseAsync();
+
   raw_ptr<HWNDMessageHandlerDelegate> delegate_;
 
   std::unique_ptr<FullscreenHandler> fullscreen_handler_;
 
   // Set to true in Close() and false is CloseNow().
   bool waiting_for_close_now_;
+
+  // True while an asynchronous `HandleCloseAsync()` task posted from
+  // `OnClose()` is pending.
+  bool handle_close_pending_ = false;
 
   // Whether all ancestors have been enabled. This is only used if is_modal_ is
   // true.
@@ -925,10 +946,13 @@ class VIEWS_EXPORT HWNDMessageHandler : public gfx::WindowImpl,
   // the first message after frame type changes.
   bool needs_dwm_frame_clear_ = true;
 
-  // Tracks the last DWM frame insets sent via DwmExtendFrameIntoClientArea.
-  // Used to avoid redundant cross-process DWM calls when the margins haven't
-  // changed.
+  // Known DWM frame insets: either the last value sent via
+  // `DwmExtendFrameIntoClientArea()` or the empty default seeded in
+  // `OnCreate()` for non-translucent windows (`std::nullopt` when unknown).
   std::optional<gfx::Insets> last_dwm_frame_insets_;
+
+  // Counts `DwmExtendFrameIntoClientArea()` invocations for testing.
+  size_t dwm_extend_frame_call_count_for_testing_ = 0;
 
   // True if is handling mouse WM_INPUT messages.
   bool using_wm_input_ = false;

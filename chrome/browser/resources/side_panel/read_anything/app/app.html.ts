@@ -19,7 +19,7 @@ export function getHtml(this: AppElement) {
   </div>
   <div id="toolbar-container">
     <read-anything-toolbar .isReadAnythingPinned="${this.isReadAnythingPinned_}"
-        .presentationState="${this.presentationState_}"
+        .webUiOwner="${this.webUiOwner_}"
         .isSpeechActive="${this.isSpeechActive_}"
         .isAudioCurrentlyPlaying="${this.isAudioCurrentlyPlaying_}"
         .isReadAloudPlayable="${this.computeIsReadAloudPlayable()}"
@@ -116,5 +116,11 @@ export function getHtml(this: AppElement) {
 <language-toast id="languageToast" show-errors
     .numAvailableVoices="${this.availableVoices_.length}">
 </language-toast>
+${this.showAiFeedbackDialog_ ? html`
+  <ai-feedback-dialog class="notranslate" translate="no"
+      @ai-feedback-submitted="${this.onAiFeedbackSubmitted_}"
+      @close="${this.onAiFeedbackDialogClose_}">
+  </ai-feedback-dialog>
+` : ''}
 <!--_html_template_end_-->`;
 }

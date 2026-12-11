@@ -43,8 +43,10 @@
 #include "components/optimization_guide/core/hints/optimization_guide_decider.h"
 #include "components/optimization_guide/core/hints/optimization_guide_decision.h"
 #include "components/optimization_guide/core/hints/optimization_metadata.h"
+#include "components/optimization_guide/core/model_execution/model_broker_client.h"
 #include "components/optimization_guide/proto/dictation_metadata.pb.h"
 #include "components/optimization_guide/proto/hints.pb.h"
+#include "components/optimization_guide/public/mojom/model_broker.mojom-shared.h"
 #include "components/prefs/pref_service.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/device_service.h"
@@ -73,11 +75,8 @@ content::WebContents* GetWebContentsForHotkey(
               focus_manager->GetFocusedView())) {
         if (content::WebContents* const web_contents =
                 web_view->web_contents()) {
-          if (content::WebContents* const guest_contents =
-                  glic::GetGlicGuestWebContents(web_contents)) {
-            return guest_contents;
-          }
-          if (webui::GetTabInterface(web_contents) == active_tab) {
+          if (glic::IsGlicGuest(web_contents) ||
+              webui::GetTabInterface(web_contents) == active_tab) {
             return web_contents;
           }
         }
@@ -150,6 +149,10 @@ DictationKeyedService::DictationKeyedService(Profile* profile)
       prefs::kVoiceTypingSettings,
       base::BindRepeating(&DictationKeyedService::OnPrefChanged,
                           base::Unretained(this)));
+  pref_change_registrar_.Add(
+      prefs::kVoiceTypingOnDeviceEnabled,
+      base::BindRepeating(&DictationKeyedService::OnOnDevicePrefChanged,
+                          base::Unretained(this)));
   // `kDictation` is implicitly enabled by virtue of DictationKeyedService being
   // created (`CHECK`ed above).
   RecordDictationIsEnabledOnProfileInit(!IsDisabledByPolicy());
@@ -174,7 +177,8 @@ content::BrowserContext* DictationKeyedService::GetBrowserContext() const {
 
 std::unique_ptr<StreamProvider> DictationKeyedService::CreateStreamProvider(
     SessionController& controller) const {
-  return std::make_unique<ListenerStreamProvider>(profile_, controller);
+  return std::make_unique<ListenerStreamProvider>(profile_, controller,
+                                                  ShouldUseOnDeviceBackend());
 }
 
 std::unique_ptr<SessionUi> DictationKeyedService::CreateUi(
@@ -289,7 +293,8 @@ void DictationKeyedService::StartSessionForTesting(  // IN-TEST
     DictationSessionEntryPoint entry_point) {
   SessionParams params;
   params.entry_point = entry_point;
-  auto target = std::make_unique<DomTarget>(target_details);
+  auto target =
+      std::make_unique<DomTarget>(target_details, ShouldShowPartials());
   if (tabs::TabInterface* host_tab = target->GetHostTab()) {
     CHECK_EQ(host_tab, &tab);
   }
@@ -445,8 +450,9 @@ void DictationKeyedService::ContextMenuHandler(
 
   SessionParams params;
   params.entry_point = DictationSessionEntryPoint::kContextMenu;
-  TriggerSession(std::make_unique<DomTarget>(target_details),
-                 std::move(params));
+  TriggerSession(
+      std::make_unique<DomTarget>(target_details, ShouldShowPartials()),
+      std::move(params));
 }
 
 void DictationKeyedService::ToggleHotkeyHandler() {
@@ -496,8 +502,9 @@ bool DictationKeyedService::HandleHotkeyPressed() {
 
   SessionParams params;
   params.entry_point = DictationSessionEntryPoint::kHotkeyToggle;
-  return TriggerSession(std::make_unique<DomTarget>(*target_details),
-                        std::move(params)) != nullptr;
+  return TriggerSession(
+             std::make_unique<DomTarget>(*target_details, ShouldShowPartials()),
+             std::move(params)) != nullptr;
 }
 
 bool DictationKeyedService::IsEnabledAndReady() const {
@@ -510,6 +517,18 @@ base::CallbackListSubscription
 DictationKeyedService::AddAvailabilityChangedCallback(
     base::RepeatingCallback<void(bool)> callback) {
   return availability_changed_callbacks_.Add(std::move(callback));
+}
+
+bool DictationKeyedService::ShouldUseOnDeviceBackend() const {
+  if (kDictationEvalMode.Get()) {
+    return false;
+  }
+  return kWebSpeechApiBackend.Get() || IsOnDevicePrefEnabled();
+}
+
+bool DictationKeyedService::ShouldShowPartials() const {
+  return kShowPartials.Get() ||
+         (!kDictationEvalMode.Get() && IsOnDevicePrefEnabled());
 }
 
 optimization_guide::PageContextEligibilityStatus
@@ -553,6 +572,28 @@ void DictationKeyedService::OnPrefChanged() {
   MaybeRegisterOptimizationTypes();
   UpdateHotkeyManager();
   NotifyAvailabilityChangedIfNeeded();
+}
+
+void DictationKeyedService::OnOnDevicePrefChanged() {
+  if (IsDisabledByPolicy() || !IsOnDevicePrefEnabled()) {
+    return;
+  }
+  OptimizationGuideKeyedService* opt_guide =
+      OptimizationGuideKeyedServiceFactory::GetForProfile(profile_);
+  if (!opt_guide) {
+    return;
+  }
+  std::unique_ptr<optimization_guide::ModelBrokerClient> model_broker_client =
+      opt_guide->CreateModelBrokerClient();
+  if (!model_broker_client) {
+    return;
+  }
+  // TODO(crbug.com/565835493): Temporary workaround to download in foreground
+  // (kUserBlocking priority). Switch to kBestEffort background download once
+  // manifest broker exposes a best-effort request API before teamfood launch.
+  model_broker_client->RequestAssetsFor(
+      optimization_guide::mojom::OnDeviceFeature::
+          kSpeechRecognitionSmallExpertModel);
 }
 
 void DictationKeyedService::DidInstallConnector() {
@@ -604,6 +645,11 @@ bool DictationKeyedService::HasTabIndicator() const {
 bool DictationKeyedService::IsDisabledByPolicy() const {
   return profile_->GetPrefs()->GetInteger(prefs::kVoiceTypingSettings) ==
          kVoiceTypingSettingsDisabled;
+}
+
+bool DictationKeyedService::IsOnDevicePrefEnabled() const {
+  return base::FeatureList::IsEnabled(kDictationOnDeviceSetting) &&
+         profile_->GetPrefs()->GetBoolean(prefs::kVoiceTypingOnDeviceEnabled);
 }
 
 void DictationKeyedService::MaybeRegisterOptimizationTypes() {

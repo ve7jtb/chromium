@@ -56,7 +56,6 @@
 #include "chrome/browser/ui/safety_hub/menu_notification_service_factory.h"
 #include "chrome/browser/ui/safety_hub/safe_browsing_result.h"
 #include "chrome/browser/ui/safety_hub/safety_hub_util.h"
-#include "chrome/browser/ui/side_panel/mock_side_panel_ui.h"
 #include "chrome/browser/ui/side_panel/side_panel_action_callback.h"
 #include "chrome/browser/ui/side_panel/side_panel_enums.h"
 #include "chrome/browser/ui/tabs/recent_tabs_builder.h"
@@ -98,6 +97,7 @@
 #include "components/saved_tab_groups/public/types.h"
 #include "components/saved_tab_groups/test_support/fake_tab_group_sync_service.h"
 #include "components/search/ntp_features.h"
+#include "components/strings/grit/components_strings.h"
 #include "components/tabs/public/mock_tab_interface.h"
 #include "components/user_education/common/tutorial/tutorial_description.h"
 #include "components/vector_icons/vector_icons.h"
@@ -573,18 +573,18 @@ TEST_F(ActionAppMenuTest, PopulatesSectionCardsWithStyling) {
   EXPECT_EQ(more_tools_item->GetMenuItemBackground()->bottom_padding,
             card_padding);
 
-  // Standard items (32dp row height): (32 - 16) / 2 = 8dp.
+  // Standard items (30dp row height): (30 - 16) / 2 = 7dp.
 #if !BUILDFLAG(IS_CHROMEOS)
   EXPECT_EQ(profile_item->GetTopMargin(), 12);
 #endif
-  // Standard items (32dp row height): (32 - 16) / 2 = 8dp.
-  EXPECT_EQ(password_item->GetTopMargin(), 8);
-  EXPECT_EQ(print_item->GetTopMargin(), 8);
-  EXPECT_EQ(downloads_item->GetTopMargin(), 8);
-  EXPECT_EQ(clear_browsing_item->GetTopMargin(), 8);
+  // Standard items (30dp row height): (30 - 16) / 2 = 7dp.
+  EXPECT_EQ(password_item->GetTopMargin(), 7);
+  EXPECT_EQ(print_item->GetTopMargin(), 7);
+  EXPECT_EQ(downloads_item->GetTopMargin(), 7);
+  EXPECT_EQ(clear_browsing_item->GetTopMargin(), 7);
 
-  // Expanded items (Zoom item, 48dp row height): (48 - 16) / 2 = 16dp.
-  EXPECT_EQ(zoom_item->GetTopMargin(), 16);
+  // Extra-large items (Zoom item, 44dp row height): (44 - 16) / 2 = 14dp.
+  EXPECT_EQ(zoom_item->GetTopMargin(), 14);
 
   // Check hover selection color matching subtle state.
 #if !BUILDFLAG(IS_CHROMEOS)
@@ -1318,7 +1318,7 @@ TEST_F(ActionAppMenuTest, InflatesTopBlockRowButtonsIncognito) {
                 l10n_util::GetStringUTF16(IDS_NEW_INCOGNITO_WINDOW)));
 
   // Verify the multiline label causes the button to expand beyond baseline
-  // height (56dp), and stretches the block row to match.
+  // height (52dp), and stretches the block row to match.
   const int base_height = ChromeLayoutProvider::Get()->GetDistanceMetric(
       DISTANCE_ACTION_APP_MENU_BLOCK_ENTRY_HEIGHT);
   EXPECT_GT(incognito_button->GetPreferredSize({}).height(), base_height);
@@ -1611,6 +1611,10 @@ TEST_F(ActionAppMenuTest, ZoomFullscreenButtonDestroyingMenuOnClose) {
 
   views::Widget* menu_widget = zoom_view->GetWidget();
   ASSERT_TRUE(menu_widget);
+  menu_widget->LayoutRootViewIfNecessary();
+  // Scrolling away from the top reveals the scroll-up button and shrinks the
+  // viewport on layout, so scroll once more into the post-layout viewport.
+  zoom_item->ScrollViewToVisible();
   menu_widget->LayoutRootViewIfNecessary();
 
   EXPECT_CALL(on_menu_closed, Run()).Times(1);
@@ -2196,6 +2200,10 @@ AppMenuChipView* AttachChipToPrintRow(ActionAppMenu& menu) {
   AppMenuChipView::AttachTo(print_item, u"New");
   print_item->ScrollRectToVisible(print_item->GetLocalBounds());
   print_item->GetWidget()->LayoutRootViewIfNecessary();
+  // Scrolling away from the top reveals the scroll-up button and shrinks the
+  // viewport on layout, so scroll once more into the post-layout viewport.
+  print_item->ScrollRectToVisible(print_item->GetLocalBounds());
+  print_item->GetWidget()->LayoutRootViewIfNecessary();
   const auto chip = std::ranges::find_if(print_item->children(),
                                          &views::IsViewClass<AppMenuChipView>);
   CHECK(chip != print_item->children().end());
@@ -2750,7 +2758,7 @@ TEST_F(ActionAppMenuWithSearchTest, SearchBarEnabledWithFeatureFlag) {
   EXPECT_EQ(
       *search_field_margins,
       provider->GetInsetsMetric(INSETS_ACTION_APP_MENU_SEARCH_BAR_MARGIN));
-  EXPECT_EQ(*search_field_margins, gfx::Insets::TLBR(2, 12, 10, 12));
+  EXPECT_EQ(*search_field_margins, gfx::Insets::TLBR(0, 12, 6, 12));
   EXPECT_EQ(search_field->height(), 28);
 
   // The separator below the search field spans the full width of the menu,
@@ -2776,10 +2784,10 @@ TEST_F(ActionAppMenuWithSearchTest, SearchBarEnabledWithFeatureFlag) {
   EXPECT_EQ(search_field->width(), menu_width - search_field_margins->width());
   EXPECT_EQ(separator->y() - search_field->bounds().bottom(),
             search_field_margins->bottom());
-  EXPECT_EQ(separator->y(), 40);
+  EXPECT_EQ(separator->y(), 34);
 
   // The block section item follows the search bar and has 0dp top margin. Its
-  // block view adds a top margin so that it sits 16dp below the separator.
+  // block view adds a top margin so that it sits 10dp below the separator.
   views::MenuItemView* block_item = root->GetSubmenu()->GetMenuItemAt(1);
   ASSERT_NE(block_item, nullptr);
   EXPECT_EQ(block_item->GetInsets(), gfx::Insets());
@@ -2798,10 +2806,10 @@ TEST_F(ActionAppMenuWithSearchTest, SearchBarEnabledWithFeatureFlag) {
       provider->GetDistanceMetric(
           DISTANCE_ACTION_APP_MENU_SEARCH_BLOCK_MARGIN));
   EXPECT_EQ(*block_margins, expected_block_margins);
-  EXPECT_EQ(*block_margins, gfx::Insets::TLBR(8, 12, 8, 12));
+  EXPECT_EQ(*block_margins, gfx::Insets::TLBR(2, 12, 8, 12));
   EXPECT_EQ(block_view->GetBoundsInScreen().y() -
                 separator->GetBoundsInScreen().bottom(),
-            16);
+            10);
 
   // Check initial empty state.
   views::View* icon = GetSearchIcon(search_bar);
@@ -3643,7 +3651,7 @@ TEST_F(ActionAppMenuWithSearchTest, ClearButtonRestoresNormalMenu) {
   ASSERT_TRUE(block_view);
   EXPECT_EQ(block_view->GetBoundsInScreen().y() -
                 separator->GetBoundsInScreen().bottom(),
-            16);
+            10);
 
   EXPECT_CALL(on_menu_closed, Run()).Times(1);
   menu.CloseMenu();
@@ -4028,7 +4036,7 @@ TEST_F(ActionAppMenuWithSearchTest,
   ASSERT_TRUE(block_view);
   EXPECT_EQ(block_view->GetBoundsInScreen().y() -
                 separator->GetBoundsInScreen().bottom(),
-            16);
+            10);
 
   // The same notification row stays above the search bar while the results
   // are shown.
@@ -4100,12 +4108,11 @@ TEST_F(ActionAppMenuWithSearchTest, FlatHeadersKeepDefaultMargin) {
   EXPECT_EQ(flat_titles[1]->GetTopMargin(), header_margin);
 
   // Restoring the normal menu (the results were injected directly, so call the
-  // delegate method) brings back the card header spacing.
+  // delegate method) brings back the normal root header.
   menu.RestoreMenu();
   std::vector<views::MenuItemView*> card_titles = root_titles();
-  ASSERT_GE(card_titles.size(), 2u);
+  ASSERT_EQ(card_titles.size(), 1u);
   EXPECT_EQ(card_titles[0]->GetTopMargin(), header_margin);
-  EXPECT_EQ(card_titles[1]->GetTopMargin(), header_margin * 2);
 
   EXPECT_CALL(on_menu_closed, Run()).Times(1);
   menu.CloseMenu();
@@ -4420,6 +4427,31 @@ TEST_F(ActionAppMenuWithSearchTest, NonSearchClicksDoNotLogSearchMetrics) {
   }
 }
 
+TEST_F(ActionAppMenuWithSearchTest,
+       QueryRefinementCountRecordedOnCloseMenuWithoutDoubleLogging) {
+  base::HistogramTester histogram_tester;
+  auto menu = std::make_unique<ActionAppMenu>(&mock_window_interface_,
+                                              base::DoNothing());
+  menu->RunMenu(button_->button_controller(), views::MenuRunner::NO_FLAGS);
+  ASSERT_TRUE(menu->IsShowing());
+
+  AppMenuSearchBarView* search_bar = menu->search_bar_for_testing();
+  ASSERT_NE(search_bar, nullptr);
+  search_bar->SetText(u"book");
+  search_bar->SetText(u"hist");
+
+  menu->CloseMenu();
+  ASSERT_FALSE(menu->IsShowing());
+
+  // Record when the menu closes rather than waiting for deferred view teardown.
+  histogram_tester.ExpectUniqueSample("WrenchMenu.Search.QueryRefinementCount",
+                                      1, 1);
+
+  menu.reset();
+  histogram_tester.ExpectUniqueSample("WrenchMenu.Search.QueryRefinementCount",
+                                      1, 1);
+}
+
 TEST_F(ActionAppMenuTest, PopupAndComponentLayoutInsets) {
   base::MockCallback<base::RepeatingClosure> on_menu_closed;
 
@@ -4474,7 +4506,7 @@ TEST_F(ActionAppMenuTest, PopupAndComponentLayoutInsets) {
   EXPECT_EQ(top_container->GetInsideBorderInsets(),
             provider->GetInsetsMetric(INSETS_ACTION_APP_MENU_FOOTER_MARGIN));
   EXPECT_EQ(top_container->GetInsideBorderInsets(),
-            gfx::Insets::TLBR(8, 12, 8, 12));
+            gfx::Insets::TLBR(4, 12, 6, 12));
 
   EXPECT_CALL(on_menu_closed, Run()).Times(1);
   menu.CloseMenu();
@@ -4543,9 +4575,9 @@ TEST_F(ActionAppMenuTest, HeaderAndMenuItemBorderLayout) {
       root_titles.push_back(item);
     }
   }
-  ASSERT_GE(root_titles.size(), 2u);
+  ASSERT_EQ(root_titles.size(), 1u);
 
-  // First header ("Your Chrome"):
+  // Section header ("Tools and actions"):
   // - Starts flush with the card (12dp horizontal insets, content start 12)
   // - Standard top margin (8dp).
   EXPECT_EQ(root_titles[0]->GetParentMenuItem(), root);
@@ -4558,20 +4590,6 @@ TEST_F(ActionAppMenuTest, HeaderAndMenuItemBorderLayout) {
   EXPECT_EQ(root_titles[0]->GetViewAccessibility().GetRoleDescription(),
             l10n_util::GetStringUTF16(IDS_AX_ROLE_HEADING));
   EXPECT_TRUE(root_titles[0]->GetViewAccessibility().GetIsEnabled());
-
-  // Second header ("Tools and actions"):
-  // - Starts flush with the card (12dp horizontal insets, content start 12)
-  // - Doubled top margin (16dp).
-  EXPECT_EQ(root_titles[1]->GetParentMenuItem(), root);
-  ASSERT_TRUE(root_titles[1]->GetBorder());
-  EXPECT_EQ(root_titles[1]->GetInsets(),
-            provider->GetInsetsMetric(INSETS_ACTION_APP_MENU_HEADER));
-  EXPECT_EQ(root_titles[1]->GetInsets(), gfx::Insets::VH(0, 12));
-  EXPECT_EQ(root_titles[1]->GetContentStart(), 12);
-  EXPECT_EQ(root_titles[1]->GetTopMargin(), 16);
-  EXPECT_EQ(root_titles[1]->GetViewAccessibility().GetRoleDescription(),
-            l10n_util::GetStringUTF16(IDS_AX_ROLE_HEADING));
-  EXPECT_TRUE(root_titles[1]->GetViewAccessibility().GetIsEnabled());
 
   // 4. Headers in submenus (not under root).
   views::MenuItemView* tab_groups_item =
@@ -4640,36 +4658,36 @@ TEST_F(ActionAppMenuTest, BlockSectionAndMenuHostWidth) {
 
   // 3. Verify AppMenuBlockView preferred width (298dp = 3 * 94dp + 2 *
   // 8dp) and laid-out width (322dp - 24dp margins = 298dp), and baseline
-  // height of 56dp.
+  // height of 52dp.
   ASSERT_EQ(block_item->children().size(), 1u);
   auto* block_view =
       views::AsViewClass<AppMenuBlockView>(block_item->children()[0]);
   ASSERT_TRUE(block_view);
   EXPECT_EQ(block_view->GetPreferredSize({}).width(), 298);
   EXPECT_EQ(block_view->width(), 298);
-  EXPECT_EQ(block_view->GetPreferredSize({}).height(), 56);
-  EXPECT_EQ(block_view->height(), 56);
+  EXPECT_EQ(block_view->GetPreferredSize({}).height(), 52);
+  EXPECT_EQ(block_view->height(), 52);
 
   // 4. Verify each of the 3 block buttons has preferred width and laid-out
-  // width of 94dp, and preferred and laid-out height of 56dp.
+  // width of 94dp, and preferred and laid-out height of 52dp.
   ASSERT_EQ(block_view->children().size(), 3u);
   for (views::View* child : block_view->children()) {
     auto* button = views::AsViewClass<AppMenuBlockButton>(child);
     ASSERT_TRUE(button);
     EXPECT_EQ(button->GetPreferredSize({}).width(), 94);
     EXPECT_EQ(button->width(), 94);
-    EXPECT_EQ(button->GetPreferredSize({}).height(), 56);
-    EXPECT_EQ(button->height(), 56);
+    EXPECT_EQ(button->GetPreferredSize({}).height(), 52);
+    EXPECT_EQ(button->height(), 52);
   }
 
   // 5. Verify AppMenuBlockView uses the flexed button width when calculating
-  // height for a wider menu, so text that only wraps at 94dp stays 56dp tall.
+  // height for a wider menu, so text that only wraps at 94dp stays 52dp tall.
   views::AsViewClass<AppMenuBlockButton>(block_view->children()[0])
       ->SetText(u"New window extra");
   EXPECT_GT(block_view->GetPreferredSize(views::SizeBounds(298, {})).height(),
-            56);
+            52);
   EXPECT_EQ(block_view->GetPreferredSize(views::SizeBounds(406, {})).height(),
-            56);
+            52);
 
   EXPECT_CALL(on_menu_closed, Run()).Times(1);
   menu.CloseMenu();
@@ -4835,24 +4853,24 @@ TEST_F(ActionAppMenuTest, UpgradeNotificationRowStyling) {
                                DISTANCE_ACTION_APP_MENU_NOTIFICATION_MARGIN));
   EXPECT_EQ(*block_margins, expected_margins);
 
-  // Verify block view preferred height and laid out height is 56dp (consistent
+  // Verify block view preferred height and laid out height is 52dp (consistent
   // with no notification).
-  EXPECT_EQ(block_view->GetPreferredSize({}).height(), 56);
-  EXPECT_EQ(block_view->height(), 56);
+  EXPECT_EQ(block_view->GetPreferredSize({}).height(), 52);
+  EXPECT_EQ(block_view->height(), 52);
 
   // Verify the 12px notification margin is applied outside the block view /
   // button border.
   EXPECT_EQ(block_view->y(), provider->GetDistanceMetric(
                                  DISTANCE_ACTION_APP_MENU_NOTIFICATION_MARGIN));
 
-  // Verify each button has height of 56dp (does not increase height when menu
+  // Verify each button has height of 52dp (does not increase height when menu
   // expands or when notification is shown).
   ASSERT_EQ(block_view->children().size(), 3u);
   for (views::View* child : block_view->children()) {
     auto* button = views::AsViewClass<AppMenuBlockButton>(child);
     ASSERT_TRUE(button);
-    EXPECT_EQ(button->GetPreferredSize({}).height(), 56);
-    EXPECT_EQ(button->height(), 56);
+    EXPECT_EQ(button->GetPreferredSize({}).height(), 52);
+    EXPECT_EQ(button->height(), 52);
   }
 
   EXPECT_CALL(on_menu_closed, Run()).Times(1);
@@ -4962,9 +4980,9 @@ TEST_F(ActionAppMenuTest, MenuItemVerticalMarginExpandedHeight) {
        provider->GetDistanceMetric(
            DISTANCE_ACTION_APP_MENU_NOTIFICATION_ICON_SIZE)) /
       2;
-  const int expected_expanded_margin =
+  const int expected_extra_large_margin =
       (provider->GetDistanceMetric(
-           DISTANCE_ACTION_APP_MENU_EXPANDED_ITEM_HEIGHT) -
+           DISTANCE_ACTION_APP_MENU_EXTRA_LARGE_ITEM_HEIGHT) -
        provider->GetDistanceMetric(
            DISTANCE_ACTION_APP_MENU_DEFAULT_ICON_SIZE)) /
       2;
@@ -4977,8 +4995,8 @@ TEST_F(ActionAppMenuTest, MenuItemVerticalMarginExpandedHeight) {
 
   views::MenuItemView* zoom_item = root->GetMenuItemByID(kActionZoomSubmenu);
   ASSERT_TRUE(zoom_item);
-  EXPECT_EQ(zoom_item->GetTopMargin(), expected_expanded_margin);
-  EXPECT_EQ(zoom_item->GetBottomMargin(), expected_expanded_margin);
+  EXPECT_EQ(zoom_item->GetTopMargin(), expected_extra_large_margin);
+  EXPECT_EQ(zoom_item->GetBottomMargin(), expected_extra_large_margin);
 
   views::MenuItemView* print_item = root->GetMenuItemByID(kActionPrint);
   ASSERT_TRUE(print_item);
@@ -5039,24 +5057,24 @@ TEST_F(ActionAppMenuTest, DefaultBrowserNotificationRowStyling) {
                                DISTANCE_ACTION_APP_MENU_NOTIFICATION_MARGIN));
   EXPECT_EQ(*block_margins, expected_margins);
 
-  // Verify block view preferred height and laid out height is 56dp (consistent
+  // Verify block view preferred height and laid out height is 52dp (consistent
   // with no notification).
-  EXPECT_EQ(block_view->GetPreferredSize({}).height(), 56);
-  EXPECT_EQ(block_view->height(), 56);
+  EXPECT_EQ(block_view->GetPreferredSize({}).height(), 52);
+  EXPECT_EQ(block_view->height(), 52);
 
   // Verify the 12px notification margin is applied outside the block view /
   // button border.
   EXPECT_EQ(block_view->y(), provider->GetDistanceMetric(
                                  DISTANCE_ACTION_APP_MENU_NOTIFICATION_MARGIN));
 
-  // Verify each button has height of 56dp (does not increase height when menu
+  // Verify each button has height of 52dp (does not increase height when menu
   // expands or when notification is shown).
   ASSERT_EQ(block_view->children().size(), 3u);
   for (views::View* child : block_view->children()) {
     auto* button = views::AsViewClass<AppMenuBlockButton>(child);
     ASSERT_TRUE(button);
-    EXPECT_EQ(button->GetPreferredSize({}).height(), 56);
-    EXPECT_EQ(button->height(), 56);
+    EXPECT_EQ(button->GetPreferredSize({}).height(), 52);
+    EXPECT_EQ(button->height(), 52);
   }
 
   EXPECT_CALL(on_menu_closed, Run()).Times(1);
@@ -5211,10 +5229,11 @@ TEST_F(ActionAppMenuTest, MenuItemSecondaryTextProperty) {
 // A row shows its action's text with the mnemonic marker, and keeps it when the
 // action changes.
 TEST_F(ActionAppMenuTest, RowKeepsMnemonicTextWhenActionChanges) {
-  actions::ActionItem* print_action = actions::ActionManager::Get().FindAction(
-      kActionPrint, browser_actions_->root_action_item());
-  ASSERT_NE(print_action, nullptr);
-  print_action->SetText(u"&Print");
+  actions::ActionItem* translate_action =
+      actions::ActionManager::Get().FindAction(
+          kActionShowTranslate, browser_actions_->root_action_item());
+  ASSERT_NE(translate_action, nullptr);
+  translate_action->SetText(u"&Translate");
 
   base::MockCallback<base::RepeatingClosure> on_menu_closed;
   ActionAppMenu menu(&mock_window_interface_, on_menu_closed.Get());
@@ -5223,14 +5242,15 @@ TEST_F(ActionAppMenuTest, RowKeepsMnemonicTextWhenActionChanges) {
 
   views::MenuItemView* root = menu.root_menu_item_for_testing();
   ASSERT_TRUE(root);
-  views::MenuItemView* print_item = root->GetMenuItemByID(kActionPrint);
-  ASSERT_TRUE(print_item);
-  EXPECT_EQ(print_item->title(), u"&Print");
+  views::MenuItemView* translate_item =
+      root->GetMenuItemByID(kActionShowTranslate);
+  ASSERT_TRUE(translate_item);
+  EXPECT_EQ(translate_item->title(), u"&Translate");
 
-  print_action->SetEnabled(false);
+  translate_action->SetEnabled(false);
 
-  EXPECT_FALSE(print_item->GetEnabled());
-  EXPECT_EQ(print_item->title(), u"&Print");
+  EXPECT_FALSE(translate_item->GetEnabled());
+  EXPECT_EQ(translate_item->title(), u"&Translate");
 
   EXPECT_CALL(on_menu_closed, Run()).Times(1);
   menu.CloseMenu();
@@ -5320,24 +5340,24 @@ TEST_F(ActionAppMenuTest, GlobalErrorNotificationRowStyling) {
                                DISTANCE_ACTION_APP_MENU_NOTIFICATION_MARGIN));
   EXPECT_EQ(*block_margins, expected_margins);
 
-  // Verify block view preferred height and laid out height is 56dp (consistent
+  // Verify block view preferred height and laid out height is 52dp (consistent
   // with no notification).
-  EXPECT_EQ(block_view->GetPreferredSize({}).height(), 56);
-  EXPECT_EQ(block_view->height(), 56);
+  EXPECT_EQ(block_view->GetPreferredSize({}).height(), 52);
+  EXPECT_EQ(block_view->height(), 52);
 
   // Verify the 12px notification margin is applied outside the block view /
   // button border.
   EXPECT_EQ(block_view->y(), provider->GetDistanceMetric(
                                  DISTANCE_ACTION_APP_MENU_NOTIFICATION_MARGIN));
 
-  // Verify each button has height of 56dp (does not increase height when menu
+  // Verify each button has height of 52dp (does not increase height when menu
   // expands or when notification is shown).
   ASSERT_EQ(block_view->children().size(), 3u);
   for (views::View* child : block_view->children()) {
     auto* button = views::AsViewClass<AppMenuBlockButton>(child);
     ASSERT_TRUE(button);
-    EXPECT_EQ(button->GetPreferredSize({}).height(), 56);
-    EXPECT_EQ(button->height(), 56);
+    EXPECT_EQ(button->GetPreferredSize({}).height(), 52);
+    EXPECT_EQ(button->height(), 52);
   }
 
   EXPECT_CALL(on_menu_closed, Run()).Times(1);
@@ -5536,24 +5556,36 @@ TEST_F(ActionAppMenuTest,
   views::SubmenuView* submenu = root->GetSubmenu();
   ASSERT_TRUE(submenu);
 
-  // "Relaunch to update" and "Relaunch later..." share a single rounded card
-  // (top corners rounded on upgrade_item, bottom corners rounded on
-  // scheduled_restart_item, with no separator between them).
-  views::MenuItemView* upgrade_item =
-      root->GetMenuItemByID(kActionUpgradeDialog);
-  ASSERT_TRUE(upgrade_item);
-  ASSERT_TRUE(upgrade_item->GetMenuItemBackground().has_value());
-  EXPECT_EQ(upgrade_item->GetMenuItemBackground()->top_radius, 12);
-  EXPECT_EQ(upgrade_item->GetMenuItemBackground()->bottom_radius, 0);
+  // When both upgrade and scheduled restart are available, the upgrade
+  // notification is a single pinned submenu card containing "Relaunch now"
+  // followed by "Schedule for later".
+  views::MenuItemView* upgrade_submenu_item =
+      root->GetMenuItemByID(kActionUpgradeSubmenu);
+  ASSERT_TRUE(upgrade_submenu_item);
+  EXPECT_EQ(upgrade_submenu_item->GetType(),
+            views::MenuItemView::Type::kSubMenu);
+  EXPECT_TRUE(upgrade_submenu_item->IsPinned());
+  ASSERT_TRUE(upgrade_submenu_item->GetMenuItemBackground().has_value());
+  EXPECT_EQ(upgrade_submenu_item->GetMenuItemBackground()->top_radius, 12);
+  EXPECT_EQ(upgrade_submenu_item->GetMenuItemBackground()->bottom_radius, 12);
 
-  views::MenuItemView* scheduled_restart_item =
-      root->GetMenuItemByID(kActionScheduledRestartDialog);
-  ASSERT_TRUE(scheduled_restart_item);
+  ASSERT_TRUE(upgrade_submenu_item->HasSubmenu());
+  const auto upgrade_submenu_items =
+      upgrade_submenu_item->GetSubmenu()->GetMenuItems();
+  ASSERT_EQ(upgrade_submenu_items.size(), 2u);
+
+  views::MenuItemView* upgrade_item = upgrade_submenu_items[0];
+  EXPECT_EQ(upgrade_item->GetCommand(), kActionUpgradeDialog);
+  EXPECT_EQ(upgrade_item->title(),
+            l10n_util::GetStringUTF16(IDS_RELAUNCH_RECOMMENDED_RESTART_NOW));
+
+  views::MenuItemView* scheduled_restart_item = upgrade_submenu_items[1];
+  EXPECT_EQ(scheduled_restart_item->GetCommand(),
+            kActionScheduledRestartDialog);
   EXPECT_EQ(scheduled_restart_item->GetProperty(views::kElementIdentifierKey),
             AppMenuModel::kScheduledRestartMenuItem);
-  ASSERT_TRUE(scheduled_restart_item->GetMenuItemBackground().has_value());
-  EXPECT_EQ(scheduled_restart_item->GetMenuItemBackground()->top_radius, 0);
-  EXPECT_EQ(scheduled_restart_item->GetMenuItemBackground()->bottom_radius, 12);
+  EXPECT_EQ(scheduled_restart_item->title(),
+            l10n_util::GetStringUTF16(IDS_SCHEDULED_RESTART_SUBMENU_ITEM));
 
   // Subsequent non-upgrade notifications remain in a separate card after a
   // spacing separator.
@@ -5566,16 +5598,15 @@ TEST_F(ActionAppMenuTest,
 
   // Notification rows are pinned, so they live in the header container rather
   // than directly in the SubmenuView.
-  views::View* header_container = upgrade_item->parent();
+  views::View* header_container = upgrade_submenu_item->parent();
   ASSERT_NE(header_container, nullptr);
-  ASSERT_GE(header_container->children().size(), 4u);
-  EXPECT_EQ(header_container->children()[0], upgrade_item);
-  EXPECT_EQ(header_container->children()[1], scheduled_restart_item);
+  ASSERT_GE(header_container->children().size(), 3u);
+  EXPECT_EQ(header_container->children()[0], upgrade_submenu_item);
   auto* separator =
-      views::AsViewClass<views::MenuSeparator>(header_container->children()[2]);
+      views::AsViewClass<views::MenuSeparator>(header_container->children()[1]);
   ASSERT_NE(separator, nullptr);
   EXPECT_EQ(separator->GetType(), ui::MenuSeparatorType::SPACING_SEPARATOR);
-  EXPECT_EQ(header_container->children()[3], global_error_item);
+  EXPECT_EQ(header_container->children()[2], global_error_item);
 
   base::HistogramTester histogram_tester;
   EXPECT_CALL(mock_action_invoked_, Call(kActionScheduledRestartDialog, _, _));
@@ -5756,6 +5787,10 @@ TEST_F(ActionAppMenuTest, ZoomButtonDestroyingMenuDuringEventDispatch) {
 
   views::Widget* menu_widget = zoom_view->GetWidget();
   ASSERT_TRUE(menu_widget);
+  menu_widget->LayoutRootViewIfNecessary();
+  // Scrolling away from the top reveals the scroll-up button and shrinks the
+  // viewport on layout, so scroll once more into the post-layout viewport.
+  zoom_item->ScrollViewToVisible();
   menu_widget->LayoutRootViewIfNecessary();
 
   EXPECT_CALL(on_menu_closed, Run()).Times(1);
@@ -6467,8 +6502,8 @@ TEST_F(ActionAppMenuTest, BookmarksDynamicMenuDragAndDrop) {
                          /*drag_image_layer_owner=*/nullptr);
   EXPECT_EQ(output_drag_op, ui::mojom::DragOperation::kMove);
 
-  EXPECT_EQ(bar_node->children()[0].get(), node_b);
-  EXPECT_EQ(bar_node->children()[1].get(), node_a);
+  EXPECT_EQ(bar_node->children()[0], node_b);
+  EXPECT_EQ(bar_node->children()[1], node_a);
 
   // Verify the Bookmarks submenu repopulated in place with Bookmark B before
   // Bookmark A, while preserving static items.
@@ -6500,7 +6535,7 @@ TEST_F(ActionAppMenuTest, BookmarksDynamicMenuDragAndDrop) {
                            /*drag_image_layer_owner=*/nullptr);
   EXPECT_EQ(output_drag_op, ui::mojom::DragOperation::kMove);
   ASSERT_EQ(folder_c->children().size(), 1u);
-  EXPECT_EQ(folder_c->children()[0].get(), node_a);
+  EXPECT_EQ(folder_c->children()[0], node_a);
 
   views::MenuItemView* repopulated_c = find_item(bookmarks_item, u"Folder C");
   ASSERT_TRUE(repopulated_c);
@@ -6715,34 +6750,155 @@ TEST_F(ActionAppMenuTest, BookmarkSearchResultShowsContextMenu) {
   menu.CloseMenu();
 }
 
-TEST_F(ActionAppMenuTest, RecentTabsByDateHistoryInSidePanel) {
+TEST_F(ActionAppMenuTest, BookmarksDynamicMenuMiddleClick) {
   base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndEnableFeature(features::kByDateHistoryInSidePanel);
+  scoped_feature_list.InitAndEnableFeature(features::kChroMenuSearch);
 
-  testing::NiceMock<MockSidePanelUI> mock_side_panel_ui(
-      mock_window_interface_.GetUnownedUserDataHost());
+  ManagedBookmarkServiceFactory::GetInstance()->SetTestingFactory(
+      profile_.get(), ManagedBookmarkServiceFactory::GetDefaultFactory());
+  BookmarkModelFactory::GetInstance()->SetTestingFactory(
+      profile_.get(), BookmarkModelFactory::GetDefaultFactory());
+  BookmarkMergedSurfaceServiceFactory::GetInstance()->SetTestingFactory(
+      profile_.get(), BookmarkMergedSurfaceServiceFactory::GetDefaultFactory());
 
-  RecentTabsDynamicMenu dynamic_menu(&mock_window_interface_,
-                                     &mock_drag_and_drop_host_);
-  auto parent = actions::ActionItem::Builder().Build();
-  dynamic_menu.BuildRecentTabsActions(parent.get());
+  bookmarks::BookmarkModel* bookmark_model =
+      BookmarkModelFactory::GetForBrowserContext(profile_.get());
+  ASSERT_TRUE(bookmark_model);
+  bookmark_model->LoadEmptyForTest();
+  BookmarkMergedSurfaceService* bookmark_service =
+      BookmarkMergedSurfaceServiceFactory::GetForProfile(profile_.get());
+  ASSERT_TRUE(bookmark_service);
+  bookmark_service->LoadForTesting({});
 
-  const auto& children = parent->GetChildren().children();
-  ASSERT_GE(children.size(), 2u);
-  EXPECT_EQ(children[0]->GetActionItem()->GetActionId(), kActionShowHistory);
-  EXPECT_EQ(children[1]->GetActionItem()->GetActionId(),
-            kActionSidePanelShowHistory);
-  EXPECT_EQ(children[1]->GetActionItem()->GetText(),
-            l10n_util::GetStringUTF16(IDS_HISTORY_SHOW_SIDE_PANEL));
+  const bookmarks::BookmarkNode* bar_node = bookmark_model->bookmark_bar_node();
+  bookmark_model->AddURL(bar_node, 0, u"Bookmark A",
+                         GURL("https://a.example.com"));
+  const bookmarks::BookmarkNode* folder_b =
+      bookmark_model->AddFolder(bar_node, 1, u"Folder B");
+  bookmark_model->AddURL(folder_b, 0, u"Child B1",
+                         GURL("https://b1.example.com"));
+  bookmark_model->AddURL(bookmark_model->other_node(), 0, u"Other Bookmark",
+                         GURL("https://other.example.com"));
 
-  base::HistogramTester histogram_tester;
-  ActionAppMenuMetrics metrics;
-  metrics.OnMenuOpened();
-  metrics.LogMenuAction(children[1].get());
-  histogram_tester.ExpectBucketCount(
-      "WrenchMenu.MenuAction", MENU_ACTION_SHOW_HISTORY_CLUSTER_SIDE_PANEL, 1);
-  histogram_tester.ExpectTotalCount(
-      "WrenchMenu.TimeToAction.ShowHistoryClustersSidePanel", 1);
+  base::MockCallback<base::RepeatingClosure> on_menu_closed;
+  ActionAppMenu menu(&mock_window_interface_, on_menu_closed.Get());
+  menu.RunMenu(button_->button_controller(), views::MenuRunner::NO_FLAGS);
+  ASSERT_TRUE(menu.IsShowing());
+
+  views::MenuItemView* root = menu.root_menu_item_for_testing();
+  views::MenuItemView* bookmarks_item =
+      root->GetMenuItemByID(kActionBookmarksSubmenu);
+  ASSERT_TRUE(bookmarks_item);
+  menu.WillShowMenu(bookmarks_item);
+
+  auto find_item = [](views::MenuItemView* parent,
+                      const std::u16string& title) -> views::MenuItemView* {
+    for (views::MenuItemView* item : parent->GetSubmenu()->GetMenuItems()) {
+      if (item->title() == title) {
+        return item;
+      }
+    }
+    return nullptr;
+  };
+
+  views::MenuItemView* item_a = find_item(bookmarks_item, u"Bookmark A");
+  views::MenuItemView* folder_b_item = find_item(bookmarks_item, u"Folder B");
+  views::MenuItemView* other_folder_item =
+      find_item(bookmarks_item, bookmark_model->other_node()->GetTitle());
+  views::MenuItemView* bookmark_this_tab =
+      root->GetMenuItemByID(kActionBookmarkThisTab);
+  ASSERT_TRUE(item_a && folder_b_item && other_folder_item &&
+              bookmark_this_tab);
+
+  auto mouse_release = [](int flags, int changed) {
+    return ui::MouseEvent(ui::EventType::kMouseReleased, gfx::Point(),
+                          gfx::Point(), base::TimeTicks(), flags, changed);
+  };
+  const ui::MouseEvent middle_click =
+      mouse_release(ui::EF_MIDDLE_MOUSE_BUTTON, ui::EF_MIDDLE_MOUSE_BUTTON);
+  const ui::MouseEvent shift_middle_click =
+      mouse_release(ui::EF_MIDDLE_MOUSE_BUTTON | ui::EF_SHIFT_DOWN,
+                    ui::EF_MIDDLE_MOUSE_BUTTON);
+  const ui::MouseEvent left_click =
+      mouse_release(ui::EF_LEFT_MOUSE_BUTTON, ui::EF_LEFT_MOUSE_BUTTON);
+  const ui::MouseEvent right_click =
+      mouse_release(ui::EF_RIGHT_MOUSE_BUTTON, ui::EF_RIGHT_MOUSE_BUTTON);
+  const ui::MouseEvent command_left_click = mouse_release(
+      ui::EF_LEFT_MOUSE_BUTTON | ui::EF_COMMAND_DOWN, ui::EF_LEFT_MOUSE_BUTTON);
+  const ui::GestureEvent tap_event(
+      0, 0, ui::EF_NONE, base::TimeTicks(),
+      ui::GestureEventDetails(ui::EventType::kGestureTap));
+
+  // Root "Bookmarks and lists" and static items do not trigger on middle click.
+  EXPECT_FALSE(menu.IsTriggerableEvent(bookmarks_item, middle_click));
+  EXPECT_FALSE(menu.IsTriggerableEvent(bookmark_this_tab, middle_click));
+  EXPECT_FALSE(menu.ShouldExecuteCommandWithoutClosingMenu(
+      bookmark_this_tab->GetCommand(), middle_click));
+
+  // Bookmark URLs trigger on middle click and stay open only for
+  // kNewBackgroundTab mouse clicks.
+  EXPECT_TRUE(menu.IsTriggerableEvent(item_a, middle_click));
+  EXPECT_TRUE(menu.ShouldExecuteCommandWithoutClosingMenu(item_a->GetCommand(),
+                                                          middle_click));
+  EXPECT_TRUE(menu.IsTriggerableEvent(item_a, shift_middle_click));
+  EXPECT_FALSE(menu.ShouldExecuteCommandWithoutClosingMenu(item_a->GetCommand(),
+                                                           shift_middle_click));
+  EXPECT_TRUE(menu.IsTriggerableEvent(item_a, left_click));
+  EXPECT_FALSE(menu.ShouldExecuteCommandWithoutClosingMenu(item_a->GetCommand(),
+                                                           left_click));
+  EXPECT_FALSE(menu.IsTriggerableEvent(item_a, right_click));
+  EXPECT_TRUE(menu.IsTriggerableEvent(item_a, tap_event));
+  EXPECT_FALSE(menu.ShouldExecuteCommandWithoutClosingMenu(item_a->GetCommand(),
+                                                           tap_event));
+
+  // Bookmark folders trigger on middle click and Cmd/Win+click and close
+  // before executing.
+  EXPECT_TRUE(menu.IsTriggerableEvent(folder_b_item, middle_click));
+  EXPECT_FALSE(menu.ShouldExecuteCommandWithoutClosingMenu(
+      folder_b_item->GetCommand(), middle_click));
+  EXPECT_TRUE(menu.IsTriggerableEvent(folder_b_item, command_left_click));
+  EXPECT_FALSE(menu.IsTriggerableEvent(folder_b_item, left_click));
+
+  class RecordingNavigationWrapper
+      : public bookmarks::BookmarkNavigationWrapper {
+   public:
+    base::WeakPtr<content::NavigationHandle> NavigateTo(
+        NavigateParams* params) override {
+      navigations.emplace_back(params->url, params->disposition);
+      return nullptr;
+    }
+    std::vector<std::pair<GURL, ui::mojom::WindowOpenDisposition>> navigations;
+  } nav_wrapper;
+  bookmarks::BookmarkNavigationWrapper::SetInstanceForTesting(&nav_wrapper);
+
+  menu.ExecuteCommand(folder_b_item->GetCommand(), ui::EF_MIDDLE_MOUSE_BUTTON);
+  menu.ExecuteCommand(other_folder_item->GetCommand(),
+                      ui::EF_MIDDLE_MOUSE_BUTTON);
+  EXPECT_THAT(
+      nav_wrapper.navigations,
+      testing::ElementsAre(
+          std::make_pair(GURL("https://b1.example.com"),
+                         ui::mojom::WindowOpenDisposition::kNewBackgroundTab),
+          std::make_pair(GURL("https://other.example.com"),
+                         ui::mojom::WindowOpenDisposition::kNewBackgroundTab)));
+  bookmarks::BookmarkNavigationWrapper::SetInstanceForTesting(nullptr);
+
+  // Bookmark search results inherit middle-click behavior; action results do
+  // not.
+  menu.search_bar_for_testing()->SetText(u"Bookmark A");
+  views::MenuItemView* bookmark_result = find_item(root, u"Bookmark A");
+  ASSERT_TRUE(bookmark_result);
+  EXPECT_TRUE(menu.IsTriggerableEvent(bookmark_result, middle_click));
+  EXPECT_TRUE(menu.ShouldExecuteCommandWithoutClosingMenu(
+      bookmark_result->GetCommand(), middle_click));
+
+  menu.search_bar_for_testing()->SetText(u"Print");
+  views::MenuItemView* print_result = root->GetMenuItemByID(kActionPrint);
+  ASSERT_TRUE(print_result);
+  EXPECT_FALSE(menu.IsTriggerableEvent(print_result, middle_click));
+
+  EXPECT_CALL(on_menu_closed, Run()).Times(1);
+  menu.CloseMenu();
 }
 
 TEST_F(ActionAppMenuTest, CreateOtherDeviceTabsActionsWithDevices) {
@@ -7379,10 +7535,11 @@ TEST_F(ActionAppMenuWithSearchTest,
 
 TEST_F(ActionAppMenuWithSearchTest,
        SearchResultSelectionRecordsCategoryAndPositionAcrossSections) {
-  actions::ActionItem* print_action = actions::ActionManager::Get().FindAction(
-      kActionPrint, browser_actions_->root_action_item());
-  ASSERT_NE(print_action, nullptr);
-  print_action->SetText(u"Target Action");
+  actions::ActionItem* translate_action =
+      actions::ActionManager::Get().FindAction(
+          kActionShowTranslate, browser_actions_->root_action_item());
+  ASSERT_NE(translate_action, nullptr);
+  translate_action->SetText(u"Target Action");
 
   base::MockCallback<base::RepeatingClosure> on_menu_closed;
   ActionAppMenu menu(&mock_window_interface_, on_menu_closed.Get());
@@ -7431,7 +7588,7 @@ TEST_F(ActionAppMenuWithSearchTest,
   ASSERT_EQ(clickable_results.size(), 4u);
 
   base::HistogramTester histogram_tester;
-  EXPECT_CALL(mock_action_invoked_, Call(kActionPrint, _, _));
+  EXPECT_CALL(mock_action_invoked_, Call(kActionShowTranslate, _, _));
   for (views::MenuItemView* item : clickable_results) {
     menu.ExecuteCommand(item->GetCommand(), ui::EF_NONE);
   }
@@ -7593,7 +7750,8 @@ TEST_F(ActionAppMenuWithSearchTest, SessionOutcomeClickedResultCategories) {
   RecentTabsDynamicMenu recent_tabs_menu(&mock_window_interface_,
                                          &mock_drag_and_drop_host_);
   auto run_click_outcome = [&](auto&& populate, std::u16string_view query,
-                               WrenchMenuSearchSessionOutcome expected) {
+                               WrenchMenuSearchSessionOutcome expected,
+                               std::u16string_view expected_title = {}) {
     base::MockCallback<base::RepeatingClosure> on_menu_closed;
     ActionAppMenu menu(&mock_window_interface_, on_menu_closed.Get());
     populate();
@@ -7605,10 +7763,12 @@ TEST_F(ActionAppMenuWithSearchTest, SessionOutcomeClickedResultCategories) {
     ASSERT_NE(menu.search_bar_for_testing(), nullptr);
     menu.search_bar_for_testing()->SetText(query);
 
+    const std::u16string_view target_title =
+        expected_title.empty() ? query : expected_title;
     views::MenuItemView* match = nullptr;
     for (views::MenuItemView* item :
          menu.root_menu_item_for_testing()->GetSubmenu()->GetMenuItems()) {
-      if (item->title() == query) {
+      if (item->title() == target_title) {
         match = item;
         break;
       }
@@ -7626,8 +7786,9 @@ TEST_F(ActionAppMenuWithSearchTest, SessionOutcomeClickedResultCategories) {
   {
     SCOPED_TRACE("Action");
     EXPECT_CALL(mock_action_invoked_, Call(kActionPrint, _, _));
-    run_click_outcome([] {}, u"Print",
-                      WrenchMenuSearchSessionOutcome::kClickedAction);
+    run_click_outcome(
+        [] {}, u"Print", WrenchMenuSearchSessionOutcome::kClickedAction,
+        gfx::RemoveAccelerator(l10n_util::GetStringUTF16(IDS_PRINT)));
   }
   {
     SCOPED_TRACE("Bookmark");

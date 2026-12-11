@@ -441,7 +441,7 @@ class CaptionBubbleLabel : public views::Label {
   // `GetRequiredLines()` and `GetTextIndexOfLine()` wrap against the current
   // maximum width before layout runs.
   void RefreshDisplayWidth() {
-    if (base::FeatureList::IsEnabled(captions::kLiveCaptionScrollable) &&
+    if (base::FeatureList::IsEnabled(media::kLiveCaptionScrollable) &&
         GetMaximumWidth() > 0) {
       std::ignore = GetHeightForWidth(GetMaximumWidth());
     }
@@ -468,7 +468,7 @@ class CaptionBubbleLabel : public views::Label {
   // full-bounds requests so focusing the label does not jump the scroll
   // position back to the top.
   void ScrollRectToVisible(const gfx::Rect& rect) override {
-    if (base::FeatureList::IsEnabled(captions::kLiveCaptionScrollable) &&
+    if (base::FeatureList::IsEnabled(media::kLiveCaptionScrollable) &&
         rect == GetLocalBounds()) {
       return;
     }
@@ -480,7 +480,7 @@ class CaptionBubbleLabel : public views::Label {
   // Resolve virtual caption line targets to their line bounds so screen readers
   // can scroll individual lines into view.
   bool HandleAccessibleAction(const ui::AXActionData& action_data) override {
-    if (base::FeatureList::IsEnabled(captions::kLiveCaptionScrollable) &&
+    if (base::FeatureList::IsEnabled(media::kLiveCaptionScrollable) &&
         action_data.action == ax::mojom::Action::kScrollToMakeVisible) {
       if (views::AXVirtualView* virtual_view =
               views::AXVirtualView::GetFromId(action_data.target_node_id);
@@ -827,7 +827,8 @@ CaptionBubble::CaptionBubble(
     CaptionBubbleSettings* caption_bubble_settings,
     std::unique_ptr<TranslationViewWrapperBase> translation_view_wrapper,
     const std::string& application_locale,
-    base::OnceClosure destroyed_callback)
+    base::OnceClosure destroyed_callback,
+    base::RepeatingClosure live_caption_language_changed_callback)
     : views::BubbleDialogDelegateView(nullptr,
                                       views::BubbleBorder::TOP_LEFT,
                                       views::BubbleBorder::DIALOG_SHADOW,
@@ -835,6 +836,8 @@ CaptionBubble::CaptionBubble(
       caption_bubble_settings_(caption_bubble_settings),
       translation_view_wrapper_(std::move(translation_view_wrapper)),
       destroyed_callback_(std::move(destroyed_callback)),
+      live_caption_language_changed_callback_(
+          std::move(live_caption_language_changed_callback)),
       application_locale_(application_locale),
       is_expanded_(caption_bubble_settings_->GetLiveCaptionBubbleExpanded()),
       controls_animation_(this),
@@ -1186,21 +1189,39 @@ void CaptionBubble::UpdateScrollControlsVisibility() {
       show_jump_to_bottom ? 1.0f : controls_animation_.GetCurrentValue());
 }
 
-void CaptionBubble::OnContentsScrolled() {
+void CaptionBubble::UpdateScrollPausedState(bool record_metrics) {
   if (!IsScrollabilityEnabled() || !model_ || !scrollable_->GetVisible()) {
     return;
   }
-  is_scroll_paused_ = scrollable_->vertical_scroll_bar()->GetVisible() &&
+  const bool was_scroll_paused = is_scroll_paused_;
+  const bool scrollbar_visible =
+      scrollable_->vertical_scroll_bar()->GetVisible();
+  is_scroll_paused_ = scrollbar_visible &&
                       scrollable_->CurrentOffset().y() <
                           scrollable_->vertical_scroll_bar()->GetMaxPosition();
+  if (record_metrics) {
+    if (!was_scroll_paused && is_scroll_paused_) {
+      base::UmaHistogramEnumeration(
+          "Accessibility.LiveCaption.ScrollInteraction",
+          ScrollInteraction::kScrolledAwayFromBottom);
+    } else if (was_scroll_paused && !is_scroll_paused_ && scrollbar_visible) {
+      base::UmaHistogramEnumeration(
+          "Accessibility.LiveCaption.ScrollInteraction",
+          ScrollInteraction::kReturnedToBottomByScroll);
+    }
+  }
   UpdateScrollControlsVisibility();
+}
+
+void CaptionBubble::OnContentsScrolled() {
+  UpdateScrollPausedState(/*record_metrics=*/true);
 }
 
 void CaptionBubble::OnScrollViewLayoutComplete() {
   const float old_y = scrollable_->CurrentOffset().y();
   MaybeScrollToBottom();
   if (scrollable_->CurrentOffset().y() == old_y) {
-    OnContentsScrolled();
+    UpdateScrollPausedState(/*record_metrics=*/false);
   }
 }
 
@@ -1359,10 +1380,15 @@ void CaptionBubble::CaptionSettingsButtonPressed() {
 }
 
 void CaptionBubble::JumpToBottomButtonPressed() {
+  // Clear `is_scroll_paused_` before `ScrollByAmount()`, which synchronously
+  // runs `OnContentsScrolled()`, so `kReturnedToBottomByScroll` is not also
+  // recorded.
   is_scroll_paused_ = false;
+  base::UmaHistogramEnumeration("Accessibility.LiveCaption.ScrollInteraction",
+                                ScrollInteraction::kJumpToBottomClicked);
   scrollable_->vertical_scroll_bar()->ScrollByAmount(
       views::ScrollBar::ScrollAmount::kEnd);
-  OnContentsScrolled();
+  UpdateScrollPausedState(/*record_metrics=*/false);
 }
 
 void CaptionBubble::SetModel(CaptionBubbleModel* model) {
@@ -1379,13 +1405,13 @@ void CaptionBubble::SetModel(CaptionBubbleModel* model) {
   if (model_) {
     model_->SetObserver(this);
     back_to_tab_button_->SetVisible(model_->GetContext()->IsActivatable());
-    translation_view_wrapper_->UpdateLanguageLabel();
-  } else {
-    if (IsScrollabilityEnabled()) {
-      label_->SetText(std::u16string());
-    }
-    UpdateBubbleVisibility();
+  } else if (IsScrollabilityEnabled()) {
+    label_->SetText(std::u16string());
   }
+  // The translation view is shared by all models, so it has to be updated to
+  // the language of the new model. This redraws the bubble, which hides it if
+  // there is no model.
+  OnAutoDetectedLanguageChanged();
 }
 
 void CaptionBubble::AnimationProgressed(const gfx::Animation* animation) {
@@ -1465,10 +1491,8 @@ void CaptionBubble::OnLanguagePackInstalled() {
 }
 
 void CaptionBubble::OnAutoDetectedLanguageChanged() {
-  std::string auto_detected_language_code =
-      model_->GetAutoDetectedLanguageCode();
   translation_view_wrapper_->OnAutoDetectedLanguageChanged(
-      auto_detected_language_code);
+      model_ ? model_->GetAutoDetectedLanguageCode() : std::string());
 }
 
 bool CaptionBubble::ThemeColorsChanged() {
@@ -1825,6 +1849,17 @@ void CaptionBubble::UpdateLanguageDirection(
           : gfx::HorizontalAlignment::ALIGN_LEFT);
 }
 
+void CaptionBubble::OnLiveCaptionLanguageChanged() {
+  // Speech recognition restarts in the new Live Caption language, so the
+  // language that was detected before no longer applies. Clear without
+  // notifying the observer because TranslationViewWrapperBase updates the view
+  // immediately after this callback returns.
+  if (model_) {
+    model_->ClearAutoDetectedLanguage();
+  }
+  live_caption_language_changed_callback_.Run();
+}
+
 void CaptionBubble::RepositionInContextRect(CaptionBubbleModel::Id model_id,
                                             const gfx::Rect& context_rect) {
   // We shouldn't reposition ourselves into the context rect of a model that is
@@ -2114,7 +2149,7 @@ void CaptionBubble::UpdateAccessibleName() {
 }
 
 bool CaptionBubble::IsScrollabilityEnabled() const {
-  return base::FeatureList::IsEnabled(captions::kLiveCaptionScrollable);
+  return base::FeatureList::IsEnabled(media::kLiveCaptionScrollable);
 }
 
 BEGIN_METADATA(CaptionBubble)

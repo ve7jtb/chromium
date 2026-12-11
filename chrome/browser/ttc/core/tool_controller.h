@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_TTC_CORE_TOOL_CONTROLLER_H_
 #define CHROME_BROWSER_TTC_CORE_TOOL_CONTROLLER_H_
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -20,7 +21,9 @@
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/tools/get_pointer/pointer_snapshot.h"
 #include "components/actor/core/actor_surface_handle.h"
+#include "components/actor/core/shared_types.h"
 #include "components/actor/public/mojom/actor_types.mojom-forward.h"
+#include "components/optimization_guide/content/browser/page_content_proto_provider.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/ttc/app/public/tool_types.h"
 #include "url/gurl.h"
@@ -51,11 +54,15 @@ class ToolController {
   explicit ToolController(SessionControllerImpl& session_controller);
   ~ToolController();
 
-  // Queues the calls in `tool_calls` to run one at a time, in order. Once one
-  // fails, the rest are answered with an error instead of being run. If an
-  // earlier batch is still running, the whole batch is rejected instead: each
-  // call is answered with a `kExecutorBusy` error without being run.
-  // `tool_calls` must not be empty.
+  // Starts a new model turn so subsequent batches are no longer blocked by a
+  // failure in an earlier turn.
+  void OnModelTurnStarted();
+
+  // Queues the calls in `tool_calls` to run one at a time, in order. If an
+  // earlier batch is still running, the new calls are queued after it rather
+  // than rejected. Once a call fails, all remaining queued calls and any
+  // subsequent batches from the same model turn are answered with
+  // `kActionsCancelled` instead of being run. `tool_calls` must not be empty.
   void ProcessToolCallBatch(std::vector<PendingToolCall> tool_calls);
 
   // Returns the definitions of the tools this controller can execute, for
@@ -85,8 +92,14 @@ class ToolController {
 
   // Tool implementations. Please keep sorted, with a tool's completion
   // callbacks directly after it.
-  void ClickElement(const base::DictValue& arguments,
-                    ToolResponseCallback callback);
+  void Click(const base::DictValue& arguments, ToolResponseCallback callback);
+#if !BUILDFLAG(IS_ANDROID)
+  void OnClickPageContentFetched(
+      actor::ActorSurfaceHandle surface_handle,
+      actor::PageTarget page_target,
+      ToolResponseCallback callback,
+      optimization_guide::AIPageContentResultOrError result);
+#endif
   void CloseCurrentTab(ToolResponseCallback callback);
   void CloseCurrentWindow(ToolResponseCallback callback);
   void CloseGeminiPanel(ToolResponseCallback callback);
@@ -107,6 +120,7 @@ class ToolController {
   void OnGetPointerDone(base::ElapsedTimer timer,
                         ToolResponseCallback callback,
                         ToolResponse response);
+  // Only called if `kTtcGetScreenshot` is enabled.
   void GetScreenshot(ToolResponseCallback callback);
   void GoBack(ToolResponseCallback callback);
   void GoForward(ToolResponseCallback callback);
@@ -165,16 +179,28 @@ class ToolController {
                          std::vector<actor::ToolResultWithLatencyInfo> results,
                          actor::TabObservationStrategy strategy);
 
+  struct QueuedToolCall {
+    PendingToolCall call;
+    uint64_t turn = 0;
+  };
+
   // Owns this object.
   const raw_ref<SessionControllerImpl> session_controller_;
 
   // The tool call that's currently running, if any.
-  std::optional<PendingToolCall> in_flight_tool_call_;
+  std::optional<QueuedToolCall> in_flight_tool_call_;
 
   // Tool calls waiting to run, in the order they were received. If this is
   // non-empty and no call is in flight, the front call is about to run from a
   // posted task.
-  base::circular_deque<PendingToolCall> pending_tool_calls_;
+  base::circular_deque<QueuedToolCall> pending_tool_calls_;
+
+  // Incremented each time `OnModelTurnStarted()` begins a new model turn.
+  uint64_t current_turn_ = 0;
+
+  // Whether any tool call in `current_turn_` has failed. Remaining or
+  // subsequent calls from a failed turn are cancelled without running.
+  bool current_turn_failed_ = false;
 
   base::WeakPtrFactory<ToolController> weak_factory_{this};
 };

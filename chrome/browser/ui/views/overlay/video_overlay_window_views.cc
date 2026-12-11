@@ -1446,7 +1446,7 @@ void VideoOverlayWindowViews::OnRootViewReady() {
                                  wm::HighlightBorderType::kCentered);
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
-  GetRootView()->SetPaintToLayer(ui::LAYER_TEXTURED);
+  GetRootView()->SetPaintToLayer(ui::LAYER_NOT_DRAWN);
   GetRootView()->layer()->SetName("VideoOverlayWindowViews:RootView");
   GetRootView()->layer()->SetMasksToBounds(true);
 
@@ -1881,9 +1881,9 @@ gfx::Rect VideoOverlayWindowViews::GetBounds() {
 }
 
 void VideoOverlayWindowViews::UpdateNaturalSize(const gfx::Size& natural_size) {
-  // TODO(crbug.com/576771786): CHECK-exclusion: Convert to a CHECK once we are
-  // confident it won't be triggered.
-  DCHECK(!natural_size.IsEmpty());
+  if (natural_size.IsEmpty()) {
+    return;
+  }
   natural_size_ = natural_size;
   SetAspectRatio(gfx::SizeF(natural_size_));
 

@@ -82,9 +82,7 @@
   E(kActionNewTabToRight, IDC_NEW_TAB_TO_RIGHT) \
   E(kActionSaveAutofillAddress, IDC_SAVE_AUTOFILL_ADDRESS) \
   E(kActionOffersAndRewardsForPage, IDC_OFFERS_AND_REWARDS_FOR_PAGE) \
-  E(kActionSharingHub, IDC_SHARING_HUB) \
   E(kActionFilledCardInformation, IDC_FILLED_CARD_INFORMATION) \
-  E(kActionSharingHubScreenshot, IDC_SHARING_HUB_SCREENSHOT) \
   E(kActionVirtualCardEnroll, IDC_VIRTUAL_CARD_ENROLL) \
   E(kActionAutofillMandatoryReauth, IDC_AUTOFILL_MANDATORY_REAUTH) \
   E(kActionShowMemorySaverChip) \
@@ -346,7 +344,6 @@
   E(kActionSidePanelShowGlic) \
   E(kActionSidePanelShowContextualTasks) \
   E(kActionSidePanelShowHistoryCluster, IDC_SHOW_HISTORY_CLUSTERS_SIDE_PANEL) \
-  E(kActionSidePanelShowHistory, IDC_SHOW_HISTORY_SIDE_PANEL) \
   E(kActionSidePanelShowLens) \
   E(kActionSidePanelShowLensOverlayResults) \
   E(kActionSidePanelShowReadAnything) \
@@ -422,7 +419,8 @@
   E(kActionDeveloperSubmenu, IDC_DEVELOPER_MENU)                               \
   E(kActionExtensionsSubmenu, IDC_EXTENSIONS_SUBMENU)                          \
   E(kActionSkillsAndExtensionsSubmenu, IDC_SKILLS_AND_EXTENSIONS_MENU)         \
-  E(kActionContextualTasksSubmenu, IDC_CONTEXTUAL_TASKS_MENU)
+  E(kActionContextualTasksSubmenu, IDC_CONTEXTUAL_TASKS_MENU)                  \
+  E(kActionUpgradeSubmenu)
 
 #define CHROME_ACTION_IDS \
     CHROME_COMMON_ACTION_IDS \

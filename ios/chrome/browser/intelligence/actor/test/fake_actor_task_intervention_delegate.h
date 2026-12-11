@@ -27,6 +27,10 @@
 // upon receiving a clarification request. Defaults to nil.
 @property(nonatomic, copy) NSString* autoClarificationAnswer;
 
+// When set to YES, automatically starts and completes takeover immediately upon
+// receiving a takeover request. Defaults to NO.
+@property(nonatomic, assign) BOOL autoCompleteTakeover;
+
 // When set to YES, automatically invokes the callback with the first
 // suggestion and `shouldStorePermission = NO`. Defaults to NO.
 @property(nonatomic, assign) BOOL autoSelectFirstSuggestion;
@@ -42,6 +46,14 @@
 // A callback invoked synchronously right after the clarification callback is
 // executed.
 @property(nonatomic, copy) ProceduralBlock onClarificationCompleted;
+
+// A callback invoked synchronously right after the takeover start callback is
+// executed.
+@property(nonatomic, copy) ProceduralBlock onUserTakeoverStarted;
+
+// A callback invoked synchronously right after the takeover callback is
+// executed.
+@property(nonatomic, copy) ProceduralBlock onUserTakeoverCompleted;
 
 // Whether `requestUserInterventionWithTitle:...` was called.
 @property(nonatomic, readonly) BOOL requestConfirmationCalled;
@@ -78,15 +90,6 @@
 // Whether an unhandled navigation confirmation callback is currently pending.
 @property(nonatomic, readonly) BOOL hasPendingNavigationConfirmation;
 
-// Invokes the stored navigation confirmation callback with `confirmed` and
-// clears it.
-- (void)runNavigationConfirmationCompletion:(BOOL)confirmed;
-
-// Invokes the stored navigation confirmation callback with `error` and clears
-// it.
-- (void)failNavigationConfirmationWithError:
-    (actor::InterventionDelegateError)error;
-
 // The message received in the last
 // `actorTask:requestClarificationWithMessage:callback:` call, or nil if it was
 // never called.
@@ -94,6 +97,21 @@
 
 // Whether an unhandled clarification callback is currently pending.
 @property(nonatomic, readonly) BOOL hasPendingClarification;
+
+// Whether `actorTask:requestUserTakeoverWithMessage:startCallback:
+// completionCallback:` was called.
+@property(nonatomic, readonly) BOOL requestUserTakeoverCalled;
+
+// The message received in the last
+// `actorTask:requestUserTakeoverWithMessage:startCallback:completionCallback:`
+// call, or nil if it was never called.
+@property(nonatomic, copy, readonly) NSString* userTakeoverMessage;
+
+// Whether an unhandled user takeover start callback is currently pending.
+@property(nonatomic, readonly) BOOL hasPendingUserTakeoverStart;
+
+// Whether an unhandled user takeover callback is currently pending.
+@property(nonatomic, readonly) BOOL hasPendingUserTakeover;
 
 // Resets `requestConfirmationCalled` to NO.
 - (void)resetRequestConfirmationCalled;
@@ -120,6 +138,24 @@
 // Invokes the stored suggestion callback with `error` and clears it.
 - (void)failSuggestionSelectionWithError:
     (actor::InterventionDelegateError)error;
+
+// Invokes the stored navigation confirmation callback with `confirmed` and
+// clears it.
+- (void)runNavigationConfirmationCompletion:(BOOL)confirmed;
+
+// Invokes the stored navigation confirmation callback with `error` and clears
+// it.
+- (void)failNavigationConfirmationWithError:
+    (actor::InterventionDelegateError)error;
+
+// Invokes the stored takeover start callback and clears it.
+- (void)runUserTakeoverStarted;
+
+// Invokes the stored takeover callback and clears it.
+- (void)runUserTakeoverCompletion;
+
+// Invokes the stored takeover callback with `error` and clears it.
+- (void)failUserTakeoverWithError:(actor::InterventionDelegateError)error;
 
 @end
 

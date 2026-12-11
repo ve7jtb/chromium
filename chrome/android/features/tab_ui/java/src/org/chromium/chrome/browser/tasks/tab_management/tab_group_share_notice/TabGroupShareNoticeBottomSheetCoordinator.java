@@ -15,6 +15,7 @@ import org.chromium.build.annotations.NullMarked;
 import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
+import org.chromium.components.browser_ui.bottomsheet.BottomSheetController.ShowContentResult;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController.StateChangeReason;
 import org.chromium.components.feature_engagement.FeatureConstants;
 import org.chromium.components.feature_engagement.Tracker;
@@ -27,8 +28,13 @@ public class TabGroupShareNoticeBottomSheetCoordinator {
     private @MonotonicNonNull TabGroupShareNoticeBottomSheetView mView;
 
     interface TabGroupShareNoticeBottomSheetCoordinatorDelegate {
-        /** Requests to show the bottom sheet content. */
-        boolean requestShowContent();
+        /**
+         * Requests to show the bottom sheet content.
+         *
+         * @return A {@link ShowContentResult} describing the outcome.
+         */
+        @ShowContentResult
+        int requestShowContent();
 
         /** Hides the bottom sheet. */
         void hide(@StateChangeReason int hideReason);
@@ -59,8 +65,19 @@ public class TabGroupShareNoticeBottomSheetCoordinator {
         assumeNonNull(mView);
         return new TabGroupShareNoticeBottomSheetCoordinatorDelegate() {
             @Override
-            public boolean requestShowContent() {
-                return mBottomSheetController.requestShowContent(mView, /* animate= */ true);
+            public @ShowContentResult int requestShowContent() {
+                @ShowContentResult
+                int result =
+                        mBottomSheetController.requestShowContentWithResult(
+                                mView, /* animate= */ true);
+                if (result == ShowContentResult.SHOWN && !shouldDisplayNotice()) {
+                    // Roll back immediately if triggering is declined (e.g. tracking-only configs);
+                    // BottomSheetController has no dry-run query to avoid brief show side effects.
+                    mBottomSheetController.hideContent(
+                            mView, /* animate= */ false, StateChangeReason.NONE);
+                    return ShowContentResult.FAILED;
+                }
+                return result;
             }
 
             @Override
@@ -78,7 +95,12 @@ public class TabGroupShareNoticeBottomSheetCoordinator {
 
     /** Requests to show the bottom sheet content. */
     public void requestShowContent() {
-        if (!shouldDisplayNotice()) return;
+        // Skip requesting the notice while another sheet is active: avoids inflating the view
+        // unnecessarily and prevents starting a content swap that hideContent() cannot cancel if
+        // shouldDisplayNotice() later declines.
+        if (mBottomSheetController.getCurrentSheetContent() != null || !wouldDisplayNotice()) {
+            return;
+        }
         mView = new TabGroupShareNoticeBottomSheetView(mContext);
 
         TabGroupShareNoticeBottomSheetCoordinatorDelegate delegate = initDelegate();
@@ -90,7 +112,12 @@ public class TabGroupShareNoticeBottomSheetCoordinator {
         mediator.requestShowContent();
     }
 
-    /** Returns whether the user has read the notice. */
+    /** Returns whether the notice would be eligible to display without consuming the trigger. */
+    private boolean wouldDisplayNotice() {
+        return mTracker.wouldTriggerHelpUi(FeatureConstants.TAB_GROUP_SHARE_NOTICE_FEATURE);
+    }
+
+    /** Triggers the IPH and returns whether the notice should be displayed. */
     private boolean shouldDisplayNotice() {
         return mTracker.shouldTriggerHelpUi(FeatureConstants.TAB_GROUP_SHARE_NOTICE_FEATURE);
     }

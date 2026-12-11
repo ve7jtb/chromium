@@ -1024,11 +1024,15 @@ shared_gpu.ci.linux_builder(
                     },
                 ),
             ),
-            "webgl2_conformance_gles_passthrough_tests": targets.mixin(
-                swarming = targets.swarming(
-                    shards = 30,
+            "webgl2_conformance_gles_passthrough_tests": [
+                targets.mixin(
+                    swarming = targets.swarming(
+                        shards = 30,
+                    ),
                 ),
-            ),
+                # Runs out of disk space on e4 bots with limited SSDs
+                "no_ssd",
+            ],
         },
     ),
     targets_settings = targets.settings(
@@ -1069,6 +1073,7 @@ shared_gpu.ci.linux_builder(
         android_config = builder_config.android_config(
             config = "base_config",
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -1117,6 +1122,7 @@ shared_gpu.ci.linux_builder(
         android_config = builder_config.android_config(
             config = "base_config",
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -1156,6 +1162,7 @@ shared_gpu.ci.linux_builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.LINUX,
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -1196,6 +1203,7 @@ shared_gpu.ci.linux_builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.LINUX,
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -1326,6 +1334,7 @@ shared_gpu.ci.mac_builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.MAC,
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -1399,6 +1408,7 @@ shared_gpu.ci.mac_builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.MAC,
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -3253,6 +3263,19 @@ ci.thin_tester(
                     },
                 ),
             ),
+            "trace_test": targets.mixin(
+                # TODO(crbug.com/453961754): fix slowdown in trace_test and remove this sharding
+                swarming = targets.swarming(
+                    shards = 2,
+                ),
+            ),
+            "webgl2_conformance_d3d11_passthrough_tests": targets.mixin(
+                swarming = targets.swarming(
+                    # TODO(crbug.com/592268894): Remove this override once WebGL
+                    # sharding is audited across the entire fleet.
+                    shards = 4,
+                ),
+            ),
         },
     ),
     targets_settings = targets.settings(
@@ -3757,9 +3780,6 @@ ci.thin_tester(
                     },
                 ),
             ),
-            "xr_browser_tests": targets.remove(
-                reason = "crbug.com/570690123",
-            ),
         },
     ),
     targets_settings = targets.settings(
@@ -3962,6 +3982,7 @@ gpu_fyi_windows_builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.WIN,
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [

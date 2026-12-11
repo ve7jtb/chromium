@@ -520,7 +520,6 @@ source_set("browser_tests") {
     "cloud/cloud_policy_manager_browsertest.cc",
     "cloud/device_management_service_browsertest.cc",
     "test/accessibility_policy_browsertest.cc",
-    "test/default_sensors_setting_policy_handler_browsertest.cc",
   ]
 
   data_deps = [ "//components/policy:policy_templates" ]
@@ -565,7 +564,6 @@ source_set("browser_tests") {
     "//content/test:test_support",
     "//google_apis",
     "//net",
-    "//services/device/public/cpp:device_features",
     "//services/network:test_support",
     "//services/network/public/cpp",
     "//services/network/public/mojom",
@@ -614,7 +612,6 @@ source_set("browser_tests") {
       "test/gen_ai_vc_background_policy_browsertest.cc",
       "test/gen_ai_wallpaper_policy_browsertest.cc",
       "test/orca_policy_browsertest.cc",
-      "test/power_sounds_policy_browsertest.cc",
       "test/privacy_hub_policy_browsertest.cc",
       "test/screenshot_policy_browsertest.cc",
       "test/session_length_limit_policy_browsertest.cc",
@@ -703,9 +700,6 @@ source_set("browser_tests") {
       "cloud/chrome_browser_cloud_management_browsertest_delegate_desktop.cc",
       "cloud/chrome_browser_cloud_management_browsertest_delegate_desktop.h",
       "test/hardware_acceleration_mode_enabled_browsertest.cc",
-
-      # Chrome OS does not support this policy.
-      "test/native_messaging_policy_browsertest.cc",
       "test/swiftshader_enabled_browsertest.cc",
     ]
   }
@@ -755,6 +749,7 @@ source_set("browser_tests") {
       "policy_initialization_browsertest.cc",
       "test/cast_policy_browsertest.cc",
       "test/content_settings_policy_browsertest.cc",
+      "test/default_notifications_setting_browsertest.cc",
       "test/default_search_provider_policy_browsertest.cc",
       "test/force_google_safe_search_policy_browsertest.cc",
       "test/history_clusters_policy_browsertest.cc",
@@ -844,6 +839,7 @@ source_set("platform_browser_tests") {
     "test/file_system_write_blocked_for_urls_policy_browsertest.cc",
     "test/media_stream_policy_browsertest.cc",
     "test/policy_refresh_rate_browsertest.cc",
+    "test/tab_discarding_exceptions_policy_browsertest.cc",
   ]
 
   deps = [
@@ -854,6 +850,7 @@ source_set("platform_browser_tests") {
     "//chrome/browser/autocomplete",
     "//chrome/browser/content_settings:content_settings_factory",
     "//chrome/browser/media/webrtc",
+    "//chrome/browser/performance_manager",
     "//chrome/browser/policy",
     "//chrome/browser/profiles:misc",
     "//chrome/browser/profiles:profile",
@@ -867,6 +864,7 @@ source_set("platform_browser_tests") {
     "//components/content_settings/core/common",
     "//components/enterprise:test_support",
     "//components/omnibox/browser",
+    "//components/performance_manager",
     "//components/permissions",
     "//components/permissions:test_support",
     "//components/policy:generated",
@@ -909,6 +907,7 @@ source_set("unit_tests") {
     "cloud/cloud_policy_invalidator_unittest.cc",
     "cloud/fm_registration_token_uploader_unittest.cc",
     "cloud/user_cloud_policy_invalidator_unittest.cc",
+    "default_sensors_setting_policy_handler_unittest.cc",
     "homepage_location_policy_handler_unittest.cc",
     "isolate_origins_policy_handler_unittest.cc",
     "javascript_policy_handler_unittest.cc",
@@ -963,7 +962,9 @@ source_set("unit_tests") {
     "//components/reporting/util:test_callbacks_support",
     "//components/site_isolation",
     "//components/skills/public",
+    "//crypto",
     "//extensions/buildflags",
+    "//services/device/public/cpp:device_features",
     "//testing/gmock",
     "//testing/gtest",
   ]
@@ -1383,6 +1384,7 @@ source_set("impl") {
     "//chrome/browser/profiles",
     "//chrome/browser/profiles:policy_handlers",
     "//chrome/browser/search",
+    "//chrome/browser/sessions",
     "//chrome/browser/spellchecker",
     "//chrome/browser/ssl",
     "//chrome/browser/ui/side_search",
@@ -1396,6 +1398,7 @@ source_set("impl") {
     "//components/collaboration/public:prefs",
     "//components/commerce/core:pref_names",
     "//components/content_settings/core/browser",
+    "//components/content_settings/core/browser:auto_select_certificate_policy_handler",
     "//components/content_settings/core/common:pref_names",
     "//components/contextual_search:policy_handler",
     "//components/contextual_search:prefs",

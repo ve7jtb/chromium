@@ -60,14 +60,15 @@
 #include "gpu/command_buffer/service/shared_image/d3d_image_backing_factory.h"
 #endif  // BUILDFLAG(IS_WIN)
 
-namespace gpu {
-namespace gles2 {
+namespace gpu::gles2 {
 
 BASE_FEATURE(kEnforceSharedImageAccessForGLReads,
              base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kRestrictSharedImageAttachmentsToColorAttachments,
              base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kRejectUnclearedSharedImageOnClearFailure,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+BASE_FEATURE(kRejectZeroPassthroughServiceIds,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 namespace {
@@ -862,6 +863,12 @@ void PassthroughResources::SharedImageData::EnsureClear(
     return;
   }
 
+  if (!representation_->usage().Has(SHARED_IMAGE_USAGE_GLES2_WRITE)) {
+    // TODO(crbug.com/586662561): Use DwC to see if any real world usecases
+    // trigger this violation before permanently restricting it.
+    base::debug::DumpWithoutCrashing();
+  }
+
   bool all_layers_cleared = true;
   {
     // Allow uncleared access as we're going to clear the image.
@@ -878,6 +885,11 @@ void PassthroughResources::SharedImageData::EnsureClear(
     }
 
     auto texture = representation_->GetTexturePassthrough();
+    if ((!texture || texture->service_id() == 0) &&
+        base::FeatureList::IsEnabled(kRejectZeroPassthroughServiceIds)) {
+      impl->FlushErrors();
+      return;
+    }
     const bool use_oes_draw_buffers_indexed =
         impl->features().oes_draw_buffers_indexed;
     bool has_rasterizer_discard =
@@ -901,51 +913,56 @@ void PassthroughResources::SharedImageData::EnsureClear(
     // texture to it.
     GLuint fbo = 0;
     api->glGenFramebuffersEXTFn(1, &fbo);
-    api->glBindFramebufferEXTFn(GL_FRAMEBUFFER, fbo);
-    api->glBindTextureFn(texture->target(), texture->service_id());
-
-    // Clear the bound framebuffer.
-    api->glClearColorFn(0, 0, 0, 0);
-    if (use_oes_draw_buffers_indexed) {
-      api->glColorMaskiOESFn(0, true, true, true, true);
+    if (fbo == 0 &&
+        base::FeatureList::IsEnabled(kRejectZeroPassthroughServiceIds)) {
+      all_layers_cleared = false;
     } else {
-      api->glColorMaskFn(true, true, true, true);
-    }
-    api->glDisableFn(GL_SCISSOR_TEST);
-    if (has_rasterizer_discard) {
-      api->glDisableFn(GL_RASTERIZER_DISCARD);
-    }
+      api->glBindFramebufferEXTFn(GL_FRAMEBUFFER, fbo);
+      api->glBindTextureFn(texture->target(), texture->service_id());
 
-    if (texture->target() == GL_TEXTURE_2D_ARRAY) {
-      const uint32_t layers = representation_->array_layers();
-      for (uint32_t layer = 0; layer < layers; ++layer) {
+      // Clear the bound framebuffer.
+      api->glClearColorFn(0, 0, 0, 0);
+      if (use_oes_draw_buffers_indexed) {
+        api->glColorMaskiOESFn(0, true, true, true, true);
+      } else {
+        api->glColorMaskFn(true, true, true, true);
+      }
+      api->glDisableFn(GL_SCISSOR_TEST);
+      if (has_rasterizer_discard) {
+        api->glDisableFn(GL_RASTERIZER_DISCARD);
+      }
+
+      if (texture->target() == GL_TEXTURE_2D_ARRAY) {
+        const uint32_t layers = representation_->array_layers();
+        for (uint32_t layer = 0; layer < layers; ++layer) {
+          api->glFramebufferTextureLayerFn(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                           texture->service_id(), 0, layer);
+          if (api->glCheckFramebufferStatusEXTFn(GL_FRAMEBUFFER) !=
+              GL_FRAMEBUFFER_COMPLETE) {
+            all_layers_cleared = false;
+            break;
+          }
+          api->glClearFn(GL_COLOR_BUFFER_BIT);
+        }
         api->glFramebufferTextureLayerFn(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                                         texture->service_id(), 0, layer);
+                                         0, 0, 0);
+      } else {
+        api->glFramebufferTexture2DEXTFn(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                         texture->target(),
+                                         texture->service_id(), 0);
         if (api->glCheckFramebufferStatusEXTFn(GL_FRAMEBUFFER) !=
             GL_FRAMEBUFFER_COMPLETE) {
           all_layers_cleared = false;
-          break;
+        } else {
+          api->glClearFn(GL_COLOR_BUFFER_BIT);
         }
-        api->glClearFn(GL_COLOR_BUFFER_BIT);
+        api->glFramebufferTexture2DEXTFn(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                         texture->target(), 0, 0);
       }
-      api->glFramebufferTextureLayerFn(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                                       0, 0, 0);
-    } else {
-      api->glFramebufferTexture2DEXTFn(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                                       texture->target(),
-                                       texture->service_id(), 0);
-      if (api->glCheckFramebufferStatusEXTFn(GL_FRAMEBUFFER) !=
-          GL_FRAMEBUFFER_COMPLETE) {
-        all_layers_cleared = false;
-      } else {
-        api->glClearFn(GL_COLOR_BUFFER_BIT);
-      }
-      api->glFramebufferTexture2DEXTFn(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                                       texture->target(), 0, 0);
-    }
 
-    // Delete the generated framebuffer before restoring bindings.
-    api->glDeleteFramebuffersEXTFn(1, &fbo);
+      // Delete the generated framebuffer before restoring bindings.
+      api->glDeleteFramebuffersEXTFn(1, &fbo);
+    }
   }
 
   // Don't mark the image cleared if the driver reported an error. Errors
@@ -1066,12 +1083,22 @@ bool GLES2DecoderPassthroughImpl::EmulatedDefaultFramebuffer::Initialize(
   ScopedTextureBindingReset scoped_texture_reset(api(), GL_TEXTURE_2D);
 
   api()->glGenFramebuffersEXTFn(1, &framebuffer_service_id);
+  if (framebuffer_service_id == 0 &&
+      base::FeatureList::IsEnabled(kRejectZeroPassthroughServiceIds)) {
+    return false;
+  }
   api()->glBindFramebufferEXTFn(GL_FRAMEBUFFER, framebuffer_service_id);
 
   const auto format = impl_->emulated_default_framebuffer_format_;
 
   GLuint color_buffer_texture = 0;
   api()->glGenTexturesFn(1, &color_buffer_texture);
+  if (color_buffer_texture == 0 &&
+      base::FeatureList::IsEnabled(kRejectZeroPassthroughServiceIds)) {
+    api()->glDeleteFramebuffersEXTFn(1, &framebuffer_service_id);
+    framebuffer_service_id = 0;
+    return false;
+  }
   api()->glBindTextureFn(GL_TEXTURE_2D, color_buffer_texture);
   api()->glTexParameteriFn(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
   api()->glTexParameteriFn(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -1103,7 +1130,7 @@ void GLES2DecoderPassthroughImpl::EmulatedDefaultFramebuffer::Destroy(
   if (have_context) {
     api()->glDeleteFramebuffersEXTFn(1, &framebuffer_service_id);
     framebuffer_service_id = 0;
-  } else {
+  } else if (texture) {
     texture->MarkContextLost();
   }
   texture = nullptr;
@@ -1279,7 +1306,7 @@ void GLES2DecoderPassthroughImpl::ExitCommandProcessingEarly() {
   commands_to_process_ = 0;
 }
 
-base::WeakPtr<DecoderContext> GLES2DecoderPassthroughImpl::AsWeakPtr() {
+base::WeakPtr<GLES2Decoder> GLES2DecoderPassthroughImpl::AsWeakPtr() {
   return weak_ptr_factory_.GetWeakPtr();
 }
 
@@ -1901,15 +1928,6 @@ bool GLES2DecoderPassthroughImpl::GetServiceTextureId(
                                                  service_texture_id);
 }
 
-TextureBase* GLES2DecoderPassthroughImpl::GetTextureBase(uint32_t client_id) {
-  scoped_refptr<TexturePassthrough> texture;
-  if (resources_->texture_object_map.GetServiceID(client_id, &texture)) {
-    return texture.get();
-  } else {
-    return nullptr;
-  }
-}
-
 bool GLES2DecoderPassthroughImpl::ClearLevel(Texture* texture,
                                              unsigned target,
                                              int level,
@@ -2481,20 +2499,27 @@ bool GLES2DecoderPassthroughImpl::FlushErrors() {
     // Check for context loss on out-of-memory errors
     if (error == GL_OUT_OF_MEMORY && !WasContextLost() &&
         lose_context_when_out_of_memory_) {
-      error::ContextLostReason other = error::kOutOfMemory;
-      if (CheckResetStatus()) {
-        other = error::kUnknown;
-      } else {
-        // Need to lose current context before broadcasting!
-        MarkContextLost(error::kOutOfMemory);
-      }
-      group_->LoseContexts(other);
+      LoseContextOnOutOfMemory();
       break;
     }
 
     error = glGetError();
   }
   return had_error;
+}
+
+void GLES2DecoderPassthroughImpl::LoseContextOnOutOfMemory() {
+  if (WasContextLost() || !lose_context_when_out_of_memory_) {
+    return;
+  }
+  error::ContextLostReason other = error::kOutOfMemory;
+  if (CheckResetStatus()) {
+    other = error::kUnknown;
+  } else {
+    // Need to lose current context before broadcasting!
+    MarkContextLost(error::kOutOfMemory);
+  }
+  group_->LoseContexts(other);
 }
 
 bool GLES2DecoderPassthroughImpl::IsIgnoredCap(GLenum cap) const {
@@ -3320,23 +3345,58 @@ bool GLES2DecoderPassthroughImpl::CheckSharedImageAttachment(
     GLenum attachment,
     GLuint texture_client_id,
     const char* function_name) {
-  // Invalid attachment points are left for GL to reject.
-  const bool is_depth_or_stencil = attachment == GL_DEPTH_ATTACHMENT ||
-                                   attachment == GL_STENCIL_ATTACHMENT ||
-                                   attachment == GL_DEPTH_STENCIL_ATTACHMENT;
-  if (!is_depth_or_stencil || texture_client_id == 0 ||
-      !base::FeatureList::IsEnabled(
-          kRestrictSharedImageAttachmentsToColorAttachments)) {
+  if (texture_client_id == 0) {
     return true;
   }
   // Every import of a shared image has its own entry, so checking the client
   // id also covers aliased imports.
-  if (resources_->texture_shared_image_map.contains(texture_client_id)) {
-    InsertError(GL_INVALID_OPERATION,
-                base::StrCat({function_name,
-                              ": shared image textures can only be attached to "
-                              "color attachments"}));
-    return false;
+  auto it = resources_->texture_shared_image_map.find(texture_client_id);
+  if (it == resources_->texture_shared_image_map.end()) {
+    return true;
+  }
+
+  // Invalid attachment points are left for GL to reject.
+  const bool is_depth_or_stencil = attachment == GL_DEPTH_ATTACHMENT ||
+                                   attachment == GL_STENCIL_ATTACHMENT ||
+                                   attachment == GL_DEPTH_STENCIL_ATTACHMENT;
+  if (is_depth_or_stencil) {
+    if (base::FeatureList::IsEnabled(
+            kRestrictSharedImageAttachmentsToColorAttachments)) {
+      InsertError(GL_INVALID_OPERATION,
+                  base::StrCat({function_name,
+                                ": shared image textures can only be attached "
+                                "to color attachments"}));
+      return false;
+    }
+    return true;
+  }
+
+  const bool is_color =
+      attachment >= GL_COLOR_ATTACHMENT0 && attachment <= GL_COLOR_ATTACHMENT31;
+  if (is_color && !it->second.representation()->usage().Has(
+                      SHARED_IMAGE_USAGE_GLES2_WRITE)) {
+    // TODO(crbug.com/586662561): Use DwC to see if any real world usecases
+    // trigger this violation before permanently restricting it.
+    base::debug::DumpWithoutCrashing();
+  }
+  return true;
+}
+
+bool GLES2DecoderPassthroughImpl::CheckSharedImageTextureWriteUsage(
+    GLuint texture_client_id,
+    const char* function_name) {
+  if (texture_client_id == 0) {
+    return true;
+  }
+  auto it = resources_->texture_shared_image_map.find(texture_client_id);
+  if (it == resources_->texture_shared_image_map.end()) {
+    return true;
+  }
+  if (!it->second.representation()->usage().Has(
+          SHARED_IMAGE_USAGE_GLES2_WRITE)) {
+    // TODO(crbug.com/586662561): Use DwC to see if any real world usecases
+    // trigger this violation before permanently restricting it.
+    base::debug::DumpWithoutCrashing();
   }
   return true;
 }
@@ -3375,5 +3435,4 @@ constexpr std::array<GLES2DecoderPassthroughImpl::CommandInfo,
 
 #undef GLES2_CMD_OP
 
-}  // namespace gles2
-}  // namespace gpu
+}  // namespace gpu::gles2

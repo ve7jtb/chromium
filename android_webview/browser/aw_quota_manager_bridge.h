@@ -5,17 +5,20 @@
 #ifndef ANDROID_WEBVIEW_BROWSER_AW_QUOTA_MANAGER_BRIDGE_H_
 #define ANDROID_WEBVIEW_BROWSER_AW_QUOTA_MANAGER_BRIDGE_H_
 
-#include <jni.h>
 #include <stdint.h>
 
+#include <map>
+#include <memory>
 #include <string>
-#include <vector>
 
-#include "base/android/scoped_java_ref.h"
-#include "base/functional/callback.h"
+#include "android_webview/browser_jni_headers/AwQuotaManagerBridge_shared_jni.h"
+#include "base/functional/callback_forward.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
+#include "third_party/jni_zero/jni_zero.h"
+
+class BrowsingDataModel;
 
 namespace content {
 class StoragePartition;
@@ -42,18 +45,28 @@ class AwQuotaManagerBridge
   AwQuotaManagerBridge(const AwQuotaManagerBridge&) = delete;
   AwQuotaManagerBridge& operator=(const AwQuotaManagerBridge&) = delete;
 
+  using OriginsCallback = base::OnceCallback<void(
+      jni_zero::ScopedJavaLocalRef<JAwQuotaManagerBridge_Origins>)>;
+
   static scoped_refptr<AwQuotaManagerBridge> Create(
       AwBrowserContext* browser_context);
 
   // Delete all browsing data stored by the profile this bridge is attached to.
-  void DeleteBrowsingData(const base::android::JavaRef<jobject>& callback);
+  void DeleteBrowsingData(base::OnceCallback<void(bool)> callback);
+
   // Delete all browsing data stored by the profile this bridge is attached to,
   // for the specified eTLD+1 (site). The `domain` parameter can contain a
   // subdomain. Any subdomains will be ignored, and the actual site domain used
   // for deletion is returned.
   std::string DeleteBrowsingDataForSite(
       const std::string& domain,
-      const base::android::JavaRef<jobject>& callback);
+      base::OnceCallback<void(bool)> callback);
+
+  // Enumerates all sites (normalized to eTLD+1, or host when no registrable
+  // domain applies) that have stored site browsing data, along with their
+  // approximate on-disk storage size in bytes.
+  void GetBrowsingDataSites(
+      base::OnceCallback<void(std::map<std::string, int64_t>)> callback);
 
   // http://crbug.com/373826557 does not actually delete all data, preserved for
   // Android Framework implementation.
@@ -61,13 +74,10 @@ class AwQuotaManagerBridge
   // http://crbug.com/373826557 does not actually delete all data, preserved for
   // Android Framework implementation.
   void DeleteOriginFramework(const std::u16string& origin);
-  void GetOrigins(JNIEnv* env,
-                  const base::android::JavaRef<jobject>& object,
-                  const base::android::JavaRef<jobject>& callback);
-  void GetUsageAndQuotaForOrigin(
-      const std::u16string& origin,
-      const base::android::JavaRef<jobject>& callback,
-      bool is_quota);
+  void GetOrigins(OriginsCallback callback);
+  void GetUsageAndQuotaForOrigin(const std::u16string& origin,
+                                 base::OnceCallback<void(int64_t)> callback,
+                                 bool is_quota);
 
  private:
   friend class base::RefCountedThreadSafe<AwQuotaManagerBridge>;
@@ -77,6 +87,10 @@ class AwQuotaManagerBridge
   content::StoragePartition* GetStoragePartition() const;
 
   scoped_refptr<storage::QuotaManagerProxy> GetQuotaManagerProxy() const;
+
+  void DidGetBrowsingDataSites(
+      base::OnceCallback<void(std::map<std::string, int64_t>)> callback,
+      std::unique_ptr<BrowsingDataModel> model);
 
   raw_ptr<AwBrowserContext> browser_context_;
 

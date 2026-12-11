@@ -24,12 +24,12 @@
 //
 // static void JNI_SampleGenerics_MethodWithGenericParam(
 //     JNIEnv* env,
-//     const jni_zero::JavaRef<::java::util::JList<jstring>>& arg);
+//     jni_zero::JavaRef<::java::util::JList<jstring>> arg);
 //
 // static jni_zero::ScopedJavaLocalRef<::org::jni_zero::JSampleGenerics<::java::util::JList<jstring>>> JNI_SampleGenerics_SomeMethod(
 //     JNIEnv* env,
-//     const jni_zero::JavaRef<::org::jni_zero::JSampleGenerics<::java::util::JList<jstring>>>& arg,
-//     const jni_zero::JavaRef<::java::util::JList<jstring>>& arg2);
+//     jni_zero::JavaRef<::org::jni_zero::JSampleGenerics<::java::util::JList<jstring>>> arg,
+//     jni_zero::JavaRef<::java::util::JList<jstring>> arg2);
 //
 
 // Triggers a compiler warning if DEFINE_JNI(SampleGenerics) is forgotten (requires -Wunused-function).
@@ -62,7 +62,7 @@ static void YouForgotToCallMacro_DEFINE_JNI_SampleGenerics() {}
       } else if constexpr (requires { func_wrapper(arg_ref); }) {                                  \
         return func_wrapper(arg_ref);                                                              \
       } else {                                                                                     \
-        static_assert(false, "JNI_SampleGenerics_MethodWithGenericParam() is missing or has incorrect signature.\nIt should accept an optional JNIEnv* parameter as well as rvalues of the given types: (const jni_zero::JavaRef<JList<jstring>>&)\nSee SampleGenerics_jni.h for an example."); \
+        static_assert(false, "JNI_SampleGenerics_MethodWithGenericParam() is missing or has incorrect signature.\nIt should accept an optional JNIEnv* parameter as well as rvalues of the given types: (jni_zero::JavaRef<JList<jstring>>)\nSee SampleGenerics_jni.h for an example."); \
       }                                                                                            \
     };                                                                                             \
     dependent_context(0);                                                                          \
@@ -90,7 +90,7 @@ static void YouForgotToCallMacro_DEFINE_JNI_SampleGenerics() {}
       } else if constexpr (requires { func_wrapper(arg_ref, arg2_ref); }) {                        \
         return func_wrapper(arg_ref, arg2_ref);                                                    \
       } else {                                                                                     \
-        static_assert(false, "JNI_SampleGenerics_SomeMethod() is missing or has incorrect signature.\nIt should accept an optional JNIEnv* parameter as well as rvalues of the given types: (const jni_zero::JavaRef<JSampleGenerics<JList<jstring>>>&, const jni_zero::JavaRef<JList<jstring>>&)\nSee SampleGenerics_jni.h for an example."); \
+        static_assert(false, "JNI_SampleGenerics_SomeMethod() is missing or has incorrect signature.\nIt should accept an optional JNIEnv* parameter as well as rvalues of the given types: (jni_zero::JavaRef<JSampleGenerics<JList<jstring>>>, jni_zero::JavaRef<JList<jstring>>)\nSee SampleGenerics_jni.h for an example."); \
       }                                                                                            \
     };                                                                                             \
     auto return_value = dependent_context(0);                                                      \
@@ -117,52 +117,58 @@ namespace jni_zero {
 static ::jni_zero::ScopedJavaLocalRef<jobject> Java_SampleGenerics_Constructor__int(
     JNIEnv* env,
     JniIntWrapper noMethodGenerics) {
-  static std::atomic<jmethodID> cached_method_id(nullptr);
-  jclass clazz = org_jni_1zero_SampleGenerics_clazz(env);
-  CHECK_CLAZZ(env, clazz, clazz, nullptr);
-  ::jni_zero::internal::JniJavaCallContext<true> call_context;
-  call_context.Init<::jni_zero::MethodID::TYPE_INSTANCE>(
-      env,
-      clazz,
-      "<init>",
-      "(I)V",
-      &cached_method_id);
-  auto _ret = env->NewObject(clazz, call_context.method_id(), as_jint(noMethodGenerics));
+  jobject _ret;
+  {
+    static std::atomic<jmethodID> cached_method_id(nullptr);
+    jclass clazz = org_jni_1zero_SampleGenerics_clazz(env);
+    ::jni_zero::internal::JniJavaCallContext<true> call_context;
+    call_context.Init<::jni_zero::MethodID::TYPE_INSTANCE>(
+        env,
+        clazz,
+        "<init>",
+        "(I)V",
+        &cached_method_id);
+    _ret = env->NewObject(clazz, call_context.method_id(), as_jint(noMethodGenerics));
+  }
   return ::jni_zero::ScopedJavaLocalRef<jobject>::Adopt(env, _ret);
 }
 
 static ::jni_zero::ScopedJavaLocalRef<jobject> Java_SampleGenerics_Constructor__T2(
     JNIEnv* env,
-    const ::jni_zero::JavaRef<jobject>& mustMergeGenerics) {
-  static std::atomic<jmethodID> cached_method_id(nullptr);
-  jclass clazz = org_jni_1zero_SampleGenerics_clazz(env);
-  CHECK_CLAZZ(env, clazz, clazz, nullptr);
-  ::jni_zero::internal::JniJavaCallContext<true> call_context;
-  call_context.Init<::jni_zero::MethodID::TYPE_INSTANCE>(
-      env,
-      clazz,
-      "<init>",
-      "(Ljava/lang/Object;)V",
-      &cached_method_id);
-  auto _ret = env->NewObject(clazz, call_context.method_id(), mustMergeGenerics.obj());
+    ::jni_zero::JavaRef<jobject> mustMergeGenerics) {
+  jobject _ret;
+  {
+    static std::atomic<jmethodID> cached_method_id(nullptr);
+    jclass clazz = org_jni_1zero_SampleGenerics_clazz(env);
+    ::jni_zero::internal::JniJavaCallContext<true> call_context;
+    call_context.Init<::jni_zero::MethodID::TYPE_INSTANCE>(
+        env,
+        clazz,
+        "<init>",
+        "(Ljava/lang/Object;)V",
+        &cached_method_id);
+    _ret = env->NewObject(clazz, call_context.method_id(), mustMergeGenerics.obj());
+  }
   return ::jni_zero::ScopedJavaLocalRef<jobject>::Adopt(env, _ret);
 }
 
 static ::jni_zero::ScopedJavaLocalRef<jobject> Java_SampleGenerics_someMethod(
     JNIEnv* env,
-    const ::jni_zero::JavaRef<jobject>& obj,
-    const ::jni_zero::JavaRef<jobject>& someArg) {
-  static std::atomic<jmethodID> cached_method_id(nullptr);
-  jclass clazz = org_jni_1zero_SampleGenerics_clazz(env);
-  CHECK_CLAZZ(env, obj.obj(), clazz, nullptr);
-  ::jni_zero::internal::JniJavaCallContext<true> call_context;
-  call_context.Init<::jni_zero::MethodID::TYPE_INSTANCE>(
-      env,
-      clazz,
-      "someMethod",
-      "(Ljava/util/List;)Ljava/util/List;",
-      &cached_method_id);
-  auto _ret = env->CallObjectMethod(obj.obj(), call_context.method_id(), someArg.obj());
+    ::jni_zero::JavaRef<jobject> obj,
+    ::jni_zero::JavaRef<jobject> someArg) {
+  jobject _ret;
+  {
+    static std::atomic<jmethodID> cached_method_id(nullptr);
+    jclass clazz = org_jni_1zero_SampleGenerics_clazz(env);
+    ::jni_zero::internal::JniJavaCallContext<true> call_context;
+    call_context.Init<::jni_zero::MethodID::TYPE_INSTANCE>(
+        env,
+        clazz,
+        "someMethod",
+        "(Ljava/util/List;)Ljava/util/List;",
+        &cached_method_id);
+    _ret = env->CallObjectMethod(obj.obj(), call_context.method_id(), someArg.obj());
+  }
   return ::jni_zero::ScopedJavaLocalRef<jobject>::Adopt(env, _ret);
 }
 
@@ -189,7 +195,7 @@ class _CalledByNativesStatics<::org::jni_zero::JSampleGenerics<jobject>> {
   template <typename T, typename T2>
   static ::jni_zero::ScopedJavaLocalRef<::org::jni_zero::JSampleGenerics<T>> New(
       JNIEnv* env,
-      const ::jni_zero::JavaRef<T2>& mustMergeGenerics) {
+      ::jni_zero::JavaRef<T2> mustMergeGenerics) {
     return Java_SampleGenerics_Constructor__T2(env, mustMergeGenerics)
         .template As<::org::jni_zero::JSampleGenerics<T>>();
   }
@@ -199,7 +205,7 @@ class _CalledByNativesStatics<::org::jni_zero::JSampleGenerics<jobject>> {
 template <typename T>
 class _CalledByNatives<::org::jni_zero::JSampleGenerics<T>> {
   public:
-  ::jni_zero::ScopedJavaLocalRef<T> someMethod(JNIEnv* env, const ::jni_zero::JavaRef<T>& someArg) const {
+  ::jni_zero::ScopedJavaLocalRef<T> someMethod(JNIEnv* env, ::jni_zero::JavaRef<T> someArg) const {
     auto this_obj = reinterpret_cast<const ::jni_zero::JavaRef<::org::jni_zero::JSampleGenerics<T>>*>(this);
     return Java_SampleGenerics_someMethod(env, *this_obj, someArg)
         .template As<T>();

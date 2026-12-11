@@ -88,9 +88,6 @@
   <message name="IDS_SETTINGS_TAG_MANAGE_CERTIFICATES" is_accessibility_with_no_ui="true" desc="Comma-separated list of search terms (other than the title 'Manage certificates') that users might type in the Settings search bar to find the setting for viewing and managing SSL/TLS client certificates and trusted certificate authorities. Do not translate the list 1:1; list the terms users typing in the target language might search for, delimited by commas." translateable="false">
     ssl, tls, ca, root, authority, trust, x509
   </message>
-  <message name="IDS_SETTINGS_TAG_JAVASCRIPT_OPTIMIZATION" is_accessibility_with_no_ui="true" desc="Comma-separated list of search terms (other than the title 'Manage JavaScript optimization &amp; security') that users might type in the Settings search bar to find the setting for controlling V8 JavaScript optimizer security protections. Do not translate the list 1:1; list the terms users typing in the target language might search for, delimited by commas." translateable="false">
-    v8, jit, exploit, protection, script, vulnerability, unfamiliar, compiler
-  </message>
   <message name="IDS_SETTINGS_TAG_ADVANCED_PROTECTION_PROGRAM" is_accessibility_with_no_ui="true" desc="Comma-separated list of search terms (other than the title 'Google Advanced Protection Program') that users might type in the Settings search bar to find the link to Google's Advanced Protection Program for high-risk accounts. Do not translate the list 1:1; list the terms users typing in the target language might search for, delimited by commas." translateable="false">
     app, high-risk, journalists, phishing, passkey, hardware, enrollment, lockdown
   </message>
@@ -148,9 +145,6 @@
   <message name="IDS_SETTINGS_TAG_SITE_SETTINGS_JAVASCRIPT" is_accessibility_with_no_ui="true" desc="Comma-separated list of search terms (other than the title 'JavaScript') that users might type in the Settings search bar to find the site setting to allow or block websites from running JavaScript code in the browser. Do not translate the list 1:1; list the terms users typing in the target language might search for, delimited by commas." translateable="false">
     js, scripts, code, execution, noscript, developer
   </message>
-  <message name="IDS_SETTINGS_TAG_SITE_SETTINGS_JAVASCRIPT_OPTIMIZER" is_accessibility_with_no_ui="true" desc="Comma-separated list of search terms (other than the title 'Manage JavaScript optimization &amp; security') that users might type in the Settings search bar to find the site setting that controls whether websites can use V8 JavaScript optimizations that may increase security risk. Do not translate the list 1:1; list the terms users typing in the target language might search for, delimited by commas." translateable="false">
-    v8, jit, exploit, protection, script, vulnerability, unfamiliar, compiler
-  </message>
   <message name="IDS_SETTINGS_TAG_SITE_SETTINGS_IMAGES" is_accessibility_with_no_ui="true" desc="Comma-separated list of search terms (other than the title 'Images') that users might type in the Settings search bar to find the site setting that controls whether websites are allowed to load and display images. Do not translate the list 1:1; list the terms users typing in the target language might search for, delimited by commas." translateable="false">
     pictures, photos, graphics, media, load, display
   </message>
@@ -158,7 +152,7 @@
     audio, mute, volume, speaker, music, noise, silence
   </message>
   <message name="IDS_SETTINGS_TAG_SITE_SETTINGS_AUTOMATIC_DOWNLOADS" is_accessibility_with_no_ui="true" desc="Comma-separated list of search terms (other than the title 'Automatic downloads') that users might type in the Settings search bar to find the site setting that controls whether websites can automatically download multiple files in sequence. Do not translate the list 1:1; list the terms users typing in the target language might search for, delimited by commas." translateable="false">
-    files, batch, multiple, bulk, save, prompt
+    files, batch, multiple, bulk, save
   </message>
   <message name="IDS_SETTINGS_TAG_SITE_SETTINGS_PDF_DOCUMENTS" is_accessibility_with_no_ui="true" desc="Comma-separated list of search terms (other than the title 'PDF documents') that users might type in the Settings search bar to find the site setting that chooses whether Chrome opens PDF files directly in a tab or downloads them. Do not translate the list 1:1; list the terms users typing in the target language might search for, delimited by commas." translateable="false">
     acrobat, reader, viewer, download, preview, adobe
@@ -171,6 +165,9 @@
   </message>
   <message name="IDS_SETTINGS_TAG_SITE_SETTINGS_ZOOM_LEVELS" is_accessibility_with_no_ui="true" desc="Comma-separated list of search terms (other than the title 'Zoom levels') that users might type in the Settings search bar to find the site setting to view and remove custom page zoom levels saved for specific websites. Do not translate the list 1:1; list the terms users typing in the target language might search for, delimited by commas." translateable="false">
     magnification, scale, size, percentage, enlarge, shrink
+  </message>
+  <message name="IDS_SETTINGS_TAG_JAVASCRIPT_OPTIMIZATION" is_accessibility_with_no_ui="true" desc="Comma-separated list of search terms (other than the title 'JavaScript optimization &amp; security') that users might type in the Settings search bar to find the setting for controlling V8 JavaScript optimizer security protections. Do not translate the list 1:1; list the terms users typing in the target language might search for, delimited by commas." translateable="false">
+    v8, jit, exploit, protection, script, vulnerability, unfamiliar, compiler
   </message>
 
   <!-- People section. -->
@@ -271,11 +268,26 @@
   <message name="IDS_SETTINGS_TAG_PERFORMANCE" is_accessibility_with_no_ui="true" desc="Comma-separated list of search terms (other than the title 'Performance') that users might type in the Settings search bar to find the Performance settings page to manage memory usage, battery saving, tab alerts, and page preloading. Do not translate the list 1:1; list the terms users typing in the target language might search for, delimited by commas." translateable="false">
     speed, ram, lag, freeze, crash, resource, usage, battery, optimizer, slow
   </message>
+  <message name="IDS_SETTINGS_TAG_PERFORMANCE_ISSUE_ALERTS" is_accessibility_with_no_ui="true" desc="Comma-separated list of search terms (other than the title 'Performance issue alerts') that users might type in the Settings search bar to find the toggle for notifications that suggest ways to improve detected performance issues. Do not translate the list 1:1; list the terms users typing in the target language might search for, delimited by commas." translateable="false">
+    battery, memory, notification, warning, cpu, slow
+  </message>
+  <message name="IDS_SETTINGS_TAG_INACTIVE_TABS_APPEARANCE" is_accessibility_with_no_ui="true" desc="Comma-separated list of search terms (other than the title 'Inactive tabs appearance') that users might type in the Settings search bar to find the toggle that shows a dotted circle around inactive tab icons. Do not translate the list 1:1; list the terms users typing in the target language might search for, delimited by commas." translateable="false">
+    dim, fade, layout, ring, sleeping
+  </message>
+  <message name="IDS_SETTINGS_TAG_SHOW_TAB_PREVIEW_IMAGES" is_accessibility_with_no_ui="true" desc="Comma-separated list of search terms (other than the title 'Show tab preview images') that users might type in the Settings search bar to find the toggle that shows thumbnail preview images on tab hover cards. Do not translate the list 1:1; list the terms users typing in the target language might search for, delimited by commas." translateable="false">
+    image, hover, tooltip, thumbnail
+  </message>
+  <message name="IDS_SETTINGS_TAG_SHOW_TAB_MEMORY_USAGE" is_accessibility_with_no_ui="true" desc="Comma-separated list of search terms (other than the title 'Show tab memory usage') that users might type in the Settings search bar to find the toggle that shows tab memory usage on tab hover cards. Do not translate the list 1:1; list the terms users typing in the target language might search for, delimited by commas." translateable="false">
+    memory, saver, hover, tooltip, usage
+  </message>
   <message name="IDS_SETTINGS_TAG_MEMORY_SAVER" is_accessibility_with_no_ui="true" desc="Comma-separated list of search terms (other than the title 'Memory Saver') that users might type in the Settings search bar to find the setting that frees up memory from inactive tabs to keep active tabs running smoothly. Do not translate the list 1:1; list the terms users typing in the target language might search for, delimited by commas." translateable="false">
     performance, ram, speed up, active, tabs, slow, browser, optimize, battery
   </message>
   <message name="IDS_SETTINGS_TAG_ENERGY_SAVER" is_accessibility_with_no_ui="true" desc="Comma-separated list of search terms (other than the title 'Energy Saver') that users might type in the Settings search bar to find the setting that conserves battery power by limiting background activity and visual effects. Do not translate the list 1:1; list the terms users typing in the target language might search for, delimited by commas." translateable="false">
     activity, performance, battery, frame, rate, save, power, background, energy
+  </message>
+  <message name="IDS_SETTINGS_TAG_PRELOAD_PAGES" is_accessibility_with_no_ui="true" desc="Comma-separated list of search terms (other than the title 'Preload pages') that users might type in the Settings search bar to find the setting that preloads pages to make browsing and searching faster. Do not translate the list 1:1; list the terms users typing in the target language might search for, delimited by commas." translateable="false">
+    performance, cache, prediction, speed, faster
   </message>
 
   <!-- AI controls section. -->

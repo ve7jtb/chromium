@@ -151,6 +151,12 @@ class PLATFORM_EXPORT MainThreadSchedulerImpl
   };
 
   struct SchedulingSettings {
+    struct CrossOriginScrollThrottlingSettings {
+      base::TimeDelta wake_up_interval;
+      bool skip_user_activated = true;
+      bool skip_large_frames = false;
+    };
+
     SchedulingSettings();
 
     // If enabled, base::SingleThreadTaskRunner::GetCurrentDefault() and
@@ -164,6 +170,12 @@ class PLATFORM_EXPORT MainThreadSchedulerImpl
     // std::nullopt.
     std::optional<features::TaskDeferralPolicy>
         discrete_input_task_deferral_policy;
+
+    // Cached parameters for `kThrottleCrossOriginFrameTasksOnScroll`.
+    // Set when the feature is enabled with a positive wake-up interval,
+    // std::nullopt otherwise.
+    std::optional<CrossOriginScrollThrottlingSettings>
+        cross_origin_scroll_throttling_settings;
   };
 
   static const char* RAILModeToString(RAILMode rail_mode);
@@ -372,6 +384,8 @@ class PLATFORM_EXPORT MainThreadSchedulerImpl
 
   UseCase current_use_case() const;
 
+  bool IsLocalScrollInProgress() const;
+
   const SchedulingSettings& scheduling_settings() const;
 
   void OnWebSchedulingTaskQueuePriorityChanged(MainThreadTaskQueue*);
@@ -394,11 +408,6 @@ class PLATFORM_EXPORT MainThreadSchedulerImpl
   base::TimeTicks CurrentTaskStartTime() const {
     return main_thread_only().current_task_start_time;
   }
-
-  // TODO(crbug.com/470337728): Remove these functions when
-  // kWebRtcUseMediaThreadTypes is enabled by default.
-  void IncreaseDefaultThreadTypeUsageCount();
-  void DecreaseDefaultThreadTypeUsageCount();
 
  protected:
   // ThreadSchedulerBase implementation:
@@ -656,6 +665,9 @@ class PLATFORM_EXPORT MainThreadSchedulerImpl
   // Updates the thread type lease based on the current use case.
   void MaybeUpdateThreadTypeLease();
 
+  // Re-evaluates page/frame throttling policies when scroll state transitions.
+  void UpdatePagePoliciesForScroll();
+
   // This controller should be initialized before any TraceableVariables
   // because they require one to initialize themselves.
   TraceableVariableController tracing_controller_;
@@ -900,7 +912,6 @@ class PLATFORM_EXPORT MainThreadSchedulerImpl
 
   std::optional<base::PlatformThread::RaiseThreadTypeLease>
       raise_thread_type_lease_;
-  size_t default_thread_type_usage_count_ = 0;
 
   // This is accessed from both the main and IO (IPC) threads. It's incremented
   // when an urgent IPC task is posted and decremented when that IPC task runs

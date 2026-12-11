@@ -4,6 +4,7 @@
 
 #include "chrome/browser/ui/views/tabs/tab_strip_action_container.h"
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <string>
@@ -11,9 +12,18 @@
 #include <vector>
 
 #include "base/check_deref.h"
+#include "base/i18n/rtl.h"
+#include "base/location.h"
+#include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/run_loop.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/test/bind.h"
+#include "base/test/icu_test_util.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/time/time.h"
+#include "cc/paint/display_item_list.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/glic/browser_ui/glic_nudge_controller.h"
 #include "chrome/browser/glic/browser_ui/glic_split_button_controller.h"
@@ -29,6 +39,7 @@
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/test_tab_strip_model_delegate.h"
+#include "chrome/browser/ui/views/glic/wayfinding_cue.h"
 #include "chrome/browser/ui/views/tabs/glic/tab_strip_glic_actor_task_icon.h"
 #include "chrome/browser/ui/views/tabs/glic/tab_strip_glic_button.h"
 #include "chrome/browser/ui/views/tabs/tab_strip_nudge_button.h"
@@ -48,19 +59,39 @@
 #include "content/public/test/web_contents_tester.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/skia/include/core/SkBitmap.h"
+#include "third_party/skia/include/core/SkCanvas.h"
+#include "third_party/skia/include/core/SkColor.h"
+#include "third_party/skia/include/core/SkPath.h"
+#include "third_party/skia/include/core/SkRRect.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/models/image_model.h"
+#include "ui/base/mojom/menu_source_type.mojom.h"
 #include "ui/base/ui_base_features.h"
+#include "ui/compositor/layer.h"
+#include "ui/compositor/paint_context.h"
 #include "ui/events/test/event_generator.h"
 #include "ui/gfx/animation/animation_container.h"
 #include "ui/gfx/animation/animation_test_api.h"
+#include "ui/gfx/animation/linear_animation.h"
 #include "ui/gfx/animation/slide_animation.h"
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/skia_conversions.h"
+#include "ui/gfx/geometry/transform.h"
+#include "ui/gfx/image/image.h"
 #include "ui/gfx/scoped_animation_duration_scale_mode.h"
 #include "ui/gfx/vector_icon_types.h"
+#include "ui/views/animation/ink_drop.h"
+#include "ui/views/animation/ink_drop_highlight.h"
+#include "ui/views/animation/ink_drop_impl.h"
+#include "ui/views/animation/ink_drop_state.h"
+#include "ui/views/animation/test/ink_drop_impl_test_api.h"
 #include "ui/views/controls/button/button.h"
 #include "ui/views/controls/button/label_button.h"
+#include "ui/views/controls/highlight_path_generator.h"
+#include "ui/views/controls/image_view.h"
+#include "ui/views/paint_info.h"
 #include "ui/views/test/views_test_utils.h"
 #include "ui/views/view.h"
 #include "ui/views/view_utils.h"
@@ -1434,6 +1465,458 @@ TEST_F(TabStripActionContainerTest, MAYBE(GlicButtonHideNudgeOnTabChange)) {
   ASSERT_FALSE(tab_strip_action_container_->GetIsShowingGlicNudge());
   ASSERT_EQ(tab_strip_action_container_->GetGlicButtonForTesting()->GetText(),
             u"Ask Gemini");
+}
+
+class TabStripActionContainerWayfindingTest
+    : public TabStripActionContainerTest {
+ public:
+  TabStripActionContainerWayfindingTest()
+      : TabStripActionContainerTest({features::kGlicAskGeminiWayfinding}) {}
+
+  void SetUp() override {
+    TabStripActionContainerTest::SetUp();
+    // Views tests finish animations at once by default.
+    normal_animations_.emplace(
+        gfx::ScopedAnimationDurationScaleMode::NORMAL_DURATION);
+  }
+
+  void TearDown() override {
+    container_ = nullptr;
+    widget_.reset();
+    normal_animations_.reset();
+    TabStripActionContainerTest::TearDown();
+  }
+
+ protected:
+  // Shows the container in a widget and returns its Ask Gemini button.
+  glic::TabStripGlicButton* ShowGlicButton() {
+    BuildGlicContainer(/*use_otr_profile=*/false);
+    widget_ = CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+    container_ =
+        widget_->SetContentsView(std::move(tab_strip_action_container_));
+    widget_->Show();
+    return static_cast<glic::TabStripGlicButton*>(
+        container_->GetGlicButtonForTesting());
+  }
+
+  // Closes Glic and plays the cue, the way the Wayfinding controller does.
+  void CloseGlicAndCue(glic::TabStripGlicButton* button) {
+    container_->SetGlicPanelIsOpen(false);
+    container_->PlayGlicWayfindingCue();
+    gfx::AnimationTestApi(&GetCueAnimation(button)).SetStartTime(cue_start_);
+  }
+
+  static gfx::LinearAnimation& GetCueAnimation(
+      glic::TabStripGlicButton* button) {
+    return button->wayfinding_cue_for_testing()->animation_for_testing();
+  }
+
+  // Moves the cue to `elapsed` after it started.
+  void StepCueTo(glic::TabStripGlicButton* button, base::TimeDelta elapsed) {
+    gfx::AnimationTestApi(&GetCueAnimation(button)).Step(cue_start_ + elapsed);
+  }
+
+  // Whether the button's own icon is see-through, as while the cue's icons
+  // turn.
+  static bool IsIconHidden(const glic::TabStripGlicButton* button) {
+    const std::optional<ui::ImageModel>& model =
+        button->GetImageModel(views::Button::STATE_NORMAL);
+    if (!model || !model->IsImage()) {
+      return false;
+    }
+    const SkBitmap* icon = model->GetImage().ToSkBitmap();
+    if (icon->empty()) {
+      return false;
+    }
+    for (int y = 0; y < icon->height(); ++y) {
+      for (int x = 0; x < icon->width(); ++x) {
+        if (SkColorGetA(icon->getColor(x, y)) != 0) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  static bool IsHighlighted(glic::TabStripGlicButton* button) {
+    return views::InkDrop::Get(button->ink_drop_view())
+               ->GetInkDrop()
+               ->GetTargetInkDropState() == views::InkDropState::ACTIVATED;
+  }
+
+  std::unique_ptr<views::Widget> widget_;
+  raw_ptr<TabStripActionContainer> container_ = nullptr;
+  const base::TimeTicks cue_start_ = base::TimeTicks::Now();
+
+ private:
+  std::optional<gfx::ScopedAnimationDurationScaleMode> normal_animations_;
+};
+
+TEST_F(TabStripActionContainerWayfindingTest, MAYBE(CueFadesOutOpenHighlight)) {
+  glic::TabStripGlicButton* button = ShowGlicButton();
+  container_->SetGlicPanelIsOpen(true);
+  ASSERT_TRUE(IsHighlighted(button));
+
+  CloseGlicAndCue(button);
+  EXPECT_TRUE(IsHighlighted(button));
+
+  StepCueTo(button, base::Seconds(1));
+  EXPECT_FALSE(GetCueAnimation(button).is_animating());
+  EXPECT_FALSE(IsHighlighted(button));
+}
+
+TEST_F(TabStripActionContainerWayfindingTest,
+       MAYBE(CueEndsWithNoHighlightShowing)) {
+  glic::TabStripGlicButton* button = ShowGlicButton();
+  container_->SetGlicPanelIsOpen(true);
+  CloseGlicAndCue(button);
+
+  StepCueTo(button, base::Seconds(1));
+  ASSERT_FALSE(GetCueAnimation(button).is_animating());
+  const views::InkDropHighlight* highlight =
+      views::test::InkDropImplTestApi(
+          static_cast<views::InkDropImpl*>(
+              views::InkDrop::Get(button->ink_drop_view())->GetInkDrop()))
+          .highlight();
+  EXPECT_TRUE(!highlight || !highlight->layer()->visible());
+}
+
+TEST_F(TabStripActionContainerWayfindingTest, MAYBE(ReopeningGlicStopsCue)) {
+  glic::TabStripGlicButton* button = ShowGlicButton();
+  container_->SetGlicPanelIsOpen(true);
+  CloseGlicAndCue(button);
+  StepCueTo(button, base::Milliseconds(300));
+  EXPECT_LT(button->GetOpenHighlightOpacityForTesting(), 1.0f);
+
+  container_->SetGlicPanelIsOpen(true);
+  EXPECT_FALSE(GetCueAnimation(button).is_animating());
+  EXPECT_TRUE(IsHighlighted(button));
+  EXPECT_EQ(button->GetOpenHighlightOpacityForTesting(), 1.0f);
+}
+
+TEST_F(TabStripActionContainerWayfindingTest, MAYBE(CueEndsOnNormalIcon)) {
+  glic::TabStripGlicButton* button = ShowGlicButton();
+  container_->SetGlicPanelIsOpen(true);
+  CloseGlicAndCue(button);
+  EXPECT_TRUE(IsIconHidden(button));
+
+  // Mid-turn, both icons show and turn as the open one fades out.
+  StepCueTo(button, base::Milliseconds(100));
+  glic::WayfindingCue* cue = button->wayfinding_cue_for_testing();
+  views::View* spark = &cue->spark_for_testing();
+  views::View* open_spark = &cue->open_spark_for_testing();
+  EXPECT_TRUE(spark->GetVisible());
+  EXPECT_TRUE(open_spark->GetVisible());
+  EXPECT_FALSE(spark->layer()->transform().IsIdentity());
+  EXPECT_FALSE(open_spark->layer()->transform().IsIdentity());
+  EXPECT_GT(spark->layer()->opacity(), 0.0f);
+  EXPECT_LT(open_spark->layer()->opacity(), 1.0f);
+
+  // Just after the 350ms turn, the button's own icon is back while the
+  // highlight is still fading.
+  StepCueTo(button, base::Milliseconds(360));
+  EXPECT_FALSE(spark->GetVisible());
+  EXPECT_FALSE(open_spark->GetVisible());
+  EXPECT_FALSE(IsIconHidden(button));
+  EXPECT_TRUE(GetCueAnimation(button).is_animating());
+
+  StepCueTo(button, base::Seconds(1));
+  EXPECT_FALSE(IsIconHidden(button));
+}
+
+TEST_F(TabStripActionContainerWayfindingTest,
+       MAYBE(CueWithReducedMotionEndsOnNormalIcon)) {
+  auto reduced_motion =
+      gfx::AnimationTestApi::SetPrefersReducedMotionForTesting(true);
+  glic::TabStripGlicButton* button = ShowGlicButton();
+  container_->SetGlicPanelIsOpen(true);
+  CloseGlicAndCue(button);
+
+  // Mid-crossfade, both icons stay upright.
+  StepCueTo(button, base::Milliseconds(100));
+  glic::WayfindingCue* cue = button->wayfinding_cue_for_testing();
+  EXPECT_TRUE(cue->spark_for_testing().layer()->transform().IsIdentity());
+  EXPECT_TRUE(cue->open_spark_for_testing().layer()->transform().IsIdentity());
+
+  StepCueTo(button, base::Seconds(1));
+  EXPECT_FALSE(GetCueAnimation(button).is_animating());
+  EXPECT_FALSE(IsIconHidden(button));
+}
+
+TEST_F(TabStripActionContainerWayfindingTest, MAYBE(CueIconsSitOverIconInRtl)) {
+  base::test::ScopedRestoreICUDefaultLocale rtl_locale("he");
+  ASSERT_TRUE(base::i18n::IsRTL());
+  glic::TabStripGlicButton* button = ShowGlicButton();
+  container_->SetGlicPanelIsOpen(true);
+  CloseGlicAndCue(button);
+
+  // In RTL the button's icon shows at its right end, so the cue's icons must
+  // too.
+  glic::WayfindingCue* cue = button->wayfinding_cue_for_testing();
+  EXPECT_GT(cue->spark_for_testing().GetMirroredBounds().CenterPoint().x(),
+            button->width() / 2);
+  EXPECT_GT(cue->open_spark_for_testing().GetMirroredBounds().CenterPoint().x(),
+            button->width() / 2);
+}
+
+TEST_F(TabStripActionContainerWayfindingTest,
+       MAYBE(ReopeningGlicShowsIconAgain)) {
+  glic::TabStripGlicButton* button = ShowGlicButton();
+  container_->SetGlicPanelIsOpen(true);
+  CloseGlicAndCue(button);
+  StepCueTo(button, base::Milliseconds(100));
+
+  container_->SetGlicPanelIsOpen(true);
+  EXPECT_FALSE(IsIconHidden(button));
+  glic::WayfindingCue* cue = button->wayfinding_cue_for_testing();
+  EXPECT_FALSE(cue->spark_for_testing().GetVisible());
+  EXPECT_FALSE(cue->open_spark_for_testing().GetVisible());
+}
+
+TEST_F(TabStripActionContainerWayfindingTest,
+       MAYBE(ClosingWithoutCueEndsHighlightAfterATask)) {
+  glic::TabStripGlicButton* button = ShowGlicButton();
+  container_->SetGlicPanelIsOpen(true);
+
+  container_->SetGlicPanelIsOpen(false);
+  EXPECT_TRUE(IsHighlighted(button));
+
+  base::RunLoop().RunUntilIdle();
+  EXPECT_FALSE(IsHighlighted(button));
+}
+
+TEST_F(TabStripActionContainerWayfindingTest,
+       MAYBE(ReopeningCancelsPendingClose)) {
+  glic::TabStripGlicButton* button = ShowGlicButton();
+  container_->SetGlicPanelIsOpen(true);
+  container_->SetGlicPanelIsOpen(false);
+  container_->SetGlicPanelIsOpen(true);
+  // Runs after the first close's task and before the second close's.
+  bool highlighted_between_closes = false;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindLambdaForTesting([&] {
+        highlighted_between_closes = IsHighlighted(button);
+      }));
+  container_->SetGlicPanelIsOpen(false);
+
+  base::RunLoop().RunUntilIdle();
+  EXPECT_TRUE(highlighted_between_closes);
+  EXPECT_FALSE(IsHighlighted(button));
+}
+
+TEST_F(TabStripActionContainerWayfindingTest,
+       MAYBE(CueAfterAppliedCloseStartsFromHighlight)) {
+  glic::TabStripGlicButton* button = ShowGlicButton();
+  container_->SetGlicPanelIsOpen(true);
+  container_->SetGlicPanelIsOpen(false);
+  base::RunLoop().RunUntilIdle();
+  ASSERT_FALSE(IsHighlighted(button));
+
+  container_->PlayGlicWayfindingCue();
+  EXPECT_TRUE(IsHighlighted(button));
+  // The icons still turn from the open icon, a vector icon, not the normal
+  // one.
+  EXPECT_TRUE(
+      views::AsViewClass<views::ImageView>(
+          &button->wayfinding_cue_for_testing()->open_spark_for_testing())
+          ->GetImageModel()
+          .IsVectorIcon());
+}
+
+TEST_F(TabStripActionContainerWayfindingTest, MAYBE(ContextMenuStopsCue)) {
+  glic::TabStripGlicButton* button = ShowGlicButton();
+  container_->SetGlicPanelIsOpen(true);
+  CloseGlicAndCue(button);
+  StepCueTo(button, base::Milliseconds(300));
+
+  button->ShowContextMenu(button->GetBoundsInScreen().CenterPoint(),
+                          ui::mojom::MenuSourceType::kMouse);
+  ASSERT_TRUE(button->IsContextMenuShowingForTest());
+  EXPECT_FALSE(GetCueAnimation(button).is_animating());
+  EXPECT_EQ(button->GetOpenHighlightOpacityForTesting(), 1.0f);
+  EXPECT_TRUE(IsHighlighted(button));
+}
+
+namespace {
+
+// Highlight path generator that returns an empty path, as before layout.
+class EmptyHighlightPathGenerator : public views::HighlightPathGenerator {
+ public:
+  SkPath GetHighlightPath(const views::View* view) override { return SkPath(); }
+};
+
+// The glow's pixels, the only saturated ones on the button, inside and
+// outside `shape`. Antialiased edge pixels count as inside.
+struct GlowPixels {
+  int inside = 0;
+  int outside = 0;
+};
+
+GlowPixels CountGlowPixels(glic::TabStripGlicButton* button, SkRRect shape) {
+  auto list = base::MakeRefCounted<cc::DisplayItemList>();
+  button->Paint(views::PaintInfo::CreateRootPaintInfo(
+      ui::PaintContext(list.get(), 1.0f, button->GetLocalBounds(),
+                       /*is_pixel_canvas=*/false),
+      button->size()));
+  list->Finalize();
+  SkBitmap bitmap;
+  bitmap.allocN32Pixels(button->width(), button->height());
+  bitmap.eraseColor(SK_ColorTRANSPARENT);
+  SkCanvas canvas(bitmap);
+  list->Raster(&canvas);
+
+  shape.outset(1, 1);
+  GlowPixels pixels;
+  for (int y = 0; y < bitmap.height(); ++y) {
+    for (int x = 0; x < bitmap.width(); ++x) {
+      const SkColor color = bitmap.getColor(x, y);
+      const int r = SkColorGetR(color);
+      const int g = SkColorGetG(color);
+      const int b = SkColorGetB(color);
+      if (SkColorGetA(color) == 0 ||
+          std::max({r, g, b}) - std::min({r, g, b}) < 64) {
+        continue;
+      }
+      if (shape.contains(SkRect::MakeXYWH(x + 0.4f, y + 0.4f, 0.2f, 0.2f))) {
+        ++pixels.inside;
+      } else {
+        ++pixels.outside;
+      }
+    }
+  }
+  return pixels;
+}
+
+}  // namespace
+
+TEST_F(TabStripActionContainerWayfindingTest,
+       MAYBE(GlowPaintsInsideHighlightShape)) {
+  glic::TabStripGlicButton* button = ShowGlicButton();
+  views::test::RunScheduledLayout(widget_.get());
+  SkRRect shape;
+  ASSERT_TRUE(button->GetProperty(views::kHighlightPathGeneratorKey)
+                  ->GetHighlightPath(button)
+                  .isRRect(&shape));
+  // The tab strip's highlight is inset from the button's bounds.
+  ASSERT_LT(shape.rect().width(), button->width());
+
+  container_->SetGlicPanelIsOpen(true);
+  CloseGlicAndCue(button);
+  StepCueTo(button, base::Milliseconds(400));
+  const GlowPixels pixels = CountGlowPixels(button, shape);
+  EXPECT_GT(pixels.inside, 0);
+  EXPECT_EQ(pixels.outside, 0);
+}
+
+TEST_F(TabStripActionContainerWayfindingTest,
+       MAYBE(NoGlowWithEmptyHighlightPath)) {
+  glic::TabStripGlicButton* button = ShowGlicButton();
+  views::test::RunScheduledLayout(widget_.get());
+  views::HighlightPathGenerator::Install(
+      button, std::make_unique<EmptyHighlightPathGenerator>());
+
+  container_->SetGlicPanelIsOpen(true);
+  CloseGlicAndCue(button);
+  StepCueTo(button, base::Milliseconds(400));
+  const GlowPixels pixels = CountGlowPixels(
+      button, SkRRect::MakeRect(gfx::RectToSkRect(button->GetLocalBounds())));
+  EXPECT_EQ(pixels.inside + pixels.outside, 0);
+}
+
+TEST_F(TabStripActionContainerWayfindingTest,
+       MAYBE(HoldingOpenLookKeepsHighlightUntilCuePlays)) {
+  glic::TabStripGlicButton* button = ShowGlicButton();
+  container_->SetGlicPanelIsOpen(true);
+  ASSERT_TRUE(IsHighlighted(button));
+
+  container_->SetGlicPanelIsOpen(false);
+  container_->SetHoldingGlicWayfindingOpenLook(true);
+  task_environment()->RunUntilIdle();
+  EXPECT_TRUE(IsHighlighted(button));
+
+  container_->PlayGlicWayfindingCue();
+  gfx::AnimationTestApi(&GetCueAnimation(button)).SetStartTime(cue_start_);
+  EXPECT_TRUE(IsHighlighted(button));
+
+  StepCueTo(button, base::Seconds(1));
+  EXPECT_FALSE(GetCueAnimation(button).is_animating());
+  EXPECT_FALSE(IsHighlighted(button));
+}
+
+TEST_F(TabStripActionContainerWayfindingTest,
+       MAYBE(ReleasingHeldOpenLookClearsHighlight)) {
+  glic::TabStripGlicButton* button = ShowGlicButton();
+  container_->SetGlicPanelIsOpen(true);
+  ASSERT_TRUE(IsHighlighted(button));
+
+  container_->SetGlicPanelIsOpen(false);
+  container_->SetHoldingGlicWayfindingOpenLook(true);
+  task_environment()->RunUntilIdle();
+  EXPECT_TRUE(IsHighlighted(button));
+
+  container_->SetHoldingGlicWayfindingOpenLook(false);
+  task_environment()->RunUntilIdle();
+  EXPECT_FALSE(IsHighlighted(button));
+}
+
+TEST_F(TabStripActionContainerWayfindingTest,
+       MAYBE(ReopeningCancelsReleasedHold)) {
+  glic::TabStripGlicButton* button = ShowGlicButton();
+  container_->SetGlicPanelIsOpen(true);
+  container_->SetGlicPanelIsOpen(false);
+  container_->SetHoldingGlicWayfindingOpenLook(true);
+  task_environment()->RunUntilIdle();
+
+  container_->SetHoldingGlicWayfindingOpenLook(false);
+  // Runs after the release's task and before the second close's.
+  bool highlighted_before_second_close_applies = false;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindLambdaForTesting([&] {
+        highlighted_before_second_close_applies = IsHighlighted(button);
+      }));
+  container_->SetGlicPanelIsOpen(true);
+  container_->SetGlicPanelIsOpen(false);
+
+  task_environment()->RunUntilIdle();
+  EXPECT_TRUE(highlighted_before_second_close_applies);
+  EXPECT_FALSE(IsHighlighted(button));
+}
+
+TEST_F(TabStripActionContainerWayfindingTest,
+       MAYBE(ReparentingWhileHeldAppliesPendingClose)) {
+  glic::TabStripGlicButton* button = ShowGlicButton();
+  const std::u16string closed_tooltip = button->GetTooltipText();
+  ASSERT_TRUE(button->GetImageModel(views::Button::STATE_NORMAL)->IsImage());
+
+  container_->SetGlicPanelIsOpen(true);
+  ASSERT_TRUE(IsHighlighted(button));
+  ASSERT_EQ(button->GetTooltipText(),
+            l10n_util::GetStringUTF16(IDS_GLIC_TAB_STRIP_BUTTON_TOOLTIP_CLOSE));
+  ASSERT_TRUE(
+      button->GetImageModel(views::Button::STATE_NORMAL)->IsVectorIcon());
+
+  container_->SetGlicPanelIsOpen(false);
+  container_->SetHoldingGlicWayfindingOpenLook(true);
+  task_environment()->RunUntilIdle();
+  ASSERT_TRUE(IsHighlighted(button));
+
+  // Reparent the container into a new widget (as macOS immersive fullscreen
+  // does), triggering RemovedFromWidget() followed by AddedToWidget().
+  std::unique_ptr<views::Widget> old_widget = std::move(widget_);
+  std::unique_ptr<views::View> detached_container =
+      container_->parent()->RemoveChildViewT(container_.get());
+  old_widget.reset();
+  widget_ = CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  widget_->SetContentsView(std::move(detached_container));
+  widget_->Show();
+
+  // Releasing the hold applies the pending close so the button returns to its
+  // closed highlight, tooltip, and normal icon.
+  container_->SetHoldingGlicWayfindingOpenLook(false);
+  task_environment()->RunUntilIdle();
+  EXPECT_FALSE(IsHighlighted(button));
+  EXPECT_EQ(button->GetTooltipText(), closed_tooltip);
+  EXPECT_TRUE(button->GetImageModel(views::Button::STATE_NORMAL)->IsImage());
 }
 
 #if !BUILDFLAG(IS_MAC)

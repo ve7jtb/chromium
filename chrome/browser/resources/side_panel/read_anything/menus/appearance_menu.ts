@@ -13,7 +13,7 @@ import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
 
 import {ToolbarEvent} from '../content/read_anything_types.js';
 import type {ShowAtConfigPrefs} from '../content/read_anything_types.js';
-import {Colors, ReadAnythingPresentationState} from '../read_anything_webui_enums.mojom-webui.js';
+import {Colors, ReadAnythingWebUiOwner} from '../read_anything_webui_enums.mojom-webui.js';
 
 import {getHtml} from './appearance_menu.html.js';
 import type {GroupedActionMenuElement} from './grouped_action_menu.js';
@@ -42,15 +42,14 @@ export class AppearanceMenuElement extends AppearanceMenuElementBase implements
     return {
       theme: {type: Number},
       nonModal: {type: Boolean},
-      presentationState: {type: Number},
+      webUiOwner: {type: Number},
       groups_: {type: Array},
     };
   }
 
   accessor theme: Colors = Colors.kDefault;
   accessor nonModal: boolean = false;
-  accessor presentationState: ReadAnythingPresentationState =
-      ReadAnythingPresentationState.kUndefined;
+  accessor webUiOwner: ReadAnythingWebUiOwner|null = null;
 
   private colorOptions_: Array<MenuStateItem<Colors>> = [
     {
@@ -95,42 +94,39 @@ export class AppearanceMenuElement extends AppearanceMenuElementBase implements
     },
   ];
 
-  private viewOptions_: Array<MenuStateItem<ReadAnythingPresentationState>> = [
+  private viewOptions_: Array<MenuStateItem<ReadAnythingWebUiOwner>> = [
     {
       title: loadTimeData.getString('sidePanelLabel'),
-      data: ReadAnythingPresentationState.kInSidePanel,
+      data: ReadAnythingWebUiOwner.kSidePanel,
     },
     {
       title: loadTimeData.getString('fullPageLabel'),
-      data: ReadAnythingPresentationState.kInImmersiveOverlay,
+      data: ReadAnythingWebUiOwner.kImmersiveOverlay,
     },
   ];
 
-  protected accessor groups_:
-      Array<MenuGroup<Colors|ReadAnythingPresentationState>> =
-          this.computeGroups_();
+  protected accessor groups_: Array<MenuGroup<Colors|ReadAnythingWebUiOwner>> =
+      this.computeGroups_();
 
   override willUpdate(changedProperties: PropertyValues<this>) {
     super.willUpdate(changedProperties);
 
-    if (changedProperties.has('theme') ||
-        changedProperties.has('presentationState')) {
+    if (changedProperties.has('theme') || changedProperties.has('webUiOwner')) {
       this.groups_ = this.computeGroups_();
     }
   }
 
   // The theme options are not shown in high contrast mode because reading mode
   // doesn't override system forced colors.
-  private computeGroups_():
-      Array<MenuGroup<Colors|ReadAnythingPresentationState>> {
-    const viewGroup: MenuGroup<ReadAnythingPresentationState> = {
+  private computeGroups_(): Array<MenuGroup<Colors|ReadAnythingWebUiOwner>> {
+    const viewGroup: MenuGroup<ReadAnythingWebUiOwner> = {
       header: {
         title: loadTimeData.getString('viewLabel'),
         separator: false,
       },
       items: this.viewOptions_,
       eventName: ToolbarEvent.PRESENTATION_CHANGE,
-      selectedValue: this.presentationState,
+      selectedValue: this.webUiOwner ?? undefined,
     };
     const themeGroup: MenuGroup<Colors> = {
       header: {

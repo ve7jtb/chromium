@@ -124,12 +124,14 @@ class CC_EXPORT BrowserControlsOffsetManagerInterface {
   // used only on Android.
   virtual std::vector<viz::OffsetTagValue> GetOffsetTagValues() const = 0;
 
-  // Valid shown ratio range for the top controls. The values will be (0, 1) if
-  // there is no animation running.
+  // Valid shown ratio range for the top controls. The current shown ratio is
+  // clamped to it. It is usually [0, 1], but can extend past it, e.g. while an
+  // animation is running, or with CIB when the visible height the browser
+  // process asked for is above the height of the controls.
   virtual std::pair<float, float> TopControlsShownRatioRange() = 0;
 
-  // Valid shown ratio range for the bottom controls. The values will be (0, 1)
-  // if there is no animation running.
+  // Valid shown ratio range for the bottom controls. See
+  // TopControlsShownRatioRange().
   virtual std::pair<float, float> BottomControlsShownRatioRange() = 0;
 
   // Returns true if Animate() must be called on the next frame to update the
@@ -144,6 +146,13 @@ class CC_EXPORT BrowserControlsOffsetManagerInterface {
   // page. Replaces a running animation. Only called when the browser process
   // owns the controls position.
   virtual void SetAnimation(const BrowserControlsAnimationParams& params) = 0;
+
+  // Places the top controls at `visible_height` (in physical pixels) right
+  // away, as dictated by the embedder for the frame that is about to be drawn,
+  // and returns the scroll delta needed to counter-scroll the viewport. The
+  // bottom controls stay where they are. Only valid with the synchronous
+  // compositor.
+  virtual gfx::Vector2dF SetTopControlsVisibleHeight(int visible_height) = 0;
 
   virtual void ScrollBegin() = 0;
   // Scrolls the browser controls by the given `pending_delta` and returns the

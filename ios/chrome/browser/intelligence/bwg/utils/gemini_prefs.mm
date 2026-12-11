@@ -20,12 +20,12 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterBooleanPref(
       prefs::kIOSGeminiLiveConsent, false,
       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
+  registry->RegisterBooleanPref(prefs::kIOSGeminiActorConsent, false);
   registry->RegisterBooleanPref(
       prefs::kIOSGeminiLiveIntroPlayed, false,
       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
   registry->RegisterBooleanPref(prefs::kIOSBWGPreciseLocationSetting, false);
   registry->RegisterBooleanPref(prefs::kIOSBWGPageContentSetting, true);
-  registry->RegisterIntegerPref(prefs::kIOSBWGPromoImpressionCount, 0);
   registry->RegisterBooleanPref(prefs::kIOSGeminiCameraSetting, false);
   registry->RegisterBooleanPref(prefs::kIOSGeminiSuggestionsSetting, true);
   registry->RegisterDictionaryPref(prefs::kIOSContextualCueingVerticalUiState);
@@ -75,14 +75,8 @@ void ResetGeminiConsent(PrefService* prefs) {
 }
 
 FirstRunState CurrentFirstRunState(const PrefService* prefs) {
-  // Check consent first as converged FRE flows skip the separate promo step.
-  if (DidUserConsentToGemini(prefs)) {
-    return FirstRunState::kCompleted;
-  }
-  if (DidUserSeeGeminiPromo(prefs)) {
-    return FirstRunState::kStarted;
-  }
-  return FirstRunState::kPending;
+  return DidUserConsentToGemini(prefs) ? FirstRunState::kCompleted
+                                       : FirstRunState::kPending;
 }
 
 bool DidUserConsentToGemini(const PrefService* prefs) {
@@ -93,8 +87,8 @@ bool DidUserConsentToGeminiLive(const PrefService* prefs) {
   return prefs->GetBoolean(::prefs::kIOSGeminiLiveConsent);
 }
 
-bool DidUserSeeGeminiPromo(const PrefService* prefs) {
-  return prefs->GetInteger(prefs::kIOSBWGPromoImpressionCount) > 0;
+bool DidUserConsentToGeminiActor(const PrefService* prefs) {
+  return prefs->GetBoolean(::prefs::kIOSGeminiActorConsent);
 }
 
 bool DidGeminiLiveIntroPlay(const PrefService* prefs) {

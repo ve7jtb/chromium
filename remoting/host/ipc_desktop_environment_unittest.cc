@@ -41,6 +41,7 @@
 #include "remoting/base/capabilities.h"
 #include "remoting/base/constants.h"
 #include "remoting/base/fifo_buffer.h"
+#include "remoting/host/audio_capturer.h"
 #include "remoting/host/base/desktop_environment_options.h"
 #include "remoting/host/desktop_environment.h"
 #include "remoting/host/desktop_process.h"
@@ -64,6 +65,7 @@
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/webrtc/modules/desktop_capture/desktop_capturer.h"
 #include "third_party/webrtc/modules/desktop_capture/desktop_geometry.h"
+#include "ui/events/types/event_type.h"
 
 using base::test::RunCallback;
 using base::test::RunOnceCallback;
@@ -88,6 +90,27 @@ using SetUpUrlForwarderResponse =
     protocol::UrlForwarderControl::SetUpUrlForwarderResponse;
 
 namespace {
+
+class PacketSendingAudioCapturer : public AudioCapturer {
+ public:
+  explicit PacketSendingAudioCapturer(base::OnceClosure on_destroyed)
+      : on_destroyed_(std::move(on_destroyed)) {}
+  ~PacketSendingAudioCapturer() override { std::move(on_destroyed_).Run(); }
+
+  bool Start(const PacketCapturedCallback& callback) override {
+    auto packet = std::make_unique<AudioPacket>();
+    packet->set_encoding(AudioPacket::ENCODING_RAW);
+    packet->set_sampling_rate(AudioPacket::SAMPLING_RATE_48000);
+    packet->set_bytes_per_sample(AudioPacket::BYTES_PER_SAMPLE_2);
+    packet->set_channels(AudioPacket::CHANNELS_STEREO);
+    packet->add_data("test_audio_data");
+    callback.Run(std::move(packet));
+    return true;
+  }
+
+ private:
+  base::OnceClosure on_destroyed_;
+};
 
 class MockScreenCapturerCallback : public webrtc::DesktopCapturer::Callback {
  public:
@@ -337,6 +360,7 @@ class IpcDesktopEnvironmentTest : public testing::Test {
   std::unique_ptr<protocol::ClipboardStub> remote_clipboard_stub_;
 
   base::WeakPtr<protocol::FakeDesktopCapturer> remote_desktop_capturer_;
+  base::WeakPtr<ClientSessionControl> remote_client_session_control_;
 
   // Will be transferred to the caller of
   // MockDesktopEnvironment::CreateUrlForwarderConfigurator().
@@ -492,10 +516,11 @@ void IpcDesktopEnvironmentTest::CloseDesktopSession(int terminal_id) {
 }
 
 void IpcDesktopEnvironmentTest::OnCreateDesktopEnvironment(
-    base::WeakPtr<ClientSessionControl>,
+    base::WeakPtr<ClientSessionControl> client_session_control,
     base::WeakPtr<ClientSessionEvents>,
     const DesktopEnvironmentOptions&,
     DesktopEnvironmentFactory::CreateCallback callback) {
+  remote_client_session_control_ = std::move(client_session_control);
   auto desktop_environment = std::make_unique<MockDesktopEnvironment>();
   auto desktop_capturer = std::make_unique<protocol::FakeDesktopCapturer>();
   remote_desktop_capturer_ = desktop_capturer->GetWeakPtr();
@@ -625,7 +650,7 @@ void IpcDesktopEnvironmentTest::CreateDesktopProcess() {
           Invoke(this, &IpcDesktopEnvironmentTest::OnCreateDesktopEnvironment));
   EXPECT_CALL(*desktop_environment_factory, SupportsAudioCapture())
       .Times(AnyNumber())
-      .WillRepeatedly(Return(false));
+      .WillRepeatedly(Return(true));
 
   EXPECT_TRUE(desktop_process_->Start(std::move(desktop_environment_factory)));
 }
@@ -1287,6 +1312,8 @@ TEST_F(IpcDesktopEnvironmentTest, AudioPacketDeliveryAndTeardownSafety) {
   auto clipboard_stub = std::make_unique<protocol::MockClipboardStub>();
   input_injector_->Start(std::move(clipboard_stub));
 
+  base::test::TestFuture<MockDesktopEnvironment*> remote_environment;
+  on_desktop_environment_created_ = remote_environment.GetCallback();
   setup_run_loop_->Run();
 
   int id = terminal_id_;
@@ -1297,6 +1324,12 @@ TEST_F(IpcDesktopEnvironmentTest, AudioPacketDeliveryAndTeardownSafety) {
 
   auto audio_capturer = desktop_environment_->CreateAudioCapturer();
   ASSERT_NE(audio_capturer, nullptr);
+
+  base::test::TestFuture<void> first_capture_stopped;
+  EXPECT_CALL(*remote_environment.Get(), CreateAudioCapturer()).WillOnce([&] {
+    return std::make_unique<PacketSendingAudioCapturer>(
+        first_capture_stopped.GetSequenceBoundCallback());
+  });
 
   auto audio_task_runner = base::ThreadPool::CreateSingleThreadTaskRunner({});
 
@@ -1315,15 +1348,28 @@ TEST_F(IpcDesktopEnvironmentTest, AudioPacketDeliveryAndTeardownSafety) {
                      start_future.GetSequenceBoundCallback()));
   EXPECT_TRUE(start_future.Wait());
 
-  // Deliver an audio packet via DesktopSessionProxy::OnAudioPacket.
-  auto packet = std::make_unique<AudioPacket>();
-  packet->add_data("test_audio_data");
-  proxy->OnAudioPacket(std::move(packet));
-
   auto received_packet = received_packet_future.Take();
   ASSERT_NE(received_packet, nullptr);
   ASSERT_EQ(received_packet->data_size(), 1);
   EXPECT_EQ(received_packet->data(0), "test_audio_data");
+
+  // The network source stays alive while its desktop process is replaced.
+  DestroyDesktopProcess();
+  EXPECT_TRUE(first_capture_stopped.Wait());
+  ResetRemoteUrlForwarderConfigurator();
+  base::test::TestFuture<void> replacement_capture_stopped;
+  on_desktop_environment_created_ = base::BindOnce(
+      [](base::OnceClosure on_destroyed, MockDesktopEnvironment* environment) {
+        EXPECT_CALL(*environment, CreateAudioCapturer())
+            .WillOnce(
+                Return(ByMove(std::make_unique<PacketSendingAudioCapturer>(
+                    std::move(on_destroyed)))));
+      },
+      replacement_capture_stopped.GetSequenceBoundCallback());
+  setup_run_loop_ = std::make_unique<base::RunLoop>();
+  CreateDesktopProcess();
+  setup_run_loop_->Run();
+  EXPECT_EQ(received_packet_future.Take()->data(0), "test_audio_data");
 
   // Destroy the audio capturer on the audio sequence as WebRTC does.
   base::test::TestFuture<void> destroy_future;
@@ -1337,13 +1383,76 @@ TEST_F(IpcDesktopEnvironmentTest, AudioPacketDeliveryAndTeardownSafety) {
           std::move(audio_capturer),
           destroy_future.GetSequenceBoundCallback()));
   EXPECT_TRUE(destroy_future.Wait());
+  EXPECT_TRUE(replacement_capture_stopped.Wait());
 
   // Stray audio packet arriving after capturer was destroyed.
   auto stray_packet = std::make_unique<AudioPacket>();
   stray_packet->add_data("stray_audio_data");
   proxy->OnAudioPacket(std::move(stray_packet));
 
+  // With the network source gone, a new desktop must not create a capturer.
+  DestroyDesktopProcess();
+  ResetRemoteUrlForwarderConfigurator();
+  setup_run_loop_ = std::make_unique<base::RunLoop>();
+  CreateDesktopProcess();
+  setup_run_loop_->Run();
+
+  // Wait for the desktop to process a request sent after reattachment. Any
+  // replayed audio request on the same control pipe will have arrived first.
+  base::test::TestFuture<void> clipboard_received;
+  EXPECT_CALL(*remote_input_injector_, InjectClipboardEvent(_))
+      .WillOnce([&] { clipboard_received.SetValue(); });
+  protocol::ClipboardEvent event;
+  event.set_mime_type(kMimeTypeTextUtf8);
+  event.set_data("a");
+  input_injector_->InjectClipboardEvent(event);
+  EXPECT_TRUE(clipboard_received.Wait());
+
   DeleteDesktopEnvironment();
 }
+
+#if BUILDFLAG(IS_LINUX)
+TEST_F(IpcDesktopEnvironmentTest, LocalPointerButtonAndTouchEventsForwarded) {
+  auto clipboard_stub = std::make_unique<protocol::MockClipboardStub>();
+  input_injector_->Start(std::move(clipboard_stub));
+
+  setup_run_loop_->Run();
+
+  if (webrtc::DesktopCapturer::IsRunningUnderWayland()) {
+    DeleteDesktopEnvironment();
+    GTEST_SKIP() << "Wayland reports only kMouseMoved.";
+  }
+
+  ASSERT_TRUE(remote_client_session_control_);
+
+  base::test::TestFuture<void> button_forwarded_future;
+  EXPECT_CALL(client_session_control_,
+              OnLocalPointerMoved(_, ui::EventType::kMouseMoved))
+      .WillOnce([&button_forwarded_future](const webrtc::DesktopVector& pos,
+                                           ui::EventType) {
+        EXPECT_EQ(pos.x(), 120);
+        EXPECT_EQ(pos.y(), 240);
+        button_forwarded_future.SetValue();
+      });
+  remote_client_session_control_->OnLocalPointerMoved(
+      webrtc::DesktopVector(120, 240), ui::EventType::kMousePressed);
+  EXPECT_TRUE(button_forwarded_future.Wait());
+
+  base::test::TestFuture<void> touch_forwarded_future;
+  EXPECT_CALL(client_session_control_,
+              OnLocalPointerMoved(_, ui::EventType::kMouseMoved))
+      .WillOnce([&touch_forwarded_future](const webrtc::DesktopVector& pos,
+                                          ui::EventType) {
+        EXPECT_EQ(pos.x(), 300);
+        EXPECT_EQ(pos.y(), 400);
+        touch_forwarded_future.SetValue();
+      });
+  remote_client_session_control_->OnLocalPointerMoved(
+      webrtc::DesktopVector(300, 400), ui::EventType::kTouchPressed);
+  EXPECT_TRUE(touch_forwarded_future.Wait());
+
+  DeleteDesktopEnvironment();
+}
+#endif  // BUILDFLAG(IS_LINUX)
 
 }  // namespace remoting

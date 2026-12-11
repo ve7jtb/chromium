@@ -72,12 +72,16 @@ import org.chromium.chrome.browser.customtabs.CustomTabsConnection;
 import org.chromium.chrome.browser.customtabs.CustomTabsIntentTestUtils;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.glic.GlicIntentConstants;
+import org.chromium.chrome.browser.intents.BrowserIntentUtils;
 import org.chromium.chrome.browser.notifications.NotificationConstants;
+import org.chromium.chrome.browser.omnibox.suggestions.AutocompleteController;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.browser.profiles.ProfileResolver;
 import org.chromium.chrome.browser.profiles.ProfileResolverJni;
 import org.chromium.chrome.browser.profiles.ProfileTokenUtils;
+import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
+import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactoryJni;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tabmodel.AsyncTabCreationParams;
 import org.chromium.chrome.browser.tabmodel.MultiTabMetadata;
@@ -85,6 +89,8 @@ import org.chromium.chrome.browser.tabmodel.TabGroupMetadata;
 import org.chromium.chrome.browser.webapps.WebappLauncherActivity;
 import org.chromium.chrome.test.util.browser.webapps.WebappTestHelper;
 import org.chromium.components.external_intents.ExternalNavigationHandler;
+import org.chromium.components.search_engines.TemplateUrlService;
+import org.chromium.content.browser.BrowserStartupControllerImpl;
 import org.chromium.content_public.browser.LoadUrlParams;
 import org.chromium.content_public.common.Referrer;
 import org.chromium.url.GURL;
@@ -509,10 +515,10 @@ public class IntentHandlerRobolectricTest {
         assertEquals(intent.getData(), Uri.parse(getOriginalNativeNtpUrl()));
         assertTrue(intent.getBooleanExtra(Browser.EXTRA_CREATE_NEW_TAB, false));
         assertTrue(IntentHandler.wasIntentSenderChrome(intent));
-        assertTrue(intent.getBooleanExtra(IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_TAB, false));
+        assertTrue(intent.getBooleanExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB, false));
 
         intent = IntentHandler.createTrustedOpenNewTabIntent(context, false);
-        assertFalse(intent.getBooleanExtra(IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_TAB, true));
+        assertFalse(intent.getBooleanExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB, true));
     }
 
     @Test
@@ -524,12 +530,14 @@ public class IntentHandlerRobolectricTest {
         assertEquals(
                 Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK,
                 intent.getFlags());
-        assertTrue(intent.getBooleanExtra(IntentHandler.EXTRA_PREFER_NEW, false));
+        assertTrue(intent.getBooleanExtra(BrowserIntentUtils.EXTRA_PREFER_NEW, false));
         assertTrue(IntentHandler.wasIntentSenderChrome(intent));
-        assertTrue(intent.getBooleanExtra(IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_WINDOW, false));
+        assertTrue(
+                intent.getBooleanExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_WINDOW, false));
 
         intent = IntentHandler.createTrustedOpenNewWindowIntent(context, false);
-        assertFalse(intent.getBooleanExtra(IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_WINDOW, true));
+        assertFalse(
+                intent.getBooleanExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_WINDOW, true));
     }
 
     /** Test that IntentHandler#shouldIgnoreIntent() returns false for Webapp launch intents. */
@@ -559,7 +567,7 @@ public class IntentHandlerRobolectricTest {
     @Feature({"Android-AppBase"})
     public void testShouldIgnoreIncognitoIntent() {
         Intent intent = new Intent(GOOGLE_URL);
-        intent.putExtra(IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_TAB, true);
+        intent.putExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB, true);
         assertTrue(IntentHandler.shouldIgnoreIntent(intent, null));
     }
 
@@ -584,7 +592,7 @@ public class IntentHandlerRobolectricTest {
     @Feature({"Android-AppBase"})
     public void testShouldIgnoreIncognitoIntent_customTab() {
         Intent intent = new Intent(GOOGLE_URL);
-        intent.putExtra(IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_TAB, true);
+        intent.putExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB, true);
         assertFalse(IntentHandler.shouldIgnoreIntent(intent, /* isCustomTab= */ true));
     }
 
@@ -670,17 +678,60 @@ public class IntentHandlerRobolectricTest {
 
     @Test
     public void testGetAllUrlsFromShareIntent() {
+        Profile profile = mock(Profile.class);
         Intent intent = new Intent(Intent.ACTION_SEND);
         intent.setType("text/plain");
-        Assert.assertTrue(IntentHandler.getAllUrlsFromShareIntent(intent).isEmpty());
+        Assert.assertTrue(IntentHandler.getAllUrlsFromShareIntent(intent, profile).isEmpty());
         for (Object[] shareCase : SHARE_INTENT_CASES) {
             intent.putExtra(Intent.EXTRA_TEXT, (String) shareCase[0]);
-            List<String> urls = IntentHandler.getAllUrlsFromShareIntent(intent);
+            List<String> urls = IntentHandler.getAllUrlsFromShareIntent(intent, profile);
             Assert.assertEquals((int) shareCase[2], urls.size());
             if ((int) shareCase[2] > 0) {
                 Assert.assertEquals((String) shareCase[1], urls.get(urls.size() - 1));
             }
         }
+    }
+
+    @Test
+    public void testGetAllUrlsFromShareIntent_usesSuppliedProfileAndFailsClosed() {
+        BrowserStartupControllerImpl startupController = mock(BrowserStartupControllerImpl.class);
+        when(startupController.isFullBrowserStarted()).thenReturn(true);
+        BrowserStartupControllerImpl.overrideInstanceForTest(startupController);
+        AutocompleteController.setInstanceForTesting(null);
+
+        TemplateUrlServiceFactory.Natives templateUrlFactoryJni =
+                mock(TemplateUrlServiceFactory.Natives.class);
+        TemplateUrlServiceFactoryJni.setInstanceForTesting(templateUrlFactoryJni);
+        TemplateUrlService templateUrlService = mock(TemplateUrlService.class);
+        String searchUrl = "https://www.google.com/search?q=test+query";
+        when(templateUrlService.getUrlForSearchQuery("test query")).thenReturn(searchUrl);
+
+        Profile profile = mock(Profile.class);
+        when(profile.isNativeInitialized()).thenReturn(true);
+        when(profile.shutdownStarted()).thenReturn(false);
+        when(templateUrlFactoryJni.getTemplateUrlService(profile)).thenReturn(templateUrlService);
+
+        Intent intent = new Intent(Intent.ACTION_SEND);
+        intent.setType("text/plain");
+        intent.putExtra(Intent.EXTRA_TEXT, "test query");
+
+        Assert.assertEquals(
+                List.of(searchUrl), IntentHandler.getAllUrlsFromShareIntent(intent, profile));
+        verify(templateUrlFactoryJni).getTemplateUrlService(profile);
+
+        when(profile.shutdownStarted()).thenReturn(true);
+        Assert.assertTrue(IntentHandler.getAllUrlsFromShareIntent(intent, profile).isEmpty());
+        when(profile.shutdownStarted()).thenReturn(false);
+
+        ProfileManager.setLastUsedProfileForTesting(profile);
+        when(templateUrlService.getUrlForSearchQuery("test query")).thenReturn("");
+        Assert.assertTrue(IntentHandler.getAllUrlsFromShareIntent(intent, profile).isEmpty());
+        Assert.assertNull(IntentHandler.getUrlFromShareIntent(intent));
+
+        Profile uninitializedProfile = mock(Profile.class);
+        when(uninitializedProfile.isNativeInitialized()).thenReturn(false);
+        Assert.assertTrue(
+                IntentHandler.getAllUrlsFromShareIntent(intent, uninitializedProfile).isEmpty());
     }
 
     @Test
@@ -1182,31 +1233,31 @@ public class IntentHandlerRobolectricTest {
     }
 
     @Test
-    public void testIsActorNotificationIntent() {
+    public void testIsActorBringToFrontIntent() {
         Context context = ContextUtils.getApplicationContext();
 
-        assertFalse(IntentHandler.isActorNotificationIntent(null));
+        assertFalse(IntentHandler.isActorBringToFrontIntent(null));
 
         Intent intent = new Intent(Intent.ACTION_VIEW);
-        assertFalse(IntentHandler.isActorNotificationIntent(intent));
+        assertFalse(IntentHandler.isActorBringToFrontIntent(intent));
 
         // Untrusted intents with Actor extras should be rejected.
         intent.putExtra(ActorNotificationFactory.EXTRA_SHOW_ACTOR_CONTROL, true);
-        assertFalse(IntentHandler.isActorNotificationIntent(intent));
+        assertFalse(IntentHandler.isActorBringToFrontIntent(intent));
         intent.setPackage(context.getPackageName());
-        assertFalse(IntentHandler.isActorNotificationIntent(intent));
+        assertFalse(IntentHandler.isActorBringToFrontIntent(intent));
 
         IntentUtils.addTrustedIntentExtras(intent);
-        assertTrue(IntentHandler.isActorNotificationIntent(intent));
+        assertTrue(IntentHandler.isActorBringToFrontIntent(intent));
 
         intent = new Intent(Intent.ACTION_VIEW);
         intent.putExtra(NotificationConstants.EXTRA_ACTOR_TASK_ID, 123);
-        assertFalse(IntentHandler.isActorNotificationIntent(intent));
+        assertFalse(IntentHandler.isActorBringToFrontIntent(intent));
         intent.setPackage(context.getPackageName());
-        assertFalse(IntentHandler.isActorNotificationIntent(intent));
+        assertFalse(IntentHandler.isActorBringToFrontIntent(intent));
 
         IntentUtils.addTrustedIntentExtras(intent);
-        assertTrue(IntentHandler.isActorNotificationIntent(intent));
+        assertTrue(IntentHandler.isActorBringToFrontIntent(intent));
     }
 
     @Test

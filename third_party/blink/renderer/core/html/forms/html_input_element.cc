@@ -396,8 +396,8 @@ void HTMLInputElement::DispatchFocusInEvent(
     InputDeviceCapabilities* source_capabilities) {
   if (event_type == event_type_names::kDOMFocusIn)
     input_type_view_->HandleFocusInEvent(old_focused_element, type);
-  HTMLFormControlElementWithState::DispatchFocusInEvent(
-      event_type, old_focused_element, type, source_capabilities);
+  TextControlElement::DispatchFocusInEvent(event_type, old_focused_element,
+                                           type, source_capabilities);
 }
 
 void HTMLInputElement::HandleBlurEvent() {
@@ -1103,11 +1103,11 @@ void HTMLInputElement::AttachLayoutTree(AttachContext& context) {
   input_type_->CountUsage();
 }
 
-void HTMLInputElement::DetachLayoutTree(bool performing_reattach) {
+void HTMLInputElement::DetachLayoutTree(DetachReason reason) {
   if (GetLayoutObject()) {
     input_type_->OnDetachWithLayoutObject();
   }
-  TextControlElement::DetachLayoutTree(performing_reattach);
+  TextControlElement::DetachLayoutTree(reason);
   needs_to_update_view_value_ = true;
   input_type_view_->ClosePopupView();
 }
@@ -1167,7 +1167,7 @@ void HTMLInputElement::ResetImpl() {
     setIndeterminate(FastHasAttribute(html_names::kDefaultindeterminateAttr));
     dirty_indeterminateness_ = false;
   }
-  HTMLFormControlElementWithState::ResetImpl();
+  TextControlElement::ResetImpl();
 }
 
 bool HTMLInputElement::IsTextField() const {
@@ -1324,6 +1324,12 @@ void HTMLInputElement::CloneNonAttributePropertiesFrom(const Element& source,
 
   TextControlElement::CloneNonAttributePropertiesFrom(source, data);
 
+  // Preserve history of being a password field even if the current type is not
+  // "password".
+  if (source_element.has_been_password_field_) {
+    MaybeSetHasBeenPasswordField();
+  }
+
   needs_to_update_view_value_ = true;
   input_type_view_->UpdateView();
 }
@@ -1365,13 +1371,7 @@ void HTMLInputElement::SetSuggestedValue(const String& value) {
     return;
   }
   needs_to_update_view_value_ = true;
-  String sanitized_value = SanitizeValue(value);
-
-  if (IsInCanvasSubtree()) {
-    // Hide suggested values when under canvas, to prevent leaking this
-    // information to javascript.
-    sanitized_value = String();
-  }
+  String sanitized_value = value.IsNull() ? String() : SanitizeValue(value);
 
   TextControlElement::SetSuggestedValue(sanitized_value);
   SetAutofillState(sanitized_value.empty() ? WebAutofillState::kNotFilled
@@ -1391,27 +1391,6 @@ void HTMLInputElement::SetSuggestedValue(const String& value) {
       kSubtreeStyleChange,
       StyleChangeReasonForTracing::Create(style_change_reason::kControlValue));
   input_type_view_->UpdateView();
-}
-
-void HTMLInputElement::DidChangeIsInCanvasSubtree(
-    CanvasSubtreePropagation propagation_behavior) {
-  TextControlElement::DidChangeIsInCanvasSubtree(propagation_behavior);
-  // Hide suggested values when under canvas, to prevent leaking this
-  // information to javascript. SetSuggestedValue() always rebuilds the view,
-  // which can mutate the DOM, move focus, and run script, and this can be
-  // called during slot assignment recalc (crbug.com/574469802). So the value
-  // is cleared later in the document lifecycle, before paint.
-  if (IsInCanvasSubtree() && !SuggestedValue().IsNull()) {
-    ScheduleClearSuggestedValueForCanvas();
-  }
-}
-
-bool HTMLInputElement::ClearSuggestedValueForCanvas() {
-  if (SuggestedValue().IsNull()) {
-    return false;
-  }
-  SetSuggestedValue(String());
-  return true;
 }
 
 void HTMLInputElement::SetInnerEditorValue(const String& value) {
@@ -2030,7 +2009,7 @@ Node::InsertionNotificationRequest HTMLInputElement::InsertedInto(
   // Atomic moves reconcile the final subtree state in Node::moveBefore().
   if (RuntimeEnabledFeatures::RangeGroupEnabled() &&
       FormControlType() == FormControlType::kInputRange &&
-      !GetDocument().StatePreservingAtomicMoveInProgress()) {
+      !IsInAtomicMoveSubtree()) {
     NotifyRangeGroupMembershipChanged(nullptr);
   }
 
@@ -2045,7 +2024,7 @@ void HTMLInputElement::RemovedFrom(ContainerNode& insertion_point) {
   HTMLRangeGroupElement* old_range_group = nullptr;
   if (RuntimeEnabledFeatures::RangeGroupEnabled() &&
       FormControlType() == FormControlType::kInputRange &&
-      !GetDocument().StatePreservingAtomicMoveInProgress()) {
+      !IsInAtomicMoveSubtree()) {
     old_range_group = Traversal<HTMLRangeGroupElement>::FirstAncestor(*this);
     if (!old_range_group) {
       old_range_group = Traversal<HTMLRangeGroupElement>::FirstAncestorOrSelf(
@@ -2643,7 +2622,7 @@ FocusgroupFlags HTMLInputElement::NativeArrowKeyAxes() const {
       FormControlType() == FormControlType::kInputRadio) {
     return FocusgroupFlags::kInline | FocusgroupFlags::kBlock;
   }
-  return HTMLElement::NativeArrowKeyAxes();
+  return TextControlElement::NativeArrowKeyAxes();
 }
 
 void HTMLInputElement::AdjustStyle(ComputedStyleBuilder& builder) {
@@ -2685,14 +2664,14 @@ void HTMLInputElement::ChildrenChanged(const ChildrenChange& change) {
       HasChildren()) {
     EnsureUserAgentShadowRoot();
   }
-  ContainerNode::ChildrenChanged(change);
+  TextControlElement::ChildrenChanged(change);
 }
 
 LayoutBox* HTMLInputElement::GetLayoutBoxForScrolling() const {
   // If it's LayoutTextControlSingleLine, return InnerEditorElement's LayoutBox.
   if (IsTextField() && InnerEditorElement())
     return InnerEditorElement()->GetLayoutBox();
-  return Element::GetLayoutBoxForScrolling();
+  return TextControlElement::GetLayoutBoxForScrolling();
 }
 
 bool HTMLInputElement::IsDraggedSlider() const {
@@ -2752,7 +2731,8 @@ bool HTMLInputElement::IsPickerVisible() const {
 
 bool HTMLInputElement::IsValidBuiltinCommand(HTMLElement& invoker,
                                              CommandEventType command) {
-  bool parent_is_valid = HTMLElement::IsValidBuiltinCommand(invoker, command);
+  bool parent_is_valid =
+      TextControlElement::IsValidBuiltinCommand(invoker, command);
   if (!RuntimeEnabledFeatures::HTMLCommandActionsV2Enabled() ||
       parent_is_valid) {
     return parent_is_valid;
@@ -2773,7 +2753,8 @@ bool HTMLInputElement::HandleCommandInternal(HTMLElement& invoker,
                                              UIEvent* activate_event) {
   CHECK(IsValidBuiltinCommand(invoker, command));
 
-  if (HTMLElement::HandleCommandInternal(invoker, command, activate_event)) {
+  if (TextControlElement::HandleCommandInternal(invoker, command,
+                                                activate_event)) {
     return true;
   }
 

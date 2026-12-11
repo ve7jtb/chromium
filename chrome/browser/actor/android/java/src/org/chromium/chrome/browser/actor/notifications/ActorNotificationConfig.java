@@ -85,6 +85,7 @@ final class ActorNotificationConfig {
         public final @TabId int targetTabId;
         public final @Nullable String glicConversationId;
         public final @ActorTaskState int taskState;
+        public final boolean isExperimentalTriggering;
         // Whether the task was experimentally triggered while
         // sActorSilenceNotificationsAfterFirstWorking is enabled.
         public final boolean isExperimentalTriggeringSilenceEnabled;
@@ -96,6 +97,7 @@ final class ActorNotificationConfig {
                 @TabId int targetTabId,
                 @Nullable String glicConversationId,
                 @ActorTaskState int taskState,
+                boolean isExperimentalTriggering,
                 boolean isExperimentalTriggeringSilenceEnabled) {
             this.taskId = taskId;
             this.title = title;
@@ -103,6 +105,7 @@ final class ActorNotificationConfig {
             this.targetTabId = targetTabId;
             this.glicConversationId = glicConversationId;
             this.taskState = taskState;
+            this.isExperimentalTriggering = isExperimentalTriggering;
             this.isExperimentalTriggeringSilenceEnabled = isExperimentalTriggeringSilenceEnabled;
         }
 
@@ -128,6 +131,22 @@ final class ActorNotificationConfig {
                     task.getTargetTabId(),
                     task.getGlicConversationId(),
                     taskState,
+                    task.isExperimentalTriggering(),
+                    isExperimentalTriggeringSilenceEnabled);
+        }
+
+        /**
+         * Returns a copy of this snapshot with {@link #taskState} updated to {@code newTaskState}.
+         */
+        TaskSnapshot withTaskState(@ActorTaskState int newTaskState) {
+            return new TaskSnapshot(
+                    taskId,
+                    title,
+                    stepProgressText,
+                    targetTabId,
+                    glicConversationId,
+                    newTaskState,
+                    isExperimentalTriggering,
                     isExperimentalTriggeringSilenceEnabled);
         }
     }
@@ -270,41 +289,6 @@ final class ActorNotificationConfig {
         return previous.mState;
     }
 
-    /**
-     * Resolves a task notification whose warning, liveness and silence the caller already decided,
-     * for callers that track them outside of a config.
-     *
-     * @param context The context used to resolve the body text.
-     * @param task The task facts to show.
-     * @param isWarning Whether the notification shows a timeout warning.
-     * @param isLive Whether the task holds the single live (promoted ongoing) slot.
-     * @param isLiveUpdatesEnabled Whether {@link ActorUtils#isLiveNotificationEnabled()} is true.
-     * @param isSilent Whether the notification must not alert.
-     */
-    static ActorNotificationConfig forResolvedTask(
-            Context context,
-            TaskSnapshot task,
-            boolean isWarning,
-            boolean isLive,
-            boolean isLiveUpdatesEnabled,
-            boolean isSilent) {
-        @NotificationState
-        int state = isWarning ? warningStateForTask(task.taskState) : stateForTask(task.taskState);
-        boolean isOngoing = isLive && isLiveUpdatesEnabled;
-        return new ActorNotificationConfig(
-                task,
-                isWarning ? Trigger.TIMEOUT_WARNING : Trigger.TASK_STATE_CHANGED,
-                state,
-                getBody(context, state, task),
-                isOngoing,
-                isSilent,
-                /* isOnlyAlertOnce= */ !isOngoing,
-                isWarning,
-                /* notificationTag= */ null,
-                /* hasShownLoudWorking= */ false,
-                /* hasAlertedCreated= */ false);
-    }
-
     // The warning follows the current task state, since the timeout that triggered it depends on
     // whether the task was waiting on the user.
     private static @NotificationState int warningStateForTask(@ActorTaskState int taskState) {
@@ -323,6 +307,12 @@ final class ActorNotificationConfig {
             case ActorTaskState.FINISHED -> NotificationState.COMPLETED;
             default -> NotificationState.STOPPED;
         };
+    }
+
+    /** Returns whether a task moved to a different notification category. */
+    static boolean isNotificationCategoryChange(
+            @ActorTaskState int oldTaskState, @ActorTaskState int newTaskState) {
+        return stateForTask(oldTaskState) != stateForTask(newTaskState);
     }
 
     private static @StringRes int getTitle(@NotificationState int state) {
@@ -503,6 +493,11 @@ final class ActorNotificationConfig {
         return mTask.taskId;
     }
 
+    /** Returns the task snapshot the config was resolved from. */
+    TaskSnapshot getTask() {
+        return mTask;
+    }
+
     /** Returns the state the notification shows, which may be a warning state in warning mode. */
     @NotificationState
     int getState() {
@@ -603,5 +598,10 @@ final class ActorNotificationConfig {
     /** Returns the Glic conversation the routing intent opens, or null if there is none. */
     @Nullable String getGlicConversationId() {
         return mTask.glicConversationId;
+    }
+
+    /** Returns whether the task was experimentally triggered. */
+    boolean isExperimentalTriggering() {
+        return mTask.isExperimentalTriggering;
     }
 }

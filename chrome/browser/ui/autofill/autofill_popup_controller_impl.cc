@@ -51,6 +51,7 @@
 #include "components/input/native_web_keyboard_event.h"
 #include "components/strings/grit/components_strings.h"
 #include "content/public/browser/browser_accessibility_state.h"
+#include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
@@ -220,7 +221,7 @@ bool AutofillPopupControllerImpl::MayRecycle(
     content::WebContents* web_contents,
     const LocalFrameToken& anchor_frame_token,
     AutofillSuggestionTriggerSource trigger_source) const {
-  return delegate_.get() == delegate.get() &&
+  return delegate_ && delegate_.get() == delegate.get() &&
          container_view() == web_contents->GetNativeView() &&
          GetAnchorFrameToken() == anchor_frame_token &&
          GetSuggestionTriggerSource() == trigger_source;
@@ -263,6 +264,16 @@ void AutofillPopupControllerImpl::Show(
   suggestions_filling_product_ = GetFillingProductFromSuggestionTypes(
       base::ToVector(suggestions, &Suggestion::type));
 
+  if (!delegate_) {
+    Hide(SuggestionHidingReason::kStaleData);
+    return;
+  }
+
+  if (!web_contents_) {
+    Hide(SuggestionHidingReason::kTabGone);
+    return;
+  }
+
   if (!suggestions.empty() &&
       suggestions[0].type == SuggestionType::kDatalistEntry) {
     AutofillMetrics::LogDataListSuggestionsShown();
@@ -282,15 +293,16 @@ void AutofillPopupControllerImpl::Show(
 
   // `ChromeAutofillClient::ShowAutofillSuggestions()` posts popup creation
   // asynchronously on the UI thread, so the originating frame may become
-  // inactive (e.g. enter BackForwardCache) after the caller checked
-  // `CanShowAutofillUi()`. Because `FindRenderFrameHostByToken()` searches all
-  // frames via `ForEachRenderFrameHost()` (including BFCached ones) and
-  // `popup_hide_helper_` is only emplaced below, enforce `rfh->IsActive()` here
-  // as defense-in-depth so a `WebContents`-level popup never renders over a
-  // newly active page.
+  // inactive (e.g. enter BackForwardCache) or non-live (e.g. renderer crash)
+  // after the caller checked `CanShowAutofillUi()`. Because
+  // `FindRenderFrameHostByToken()` searches all frames via
+  // `ForEachRenderFrameHost()` (including BFCached ones), enforce
+  // `rfh->IsActive()` and `rfh->IsRenderFrameLive()` here so a
+  // `WebContents`-level popup never renders over a newly active page or a dead
+  // frame.
   content::RenderFrameHost* rfh = FindRenderFrameHostByToken(
       *web_contents_, controller_common_.field_id.frame_token);
-  if (!rfh || !rfh->IsActive()) {
+  if (!rfh || !rfh->IsActive() || !rfh->IsRenderFrameLive()) {
     Hide(SuggestionHidingReason::kNoFrameHasFocus);
     return;
   }
@@ -302,6 +314,7 @@ void AutofillPopupControllerImpl::Show(
     Hide(SuggestionHidingReason::kNoFrameHasFocus);
     return;
   }
+  const content::GlobalRenderFrameHostId rfh_id = rfh->GetGlobalId();
 
   if (IsPointerLocked(web_contents_.get())) {
     Hide(SuggestionHidingReason::kMouseLocked);
@@ -321,7 +334,7 @@ void AutofillPopupControllerImpl::Show(
           },
           weak_ptr_factory_.GetWeakPtr());
   popup_hide_helper_.emplace(
-      web_contents_.get(), rfh->GetGlobalId(), std::move(hiding_params),
+      web_contents_.get(), rfh_id, std::move(hiding_params),
       std::move(hiding_callback), std::move(pip_detection_callback));
 
   SetSuggestions(std::move(suggestions));
@@ -331,9 +344,11 @@ void AutofillPopupControllerImpl::Show(
   barrier_for_accepting_.reset();
 
   if (view_) {
-    OnSuggestionsChanged();
+    if (!OnSuggestionsChanged(
+            controller_common_.prefer_prev_arrow_side_on_suggestions_update)) {
+      return;
+    }
   } else {
-    bool has_parent = parent_controller_ && parent_controller_->get();
     is_tabbed_popup_ = controller_common_.show_tabbed_popup;
     auto tabbed_pane_config =
         controller_common_.show_tabbed_popup
@@ -344,11 +359,15 @@ void AutofillPopupControllerImpl::Show(
                       {TabbedPaneTabType::kPayLater,
                        l10n_util::GetStringUTF16(IDS_AUTOFILL_PAY_LATER)}})
             : std::nullopt;
-    view_ = has_parent
-                ? parent_controller_->get()->CreateSubPopupView(GetWeakPtr())
-                : AutofillPopupView::Create(GetWeakPtr(),
-                                            GetSearchBarConfig(trigger_source),
-                                            std::move(tabbed_pane_config));
+    if (IsRootPopup()) {
+      view_ = AutofillPopupView::Create(GetWeakPtr(),
+                                        GetSearchBarConfig(trigger_source),
+                                        std::move(tabbed_pane_config));
+    } else if (*parent_controller_) {
+      // Without its parent, a sub-popup gets no view rather than turning into
+      // a root popup.
+      view_ = (*parent_controller_)->CreateSubPopupView(GetWeakPtr());
+    }
 
     // It is possible to fail to create the popup, in this case
     // treat the popup as hiding right away.
@@ -365,18 +384,29 @@ void AutofillPopupControllerImpl::Show(
     FireControlsChangedEvent(true);
   }
 
+  // Updating or showing the view may have hidden the popup (e.g. due to
+  // insufficient space) or destroyed the delegate. Either way, the delegate
+  // must not be told about shown suggestions.
+  if (!view_) {
+    return;
+  }
+  if (!delegate_) {
+    Hide(SuggestionHidingReason::kStaleData);
+    return;
+  }
+
   if (IsRootPopup()) {
     // TODO(crbug.com/41486228): Consider not to recycle views or controllers
     // and only permit a single call to `Show`.
     key_press_registration_.Register(
-        rfh, base::BindRepeating(
-                 // Cannot bind HandleKeyPressEvent() directly because of its
-                 // return value.
-                 [](base::WeakPtr<AutofillPopupControllerImpl> weak_this,
-                    const input::NativeWebKeyboardEvent& event) {
-                   return weak_this && weak_this->HandleKeyPressEvent(event);
-                 },
-                 weak_ptr_factory_.GetWeakPtr()));
+        rfh_id, base::BindRepeating(
+                    // Cannot bind HandleKeyPressEvent() directly because of its
+                    // return value.
+                    [](base::WeakPtr<AutofillPopupControllerImpl> weak_this,
+                       const input::NativeWebKeyboardEvent& event) {
+                      return weak_this && weak_this->HandleKeyPressEvent(event);
+                    },
+                    weak_ptr_factory_.GetWeakPtr()));
 
     if (non_filtered_suggestions_.size() == 1 &&
         non_filtered_suggestions_[0].type ==
@@ -513,6 +543,11 @@ void AutofillPopupControllerImpl::AcceptSuggestion(
     return;
   }
 
+  if (!delegate_) {
+    Hide(SuggestionHidingReason::kStaleData);
+    return;
+  }
+
   NotifyUserEducationAboutAcceptedSuggestion(web_contents_.get(), suggestion);
   if (suggestion.acceptance_a11y_announcement && view_) {
     view_->AxAnnounce(*suggestion.acceptance_a11y_announcement);
@@ -586,11 +621,9 @@ const std::vector<Suggestion>& AutofillPopupControllerImpl::GetSuggestions()
   return filter_ ? filtered_suggestions_ : non_filtered_suggestions_;
 }
 
-void AutofillPopupControllerImpl::OnSuggestionsChanged(
+bool AutofillPopupControllerImpl::OnSuggestionsChanged(
     bool prefer_prev_arrow_side) {
-  if (view_) {
-    view_->OnSuggestionsChanged(prefer_prev_arrow_side);
-  }
+  return view_ && view_->OnSuggestionsChanged(prefer_prev_arrow_side);
 }
 
 void AutofillPopupControllerImpl::UpdateFilteredSuggestions() {
@@ -629,6 +662,11 @@ bool AutofillPopupControllerImpl::RemoveSuggestion(int list_index) {
 
   // Only first level suggestions can be deleted.
   if (GetPopupLevel() > 0) {
+    return false;
+  }
+
+  if (!delegate_) {
+    Hide(SuggestionHidingReason::kStaleData);
     return false;
   }
 
@@ -681,6 +719,8 @@ bool AutofillPopupControllerImpl::RemoveSuggestion(int list_index) {
 
   if (HasEmptySuggestionContent()) {
     Hide(SuggestionHidingReason::kNoSuggestions);
+  } else if (!delegate_) {
+    Hide(SuggestionHidingReason::kStaleData);
   } else {
     delegate_->ClearPreviewedForm();
     should_ignore_mouse_observed_outside_item_bounds_check_ =
@@ -692,7 +732,7 @@ bool AutofillPopupControllerImpl::RemoveSuggestion(int list_index) {
 }
 
 FillingProduct AutofillPopupControllerImpl::GetMainFillingProduct() const {
-  return delegate_->GetMainFillingProduct();
+  return delegate_ ? delegate_->GetMainFillingProduct() : FillingProduct::kNone;
 }
 
 AutofillSuggestionTriggerSource
@@ -721,6 +761,7 @@ void AutofillPopupControllerImpl::ClearState() {
   // cleared to trigger popup regeneration. Otherwise, don't clear `view_` to
   // avoid unnecessary flickering from popup regeneration.
   if (is_tabbed_popup_ != controller_common_.show_tabbed_popup) {
+    HideSubPopup();
     if (view_) {
       base::WeakPtr<AutofillPopupView> view = std::move(view_);
       view->Hide();
@@ -773,7 +814,12 @@ AutofillPopupControllerImpl::CreateSubPopupView(
 }
 
 int AutofillPopupControllerImpl::GetPopupLevel() const {
-  return !IsRootPopup() ? parent_controller_->get()->GetPopupLevel() + 1 : 0;
+  if (IsRootPopup()) {
+    return 0;
+  }
+  // Parents hide their sub-popups before they go away. Should a sub-popup
+  // still outlive its parent, keep reporting it as a sub-popup.
+  return *parent_controller_ ? (*parent_controller_)->GetPopupLevel() + 1 : 1;
 }
 
 void AutofillPopupControllerImpl::FireControlsChangedEvent(bool is_show) {
@@ -865,6 +911,11 @@ void AutofillPopupControllerImpl::SelectSuggestion(int index) {
     return;
   }
 
+  if (!delegate_) {
+    Hide(SuggestionHidingReason::kStaleData);
+    return;
+  }
+
   const Suggestion& suggestion = GetSuggestionAt(index);
   if (!suggestion.IsSelectable()) {
     UnselectSuggestion();
@@ -889,7 +940,11 @@ void AutofillPopupControllerImpl::SelectSuggestion(int index) {
 }
 
 void AutofillPopupControllerImpl::UnselectSuggestion() {
-  delegate_->ClearPreviewedForm();
+  // Called from view teardown and selection-reset paths, so do not call
+  // `Hide()` here if the delegate is gone.
+  if (delegate_) {
+    delegate_->ClearPreviewedForm();
+  }
 }
 
 base::WeakPtr<AutofillSuggestionController>
@@ -897,6 +952,13 @@ AutofillPopupControllerImpl::OpenSubPopup(
     const gfx::RectF& anchor_bounds,
     std::vector<Suggestion> suggestions,
     AutoselectFirstSuggestion autoselect_first_suggestion) {
+  HideSubPopup();
+  // Closing the previous sub-popup may hide `this` as well. A popup that is
+  // hidden or has lost its WebContents or delegate gets no new sub-popup.
+  if (!view_ || !web_contents_ || !delegate_) {
+    return nullptr;
+  }
+
   PopupControllerCommon new_controller_common = controller_common_;
   new_controller_common.element_bounds = anchor_bounds;
   AutofillPopupControllerImpl* controller = new AutofillPopupControllerImpl(
@@ -913,10 +975,12 @@ AutofillPopupControllerImpl::OpenSubPopup(
 }
 
 void AutofillPopupControllerImpl::HideSubPopup() {
-  if (sub_popup_controller_) {
-    sub_popup_controller_->Hide(
+  // Reset the member first: hiding the sub-popup may hide `this` re-entrantly,
+  // which would otherwise hide the same sub-popup a second time.
+  if (base::WeakPtr<AutofillPopupControllerImpl> sub_popup =
+          std::exchange(sub_popup_controller_, nullptr)) {
+    sub_popup->Hide(
         SuggestionHidingReason::kExpandedSuggestionCollapsedSubPopup);
-    sub_popup_controller_ = nullptr;
   }
 }
 

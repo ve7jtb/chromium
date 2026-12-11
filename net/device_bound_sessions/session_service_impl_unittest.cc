@@ -44,6 +44,7 @@
 #include "base/types/expected.h"
 #include "base/types/expected_macros.h"
 #include "base/types/optional_util.h"
+#include "base/unguessable_token.h"
 #include "base/values.h"
 #include "components/unexportable_keys/background_task_origin.h"
 #include "components/unexportable_keys/background_task_priority.h"
@@ -112,10 +113,12 @@ using ::testing::_;
 using ::testing::AllOf;
 using ::testing::ElementsAre;
 using ::testing::Eq;
+using ::testing::Field;
 using ::testing::InSequence;
 using ::testing::Invoke;
 using ::testing::IsEmpty;
 using ::testing::Not;
+using ::testing::Optional;
 using ::testing::Pair;
 using ::testing::Pointee;
 using ::testing::Property;
@@ -392,6 +395,15 @@ std::unique_ptr<URLRequest> CreateAllowedRequest(URLRequestContext* context,
       net::handles::kInvalidNetworkHandle);
   request->set_site_for_cookies(SiteForCookies::FromUrl(url));
   request->set_device_bound_session_mode(DeviceBoundSessionMode::kAllowed);
+  return request;
+}
+
+// Creates an allowed `URLRequest` for `url` carrying a nonced `IsolationInfo`.
+std::unique_ptr<URLRequest> CreateNoncedRequest(URLRequestContext* context,
+                                                const GURL& url) {
+  std::unique_ptr<URLRequest> request = CreateAllowedRequest(context, url);
+  request->set_isolation_info(
+      IsolationInfo::CreateTransient(base::UnguessableToken::Create()));
   return request;
 }
 
@@ -2504,16 +2516,121 @@ TEST_F(SessionServiceImplTest, LatestSignedRefreshChallenges) {
   SessionService::SignedRefreshChallenge signed_refresh_challenge = {
       .signed_challenge = "signed_challenge",
       .challenge = "challenge",
-      .key_id = unexportable_keys::UnexportableSigningKeyId()};
+      .key_id = unexportable_keys::UnexportableSigningKeyId(),
+      .audience_url = GURL(kRefreshUrlString)};
   service().SetLatestSignedRefreshChallenge(session_key1,
                                             signed_refresh_challenge);
   const SessionService::SignedRefreshChallenge* retrieved_challenge =
       service().GetLatestSignedRefreshChallenge(session_key1);
+  ASSERT_NE(retrieved_challenge, nullptr);
   EXPECT_EQ(retrieved_challenge->signed_challenge,
             signed_refresh_challenge.signed_challenge);
   EXPECT_EQ(retrieved_challenge->challenge, signed_refresh_challenge.challenge);
   EXPECT_EQ(retrieved_challenge->key_id, signed_refresh_challenge.key_id);
+  EXPECT_EQ(retrieved_challenge->audience_url,
+            signed_refresh_challenge.audience_url);
   EXPECT_EQ(service().GetLatestSignedRefreshChallenge(session_key2), nullptr);
+}
+
+// The scenario from crbug.com/564372580, with the real fetcher: a refresh at
+// endpoint A moves the session to endpoint B, but keeps its ID, key and
+// challenge. The next refresh, at B, must get a JWT signed for B rather than
+// the one signed for A.
+TEST_F(SessionServiceImplNoRefreshQuotaTest,
+       RefreshUrlChangeDoesNotReuseSignedRefreshChallenge) {
+  AddScopedFeatureList().InitAndEnableFeature(
+      features::kDeviceBoundSessionsIncludeAudienceClaim);
+  const GURL kRefreshUrlA("https://a.example.com/refresh");
+  const GURL kRefreshUrlB("https://b.example.com/refresh");
+  // Both endpoints hand out the same challenge again.
+  const std::string kRefreshResponseHeaders =
+      absl::StrFormat("HTTP/1.1 200 OK\n%s: \"%s\";id=\"%s\"\n\n",
+                      kSessionChallengeHeaderName, kChallenge, kSessionId);
+  const std::string kSessionConfigWithRefreshUrlB =
+      absl::StrFormat(R"({
+        "session_identifier": "%s",
+        "refresh_url": "%s",
+        "scope": {"include_site": true, "origin": "%s"},
+        "credentials": [{
+          "type": "cookie",
+          "name": "test_cookie",
+          "attributes": "Domain=example.com; Path=/; Secure"
+        }]
+      })",
+                      kSessionId, kRefreshUrlB.spec(), kOrigin);
+
+  base::test::TestFuture<unexportable_keys::ServiceErrorOr<
+      unexportable_keys::UnexportableSigningKeyId>>
+      key_future;
+  key_service()->GenerateSigningKeySlowlyAsync(
+      {crypto::sign::ECDSA_SHA256},
+      unexportable_keys::BackgroundTaskPriority::kBestEffort,
+      key_future.GetCallback());
+  ASSERT_OK_AND_ASSIGN(const unexportable_keys::UnexportableSigningKeyId key,
+                       key_future.Take());
+
+  AddSessionsForTesting({{kSessionId, kRefreshUrlA.spec(), kOrigin}});
+  const SessionKey session_key{SchemefulSite(kTestUrl),
+                               Session::Id(kSessionId)};
+  Session* session = service().GetSession(session_key);
+  ASSERT_TRUE(session);
+  // The session needs a real key for the refreshes to sign JWTs with.
+  session->set_unexportable_key_id(key);
+  // As if an earlier response had sent a `Secure-Session-Challenge` header.
+  session->set_cached_challenge(kChallenge);
+
+  // Responds to refresh requests to `url` with `body`, and records the JWT
+  // each one sends in `jwts`.
+  auto serve_refreshes = [&](const GURL& url, const std::string& body,
+                             std::vector<std::optional<std::string>>& jwts) {
+    AddHttpResponseHandler(
+        url, base::BindLambdaForTesting([&, body](const URLRequest& request) {
+          jwts.push_back(request.extra_request_headers().GetHeader(
+              "Secure-Session-Response"));
+          return TestHttpResponse{.body = body,
+                                  .headers = kRefreshResponseHeaders};
+        }));
+  };
+  std::vector<std::optional<std::string>> jwts_sent_to_a;
+  serve_refreshes(kRefreshUrlA, kSessionConfigWithRefreshUrlB, jwts_sent_to_a);
+  std::vector<std::optional<std::string>> jwts_sent_to_b;
+  // An empty body keeps the session config unchanged.
+  serve_refreshes(kRefreshUrlB, /*body=*/"", jwts_sent_to_b);
+
+  std::unique_ptr<URLRequest> request =
+      CreateAllowedRequest(context(), kTestUrl);
+  DbscRequest dbsc_request(request.get());
+  auto refresh = [&] {
+    base::test::TestFuture<RefreshResult> future;
+    service().DeferRequestForRefresh(
+        dbsc_request, SessionService::DeferralParams(Session::Id(kSessionId)),
+        future.GetCallback());
+    return future.Take();
+  };
+
+  // The refresh at A moves the session to B.
+  EXPECT_EQ(refresh(), RefreshResult::kRefreshed);
+  ASSERT_EQ(jwts_sent_to_a.size(), 1u);
+  ASSERT_TRUE(jwts_sent_to_a[0].has_value());
+  EXPECT_EQ(GetJwtClaim(*jwts_sent_to_a[0], "aud"), kRefreshUrlA.spec());
+  EXPECT_EQ(GetJwtClaim(*jwts_sent_to_a[0], "jti"), kChallenge);
+  session = service().GetSession(session_key);
+  ASSERT_TRUE(session);
+  EXPECT_EQ(session->refresh_url(), kRefreshUrlB);
+  EXPECT_EQ(session->cached_challenge(), kChallenge);
+
+  // The refresh at B gets a new JWT, signed for B.
+  EXPECT_EQ(refresh(), RefreshResult::kRefreshed);
+  ASSERT_EQ(jwts_sent_to_b.size(), 1u);
+  ASSERT_TRUE(jwts_sent_to_b[0].has_value());
+  EXPECT_NE(*jwts_sent_to_b[0], *jwts_sent_to_a[0]);
+  EXPECT_EQ(GetJwtClaim(*jwts_sent_to_b[0], "aud"), kRefreshUrlB.spec());
+  EXPECT_EQ(GetJwtClaim(*jwts_sent_to_b[0], "jti"), kChallenge);
+
+  // Another refresh at B with the same challenge reuses the JWT signed for B.
+  EXPECT_EQ(refresh(), RefreshResult::kRefreshed);
+  ASSERT_EQ(jwts_sent_to_b.size(), 2u);
+  EXPECT_EQ(jwts_sent_to_b[1], jwts_sent_to_b[0]);
 }
 
 TEST_F(SessionServiceImplNoRefreshQuotaTest, SessionRefreshQuotaDisabled) {
@@ -3305,6 +3422,96 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values(net::DeviceBoundSessionMode::kDisabled,
                       net::DeviceBoundSessionMode::kBypassDeferral,
                       net::DeviceBoundSessionMode::kAllowed));
+
+TEST_F(SessionServiceImplTest,
+       ShouldDeferIgnoresNoncedRequestWhenCookieMissing) {
+  AddSessionsForTesting({{kSessionId, kRefreshUrlString, kOrigin}});
+
+  const std::unique_ptr<URLRequest> request =
+      CreateNoncedRequest(context(), kTestUrl);
+  HttpRequestHeaders extra_headers;
+  DbscRequest dbsc_request(request.get());
+  ASSERT_EQ(service().ShouldDefer(dbsc_request, &extra_headers), std::nullopt);
+  EXPECT_THAT(request->device_bound_session_usage(), IsEmpty());
+}
+
+TEST_F(SessionServiceImplTest,
+       ShouldDeferIgnoresNoncedRequestForProactiveRefresh) {
+  AddSessionsForTesting({{kSessionId, kRefreshUrlString, kOrigin}});
+
+  const std::unique_ptr<URLRequest> request =
+      CreateNoncedRequest(context(), kTestUrl);
+  const std::unique_ptr<CanonicalCookie> cookie =
+      CanonicalCookie::CreateForTesting(
+          kTestUrl, "test_cookie=v; Secure; Max-Age=60", base::Time::Now(),
+          CookieSourceType::kHTTP);
+  ASSERT_NE(cookie, nullptr);
+  request->set_maybe_sent_cookies({{*cookie, CookieAccessResult()}});
+
+  RefreshTracker tracker;
+  auto scoped_test_fetcher = ScopedTestRegistrationFetcher(base::BindRepeating(
+      &RefreshTracker::Refresh, base::Unretained(&tracker)));
+  HttpRequestHeaders extra_headers;
+  DbscRequest dbsc_request(request.get());
+  ASSERT_EQ(service().ShouldDefer(dbsc_request, &extra_headers), std::nullopt);
+  EXPECT_EQ(tracker.num_pending_refreshes(), 0u);
+}
+
+TEST_F(SessionServiceImplTest, HandleResponseHeadersIgnoresNoncedRequest) {
+  const std::unique_ptr<URLRequest> request =
+      CreateNoncedRequest(context(), kTestUrl);
+  DbscRequest dbsc_request(request.get());
+
+  const scoped_refptr<HttpResponseHeaders> registration_headers =
+      HttpResponseHeaders::Builder({1, 1}, "200 OK")
+          .AddHeader("Secure-Session-Registration",
+                     "(ES256);path=\"register\";challenge=\"challenge\"")
+          .Build();
+  {
+    auto scoped_test_fetcher = ScopedTestRegistrationFetcher::CreateWithSuccess(
+        kSessionId, kRefreshUrlString, kOrigin);
+    service().HandleResponseHeaders(dbsc_request, registration_headers.get());
+  }
+  const SessionKey session_key{SchemefulSite(GURL(kOrigin)),
+                               Session::Id(kSessionId)};
+  ASSERT_EQ(service().GetSession(session_key), nullptr);
+
+  AddSessionsForTesting({{kSessionId, kRefreshUrlString, kOrigin}});
+  const Session* const session = service().GetSession(session_key);
+  ASSERT_NE(session, nullptr);
+  const scoped_refptr<HttpResponseHeaders> challenge_headers =
+      HttpResponseHeaders::Builder({1, 1}, "200 OK")
+          .AddHeader(kSessionChallengeHeaderName,
+                     base::StrCat({"\"challenge\";id=\"", kSessionId, "\""}))
+          .Build();
+  service().HandleResponseHeaders(dbsc_request, challenge_headers.get());
+  EXPECT_EQ(session->cached_challenge(), std::nullopt);
+}
+
+TEST_F(SessionServiceImplTest, IgnoreNoncedRequestsKillSwitchDisabled) {
+  AddScopedFeatureList().InitAndDisableFeature(
+      features::kDeviceBoundSessionsIgnoreNoncedRequests);
+  AddSessionsForTesting({{kSessionId, kRefreshUrlString, kOrigin}});
+
+  const std::unique_ptr<URLRequest> request =
+      CreateNoncedRequest(context(), kTestUrl);
+  HttpRequestHeaders extra_headers;
+  DbscRequest dbsc_request(request.get());
+  ASSERT_THAT(service().ShouldDefer(dbsc_request, &extra_headers),
+              Optional(Field(&SessionService::DeferralParams::session_id,
+                             Optional(Session::Id(kSessionId)))));
+
+  // With the kill switch off, the refresh for the nonced request also starts,
+  // verifying that the `CHECK` in `RefreshSessionInternal()` honors the kill
+  // switch.
+  auto scoped_test_fetcher = ScopedTestRegistrationFetcher::CreateWithSuccess(
+      kSessionId, kRefreshUrlString, kOrigin);
+  base::test::TestFuture<RefreshResult> future;
+  service().DeferRequestForRefresh(
+      dbsc_request, SessionService::DeferralParams(Session::Id(kSessionId)),
+      future.GetCallback());
+  EXPECT_EQ(future.Take(), RefreshResult::kRefreshed);
+}
 
 }  // namespace
 
@@ -8347,6 +8554,20 @@ TEST_F(SessionServiceImplPreProvisionedKeyTest,
 }
 
 TEST_F(SessionServiceImplPreProvisionedKeyTest,
+       HandleGenerateKeyHeaderNoncedRequest) {
+  AddProviderSessionWithAttestationKey();
+
+  const std::unique_ptr<URLRequest> request =
+      CreateNoncedRequest(context(), GURL("https://provider.test"));
+  DbscRequest dbsc_request(request.get());
+
+  ASSERT_FALSE(service().HandleGenerateKeyHeader(
+      dbsc_request, *CreateGenerateKeyHeaders("SessionWithAik"),
+      KeyBindingCallbackNotRun()));
+  ExhaustProviderSigningQuota(service(), 6);
+}
+
+TEST_F(SessionServiceImplPreProvisionedKeyTest,
        HandleGenerateKeyHeader_CookieAccessDenied) {
   AddProviderSessionWithAttestationKey();
   SetCookieAccess(false);
@@ -8502,6 +8723,108 @@ TEST_F(SessionServiceImplPreProvisionedKeyTest,
                   SessionKey(SchemefulSite(GURL(kIdentityProviderOrigin)),
                              Session::Id("SessionWithAik"))}));
   EXPECT_THAT(key_binding_future.Take(), HasValue());
+}
+
+TEST_F(SessionServiceImplPreProvisionedKeyTest,
+       HandleGenerateKeyHeader_AccessCallbackDeletesSession) {
+  AddProviderSessionWithAttestationKey();
+
+  std::unique_ptr<URLRequest> request =
+      CreateAllowedRequest(context(), GURL("https://provider.test/auth"));
+  request->SetDeviceBoundSessionAccessCallback(
+      base::BindLambdaForTesting([this](const SessionAccess& access) {
+        service().DeleteSessionAndNotify(
+            DeletionReason::kClearBrowsingData, access.session_key,
+            /*per_request_callback=*/base::NullCallback());
+      }));
+  DbscRequest dbsc_request(request.get());
+
+  base::test::TestFuture<SessionErrorOr<std::string>> key_binding_future;
+  ASSERT_TRUE(service().HandleGenerateKeyHeader(
+      dbsc_request, *CreateGenerateKeyHeaders("SessionWithAik"),
+      key_binding_future.GetCallback()));
+  EXPECT_FALSE(service().GetSession(
+      SessionKey(SchemefulSite(GURL(kIdentityProviderOrigin)),
+                 Session::Id("SessionWithAik"))));
+  // Deleting the session stops the request.
+  EXPECT_THAT(key_binding_future.Take(),
+              ErrorIs(SessionError::kSigningKeyGenerationError));
+  EXPECT_FALSE(HasPreProvisionedKeys());
+}
+
+TEST_F(SessionServiceImplPreProvisionedKeyTest,
+       HandleGenerateKeyHeader_SessionDeletedStoresNoKey) {
+  AddProviderSessionWithAttestationKey();
+
+  std::unique_ptr<URLRequest> request =
+      CreateAllowedRequest(context(), GURL("https://provider.test/auth"));
+  DbscRequest dbsc_request(request.get());
+  base::test::TestFuture<SessionErrorOr<std::string>> key_binding_future;
+  ASSERT_TRUE(service().HandleGenerateKeyHeader(
+      dbsc_request, *CreateGenerateKeyHeaders("SessionWithAik"),
+      key_binding_future.GetCallback()));
+
+  service().DeleteSessionAndNotify(
+      DeletionReason::kExpired,
+      SessionKey(SchemefulSite(GURL(kIdentityProviderOrigin)),
+                 Session::Id("SessionWithAik")),
+      /*per_request_callback=*/base::NullCallback());
+
+  EXPECT_THAT(key_binding_future.Take(),
+              ErrorIs(SessionError::kSigningKeyGenerationError));
+  EXPECT_FALSE(HasPreProvisionedKeys());
+}
+
+TEST_F(SessionServiceImplPreProvisionedKeyTest,
+       HandleGenerateKeyHeader_ProviderSiteDataClearedStoresNoKey) {
+  AddProviderSessionWithAttestationKey();
+
+  std::unique_ptr<URLRequest> request =
+      CreateAllowedRequest(context(), GURL("https://provider.test/auth"));
+  DbscRequest dbsc_request(request.get());
+  base::test::TestFuture<SessionErrorOr<std::string>> key_binding_future;
+  ASSERT_TRUE(service().HandleGenerateKeyHeader(
+      dbsc_request, *CreateGenerateKeyHeaders("SessionWithAik"),
+      key_binding_future.GetCallback()));
+
+  // Clears the IdP's data only. The RP, whose key is being generated, doesn't
+  // match.
+  service().DeleteAllSessions(
+      DeletionReason::kClearBrowsingData,
+      /*created_after_time=*/std::nullopt,
+      /*created_before_time=*/std::nullopt,
+      base::BindRepeating([](const url::Origin& origin, const SchemefulSite&) {
+        return origin == url::Origin::Create(GURL(kIdentityProviderOrigin));
+      }),
+      base::DoNothing());
+
+  EXPECT_THAT(key_binding_future.Take(),
+              ErrorIs(SessionError::kSigningKeyGenerationError));
+  EXPECT_FALSE(HasPreProvisionedKeys());
+}
+
+TEST_F(SessionServiceImplPreProvisionedKeyTest,
+       HandleGenerateKeyHeader_SessionReplacedStoresNoKey) {
+  AddProviderSessionWithAttestationKey();
+
+  std::unique_ptr<URLRequest> request =
+      CreateAllowedRequest(context(), GURL("https://provider.test/auth"));
+  DbscRequest dbsc_request(request.get());
+  base::test::TestFuture<SessionErrorOr<std::string>> key_binding_future;
+  ASSERT_TRUE(service().HandleGenerateKeyHeader(
+      dbsc_request, *CreateGenerateKeyHeaders("SessionWithAik"),
+      key_binding_future.GetCallback()));
+
+  // Registers another session with the same session key. Unlike
+  // `AddProviderSessionWithAttestationKey()` this runs no tasks, so the
+  // request is still in flight when the session is replaced.
+  AddSessionsForTesting({{"SessionWithAik", "https://provider.test/refresh",
+                          kIdentityProviderOrigin}});
+  EXPECT_FALSE(key_binding_future.IsReady());
+
+  EXPECT_THAT(key_binding_future.Take(),
+              ErrorIs(SessionError::kSigningKeyGenerationError));
+  EXPECT_FALSE(HasPreProvisionedKeys());
 }
 
 TEST_F(SessionServiceImplPreProvisionedKeyTest,

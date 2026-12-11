@@ -175,6 +175,16 @@ inline constexpr std::string_view kAccountMetricsId = "AccountMetricsId";
 inline constexpr std::string_view kAccountMetricsIdIsCapped =
     "AccountMetricsIdIsCapped";
 
+// Smart Account Switching tag (`SigninPrefs::AccountSwitchingTag`) of the
+// account, the time of the promo-initiated switch that set it, and the
+// base64-encoded `signin::GaiaIdHash` of the original account (stored on the
+// target account for both in-profile and new-profile switches).
+inline constexpr std::string_view kAccountSwitchingTag = "AccountSwitchingTag";
+inline constexpr std::string_view kAccountSwitchingTime =
+    "AccountSwitchingTime";
+inline constexpr std::string_view kAccountSwitchingSourceAccountHash =
+    "AccountSwitchingSourceAccountHash";
+
 // Pref sub-dictionary key inside the main account metadata dictionary
 // to store cross-device signin promo details.
 inline constexpr std::string_view kCrossDevicePromoPrefs =
@@ -273,6 +283,8 @@ inline constexpr std::string_view kAccountSwitchingPromoExplicitDismissalCount =
     "AccountSwitchingPromoExplicitDismissalCount";
 inline constexpr std::string_view kAccountSwitchingPromoSuppressedBySwitch =
     "AccountSwitchingPromoSuppressedBySwitch";
+inline constexpr std::string_view kAccountSwitchingSwitchBackWindowStartTime =
+    "AccountSwitchingSwitchBackWindowStartTime";
 // LINT.ThenChange(//components/signin/public/base/signin_prefs_registry.cc:MultipleAccountsSigninPrefsKeys)
 
 // -----------------------------------------------------------------------------

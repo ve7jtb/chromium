@@ -28,7 +28,7 @@ import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.SettableNullableObservableSupplier;
 import org.chromium.base.task.PostTask;
 import org.chromium.base.test.BaseRobolectricTestRunner;
-import org.chromium.chrome.browser.crypto.CipherFactory;
+import org.chromium.chrome.browser.session_crypto.SessionStateCryptor;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabState;
 import org.chromium.chrome.browser.tab.TabStateExtractor;
@@ -38,10 +38,6 @@ import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 
 import java.io.File;
 import java.nio.ByteBuffer;
-
-import javax.crypto.Cipher;
-import javax.crypto.spec.IvParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
 
 /** Unit tests for {@link ActiveTabCache}. */
 @RunWith(BaseRobolectricTestRunner.class)
@@ -56,23 +52,23 @@ public class ActiveTabCacheUnitTest {
 
     @Mock private TabModelSelector mTabModelSelector;
     @Mock private TabModel mTabModel;
-    @Mock private CipherFactory mCipherFactory;
 
     private final SettableNullableObservableSupplier<Tab> mCurrentTabSupplier =
             ObservableSuppliers.createNullable();
 
     private final PausedExecutorService mExecutor = new PausedExecutorService();
+    private SessionStateCryptor mSessionStateCryptor;
     private ActiveTabCache mActiveTabCache;
 
     @Before
-    public void setUp() throws Exception {
+    public void setUp() {
         PostTask.setPrenativeThreadPoolExecutorForTesting(mExecutor);
         TabCacheManager.resetForTesting();
         // Clear global state to ensure a clean start.
         ActiveTabCache.clearGlobalState();
         // Run the clear global state task.
         mExecutor.runAll();
-        setupMockCipherFactory();
+        mSessionStateCryptor = new SessionStateCryptor();
     }
 
     @After
@@ -85,7 +81,7 @@ public class ActiveTabCacheUnitTest {
 
     @Test
     public void testSaveActiveTab_ValidRegular() {
-        initActiveTabCache(/* hasCipherFactory= */ false);
+        initActiveTabCache(/* hasSessionStateCryptor= */ false);
 
         Tab tab = mock(Tab.class);
         when(tab.getId()).thenReturn(1);
@@ -109,7 +105,7 @@ public class ActiveTabCacheUnitTest {
 
     @Test
     public void testSaveActiveTab_ValidIncognito() {
-        initActiveTabCache(/* hasCipherFactory= */ true);
+        initActiveTabCache(/* hasSessionStateCryptor= */ true);
 
         Tab tab = mock(Tab.class);
         when(tab.getId()).thenReturn(2);
@@ -129,7 +125,7 @@ public class ActiveTabCacheUnitTest {
 
     @Test
     public void testSaveActiveTab_NullTabState_DeletesStaleRegular() {
-        initActiveTabCache(/* hasCipherFactory= */ false);
+        initActiveTabCache(/* hasSessionStateCryptor= */ false);
 
         // Pre-populate cache with a valid tab first to simulate stale state.
         Tab tab1 = mock(Tab.class);
@@ -166,7 +162,7 @@ public class ActiveTabCacheUnitTest {
 
     @Test
     public void testSaveActiveTab_NullContentsState_DeletesStaleRegular() {
-        initActiveTabCache(/* hasCipherFactory= */ false);
+        initActiveTabCache(/* hasSessionStateCryptor= */ false);
 
         // Pre-populate cache.
         Tab tab1 = mock(Tab.class);
@@ -203,7 +199,7 @@ public class ActiveTabCacheUnitTest {
 
     @Test
     public void testSaveActiveTab_NullTabState_DeletesStaleIncognito() {
-        initActiveTabCache(/* hasCipherFactory= */ true);
+        initActiveTabCache(/* hasSessionStateCryptor= */ true);
 
         // Pre-populate cache.
         Tab tab1 = mock(Tab.class);
@@ -235,7 +231,7 @@ public class ActiveTabCacheUnitTest {
 
     @Test
     public void testSaveActiveTab_NullContentsState_DeletesStaleIncognito() {
-        initActiveTabCache(/* hasCipherFactory= */ true);
+        initActiveTabCache(/* hasSessionStateCryptor= */ true);
 
         // Pre-populate cache.
         Tab tab1 = mock(Tab.class);
@@ -270,7 +266,7 @@ public class ActiveTabCacheUnitTest {
 
     @Test
     public void testStartTracking_NullCurrentTab_PreservesCachedActiveTab() {
-        initActiveTabCache(/* hasCipherFactory= */ false);
+        initActiveTabCache(/* hasSessionStateCryptor= */ false);
 
         Tab tab = mock(Tab.class);
         when(tab.getId()).thenReturn(1);
@@ -293,7 +289,7 @@ public class ActiveTabCacheUnitTest {
 
     @Test
     public void testCurrentTabSupplier_SetNull_NonEmptyModel_PreservesCachedActiveTab() {
-        initActiveTabCache(/* hasCipherFactory= */ false);
+        initActiveTabCache(/* hasSessionStateCryptor= */ false);
 
         Tab tab = mock(Tab.class);
         when(tab.getId()).thenReturn(1);
@@ -318,7 +314,7 @@ public class ActiveTabCacheUnitTest {
 
     @Test
     public void testCurrentTabSupplier_SetNull_EmptyModel_ClearsCachedActiveTab() {
-        initActiveTabCache(/* hasCipherFactory= */ false);
+        initActiveTabCache(/* hasSessionStateCryptor= */ false);
 
         Tab tab = mock(Tab.class);
         when(tab.getId()).thenReturn(1);
@@ -342,27 +338,14 @@ public class ActiveTabCacheUnitTest {
         assertFalse(getCacheFile(false).exists());
     }
 
-    private void initActiveTabCache(boolean hasCipherFactory) {
+    private void initActiveTabCache(boolean hasSessionStateCryptor) {
         mActiveTabCache =
                 new ActiveTabCache(
-                        WINDOW_TAG, mTabModelSelector, hasCipherFactory ? mCipherFactory : null);
+                        WINDOW_TAG,
+                        mTabModelSelector,
+                        hasSessionStateCryptor ? mSessionStateCryptor : null);
         // Run the restoration tasks queued in constructor.
         mExecutor.runAll();
-    }
-
-    private void setupMockCipherFactory() throws Exception {
-        Cipher encryptCipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
-        byte[] keyBytes = new byte[16];
-        byte[] ivBytes = new byte[16];
-        SecretKeySpec keySpec = new SecretKeySpec(keyBytes, "AES");
-        IvParameterSpec ivSpec = new IvParameterSpec(ivBytes);
-        encryptCipher.init(Cipher.ENCRYPT_MODE, keySpec, ivSpec);
-
-        Cipher decryptCipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
-        decryptCipher.init(Cipher.DECRYPT_MODE, keySpec, ivSpec);
-
-        when(mCipherFactory.getCipher(Cipher.ENCRYPT_MODE)).thenReturn(encryptCipher);
-        when(mCipherFactory.getCipher(Cipher.DECRYPT_MODE)).thenReturn(decryptCipher);
     }
 
     private File getCacheFile(boolean incognito) {

@@ -238,8 +238,6 @@ std::string EntryPointToString(omnibox::ChromeAimEntryPoint entry_point) {
       return "omnibox_contextual_suggestion";
     case omnibox::DESKTOP_CHROME_COBROWSE_OMNIBOX_POPUP_BUTTON:
       return "omnibox_popup_button";
-    case omnibox::DESKTOP_CHROME_CONTEXTUAL_CUE:
-      return "contextual_cue";
     case omnibox::DESKTOP_CHROME_PAGE_CONTEXT_MENU_ASK_GOOGLE:
       return "page_context_menu";
     case omnibox::DESKTOP_CHROME_APP_MENU_ASK_GOOGLE:
@@ -1420,8 +1418,8 @@ void ContextualTasksUI::OnContextRetrievedForActiveTab(
     if (current_suggestion && composebox_handler_ &&
         std::ranges::contains(composebox_handler_->GetSelectedTabIds(),
                               current_suggestion->tab_id)) {
-      tabs::TabInterface* suggested_tab =
-          tabs::TabHandle(current_suggestion->tab_id).Get();
+      tabs::TabInterface* suggested_tab = contextual_tasks::GetTabForProfile(
+          current_suggestion->tab_id, GetProfile());
       if (suggested_tab && suggested_tab->GetContents() &&
           suggested_tab->GetContents()->GetLastCommittedURL() ==
               current_suggestion->url) {

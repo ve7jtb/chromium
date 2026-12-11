@@ -81,7 +81,6 @@
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/l10n/time_format.h"
 #include "ui/base/mojom/window_open_disposition.mojom.h"
-#include "ui/base/window_open_disposition.h"
 #include "ui/webui/resources/cr_components/history/history.mojom.h"
 #include "url/gurl.h"
 
@@ -669,7 +668,7 @@ TEST_F(BrowsingHistoryHandlerTest, NavigateToUrlDispositions) {
           testing::AllOf(
               testing::Field(&content::OpenURLParams::url, kUrl),
               testing::Field(&content::OpenURLParams::disposition,
-                             WindowOpenDisposition::kCurrentTab),
+                             ui::mojom::WindowOpenDisposition::kCurrentTab),
               testing::Field(&content::OpenURLParams::is_renderer_initiated,
                              false)),
           _))
@@ -684,8 +683,9 @@ TEST_F(BrowsingHistoryHandlerTest, NavigateToUrlDispositions) {
                   web_contents(),
                   testing::AllOf(
                       testing::Field(&content::OpenURLParams::url, kUrl),
-                      testing::Field(&content::OpenURLParams::disposition,
-                                     WindowOpenDisposition::kNewForegroundTab)),
+                      testing::Field(
+                          &content::OpenURLParams::disposition,
+                          ui::mojom::WindowOpenDisposition::kNewForegroundTab)),
                   _))
       .WillOnce(testing::Return(nullptr));
   handler_remote()->NavigateToUrl(kUrl, /*open_in_new_tab=*/true,
@@ -698,8 +698,9 @@ TEST_F(BrowsingHistoryHandlerTest, NavigateToUrlDispositions) {
                   web_contents(),
                   testing::AllOf(
                       testing::Field(&content::OpenURLParams::url, kUrl),
-                      testing::Field(&content::OpenURLParams::disposition,
-                                     WindowOpenDisposition::kNewBackgroundTab)),
+                      testing::Field(
+                          &content::OpenURLParams::disposition,
+                          ui::mojom::WindowOpenDisposition::kNewBackgroundTab)),
                   _))
       .WillOnce(testing::Return(nullptr));
   auto middle_click = ui::mojom::ClickModifiers::New();
@@ -714,8 +715,9 @@ TEST_F(BrowsingHistoryHandlerTest, NavigateToUrlDispositions) {
                   web_contents(),
                   testing::AllOf(
                       testing::Field(&content::OpenURLParams::url, kUrl),
-                      testing::Field(&content::OpenURLParams::disposition,
-                                     WindowOpenDisposition::kNewForegroundTab)),
+                      testing::Field(
+                          &content::OpenURLParams::disposition,
+                          ui::mojom::WindowOpenDisposition::kNewForegroundTab)),
                   _))
       .WillOnce(testing::Return(nullptr));
   auto shift_middle_click = ui::mojom::ClickModifiers::New();
@@ -749,6 +751,20 @@ TEST_F(BrowsingHistoryHandlerTest,
   EXPECT_EQ(bad_message_observer.WaitForBadMessage(),
             "Invalid URL for NavigateToUrl.");
 }
+
+#if !BUILDFLAG(IS_ANDROID)
+TEST_F(BrowsingHistoryHandlerTest,
+       OpenHistoryEntryInvalidUrlReportsBadMessage) {
+  ScopedMockWebContentsDelegate mock_delegate(web_contents());
+  EXPECT_CALL(mock_delegate, OpenURLFromTab(_, _, _)).Times(0);
+
+  mojo::test::BadMessageObserver bad_message_observer;
+  handler_remote()->OpenHistoryEntry(GURL("javascript:alert(1)"),
+                                     ui::mojom::ClickModifiers::New());
+  EXPECT_EQ(bad_message_observer.WaitForBadMessage(),
+            "Invalid URL for OpenHistoryEntry.");
+}
+#endif
 
 // TODO(crbug.com/584210521): Remove once kBrowsingHistoryFilterByDomain is
 // launched and legacy "host:" prefix parsing is removed.

@@ -27,12 +27,10 @@ import org.chromium.base.test.transit.Station;
 import org.chromium.base.test.transit.TripBuilder;
 import org.chromium.base.test.transit.ViewElement;
 import org.chromium.chrome.R;
-import org.chromium.chrome.browser.settings.MainSettings;
 import org.chromium.chrome.browser.ui.appmenu.AppMenuCoordinator;
 import org.chromium.chrome.browser.ui.appmenu.AppMenuItemProperties;
 import org.chromium.chrome.browser.ui.appmenu.AppMenuTestSupport;
 import org.chromium.chrome.test.transit.quick_delete.QuickDeleteDialogFacility;
-import org.chromium.chrome.test.transit.settings.SettingsStation;
 import org.chromium.ui.modelutil.MVCListAdapter;
 
 import java.util.List;
@@ -103,7 +101,6 @@ public abstract class AppMenuFacility<HostStationT extends Station<?>>
     public static final @IdRes int TRANSLATE_ID = R.id.translate_id;
     public static final @IdRes int READER_MODE_ID = R.id.reader_mode_menu_id;
     public static final @IdRes int ADD_TO_HOME_SCREEN_UNIVERSAL_INSTALL_ID = R.id.universal_install;
-    public static final @IdRes int OPEN_WEBAPK_ID = R.id.open_webapk_id;
     public static final @IdRes int DESKTOP_SITE_ID = R.id.request_desktop_site_id;
     public static final @IdRes int SETTINGS_ID = R.id.preferences_id;
     public static final @IdRes int HELP_AND_FEEDBACK_ID = R.id.help_id;
@@ -117,11 +114,6 @@ public abstract class AppMenuFacility<HostStationT extends Station<?>>
     /** Default behavior for "Delete browsing data". */
     protected QuickDeleteDialogFacility createQuickDeleteDialogFacility() {
         return new QuickDeleteDialogFacility();
-    }
-
-    /** Default behavior for "Settings". */
-    protected SettingsStation<MainSettings> createSettingsStation() {
-        return new SettingsStation<>(MainSettings.class);
     }
 
     protected static Matcher<MVCListAdapter.ListItem> withMenuItemId(@IdRes int id) {

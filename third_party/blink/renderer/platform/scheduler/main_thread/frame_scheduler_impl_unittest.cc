@@ -4,9 +4,11 @@
 
 #include "third_party/blink/renderer/platform/scheduler/main_thread/frame_scheduler_impl.h"
 
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "base/functional/bind.h"
@@ -28,6 +30,8 @@
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/features.h"
+#include "third_party/blink/public/common/input/web_gesture_event.h"
+#include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/common/switches.h"
 #include "third_party/blink/public/platform/scheduler/web_agent_group_scheduler.h"
 #include "third_party/blink/public/platform/web_runtime_features.h"
@@ -279,7 +283,22 @@ class FrameSchedulerImplTest : public testing::Test {
         {{feature_to_enable, feature_to_enable_params}}, features_to_disable);
   }
 
+  // Constructs a FrameSchedulerImplTest with a pre-initialized
+  // ScopedFeatureList so features are active before `task_environment_` and
+  // `MainThreadSchedulerImpl` are constructed.
+  explicit FrameSchedulerImplTest(base::test::ScopedFeatureList feature_list)
+      : feature_list_(std::move(feature_list)),
+        task_environment_(
+            base::test::TaskEnvironment::TimeSource::MOCK_TIME,
+            base::test::TaskEnvironment::ThreadPoolExecutionMode::QUEUED) {}
+
   ~FrameSchedulerImplTest() override = default;
+
+  static scoped_refptr<MainThreadTaskQueue> GetTaskQueueForFrame(
+      FrameSchedulerImpl* frame_scheduler,
+      TaskType type) {
+    return frame_scheduler->GetTaskQueue(type);
+  }
 
   void SetUp() override {
     agent_group_scheduler_ =
@@ -1732,10 +1751,7 @@ TEST_F(FrameSchedulerImplTest, BackForwardCacheOptOut) {
       testing::UnorderedElementsAre());
 }
 
-TEST_F(FrameSchedulerImplTest, RetainsThreadTypeUnderWebRTCMediaThreadTypes) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(features::kWebRtcUseMediaThreadTypes);
-
+TEST_F(FrameSchedulerImplTest, RetainsThreadTypeWithWebRTC) {
   EXPECT_EQ(base::PlatformThread::GetCurrentThreadType(),
             base::ThreadType::kPresentation);
   auto feature_handle1 =
@@ -1749,30 +1765,6 @@ TEST_F(FrameSchedulerImplTest, RetainsThreadTypeUnderWebRTCMediaThreadTypes) {
   feature_handle1.reset();
   EXPECT_EQ(base::PlatformThread::GetCurrentThreadType(),
             base::ThreadType::kPresentation);
-  feature_handle2.reset();
-  EXPECT_EQ(base::PlatformThread::GetCurrentThreadType(),
-            base::ThreadType::kPresentation);
-}
-
-TEST_F(FrameSchedulerImplTest, ResetsThreadTypeUnderWebRTCDefaultThreadType) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitWithFeatures(
-      {features::kRendererMainIsDefaultThreadTypeForWebRTC},
-      {features::kWebRtcUseMediaThreadTypes});
-
-  EXPECT_EQ(base::PlatformThread::GetCurrentThreadType(),
-            base::ThreadType::kPresentation);
-  auto feature_handle1 =
-      frame_scheduler_->RegisterFeature(SchedulingPolicy::Feature::kWebRTC, {});
-  EXPECT_EQ(base::PlatformThread::GetCurrentThreadType(),
-            base::ThreadType::kDefault);
-  auto feature_handle2 =
-      frame_scheduler_->RegisterFeature(SchedulingPolicy::Feature::kWebRTC, {});
-  EXPECT_EQ(base::PlatformThread::GetCurrentThreadType(),
-            base::ThreadType::kDefault);
-  feature_handle1.reset();
-  EXPECT_EQ(base::PlatformThread::GetCurrentThreadType(),
-            base::ThreadType::kDefault);
   feature_handle2.reset();
   EXPECT_EQ(base::PlatformThread::GetCurrentThreadType(),
             base::ThreadType::kPresentation);
@@ -3751,6 +3743,388 @@ TEST_F(FrameSchedulerImplTest,
   page_scheduler_->SetIsFullscreenVideo(true);
 
   PostTasks_ExpectNoAlignment(task_runner);
+}
+
+// Fixture that initializes the feature flag before MainThreadSchedulerImpl and
+// PageSchedulerImpl are constructed.
+class FrameSchedulerImplThrottleCrossOriginOnScrollTest
+    : public FrameSchedulerImplTest {
+ public:
+  explicit FrameSchedulerImplThrottleCrossOriginOnScrollTest(
+      const base::FieldTrialParams& params = {})
+      : FrameSchedulerImplThrottleCrossOriginOnScrollTest(
+            {{kThrottleCrossOriginFrameTasksOnScroll, params}},
+            {}) {}
+
+  FrameSchedulerImplThrottleCrossOriginOnScrollTest(
+      const std::vector<base::test::FeatureRefAndParams>& enabled_features,
+      const std::vector<base::test::FeatureRef>& disabled_features)
+      : FrameSchedulerImplTest([&]() {
+          base::test::ScopedFeatureList feature_list;
+          feature_list.InitWithFeaturesAndParameters(enabled_features,
+                                                      disabled_features);
+          return feature_list;
+        }()) {}
+
+  void SetUp() override {
+    FrameSchedulerImplTest::SetUp();
+    page_scheduler_->SetPageVisible(true);
+    frame_scheduler_->SetFrameVisible(true);
+    frame_scheduler_->SetCrossOriginToNearestMainFrame(true);
+  }
+
+  void TearDown() override {
+    main_frame_scheduler_.reset();
+    main_frame_delegate_.reset();
+    FrameSchedulerImplTest::TearDown();
+  }
+
+ protected:
+  MainThreadSchedulerImpl* main_thread_scheduler() {
+    return task_environment_.GetMainThreadScheduler();
+  }
+
+  void AddLocalMainFrame() {
+    main_frame_delegate_ = std::make_unique<
+        testing::StrictMock<FrameSchedulerDelegateForTesting>>();
+    main_frame_scheduler_ = CreateFrameScheduler(
+        page_scheduler_.get(), main_frame_delegate_.get(),
+        /*is_in_embedded_frame_tree=*/false,
+        FrameScheduler::FrameType::kMainFrame);
+    main_frame_scheduler_->SetFrameVisible(true);
+  }
+
+  static blink::WebGestureEvent MakeScrollEvent(
+      blink::WebInputEvent::Type type) {
+    return blink::WebGestureEvent(
+        type, blink::WebInputEvent::kNoModifiers,
+        blink::WebInputEvent::GetStaticTimeStampForTests());
+  }
+
+  void SimulateCompositorScrollStart() {
+    main_thread_scheduler()->DidHandleInputEventOnCompositorThread(
+        MakeScrollEvent(blink::WebInputEvent::Type::kGestureScrollBegin),
+        WidgetScheduler::InputEventState::EVENT_CONSUMED_BY_COMPOSITOR);
+    main_thread_scheduler()->DidHandleInputEventOnCompositorThread(
+        MakeScrollEvent(blink::WebInputEvent::Type::kGestureScrollUpdate),
+        WidgetScheduler::InputEventState::EVENT_CONSUMED_BY_COMPOSITOR);
+    base::RunLoop().RunUntilIdle();
+  }
+
+  void FastForwardWhileScrolling(base::TimeDelta duration) {
+    constexpr base::TimeDelta kStep = base::Milliseconds(50);
+    base::TimeDelta remaining = duration;
+    while (remaining.is_positive()) {
+      const base::TimeDelta step = std::min(remaining, kStep);
+      task_environment_.FastForwardBy(step);
+      remaining -= step;
+      main_thread_scheduler()->DidHandleInputEventOnCompositorThread(
+          MakeScrollEvent(blink::WebInputEvent::Type::kGestureScrollUpdate),
+          WidgetScheduler::InputEventState::EVENT_CONSUMED_BY_COMPOSITOR);
+      base::RunLoop().RunUntilIdle();
+    }
+  }
+
+  void SimulateCompositorScrollEnd() {
+    main_thread_scheduler()->DidHandleInputEventOnCompositorThread(
+        MakeScrollEvent(blink::WebInputEvent::Type::kGestureScrollEnd),
+        WidgetScheduler::InputEventState::EVENT_CONSUMED_BY_COMPOSITOR);
+    task_environment_.FastForwardBy(base::Seconds(1));
+  }
+
+  std::unique_ptr<testing::StrictMock<FrameSchedulerDelegateForTesting>>
+      main_frame_delegate_;
+  std::unique_ptr<FrameSchedulerImpl> main_frame_scheduler_;
+};
+
+TEST_F(FrameSchedulerImplThrottleCrossOriginOnScrollTest,
+       SameProcessScrollThrottlesCrossOriginFrame) {
+  AddLocalMainFrame();
+  auto timer_queue = GetTaskQueue(TaskType::kJavascriptTimerDelayedLowNesting);
+
+  EXPECT_FALSE(timer_queue->IsThrottled());
+
+  SimulateCompositorScrollStart();
+
+  EXPECT_TRUE(timer_queue->IsThrottled());
+
+  SimulateCompositorScrollEnd();
+
+  EXPECT_FALSE(timer_queue->IsThrottled());
+}
+
+TEST_F(FrameSchedulerImplThrottleCrossOriginOnScrollTest,
+       SameProcessScrollAlignsTimersTo100ms) {
+  AddLocalMainFrame();
+  const scoped_refptr<base::SingleThreadTaskRunner> task_runner =
+      frame_scheduler_->GetTaskRunner(
+          TaskType::kJavascriptTimerDelayedLowNesting);
+
+  FastForwardToAlignedTime(base::Milliseconds(100));
+  SimulateCompositorScrollStart();
+  const base::TimeTicks start = base::TimeTicks::Now();
+
+  std::vector<base::TimeTicks> run_times;
+  for (int i = 0; i < 3; i++) {
+    task_runner->PostDelayedTask(FROM_HERE,
+                                 base::BindOnce(&RecordRunTime, &run_times),
+                                 base::Milliseconds(50) * i);
+  }
+  FastForwardWhileScrolling(base::Milliseconds(250));
+
+  EXPECT_THAT(run_times,
+              testing::ElementsAre(start, start + base::Milliseconds(100),
+                                   start + base::Milliseconds(100)));
+}
+
+TEST_F(FrameSchedulerImplThrottleCrossOriginOnScrollTest,
+       MainFrameAndSameOriginSubframeNotThrottledOnScroll) {
+  AddLocalMainFrame();
+  frame_scheduler_->SetCrossOriginToNearestMainFrame(false);
+
+  auto main_timer_queue = GetTaskQueueForFrame(
+      main_frame_scheduler_.get(), TaskType::kJavascriptTimerDelayedLowNesting);
+  auto same_origin_timer_queue =
+      GetTaskQueue(TaskType::kJavascriptTimerDelayedLowNesting);
+
+  SimulateCompositorScrollStart();
+
+  EXPECT_FALSE(main_timer_queue->IsThrottled());
+  EXPECT_FALSE(same_origin_timer_queue->IsThrottled());
+}
+
+TEST_F(FrameSchedulerImplThrottleCrossOriginOnScrollTest,
+       UserActivatedCrossOriginFrameNotThrottledByDefault) {
+  AddLocalMainFrame();
+  auto timer_queue = GetTaskQueue(TaskType::kJavascriptTimerDelayedLowNesting);
+  frame_scheduler_->SetHadUserActivation(true);
+
+  SimulateCompositorScrollStart();
+
+  EXPECT_FALSE(timer_queue->IsThrottled());
+}
+
+TEST_F(FrameSchedulerImplThrottleCrossOriginOnScrollTest,
+       OopifLocalScrollDoesNotSelfThrottle) {
+  // No local main frame -> simulates an OOPIF renderer process.
+  auto timer_queue = GetTaskQueue(TaskType::kJavascriptTimerDelayedLowNesting);
+
+  SimulateCompositorScrollStart();
+  EXPECT_FALSE(timer_queue->IsThrottled());
+}
+
+TEST_F(FrameSchedulerImplThrottleCrossOriginOnScrollTest,
+       UnregisteringMainFrameMidScrollUnthrottlesSubframe) {
+  AddLocalMainFrame();
+  auto timer_queue = GetTaskQueue(TaskType::kJavascriptTimerDelayedLowNesting);
+
+  SimulateCompositorScrollStart();
+  EXPECT_TRUE(timer_queue->IsThrottled());
+
+  // Removing the outermost local main frame mid-scroll (e.g. an aborted
+  // provisional main frame on an OOPIF page) must unthrottle surviving
+  // cross-origin subframes rather than leaving them stuck in kForegroundScroll.
+  main_frame_scheduler_.reset();
+  EXPECT_FALSE(timer_queue->IsThrottled());
+}
+
+TEST_F(FrameSchedulerImplThrottleCrossOriginOnScrollTest,
+       AudioPlayingPageNotThrottledOnScroll) {
+  AddLocalMainFrame();
+  auto timer_queue = GetTaskQueue(TaskType::kJavascriptTimerDelayedLowNesting);
+  page_scheduler_->AudioStateChanged(true);
+
+  SimulateCompositorScrollStart();
+  EXPECT_FALSE(timer_queue->IsThrottled());
+}
+
+TEST_F(FrameSchedulerImplThrottleCrossOriginOnScrollTest,
+       BackgroundThrottlingTakesPrecedenceOverScrollThrottling) {
+  AddLocalMainFrame();
+  const scoped_refptr<base::SingleThreadTaskRunner> task_runner =
+      frame_scheduler_->GetTaskRunner(
+          TaskType::kJavascriptTimerDelayedLowNesting);
+  frame_scheduler_->SetFrameVisible(false);
+
+  // Hidden cross-origin frames remain aligned to 1s, not weakened to 100ms.
+  FastForwardToAlignedTime(base::Seconds(1));
+  SimulateCompositorScrollStart();
+  const base::TimeTicks start = base::TimeTicks::Now();
+
+  std::vector<base::TimeTicks> run_times;
+  task_runner->PostDelayedTask(FROM_HERE,
+                               base::BindOnce(&RecordRunTime, &run_times),
+                               base::Milliseconds(50));
+  FastForwardWhileScrolling(base::Seconds(2));
+
+  EXPECT_THAT(run_times, testing::ElementsAre(start + base::Seconds(1)));
+}
+
+class FrameSchedulerImplThrottleCrossOriginOnScrollDisabledTest
+    : public FrameSchedulerImplThrottleCrossOriginOnScrollTest {
+ public:
+  FrameSchedulerImplThrottleCrossOriginOnScrollDisabledTest()
+      : FrameSchedulerImplThrottleCrossOriginOnScrollTest(
+            {},
+            {kThrottleCrossOriginFrameTasksOnScroll}) {}
+};
+
+TEST_F(FrameSchedulerImplThrottleCrossOriginOnScrollDisabledTest,
+       FeatureDisabledDoesNotThrottleCrossOriginFrame) {
+  AddLocalMainFrame();
+  auto timer_queue = GetTaskQueue(TaskType::kJavascriptTimerDelayedLowNesting);
+
+  SimulateCompositorScrollStart();
+  EXPECT_FALSE(timer_queue->IsThrottled());
+}
+
+class FrameSchedulerImplThrottleCrossOriginOnScrollZeroIntervalTest
+    : public FrameSchedulerImplThrottleCrossOriginOnScrollTest {
+ public:
+  FrameSchedulerImplThrottleCrossOriginOnScrollZeroIntervalTest()
+      : FrameSchedulerImplThrottleCrossOriginOnScrollTest(
+            {{"wake_up_interval_millis", "0"}}) {}
+};
+
+TEST_F(FrameSchedulerImplThrottleCrossOriginOnScrollZeroIntervalTest,
+       ZeroWakeUpIntervalDisablesScrollThrottling) {
+  AddLocalMainFrame();
+  auto timer_queue = GetTaskQueue(TaskType::kJavascriptTimerDelayedLowNesting);
+
+  SimulateCompositorScrollStart();
+  EXPECT_FALSE(timer_queue->IsThrottled());
+}
+
+class FrameSchedulerImplThrottleCrossOriginOnScrollUserActivatedTest
+    : public FrameSchedulerImplThrottleCrossOriginOnScrollTest {
+ public:
+  FrameSchedulerImplThrottleCrossOriginOnScrollUserActivatedTest()
+      : FrameSchedulerImplThrottleCrossOriginOnScrollTest(
+            {{"skip_user_activated", "false"}}) {}
+};
+
+TEST_F(FrameSchedulerImplThrottleCrossOriginOnScrollUserActivatedTest,
+       UserActivatedCrossOriginFrameThrottledWhenSkipDisabled) {
+  AddLocalMainFrame();
+  auto timer_queue = GetTaskQueue(TaskType::kJavascriptTimerDelayedLowNesting);
+  frame_scheduler_->SetHadUserActivation(true);
+
+  SimulateCompositorScrollStart();
+  EXPECT_TRUE(timer_queue->IsThrottled());
+
+  SimulateCompositorScrollEnd();
+  EXPECT_FALSE(timer_queue->IsThrottled());
+}
+
+class FrameSchedulerImplThrottleCrossOriginOnScrollSkipLargeFramesTest
+    : public FrameSchedulerImplThrottleCrossOriginOnScrollTest {
+ public:
+  FrameSchedulerImplThrottleCrossOriginOnScrollSkipLargeFramesTest()
+      : FrameSchedulerImplThrottleCrossOriginOnScrollTest(
+            {{"skip_large_frames", "true"}}) {}
+};
+
+TEST_F(FrameSchedulerImplThrottleCrossOriginOnScrollSkipLargeFramesTest,
+       LargeCrossOriginFrameSkippedWhenParamEnabled) {
+  AddLocalMainFrame();
+  auto timer_queue = GetTaskQueue(TaskType::kJavascriptTimerDelayedLowNesting);
+
+  // Large cross-origin frame is not throttled when skip_large_frames=true.
+  frame_scheduler_->SetVisibleAreaLarge(true);
+  SimulateCompositorScrollStart();
+  EXPECT_FALSE(timer_queue->IsThrottled());
+
+  // Small cross-origin frame is still throttled.
+  frame_scheduler_->SetVisibleAreaLarge(false);
+  EXPECT_TRUE(timer_queue->IsThrottled());
+
+  SimulateCompositorScrollEnd();
+  EXPECT_FALSE(timer_queue->IsThrottled());
+}
+
+class FrameSchedulerImplThrottleCrossOriginOnScrollWithUnimportantTest
+    : public FrameSchedulerImplThrottleCrossOriginOnScrollTest {
+ public:
+  FrameSchedulerImplThrottleCrossOriginOnScrollWithUnimportantTest()
+      : FrameSchedulerImplThrottleCrossOriginOnScrollTest(
+            {{kThrottleCrossOriginFrameTasksOnScroll, {}},
+             {features::kThrottleUnimportantFrameTimers, {}}},
+            {}) {}
+};
+
+TEST_F(FrameSchedulerImplThrottleCrossOriginOnScrollWithUnimportantTest,
+       TransitionsBetweenUnimportantAndScrollThrottling) {
+  AddLocalMainFrame();
+  frame_scheduler_->SetVisibleAreaLarge(false);
+  const scoped_refptr<base::SingleThreadTaskRunner> task_runner =
+      frame_scheduler_->GetTaskRunner(
+          TaskType::kJavascriptTimerDelayedLowNesting);
+  auto timer_queue = GetTaskQueue(TaskType::kJavascriptTimerDelayedLowNesting);
+
+  // Before scrolling, small cross-origin frame is aligned to 32ms
+  // (kForegroundUnimportant).
+  EXPECT_TRUE(timer_queue->IsThrottled());
+  PostTasks_Expect32msAlignment(task_runner);
+
+  // During scrolling, transitions to 100ms alignment (kForegroundScroll).
+  FastForwardToAlignedTime(base::Milliseconds(100));
+  SimulateCompositorScrollStart();
+  EXPECT_TRUE(timer_queue->IsThrottled());
+  const base::TimeTicks scroll_start = base::TimeTicks::Now();
+  std::vector<base::TimeTicks> scroll_times;
+  task_runner->PostDelayedTask(FROM_HERE,
+                               base::BindOnce(&RecordRunTime, &scroll_times),
+                               base::Milliseconds(0));
+  task_runner->PostDelayedTask(FROM_HERE,
+                               base::BindOnce(&RecordRunTime, &scroll_times),
+                               base::Milliseconds(50));
+  FastForwardWhileScrolling(base::Milliseconds(150));
+  EXPECT_THAT(scroll_times,
+              testing::ElementsAre(scroll_start,
+                                   scroll_start + base::Milliseconds(100)));
+
+  // After scrolling ends, returns to 32ms alignment (kForegroundUnimportant).
+  SimulateCompositorScrollEnd();
+  EXPECT_TRUE(timer_queue->IsThrottled());
+  PostTasks_Expect32msAlignment(task_runner);
+}
+
+class FrameSchedulerImplThrottleCrossOriginOnScrollShortIntervalTest
+    : public FrameSchedulerImplThrottleCrossOriginOnScrollTest {
+ public:
+  FrameSchedulerImplThrottleCrossOriginOnScrollShortIntervalTest()
+      : FrameSchedulerImplThrottleCrossOriginOnScrollTest(
+            {{kThrottleCrossOriginFrameTasksOnScroll,
+              {{"wake_up_interval_millis", "16"}}},
+             {features::kThrottleUnimportantFrameTimers, {}}},
+            {}) {}
+};
+
+TEST_F(FrameSchedulerImplThrottleCrossOriginOnScrollShortIntervalTest,
+       ShortScrollIntervalDoesNotWeakenUnimportantThrottling) {
+  AddLocalMainFrame();
+  frame_scheduler_->SetVisibleAreaLarge(false);
+  const scoped_refptr<base::SingleThreadTaskRunner> task_runner =
+      frame_scheduler_->GetTaskRunner(
+          TaskType::kJavascriptTimerDelayedLowNesting);
+
+  // Even while scrolling with a 16ms scroll interval, an unimportant frame
+  // must stay at 32ms alignment rather than weakening to 16ms.
+  FastForwardToAlignedTime(base::Milliseconds(32));
+  SimulateCompositorScrollStart();
+  const base::TimeTicks start = base::TimeTicks::Now();
+
+  std::vector<base::TimeTicks> run_times;
+  task_runner->PostDelayedTask(FROM_HERE,
+                               base::BindOnce(&RecordRunTime, &run_times),
+                               base::Milliseconds(0));
+  task_runner->PostDelayedTask(FROM_HERE,
+                               base::BindOnce(&RecordRunTime, &run_times),
+                               base::Milliseconds(10));
+  FastForwardWhileScrolling(base::Milliseconds(100));
+
+  EXPECT_THAT(run_times,
+              testing::ElementsAre(start, start + base::Milliseconds(32)));
 }
 
 }  // namespace frame_scheduler_impl_unittest

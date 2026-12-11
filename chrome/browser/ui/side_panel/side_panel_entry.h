@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_UI_SIDE_PANEL_SIDE_PANEL_ENTRY_H_
 #define CHROME_BROWSER_UI_SIDE_PANEL_SIDE_PANEL_ENTRY_H_
 
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <string>
@@ -12,6 +13,8 @@
 #include "base/containers/enum_set.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_forward.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
 #include "base/time/time.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
@@ -38,6 +41,19 @@ class SidePanelEntry final : public ui::PropertyHandler {
       base::RepeatingCallback<SidePanelNativeView(SidePanelEntryScope&)>;
   using Id = SidePanelEntryId;
   using Key = SidePanelEntryKey;
+
+  // Nestable guard that CHECK-fails in `~SidePanelEntry()` if `entry` is
+  // destroyed while any guard is alive.
+  class [[nodiscard]] ScopedDisallowDeletion {
+   public:
+    explicit ScopedDisallowDeletion(SidePanelEntry* entry);
+    ScopedDisallowDeletion(const ScopedDisallowDeletion&) = delete;
+    ScopedDisallowDeletion& operator=(const ScopedDisallowDeletion&) = delete;
+    ~ScopedDisallowDeletion();
+
+   private:
+    raw_ptr<SidePanelEntry> entry_;
+  };
 
   // If adding a callback to provide a URL to the 'Open in New Tab' button, you
   // must also add a relevant entry in actions.xml because a user action is
@@ -78,13 +94,9 @@ class SidePanelEntry final : public ui::PropertyHandler {
   void OnEntryShown();
   void OnEntryWillHide(SidePanelEntryHideReason reason);
   void OnEntryHideCancelled();
-  void OnEntryHidden();
+  void OnEntryHidden(SidePanelEntryHideReason reason);
 #if BUILDFLAG(IS_ANDROID)
   void OnEntryShowDeferred();
-
-  // TODO(crbug.com/496962614): compile OnEntryHiddenWithReason() into all
-  // platforms.
-  void OnEntryHiddenWithReason(SidePanelEntryHideReason reason);
 #endif
 
   SidePanelType type() const { return type_; }
@@ -205,9 +217,7 @@ class SidePanelEntry final : public ui::PropertyHandler {
   // preference is used instead (prefs::kSidePanelIdToWidth).
   int default_content_width_ = kSidePanelDefaultContentWidth;
 
-  // True while `create_content_callback_` is running; destroying the entry
-  // during content creation is disallowed.
-  bool creating_content_ = false;
+  size_t disallow_deletion_count_ = 0;
 
   base::WeakPtrFactory<SidePanelEntry> weak_factory_{this};
 };

@@ -505,6 +505,9 @@ PrerenderHost::PrerenderHost(
   SetTriggeringOutcome(PreloadingTriggeringOutcome::kTriggeredButPending);
 
   if (reuse_host) {
+    for (auto& observer : reuse_host->observers_) {
+      observer.OnHostReused(*this);
+    }
     reuse_host->RecordFailedFinalStatusImpl(PrerenderCancellationReason(
         PrerenderFinalStatus::kPrerenderHostReused));
     if (reuse_host->frame_tree_delegate_->on_wait_loading_finished_) {
@@ -530,18 +533,20 @@ PrerenderHost::PrerenderHost(
                                              attributes.prerendering_url)
             : SiteInstanceImpl::Create(web_contents.GetBrowserContext());
 
-    if (ShouldAllowProcessReuse() &&
-        attributes.initiator_frame_token.has_value()) {
+    if (ShouldAllowProcessReuse()) {
+      // Renderer-initiated prerenders are only allowed from active primary main
+      // frames (enforced in `PrerendererImpl::MaybePrerender()`), and
+      // `ShouldAllowProcessReuse()` returns false for browser-initiated
+      // prerenders.
       RenderFrameHostImpl* initiator_rfh = RenderFrameHostImpl::FromFrameToken(
           attributes.initiator_process_id,
           attributes.initiator_frame_token.value());
-      if (initiator_rfh) {
-        site_instance->ReuseExistingProcessIfPossible(
-            initiator_rfh->GetProcess());
-        process_reuse_closure_runner_ =
-            web_contents_->GetPrerenderHostRegistry()
-                ->IncrementProcessReuseCount();
-      }
+      CHECK(initiator_rfh);
+      CHECK(initiator_rfh->IsInPrimaryMainFrame());
+      site_instance->ReuseExistingProcessIfPossible(
+          initiator_rfh->GetProcess());
+      process_reuse_closure_runner_ = web_contents_->GetPrerenderHostRegistry()
+                                          ->IncrementProcessReuseCount();
     }
 
     GetFrameTree()->Init(site_instance.get(),

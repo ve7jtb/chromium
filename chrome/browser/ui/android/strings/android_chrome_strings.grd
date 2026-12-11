@@ -340,6 +340,9 @@ CHAR_LIMIT guidelines:
       <message name="IDS_NOTIFICATION_CATEGORY_SERIAL" desc="Label for serial-port-related notifications, within a list of notification categories. [CHAR_LIMIT=32]">
         Serial
       </message>
+      <message name="IDS_NOTIFICATION_CATEGORY_HID" desc="Label for human-interface-device-related notifications, within a list of notification categories. [CHAR_LIMIT=32]">
+        HID
+      </message>
       <message name="IDS_NOTIFICATION_CATEGORY_COLLABORATION" desc="Label for collaboration-related notifications, within a list of notification categories. [CHAR_LIMIT=32]">
         Collaboration
       </message>
@@ -1064,6 +1067,9 @@ For more settings that use data to improve your Chrome experience, go to <ph nam
       </message>
       <message name="IDS_BOTTOM_BAR_EDUCATION_TOOLTIP_GEMINI" desc="Tooltip explaining the Gemini button">
         Ask Gemini about anything on your page
+      </message>
+      <message name="IDS_BOTTOM_BAR_EDUCATION_TOOLTIP_GEMINI_STANDALONE" desc="Tooltip highlighting the Gemini button when it first appears in the bottom bar after the user has already seen onboarding.">
+        Ask Gemini anything, now from the toolbar
       </message>
       <message name="IDS_BOTTOM_BAR_EDUCATION_TOOLTIP_NEW_TAB" desc="Tooltip explaining the New Tab button">
         Open new tabs
@@ -2453,6 +2459,9 @@ Your Google account may have other forms of browsing history like searches and a
       <message name="IDS_ACCOUNT_SETTINGS_TITLE" desc="Title for the account settings page. [CHAR_LIMIT=32]">
         Account
       </message>
+      <message name="IDS_ACCOUNT_SETTINGS_CHANGE_AVATAR_DESCRIPTION" is_accessibility_with_no_ui="true" desc="Spoken by screen readers, but not visually rendered, for the user's avatar with the edit badge at the top of the Account settings page. Tapping the avatar opens the Google Account screen where the user can change their profile picture.">
+        Change profile picture
+      </message>
       <message name="IDS_ACCOUNT_SETTINGS_CARD_DESCRIPTION_WITH_TIER" is_accessibility_with_no_ui="true" desc="Read by screen readers for the card at the top of the Account settings page, which shows the user's name, email and the name of their AI subscription.">
         <ph name="USER_NAME">%1$s<ex>Jessica Doe</ex></ph>, <ph name="EMAIL">%2$s<ex>jessica@gmail.com</ex></ph>. <ph name="SUBSCRIPTION_NAME">%3$s<ex>Tier name</ex></ph> membership.
       </message>
@@ -2990,7 +2999,7 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Chrome d
       <message name="IDS_CONTEXTMENU_SAVE_PAGE_AS" desc="Context sensitive menu item for saving the current page [CHAR_LIMIT=30]">
         Save as…
       </message>
-      <!-- TODO(b/527098378): Remove the "New" label, reduce CHAR_LIMIT back to 35, and deprecate CONTEXT_MENU_SEARCH_TAB_WITH_GOOGLE_LENS_CLICKED preference after feature is established. -->
+      <!-- TODO(b/527098378): Remove the "New" label, reduce CHAR_LIMIT back to 35, and deprecate the kContextMenuSearchTabWithGoogleLensClicked pref after feature is established. -->
       <message name="IDS_CONTEXTMENU_SEARCH_TAB_WITH_GOOGLE_LENS" desc="Context sensitive menu item for deep linking into google lens. [CHAR_LIMIT=42]">
         Search tab with Google Lens <ph name="BEGIN_NEW">&lt;new&gt;</ph>New<ph name="END_NEW">&lt;/new&gt;</ph>
       </message>
@@ -3103,9 +3112,6 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Chrome d
       </message>
       <message name="IDS_CONTEXTMENU_OPEN_IMAGE_IN_EPHEMERAL_TAB" desc="Context-sensitive menu item to open a quick preview of the selected image. Note that 'preview' is a verb, not a noun. The selected image link will open in an overlay panel on top of the current tab which will go away easily too. [CHAR_LIMIT=30]">
         Preview image
-      </message>
-      <message name="IDS_CONTEXTMENU_LOAD_ORIGINAL_IMAGE" desc="Context sensitive menu item for Lite mode low fidelity placeholder images that loads the original version in place. [CHAR_LIMIT=30]">
-        Load image
       </message>
       <message name="IDS_CONTEXTMENU_COPY_IMAGE" desc="Context sensitive menu item for copying the selected image to the system clipboard. [CHAR_LIMIT=30]">
         Copy image
@@ -3895,6 +3901,9 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Chrome d
       <!-- Account Signin Strings -->
       <message name="IDS_SIGNIN_ADD_ACCOUNT_TO_DEVICE" desc="Text for adding another Google Account to device in the web sign-in flow and account picker dialog, users will be asked to add an account to his device when this text is tapped">
         Add account to device
+      </message>
+      <message name="IDS_SIGNIN_ADD_ACCOUNT_TO_DEVICE_DISABLED_BY_ADMINISTRATOR" desc="Second line of the 'Add account to device' row in the list of accounts that Chrome shows when a user signs in (in the sign-in bottom sheet and in the 'Choose an account' dialog). It is shown only when the row is disabled because the device doesn't allow adding accounts (the device's administrator has blocked it), and it tells the user why the row can't be used.">
+        Turned off by your administrator
       </message>
       <message name="IDS_SIGNIN_CANT_ADD_ACCOUNT_TOAST_MESSAGE" desc="Text of the toast shown when a user tries to sign in to Chrome but sign-in can't start, because the device doesn't allow adding accounts (the user's organization has blocked it). It can be shown on top of different screens, for example Settings (as in the screenshot) or the New Tab Page.">
         Your organization doesn’t allow additional accounts
@@ -7933,18 +7942,6 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Chrome d
       </message>
 
       <!-- Default browser promo -->
-      <message name="IDS_SET_CHROME_AS_YOUR_DEFAULT" desc="Generic text indicating that the user can change their default browser to Chrome.">
-        Set Chrome as your default
-      </message>
-      <message name="IDS_PROMO_TEXT_SECURITY" desc="Promotional text advertising the speed and security of Chrome.">
-        Fast and secure web browsing
-      </message>
-      <message name="IDS_PROMO_TEXT_CONVENIENCE" desc="Promotional text advertising the convenience of Chrome.">
-        Easily open links from message, documents and other apps
-      </message>
-      <message name="IDS_PROMO_TEXT_SYNCHRONICITY" desc="Promotional text advertising the synchronicity of Chrome.">
-        Seamlessly continue on any device
-      </message>
       <message name="IDS_MAKE_CHROME_DEFAULT" desc="Menu item in the app menu to set Chrome as the default browser.">
         Make Chrome default
       </message>
@@ -8269,6 +8266,12 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Chrome d
       <message name="IDS_GLIC_MIC_DISABLED_SNACKBAR" desc="Snackbar message shown when the microphone is disabled and unable to prompt user for permission.">
         Enable mic to use voice
       </message>
+      <message name="IDS_GLIC_CAMERA_DISABLED_SNACKBAR" desc="Snackbar message shown when the user tries to take a photo for Gemini after declining camera access, either in Chrome's camera dialog or in Android's permission prompt (when Android won't ask again). Shown with a Manage button that opens Gemini settings or Chrome's Android app settings.">
+        Gemini and Chrome need permission to use your camera
+      </message>
+      <message name="IDS_GLIC_CAMERA_DISABLED_SNACKBAR_ACTION" desc="Button on the snackbar shown when Gemini can't use the camera because the user declined camera access. Opens the settings page where the user can allow the camera. [CHAR_LIMIT=10]">
+        Manage
+      </message>
       <message name="IDS_SETTINGS_GLIC_PERMISSIONS_CAMERA_TOGGLE" desc="Title of the setting in Gemini in Chrome settings that lets Gemini use the device camera, for example to take a photo to share in a chat. [CHAR_LIMIT=32]">
         Camera
       </message>
@@ -8281,7 +8284,16 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Chrome d
       <message name="IDS_GLIC_MIC_PERMISSION_DIALOG_MESSAGE" desc="Explanation for why Gemini needs microphone permission, with a link to Settings.">
         To talk to Gemini, give it permission to use your microphone. You can also manage this in <ph name="BEGIN_LINK">&lt;link&gt;</ph>settings.<ph name="END_LINK">&lt;/link&gt;</ph>
       </message>
-      <message name="IDS_GLIC_MIC_PERMISSION_DIALOG_ALLOW" desc="Positive button text to allow microphone permission for Gemini.">
+      <message name="IDS_GLIC_CAMERA_PERMISSION_DIALOG_TITLE" desc="Title for dialog asking user for camera permission for Gemini.">
+        Gemini wants to use your camera
+      </message>
+      <message name="IDS_GLIC_CAMERA_PERMISSION_DIALOG_MESSAGE" desc="Explanation for why Gemini needs camera permission, with a link to Gemini settings in Chrome.">
+        Chrome needs permission to use your camera so you can take photos and share them with Gemini. You can also manage this in <ph name="BEGIN_LINK">&lt;link&gt;</ph>settings<ph name="END_LINK">&lt;/link&gt;</ph>.
+      </message>
+      <message name="IDS_GLIC_CAMERA_PERMISSION_DIALOG_DENY" desc="Negative button text on the dialog asking the user for camera permission for Gemini. Closes the dialog without allowing the camera.">
+        Don’t allow
+      </message>
+      <message name="IDS_GLIC_MIC_PERMISSION_DIALOG_ALLOW" desc="Positive button text to allow microphone or camera permission for Gemini.">
         Allow
       </message>
       <message name="IDS_GLIC_EXPERIMENTAL_OPT_IN_NOTIFICATION_TITLE" desc="Title of the notification shown when Gemini needs the user's permission to use Chrome on this device to complete a task, and Chrome is not open. Tapping the notification opens Chrome, where the user can give permission.">
@@ -8320,10 +8332,19 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Chrome d
         TTC
       </message>
       <message name="IDS_TTC_FRE_DIALOG_TITLE" desc="Placeholder title of the TTC first run dialog that asks for the user's consent." translateable="false">
-        Placeholder
+        [Placeholder]
       </message>
-      <message name="IDS_TTC_FRE_DIALOG_BODY" desc="Placeholder body of the TTC first run dialog that asks for the user's consent." translateable="false">
-        Enable TTC?
+      <message name="IDS_TTC_FRE_DIALOG_ACTIONS" desc="Placeholder text for the first item in the TTC first run dialog, about TTC taking actions on the user's behalf." translateable="false">
+        [Placeholder]
+      </message>
+      <message name="IDS_TTC_FRE_DIALOG_DATA_SHARING" desc="Placeholder text for the second item in the TTC first run dialog, about the data that is sent to Google." translateable="false">
+        [Placeholder]
+      </message>
+      <message name="IDS_TTC_FRE_DIALOG_MICROPHONE" desc="Placeholder text for the third item in the TTC first run dialog, about the use of the microphone." translateable="false">
+        [Placeholder]
+      </message>
+      <message name="IDS_TTC_FRE_DIALOG_DISCLAIMER" desc="Placeholder disclaimer at the bottom of the TTC first run dialog, followed by a link to learn more." translateable="false">
+        [Placeholder] <ph name="BEGIN_LINK">&lt;link&gt;</ph>Learn more<ph name="END_LINK">&lt;/link&gt;</ph>
       </message>
       <message name="IDS_TTC_FRE_DIALOG_ALLOW" desc="Label of the button in the TTC first run dialog that gives consent." translateable="false">
         Allow
@@ -8500,7 +8521,7 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Chrome d
       </message>
 
       <!-- Custom Tabs Tab Switcher button -->
-      <message name="IDS_CUSTOM_TABS_TAB_SWITCHER_BUTTON" desc="Tooltip and accessibility content description for the Custom Tabs toolbar action button that opens the app tab switcher.">
+      <message name="IDS_CUSTOM_TABS_TAB_SWITCHER_BUTTON" desc="Tooltip, accessibility content description, and fallback overflow menu label for the Custom Tabs action that opens the app tab switcher. [CHAR_LIMIT=27]">
         Show tabs
       </message>
     </messages>

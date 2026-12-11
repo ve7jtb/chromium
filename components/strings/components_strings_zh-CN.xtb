@@ -138,7 +138,6 @@
 <translation id="1227224963052638717">未知政策。</translation>
 <translation id="1227677022489889280">请提供迁移原因（必填）</translation>
 <translation id="1228893227497259893">实体标识符有误</translation>
-<translation id="122989279399348496">登录后，<ph name="DOMAIN" /> 可以在支持的网站上确认 <ph name="EMAIL" />，这样您就不必查看收件箱了</translation>
 <translation id="1230244617745022071"><ph name="SOURCE" />（自动检测）</translation>
 <translation id="1232569758102978740">无标题</translation>
 <translation id="1234539281285007945">“<ph name="FIELD_1" />”是必填项</translation>
@@ -204,7 +203,6 @@
           <ph name="LIST_ITEM" />您的互联网服务提供商
         <ph name="END_LIST" /></translation>
 <translation id="133753543318803399">签发国家/地区</translation>
-<translation id="1337692097987160377">共享此标签页</translation>
 <translation id="1339601241726513588">注册域：</translation>
 <translation id="1340482604681802745">取货地址</translation>
 <translation id="1343830902827845050">登录 Chrome</translation>
@@ -547,7 +545,6 @@
 <translation id="1919367280705858090">了解如何解决特定出错提示指出的错误</translation>
 <translation id="1919526244108283799">400 x 600 毫米</translation>
 <translation id="192020519938775529">{COUNT,plural, =0{无}=1{1 个网站}other{# 个网站}}</translation>
-<translation id="192095259937375524">“分享此标签页”按钮，激活它即可通过分享链接、创建二维码、投放等操作分享此标签页</translation>
 <translation id="1924727005275031552">新地址：</translation>
 <translation id="1927930548546198515">Chrome 会记录您对该功能的使用情况，例如您的请求以及您在面对建议时是选择接受还是忽略</translation>
 <translation id="1932098463447129402">不早于</translation>
@@ -2910,6 +2907,7 @@
 <translation id="5841007907672481419">来自 <ph name="TYPE_1" /></translation>
 <translation id="5843987376989109187">尚不支持此语言。
     <ph name="BEGIN_LINK" />了解详情<ph name="END_LINK" /></translation>
+<translation id="5847430652732393677">您的组织会监控网络流量</translation>
 <translation id="5848445080378515710">查看订单后，您必须登录或创建 <ph name="BNPL_ISSUER_NAME" /> 账号。该账号将自动关联至 Google 钱包。</translation>
 <translation id="5848916806551637625">Pix 账号将关联到 <ph name="ACCOUNT_EMAIL" />。如需关闭 Pix 代码检测，请前往 <ph name="BEGIN_LINK1" />Chrome 设置<ph name="END_LINK1" />。</translation>
 <translation id="5851548754964597211">标签列表</translation>
@@ -3337,6 +3335,7 @@
 <translation id="654687379535971584"><ph name="ORIGIN" /> - <ph name="DESTINATION" /></translation>
 <translation id="6547208576736763147">双孔（左侧）</translation>
 <translation id="6550245281449521513">不允许锁定鼠标</translation>
+<translation id="6550289909915742225">特惠和奖励</translation>
 <translation id="6551737294564628267"><ph name="ATTRIBUTE_NAME" />，新增项目</translation>
 <translation id="6552244083450538912">以下各方可能会看到您的活动：您访问的网站、您的雇主或学校、您的网络服务提供商</translation>
 <translation id="6552566579578780089">支付方式</translation>
@@ -3825,7 +3824,6 @@
 <translation id="7399616692258236448">系统会自动屏蔽除您允许的网站之外的其他所有网站的位置信息请求</translation>
 <translation id="7400418766976504921">网址</translation>
 <translation id="7402375256128852434">添加近期打开的标签页</translation>
-<translation id="7403392780200267761">通过分享链接、创建二维码、投放等操作分享此标签页</translation>
 <translation id="7403591733719184120">您的 <ph name="DEVICE_NAME" /> 受管理</translation>
 <translation id="7404785524901232736">{NUM_SOURCES,plural, =1{已移除建议。原始来源不会被删除。}other{已移除建议。原始来源不会被删除。}}</translation>
 <translation id="7405878640835614059"><ph name="ENROLLMENT_DOMAIN" /> 已安装了一些应用来提供更多功能。这些应用有权访问您的部分数据。</translation>
@@ -4629,6 +4627,7 @@
 <translation id="8755125092386286553">A4x9</translation>
 <translation id="875657606603537618">嵌入式内容</translation>
 <translation id="8757526089434340176">有可用的 Google Pay 优惠</translation>
+<translation id="8757610766390556726">填充特惠和奖励</translation>
 <translation id="8758529215314160755">您可以在 <ph name="BEGIN_LINK" />Google 账号<ph name="END_LINK" /> (<ph name="ACCOUNT" />) 中修改姓名</translation>
 <translation id="8759274551635299824">此信用卡已失效</translation>
 <translation id="87601671197631245">此网站使用的安全性配置已过时，这可能会导致您的信息（例如密码、消息或信用卡卡号）在发送至此网站的过程中遭到泄露。</translation>
@@ -4779,7 +4778,6 @@
 <translation id="901834265349196618">邮箱</translation>
 <translation id="90196294733273307">显示了信用卡详细信息的对话框</translation>
 <translation id="9020742383383852663">A8</translation>
-<translation id="9021429684248523859"><ph name="SHARE_THIS_PAGE_FOCUSED_FRIENDLY_MATCH_TEXT" />，依次按 Tab 键和 Enter 键即可通过分享链接、创建二维码、投放等操作分享此标签页</translation>
 <translation id="902590795160480390">正在加载 PDF</translation>
 <translation id="9026253329950610248">Google 协作平台</translation>
 <translation id="9027020981272345766">试用 Chrome 企业核心版</translation>

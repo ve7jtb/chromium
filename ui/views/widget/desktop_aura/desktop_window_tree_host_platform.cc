@@ -75,13 +75,16 @@ bool DetermineInactivity(ui::mojom::WindowShowState show_state) {
   if (show_state != ui::mojom::WindowShowState::kDefault &&
       show_state != ui::mojom::WindowShowState::kNormal &&
       show_state != ui::mojom::WindowShowState::kInactive &&
-      show_state != ui::mojom::WindowShowState::kMaximized) {
+      show_state != ui::mojom::WindowShowState::kMaximized &&
+      show_state != ui::mojom::WindowShowState::kMinimized) {
     // It will behave like SHOW_STATE_NORMAL.
     NOTIMPLEMENTED_LOG_ONCE();
   }
 
-  // See comment in PlatformWindow::Show().
-  return show_state == ui::mojom::WindowShowState::kInactive;
+  // See comment in PlatformWindow::Show(). A window shown minimized must not
+  // be activated.
+  return show_state == ui::mojom::WindowShowState::kInactive ||
+         show_state == ui::mojom::WindowShowState::kMinimized;
 }
 
 ui::PlatformWindowOpacity GetPlatformWindowOpacity(
@@ -150,7 +153,8 @@ ui::PlatformWindowInitProperties ConvertWidgetInitParamsToInitProperties(
   }
 
 #if BUILDFLAG(IS_OZONE)
-  if (ui::OzonePlatform::GetInstance()
+  if (properties.type != ui::PlatformWindowType::kWindow &&
+      ui::OzonePlatform::GetInstance()
           ->GetPlatformProperties()
           .set_parent_for_non_top_level_windows) {
     // If context has been set, use that as the parent_widget so that Wayland
@@ -853,7 +857,9 @@ void DesktopWindowTreeHostPlatform::SetFullscreen(bool fullscreen,
   if (!base::FeatureList::IsEnabled(features::kAsyncFullscreenWindowState)) {
     // The state must change synchronously to let media react on fullscreen
     // changes.
-    CHECK_EQ(fullscreen, IsFullscreen(), base::NotFatalUntil::M163);
+    // TODO(crbug.com/595650868): CHECK-exclusion: Convert to a CHECK once we
+    // are confident it won't be triggered.
+    DCHECK_EQ(fullscreen, IsFullscreen());
 
     if (IsFullscreen() == fullscreen) {
       ScheduleRelayout();

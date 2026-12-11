@@ -57,6 +57,9 @@
 #endif
 
 #if BUILDFLAG(IS_MAC)
+#include <mach/mach.h>
+
+#include "base/apple/scoped_mach_port.h"
 #include "base/mac/process_requirement.h"
 #endif
 
@@ -1101,6 +1104,145 @@ TEST(ChannelWinTest, IgnoresIOCompletionsAfterDestruction) {
     return second_receiver->HasOneRef() && second_sender->HasOneRef();
   }));
 }
+
+// Tests that a pending overlapped operation started on a pipe end before
+// ChannelWin adopts the sole remaining handle does not cause a use-after-free
+// when it completes after ChannelWin is destroyed.
+TEST(ChannelWinTest, IgnoresPreExistingPendingWriteAfterChannelDestruction) {
+  base::test::SingleThreadTaskEnvironment task_environment(
+      base::test::TaskEnvironment::MainThreadType::IO);
+
+  // Declare the overlapped I/O state before `remote_endpoint` and guard
+  // completion on unwind so early ASSERT failures cannot destroy
+  // `write_overlapped`/`large_buffer` while the kernel write IRP is pending.
+  base::win::ScopedHandle write_event(
+      ::CreateEvent(nullptr, TRUE, FALSE, nullptr));
+  ASSERT_TRUE(write_event.is_valid());
+  OVERLAPPED write_overlapped = {};
+  write_overlapped.hEvent = write_event.get();
+  std::vector<char> large_buffer(1024 * 1024, 'x');
+
+  PlatformChannel platform_channel;
+  PlatformChannelEndpoint remote_endpoint =
+      platform_channel.TakeRemoteEndpoint();
+  PlatformChannelEndpoint receiver_endpoint =
+      platform_channel.TakeLocalEndpoint();
+  PlatformChannelEndpoint writer_endpoint = receiver_endpoint.Clone();
+  ASSERT_TRUE(writer_endpoint.is_valid());
+
+  ASSERT_FALSE(::WriteFile(
+      writer_endpoint.platform_handle().GetHandle().get(), large_buffer.data(),
+      static_cast<DWORD>(large_buffer.size()), nullptr, &write_overlapped));
+  ASSERT_EQ(static_cast<DWORD>(ERROR_IO_PENDING), ::GetLastError());
+  base::ScopedClosureRunner ensure_write_completed(
+      base::BindLambdaForTesting([&] {
+        remote_endpoint.reset();
+        EXPECT_EQ(WAIT_OBJECT_0,
+                  ::WaitForSingleObject(write_event.get(), INFINITE));
+      }));
+
+  // Close `writer_endpoint` so `receiver_endpoint` is the sole open handle
+  // while the pending write IRP still references the underlying file object.
+  writer_endpoint.reset();
+
+  CallbackChannelDelegate receiver_delegate;
+  scoped_refptr<Channel> receiver =
+      Channel::Create(&receiver_delegate, std::move(receiver_endpoint),
+                      base::SingleThreadTaskRunner::GetCurrentDefault());
+  receiver->Start();
+
+  PlatformChannel drain_channel;
+  CallbackChannelDelegate drain_receiver_delegate;
+  scoped_refptr<Channel> drain_receiver = Channel::Create(
+      &drain_receiver_delegate, drain_channel.TakeLocalEndpoint(),
+      base::SingleThreadTaskRunner::GetCurrentDefault());
+  drain_receiver->Start();
+  MockChannelDelegate drain_sender_delegate;
+  scoped_refptr<Channel> drain_sender = Channel::Create(
+      &drain_sender_delegate, drain_channel.TakeRemoteEndpoint(),
+      base::SingleThreadTaskRunner::GetCurrentDefault());
+  drain_sender->Start();
+
+  base::RunLoop start_loop;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, start_loop.QuitClosure());
+  start_loop.Run();
+
+  receiver->ShutDown();
+  ASSERT_TRUE(base::test::RunUntil([&] { return receiver->HasOneRef(); }));
+  receiver.reset();
+
+  // Closing the remote end fails the pre-existing pending write, queuing an
+  // IOCP packet for the now-destroyed ChannelWin's file object.
+  ensure_write_completed.RunAndReset();
+
+  base::RunLoop drain_loop;
+  drain_receiver_delegate.set_on_message(drain_loop.QuitClosure());
+  drain_sender->WriteNextIpczMessage({}, {});
+  drain_loop.Run();
+
+  drain_receiver->ShutDown();
+  drain_sender->ShutDown();
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    return drain_receiver->HasOneRef() && drain_sender->HasOneRef();
+  }));
+}
+
+// Tests that leaking a ChannelWin's handle and performing I/O on it after
+// ChannelWin is destroyed does not cause a use-after-free.
+TEST(ChannelWinTest, IgnoresIOCompletionsOnLeakedHandleAfterDestruction) {
+  base::test::SingleThreadTaskEnvironment task_environment(
+      base::test::TaskEnvironment::MainThreadType::IO);
+  PlatformChannel platform_channel;
+  PlatformChannelEndpoint receiver_endpoint =
+      platform_channel.TakeLocalEndpoint();
+  const HANDLE raw_handle =
+      receiver_endpoint.platform_handle().GetHandle().get();
+
+  CallbackChannelDelegate receiver_delegate;
+  scoped_refptr<Channel> receiver =
+      Channel::Create(&receiver_delegate, std::move(receiver_endpoint),
+                      base::SingleThreadTaskRunner::GetCurrentDefault());
+  receiver->Start();
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&Channel::LeakHandle, receiver));
+
+  PlatformChannel drain_channel;
+  CallbackChannelDelegate drain_receiver_delegate;
+  scoped_refptr<Channel> drain_receiver = Channel::Create(
+      &drain_receiver_delegate, drain_channel.TakeLocalEndpoint(),
+      base::SingleThreadTaskRunner::GetCurrentDefault());
+  drain_receiver->Start();
+  MockChannelDelegate drain_sender_delegate;
+  scoped_refptr<Channel> drain_sender = Channel::Create(
+      &drain_sender_delegate, drain_channel.TakeRemoteEndpoint(),
+      base::SingleThreadTaskRunner::GetCurrentDefault());
+  drain_sender->Start();
+
+  base::RunLoop start_loop;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, start_loop.QuitClosure());
+  start_loop.Run();
+
+  receiver->ShutDown();
+  ASSERT_TRUE(base::test::RunUntil([&] { return receiver->HasOneRef(); }));
+  receiver.reset();
+  base::win::ScopedHandle leaked_handle(raw_handle);
+
+  OVERLAPPED overlapped = {};
+  ASSERT_NO_FATAL_FAILURE(StartAndCancelRead(leaked_handle.get(), overlapped));
+
+  base::RunLoop drain_loop;
+  drain_receiver_delegate.set_on_message(drain_loop.QuitClosure());
+  drain_sender->WriteNextIpczMessage({}, {});
+  drain_loop.Run();
+
+  drain_receiver->ShutDown();
+  drain_sender->ShutDown();
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    return drain_receiver->HasOneRef() && drain_sender->HasOneRef();
+  }));
+}
 #endif  // BUILDFLAG(IS_WIN)
 
 #if BUILDFLAG(IS_MAC)
@@ -1205,6 +1347,385 @@ TEST(ChannelTest, SendToDeadMachPortName) {
   get_send_name_refs();
   EXPECT_EQ(0u, send);
   EXPECT_EQ(1u, dead);
+}
+
+// A receive-mode ChannelMac must ignore kernel MACH_NOTIFY_DEAD_NAME messages
+// delivered to an externally supplied receive port (which a prior holder of
+// that receive right could have registered for a port name in another task's
+// IPC space) without releasing `not_port` or disconnecting.
+TEST(ChannelTest, IgnoresExternalDeadNameNotificationOnReceivePort) {
+  CallbackChannelDelegate client_delegate;
+  CallbackChannelDelegate server_delegate;
+  base::test::SingleThreadTaskEnvironment task_environment(
+      base::test::TaskEnvironment::MainThreadType::IO);
+
+  PlatformChannel platform_channel;
+  mach_port_t receive_port = platform_channel.remote_endpoint()
+                                 .platform_handle()
+                                 .GetMachReceiveRight()
+                                 .get();
+
+  auto get_dead_name_refs = [](mach_port_t name) {
+    mach_port_urefs_t refs = 0;
+    EXPECT_EQ(KERN_SUCCESS,
+              mach_port_get_refs(mach_task_self(), name,
+                                 MACH_PORT_RIGHT_DEAD_NAME, &refs));
+    return refs;
+  };
+
+  auto request_dead_name = [receive_port](mach_port_t watched) {
+    base::apple::ScopedMachSendRight previous;
+    ASSERT_EQ(KERN_SUCCESS,
+              mach_port_request_notification(
+                  mach_task_self(), watched, MACH_NOTIFY_DEAD_NAME, 0,
+                  receive_port, MACH_MSG_TYPE_MAKE_SEND_ONCE,
+                  base::apple::ScopedMachSendRight::Receiver(previous).get()));
+  };
+
+  // Register two unrelated dead-name notifications targeting `receive_port`
+  // before the channel takes ownership of it: one fired before handshake and
+  // one fired after handshake.
+  base::apple::ScopedMachReceiveRight pre_receive;
+  base::apple::ScopedMachSendRight pre_send;
+  ASSERT_TRUE(base::apple::CreateMachPort(&pre_receive, &pre_send));
+  ASSERT_NO_FATAL_FAILURE(request_dead_name(pre_send.get()));
+
+  base::apple::ScopedMachReceiveRight post_receive;
+  base::apple::ScopedMachSendRight post_send;
+  ASSERT_TRUE(base::apple::CreateMachPort(&post_receive, &post_send));
+  ASSERT_NO_FATAL_FAILURE(request_dead_name(post_send.get()));
+
+  // Queue the first kernel MACH_NOTIFY_DEAD_NAME ahead of the handshake.
+  pre_receive.reset();
+  // One dead-name ref from `pre_send` plus one from the fired notification.
+  ASSERT_EQ(2u, get_dead_name_refs(pre_send.get()));
+
+  scoped_refptr<Channel> server =
+      Channel::Create(&server_delegate, platform_channel.TakeRemoteEndpoint(),
+                      base::SingleThreadTaskRunner::GetCurrentDefault());
+  server->Start();
+
+  scoped_refptr<Channel> client =
+      Channel::Create(&client_delegate, platform_channel.TakeLocalEndpoint(),
+                      base::SingleThreadTaskRunner::GetCurrentDefault());
+  client->Start();
+
+  auto send_and_wait = [&]() {
+    bool got_message = false;
+    bool got_error = false;
+    base::RunLoop loop;
+    auto quit = loop.QuitClosure();
+    server_delegate.set_on_message(base::BindLambdaForTesting([&]() {
+      got_message = true;
+      quit.Run();
+    }));
+    server_delegate.set_on_error(base::BindLambdaForTesting([&]() {
+      got_error = true;
+      quit.Run();
+    }));
+    client->WriteNextIpczMessage({}, {});
+    loop.Run();
+    server_delegate.set_on_message({});
+    server_delegate.set_on_error({});
+    EXPECT_FALSE(got_error);
+    return got_message && !got_error;
+  };
+
+  bool pre_ok = send_and_wait();
+  mach_port_urefs_t pre_refs = get_dead_name_refs(pre_send.get());
+  EXPECT_EQ(2u, pre_refs);
+  if (pre_refs == 2u) {
+    EXPECT_EQ(KERN_SUCCESS, mach_port_mod_refs(mach_task_self(), pre_send.get(),
+                                               MACH_PORT_RIGHT_DEAD_NAME, -1));
+  }
+  ASSERT_TRUE(pre_ok);
+
+  // Fire the second kernel MACH_NOTIFY_DEAD_NAME after handshake completion.
+  post_receive.reset();
+  ASSERT_EQ(2u, get_dead_name_refs(post_send.get()));
+
+  bool post_ok = send_and_wait();
+  mach_port_urefs_t post_refs = get_dead_name_refs(post_send.get());
+  EXPECT_EQ(2u, post_refs);
+  if (post_refs == 2u) {
+    EXPECT_EQ(KERN_SUCCESS,
+              mach_port_mod_refs(mach_task_self(), post_send.get(),
+                                 MACH_PORT_RIGHT_DEAD_NAME, -1));
+  }
+  ASSERT_TRUE(post_ok);
+
+  // Genuine peer death must still disconnect the receive-mode channel.
+  {
+    base::RunLoop loop;
+    server_delegate.set_on_error(loop.QuitClosure());
+    client->ShutDown();
+    client = nullptr;
+    loop.Run();
+  }
+
+  server->ShutDown();
+  server = nullptr;
+  base::RunLoop shutdown_loop;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, shutdown_loop.QuitClosure());
+  shutdown_loop.Run();
+}
+
+// Messages queued by the peer before it shuts down must be delivered to a
+// receive-mode ChannelMac before the disconnect error from its dead-name
+// notification.
+TEST(ChannelTest, ReceiveModeDrainsQueuedMessagesBeforeDeadName) {
+  constexpr size_t kNumMessages = 5;
+  size_t message_count = 0;
+  std::optional<Channel::Error> received_error;
+  base::OnceClosure on_first_message;
+  base::OnceClosure on_error;
+
+  MockChannelDelegate server_delegate(
+      base::BindLambdaForTesting([&]() {
+        EXPECT_FALSE(received_error.has_value());
+        ++message_count;
+        if (on_first_message) {
+          std::move(on_first_message).Run();
+        }
+      }),
+      base::BindLambdaForTesting([&](Channel::Error error) {
+        received_error = error;
+        if (on_error) {
+          std::move(on_error).Run();
+        }
+      }));
+  MockChannelDelegate client_delegate;
+
+  base::test::SingleThreadTaskEnvironment task_environment(
+      base::test::TaskEnvironment::MainThreadType::IO);
+
+  base::Thread::Options thread_options;
+  thread_options.message_pump_type = base::MessagePumpType::IO;
+  base::Thread peer_thread("channel_client_io");
+  peer_thread.StartWithOptions(std::move(thread_options));
+
+  PlatformChannel platform_channel;
+  scoped_refptr<Channel> server =
+      Channel::Create(&server_delegate, platform_channel.TakeRemoteEndpoint(),
+                      base::SingleThreadTaskRunner::GetCurrentDefault());
+  server->Start();
+
+  scoped_refptr<Channel> client =
+      Channel::Create(&client_delegate, platform_channel.TakeLocalEndpoint(),
+                      peer_thread.task_runner());
+  client->Start();
+
+  {
+    base::RunLoop loop;
+    on_first_message = loop.QuitClosure();
+    client->WriteNextIpczMessage({}, {});
+    loop.Run();
+  }
+  ASSERT_EQ(1u, message_count);
+  ASSERT_FALSE(received_error.has_value());
+  message_count = 0;
+
+  // Queue messages and shut down the client while the server's IO thread is
+  // paused so both the messages and the dead-name notification are ready at the
+  // same time.
+  for (size_t i = 0; i < kNumMessages; ++i) {
+    client->WriteNextIpczMessage({}, {});
+  }
+  client->ShutDown();
+  client = nullptr;
+  base::WaitableEvent event;
+  peer_thread.task_runner()->PostTask(
+      FROM_HERE,
+      base::BindOnce(&base::WaitableEvent::Signal, base::Unretained(&event)));
+  event.Wait();
+
+  {
+    base::RunLoop loop;
+    on_error = loop.QuitClosure();
+    loop.Run();
+  }
+  EXPECT_EQ(Channel::Error::kDisconnected, received_error);
+  EXPECT_EQ(kNumMessages, message_count);
+
+  server->ShutDown();
+  server = nullptr;
+  base::RunLoop shutdown_loop;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, shutdown_loop.QuitClosure());
+  shutdown_loop.Run();
+}
+
+// ReceiveHandshake() must reject malformed handshake messages: oversized
+// messages with an inline body (which could forge the audit trailer), complex
+// messages carrying descriptors (without leaking them), handshakes with a
+// send-once reply port, and handshakes with a null or dead reply port.
+TEST(ChannelTest, RejectsMalformedHandshakes) {
+  constexpr mach_msg_id_t kChannelMacHandshakeMsgId = 'mjhs';
+
+  auto get_send_refs = [](mach_port_t name) {
+    mach_port_urefs_t refs = 0;
+    EXPECT_EQ(KERN_SUCCESS, mach_port_get_refs(mach_task_self(), name,
+                                               MACH_PORT_RIGHT_SEND, &refs));
+    return refs;
+  };
+
+  auto get_msg_count = [](mach_port_t port) {
+    mach_port_status_t status = {};
+    mach_msg_type_number_t count = MACH_PORT_RECEIVE_STATUS_COUNT;
+    EXPECT_EQ(KERN_SUCCESS,
+              mach_port_get_attributes(
+                  mach_task_self(), port, MACH_PORT_RECEIVE_STATUS,
+                  reinterpret_cast<mach_port_info_t>(&status), &count));
+    return status.mps_msgcount;
+  };
+
+  auto send_and_expect_rejected = [](auto&& send_handshake) {
+    std::optional<Channel::Error> received_error;
+    base::OnceClosure on_error;
+    MockChannelDelegate server_delegate(
+        {}, base::BindLambdaForTesting([&](Channel::Error error) {
+          if (!received_error.has_value()) {
+            received_error = error;
+          }
+          if (on_error) {
+            std::move(on_error).Run();
+          }
+        }));
+    base::test::SingleThreadTaskEnvironment task_environment(
+        base::test::TaskEnvironment::MainThreadType::IO);
+
+    PlatformChannel platform_channel;
+    base::apple::ScopedMachSendRight client_send =
+        platform_channel.TakeLocalEndpoint()
+            .TakePlatformHandle()
+            .TakeMachSendRight();
+    scoped_refptr<Channel> server =
+        Channel::Create(&server_delegate, platform_channel.TakeRemoteEndpoint(),
+                        base::SingleThreadTaskRunner::GetCurrentDefault());
+    server->Start();
+
+    // Queue an outbound message to verify a rejected handshake never flushes
+    // pending messages to the sender's reply port.
+    server->WriteNextIpczMessage({}, {});
+
+    kern_return_t kr = send_handshake(client_send.get());
+    EXPECT_EQ(KERN_SUCCESS, kr);
+    if (kr == KERN_SUCCESS) {
+      base::RunLoop loop;
+      on_error = loop.QuitClosure();
+      loop.Run();
+      EXPECT_EQ(Channel::Error::kConnectionFailed, received_error);
+    }
+
+    server->ShutDown();
+    server = nullptr;
+    base::RunLoop shutdown_loop;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, shutdown_loop.QuitClosure());
+    shutdown_loop.Run();
+  };
+
+  // Handshake carrying an inline body (e.g., a forged audit trailer).
+  {
+    base::apple::ScopedMachReceiveRight reply_receive;
+    base::apple::ScopedMachSendRight reply_send;
+    ASSERT_TRUE(base::apple::CreateMachPort(&reply_receive, &reply_send));
+    send_and_expect_rejected([&](mach_port_t dest) {
+      struct {
+        mach_msg_header_t header;
+        mach_msg_audit_trailer_t fake_trailer;
+      } msg{};
+      msg.header.msgh_bits =
+          MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_COPY_SEND);
+      msg.header.msgh_size = sizeof(msg);
+      msg.header.msgh_remote_port = dest;
+      msg.header.msgh_local_port = reply_send.get();
+      msg.header.msgh_id = kChannelMacHandshakeMsgId;
+      return mach_msg(&msg.header, MACH_SEND_MSG, sizeof(msg), 0,
+                      MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+    });
+    EXPECT_EQ(0u, get_msg_count(reply_receive.get()));
+    EXPECT_EQ(1u, get_send_refs(reply_send.get()));
+  }
+
+  // Complex handshake carrying a port descriptor.
+  {
+    base::apple::ScopedMachReceiveRight reply_receive;
+    base::apple::ScopedMachSendRight reply_send;
+    ASSERT_TRUE(base::apple::CreateMachPort(&reply_receive, &reply_send));
+    base::apple::ScopedMachReceiveRight extra_receive;
+    base::apple::ScopedMachSendRight extra_send;
+    ASSERT_TRUE(base::apple::CreateMachPort(&extra_receive, &extra_send));
+    send_and_expect_rejected([&](mach_port_t dest) {
+      struct {
+        mach_msg_header_t header;
+        mach_msg_body_t body;
+        mach_msg_port_descriptor_t descriptor;
+      } msg{};
+      msg.header.msgh_bits =
+          MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_COPY_SEND) |
+          MACH_MSGH_BITS_COMPLEX;
+      msg.header.msgh_size = sizeof(msg);
+      msg.header.msgh_remote_port = dest;
+      msg.header.msgh_local_port = reply_send.get();
+      msg.header.msgh_id = kChannelMacHandshakeMsgId;
+      msg.body.msgh_descriptor_count = 1;
+      msg.descriptor.name = extra_send.get();
+      msg.descriptor.disposition = MACH_MSG_TYPE_COPY_SEND;
+      msg.descriptor.type = MACH_MSG_PORT_DESCRIPTOR;
+      return mach_msg(&msg.header, MACH_SEND_MSG, sizeof(msg), 0,
+                      MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+    });
+    EXPECT_EQ(0u, get_msg_count(reply_receive.get()));
+    EXPECT_EQ(1u, get_send_refs(reply_send.get()));
+    EXPECT_EQ(1u, get_send_refs(extra_send.get()));
+  }
+
+  // Handshake carrying a send-once reply port instead of a send right.
+  {
+    base::apple::ScopedMachReceiveRight reply_receive;
+    ASSERT_TRUE(base::apple::CreateMachPort(&reply_receive, nullptr));
+    send_and_expect_rejected([&](mach_port_t dest) {
+      mach_msg_header_t msg{};
+      msg.msgh_bits =
+          MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+      msg.msgh_size = sizeof(msg);
+      msg.msgh_remote_port = dest;
+      msg.msgh_local_port = reply_receive.get();
+      msg.msgh_id = kChannelMacHandshakeMsgId;
+      return mach_msg(&msg, MACH_SEND_MSG, sizeof(msg), 0, MACH_PORT_NULL,
+                      MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+    });
+  }
+
+  // Handshake with no reply port.
+  send_and_expect_rejected([](mach_port_t dest) {
+    mach_msg_header_t msg{};
+    msg.msgh_bits = MACH_MSGH_BITS_REMOTE(MACH_MSG_TYPE_COPY_SEND);
+    msg.msgh_size = sizeof(msg);
+    msg.msgh_remote_port = dest;
+    msg.msgh_local_port = MACH_PORT_NULL;
+    msg.msgh_id = kChannelMacHandshakeMsgId;
+    return mach_msg(&msg, MACH_SEND_MSG, sizeof(msg), 0, MACH_PORT_NULL,
+                    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+  });
+
+  // Handshake whose reply port dies before the channel receives it
+  // (`msgh_remote_port == MACH_PORT_DEAD`).
+  send_and_expect_rejected([](mach_port_t dest) {
+    base::apple::ScopedMachReceiveRight reply_receive;
+    EXPECT_TRUE(base::apple::CreateMachPort(&reply_receive, nullptr));
+    mach_msg_header_t msg{};
+    msg.msgh_bits =
+        MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND);
+    msg.msgh_size = sizeof(msg);
+    msg.msgh_remote_port = dest;
+    msg.msgh_local_port = reply_receive.get();
+    msg.msgh_id = kChannelMacHandshakeMsgId;
+    return mach_msg(&msg, MACH_SEND_MSG, sizeof(msg), 0, MACH_PORT_NULL,
+                    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+  });
 }
 
 // Starts a pair of connected channels where `client_endpoint` (the send-right
@@ -2064,6 +2585,86 @@ INSTANTIATE_TEST_SUITE_P(
     testing::Values(OfferMode::kBothSimultaneously,
                     OfferMode::kSecondSideRacesWithReciprocal,
                     OfferMode::kOneSideOnly));
+
+TEST(ChannelLinuxAndroidUpgradeTest, SharedMemSizeUsesFixed4KBUnit) {
+  if (!Channel::SupportsMultipleNotifiers() ||
+      !ChannelLinux::KernelSupportsUpgradeRequirements()) {
+    GTEST_SKIP() << "Channel upgrades are not supported.";
+  }
+
+  base::test::ScopedFeatureList feature_list(kMojoUseEventFd);
+  absl::Cleanup restore_params = [] {
+    ChannelLinux::SetSharedMemParameters(/*enabled=*/true, /*num_pages=*/4);
+  };
+
+  struct TestCase {
+    uint32_t num_units;
+    size_t expected_size;
+  };
+  constexpr std::array<TestCase, 3> kTestCases = {{
+      {1u, 16 * 1024},
+      {4u, 16 * 1024},
+      {5u, 32 * 1024},
+  }};
+  for (const auto& test_case : kTestCases) {
+    SCOPED_TRACE(test_case.num_units);
+    ChannelLinux::SetSharedMemParameters(/*enabled=*/true, test_case.num_units);
+    ASSERT_TRUE(Channel::SupportsChannelUpgrade());
+
+    // Delegates and their callbacks must outlive `task_environment` and the
+    // channels, which notify their delegate on destruction.
+    base::OnceClosure on_message_b;
+    bool has_error = false;
+    auto on_error = base::BindLambdaForTesting([&](Channel::Error) {
+      has_error = true;
+      if (on_message_b) {
+        std::move(on_message_b).Run();
+      }
+    });
+    MockChannelDelegate delegate_a({}, on_error);
+    MockChannelDelegate delegate_b(base::BindLambdaForTesting([&] {
+                                     if (on_message_b) {
+                                       std::move(on_message_b).Run();
+                                     }
+                                   }),
+                                   on_error);
+    base::test::SingleThreadTaskEnvironment task_environment(
+        base::test::TaskEnvironment::MainThreadType::IO);
+
+    PlatformChannel platform_channel;
+    auto task_runner = base::SingleThreadTaskRunner::GetCurrentDefault();
+    scoped_refptr<Channel> channel_a = Channel::Create(
+        &delegate_a, platform_channel.TakeLocalEndpoint(), task_runner);
+    scoped_refptr<Channel> channel_b = Channel::Create(
+        &delegate_b, platform_channel.TakeRemoteEndpoint(), task_runner);
+    channel_a->Start();
+    channel_b->Start();
+
+    absl::Cleanup shutdown = [&] {
+      channel_a->ShutDown();
+      channel_b->ShutDown();
+      task_environment.RunUntilIdle();
+    };
+
+    // Issue a single upgrade offer from A and follow it with an ordered message
+    // so B processes UPGRADE_OFFER before the message quits the loop.
+    static constexpr std::array<uint8_t, 16> kPayload = {};
+    base::RunLoop loop;
+    on_message_b = loop.QuitClosure();
+    channel_a->OfferChannelUpgrade();
+    channel_a->WriteNextIpczMessage(kPayload, {});
+    loop.Run();
+    ASSERT_FALSE(has_error);
+
+    auto* linux_a = static_cast<ChannelLinux*>(channel_a.get());
+    auto* linux_b = static_cast<ChannelLinux*>(channel_b.get());
+    ASSERT_TRUE(linux_b->HasSharedMemReaderForTesting());
+    ASSERT_EQ(test_case.expected_size,
+              linux_a->SharedMemWriteBufferSizeForTesting());
+    ASSERT_EQ(test_case.expected_size,
+              linux_b->SharedMemReadBufferSizeForTesting());
+  }
+}
 
 #endif  // BUILDFLAG(IS_ANDROID)
 

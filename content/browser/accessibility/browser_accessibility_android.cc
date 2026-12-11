@@ -6,7 +6,9 @@
 
 #include <algorithm>
 
+#include "base/check.h"
 #include "base/check_deref.h"
+#include "base/check_op.h"
 #include "base/containers/to_vector.h"
 #include "base/debug/alias.h"
 #include "base/functional/bind.h"
@@ -838,6 +840,13 @@ bool BrowserAccessibilityAndroid::IsChildOfLeaf() const {
 }
 
 bool BrowserAccessibilityAndroid::IsLeaf() const {
+  // Delegate ignored nodes to `BrowserAccessibility::IsLeaf()` (matching
+  // `AXNode::IsLeaf()`) without caching in `GetLeafMap()` or querying unignored
+  // children in `ComputeIsLeaf()`.
+  if (IsIgnored()) {
+    return BrowserAccessibility::IsLeaf();
+  }
+
   const auto leaf_it = GetLeafMap().find(this);
   if (leaf_it != GetLeafMap().end()) {
     return leaf_it->second;
@@ -849,14 +858,15 @@ bool BrowserAccessibilityAndroid::IsLeaf() const {
     return true;
   }
 
-  CHECK(node()->IsIgnored() ||
-        node()->GetUnignoredChildCountCrossingTreeBoundary() > 0);
+  CHECK_GT(node()->GetUnignoredChildCountCrossingTreeBoundary(), 0u);
   bool is_leaf = ComputeIsLeaf();
   GetLeafMap()[this] = is_leaf;
   return is_leaf;
 }
 
 bool BrowserAccessibilityAndroid::ComputeIsLeaf() const {
+  CHECK(!IsIgnored());
+
   if (GetData().IsNonAtomicTextField()) {
     // Non-atomic text fields (e.g. contenteditable) should not be leaves when
     // this flag is enabled, allowing their internal structure to be exposed.
@@ -2479,7 +2489,11 @@ void BrowserAccessibilityAndroid::GetWordBoundaries(
   }
 
   std::u16string text = GetTextContentUTF16();
-  if (text.empty() || concatenated_text == text) {
+  if (text.empty()) {
+    return;
+  }
+
+  if (concatenated_text == text) {
     // Great - this node is just the concatenation of its children, so
     // we can get the word boundaries recursively.
     for (auto it = InternalChildrenBegin(); it != InternalChildrenEnd(); ++it) {
@@ -2498,8 +2512,8 @@ void BrowserAccessibilityAndroid::GetWordBoundaries(
     }
     while (iter.Advance()) {
       if (iter.IsWord()) {
-        word_starts->push_back(iter.prev());
-        word_ends->push_back(iter.pos());
+        word_starts->push_back(offset + iter.prev());
+        word_ends->push_back(offset + iter.pos());
       }
     }
   }

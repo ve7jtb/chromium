@@ -382,6 +382,7 @@ FrameTreeNode* FrameTree::AddFrame(
     const blink::LocalFrameToken& frame_token,
     const base::UnguessableToken& devtools_frame_token,
     const blink::DocumentToken& document_token,
+    const base::UnguessableToken& devtools_navigation_token,
     const blink::InitiatorStateToken& initiator_state_token,
     const blink::FramePolicy& frame_policy,
     const blink::mojom::FrameOwnerProperties& frame_owner_properties,
@@ -390,6 +391,7 @@ FrameTreeNode* FrameTree::AddFrame(
     bool is_dummy_frame_for_inner_tree,
     std::unique_ptr<base::UnguessableToken> sandbox_origin_token) {
   CHECK_NE(new_routing_id, IPC::mojom::kRoutingIdNone);
+  CHECK(!devtools_navigation_token.is_empty());
   // Normally this path is for blink adding a child local frame. But fenced
   // frames add a dummy child frame that never gets a corresponding
   // RenderFrameImpl in any renderer process, and therefore its `frame_remote`
@@ -429,8 +431,9 @@ FrameTreeNode* FrameTree::AddFrame(
   // Add the new node to the FrameTree, creating the RenderFrameHost.
   FrameTreeNode* added_node = parent->AddChild(
       std::move(new_node), new_routing_id, std::move(frame_remote), frame_token,
-      document_token, devtools_frame_token, initiator_state_token, frame_policy,
-      frame_name, frame_unique_name, std::move(sandbox_origin_token));
+      document_token, devtools_frame_token, initiator_state_token,
+      devtools_navigation_token, frame_policy, frame_name, frame_unique_name,
+      std::move(sandbox_origin_token));
 
   added_node->SetFencedFramePropertiesIfNeeded();
 
@@ -498,6 +501,7 @@ FrameTreeNode* FrameTree::CreateDelegateFrameTreeNode(
       /*frame_token=*/blink::LocalFrameToken(),
       /*devtools_frame_token=*/base::UnguessableToken::Create(),
       /*document_token=*/blink::DocumentToken(),
+      /*devtools_navigation_token=*/base::UnguessableToken::Create(),
       /*initiator_state_token=*/blink::InitiatorStateToken(),
       /*frame_policy=*/blink::FramePolicy(),
       /*frame_owner_properties=*/blink::mojom::FrameOwnerProperties(),
@@ -660,18 +664,24 @@ void FrameTree::CreateProxiesForSiteInstanceGroup(
     // created. That then allows the Blink side to do a local to local frame
     // transition within the same process.
     if (current_group != site_instance_group) {
-      if (node == source && !current_host->IsRenderFrameLive()) {
+      if (node == source && !current_host->IsRenderFrameLive() &&
+          !(ShouldSkipEarlyCommitPendingForCrashedFrame() &&
+            current_host->must_be_replaced_for_crash())) {
         // We don't create a proxy at |source| when the current RenderFrameHost
-        // isn't live.  This is because either (1) the speculative
-        // RenderFrameHost will be committed immediately, and the proxy
-        // destroyed right away, in GetFrameHostForNavigation, which makes the
-        // races above impossible, or (2) the early commit will be skipped due
-        // to ShouldSkipEarlyCommitPendingForCrashedFrame, in which case the
-        // proxy for |source| *is* needed, but it will be created later in
-        // CreateProxiesForNewRenderFrameHost.
+        // isn't live, since the speculative RenderFrameHost will be committed
+        // immediately, and the proxy destroyed right away, in
+        // GetFrameHostForNavigation, which makes the races above impossible.
         //
-        // TODO(fergal): Consider creating a proxy for |source| here rather than
-        // in CreateProxiesForNewRenderFrameHost for case (2) above.
+        // The exception is when the current RenderFrameHost has crashed and
+        // the early commit is skipped (see
+        // ShouldSkipEarlyCommitPendingForCrashedFrame()). In that case, the
+        // crashed RenderFrameHost stays current until the navigation commits,
+        // so the proxy for |source| *is* needed, just like for a live
+        // RenderFrameHost.  Note that if the crashed RenderFrameHost is in
+        // the same SiteInstanceGroup as the navigation, no proxy is created
+        // here (see the check above).  In that case, subframes get a proxy in
+        // RenderFrameHostManager::CreateProxiesForNewRenderFrameHost(), and
+        // main frames use a speculative RenderViewHost instead.
         continue;
       }
 
@@ -1181,6 +1191,7 @@ void FrameTree::Shutdown() {
     root_manager->ClearRFHsPendingShutdown();
     CHECK(!root_.navigation_request(), base::NotFatalUntil::M152);
     CHECK(!root_manager->speculative_frame_host(), base::NotFatalUntil::M152);
+    CHECK(!root_manager->prewarmed_speculative_frame_host());
     manager_delegate_->OnFrameTreeNodeDestroyed(&root_);
     return;
   }
@@ -1215,6 +1226,9 @@ void FrameTree::Shutdown() {
       NavigationDiscardReason::kWillRemoveFrame);
   if (root_manager->speculative_frame_host()) {
     root_manager->DiscardSpeculativeRenderFrameHostForShutdown();
+  }
+  if (root_manager->prewarmed_speculative_frame_host()) {
+    root_manager->DiscardPrewarmedSpeculativeRenderFrameHostForShutdown();
   }
 
   // NavigationRequests restoring the page from bfcache have a reference to the
@@ -1271,6 +1285,7 @@ void FrameTree::Discard(base::OnceClosure on_discarded_cb) {
       return false;
     }
 
+    root()->render_manager()->DiscardPrewarmedSpeculativeRFH();
     root()->set_was_discarded();
     root()->current_frame_host()->DiscardFrame(std::move(on_discarded_cb));
     NavigationControllerImpl& navigation_controller = controller();

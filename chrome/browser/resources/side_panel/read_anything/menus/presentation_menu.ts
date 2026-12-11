@@ -10,7 +10,7 @@ import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 
 import {ToolbarEvent} from '../content/read_anything_types.js';
 import type {ShowAtConfigPrefs} from '../content/read_anything_types.js';
-import {ReadAnythingPresentationState} from '../read_anything_webui_enums.mojom-webui.js';
+import {ReadAnythingWebUiOwner} from '../read_anything_webui_enums.mojom-webui.js';
 
 import type {MenuStateItem, ToolbarMenu} from './menu_util.js';
 import {getHtml} from './presentation_menu.html.js';
@@ -37,26 +37,24 @@ export class PresentationMenuElement extends PresentationMenuElementBase
 
   static override get properties() {
     return {
-      presentationState: {type: Number},
+      webUiOwner: {type: Number},
       nonModal: {type: Boolean},
       options_: {type: Array},
     };
   }
-  accessor presentationState: ReadAnythingPresentationState =
-      ReadAnythingPresentationState.kUndefined;
+  accessor webUiOwner: ReadAnythingWebUiOwner|null = null;
   accessor nonModal: boolean = true;
 
-  protected accessor options_:
-      Array<MenuStateItem<ReadAnythingPresentationState>> = [
-        {
-          title: loadTimeData.getString('sidePanelLabel'),
-          data: ReadAnythingPresentationState.kInSidePanel,
-        },
-        {
-          title: loadTimeData.getString('fullPageLabel'),
-          data: ReadAnythingPresentationState.kInImmersiveOverlay,
-        },
-      ];
+  protected accessor options_: Array<MenuStateItem<ReadAnythingWebUiOwner>> = [
+    {
+      title: loadTimeData.getString('sidePanelLabel'),
+      data: ReadAnythingWebUiOwner.kSidePanel,
+    },
+    {
+      title: loadTimeData.getString('fullPageLabel'),
+      data: ReadAnythingWebUiOwner.kImmersiveOverlay,
+    },
+  ];
 
   open(anchor: HTMLElement, showAtConfig?: ShowAtConfigPrefs) {
     this.$.menu.open(anchor, showAtConfig);

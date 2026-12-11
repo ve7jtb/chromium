@@ -18,7 +18,9 @@
 #include "base/check_op.h"
 #include "base/feature_list.h"
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/location.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_base.h"
 #include "base/notreached.h"
@@ -45,22 +47,30 @@
 #include "components/viz/test/test_context_support.h"
 #include "components/viz/test/test_raster_interface.h"
 #include "gpu/GLES2/gl2extchromium.h"
+#include "gpu/command_buffer/client/client_shared_image.h"
 #include "gpu/command_buffer/common/capabilities.h"
+#include "gpu/command_buffer/common/mailbox.h"
 #include "gpu/command_buffer/common/shared_image_capabilities.h"
 #include "gpu/command_buffer/common/shared_image_usage.h"
 #include "media/base/video_frame.h"
 #include "media/base/video_types.h"
+#include "net/base/net_errors.h"
+#include "services/network/public/cpp/resource_request.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/metrics/document_update_reason.h"
 #include "third_party/blink/public/mojom/page/page_visibility_state.mojom-blink.h"
 #include "third_party/blink/public/platform/scheduler/test/renderer_scheduler_test_support.h"
+#include "third_party/blink/public/platform/web_url.h"
+#include "third_party/blink/public/platform/web_url_error.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_testing.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_font_face_descriptors.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_image_bitmap_options.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_image_data_settings.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_typedefs.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_union_arraybuffer_arraybufferview_string.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_union_float16array_float32array_uint8clampedarray.h"  // IWYU pragma: keep (https://github.com/clangd/clangd/issues/2043)
 #include "third_party/blink/renderer/bindings/core/v8/v8_union_object_objectarray_string.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_begin_layer_options.h"
@@ -72,6 +82,8 @@
 #include "third_party/blink/renderer/core/accessibility/ax_context.h"
 #include "third_party/blink/renderer/core/accessibility/ax_object_cache_base.h"
 #include "third_party/blink/renderer/core/annotation/annotation_agent_container_impl.h"
+#include "third_party/blink/renderer/core/css/font_face.h"
+#include "third_party/blink/renderer/core/css/font_face_set_document.h"
 #include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/dom/element.h"
 #include "third_party/blink/renderer/core/dom/events/native_event_listener.h"
@@ -84,6 +96,7 @@
 #include "third_party/blink/renderer/core/frame/web_local_frame_impl.h"
 #include "third_party/blink/renderer/core/html/canvas/canvas_context_creation_attributes_core.h"
 #include "third_party/blink/renderer/core/html/canvas/canvas_image_source.h"
+#include "third_party/blink/renderer/core/html/canvas/html_canvas_accessibility_manager.h"
 #include "third_party/blink/renderer/core/html/canvas/html_canvas_element.h"
 #include "third_party/blink/renderer/core/html/canvas/image_data.h"
 #include "third_party/blink/renderer/core/html/canvas/predefined_color_space.h"
@@ -132,6 +145,8 @@
 #include "third_party/blink/renderer/platform/heap/thread_state.h"
 #include "third_party/blink/renderer/platform/loader/fetch/memory_cache.h"
 #include "third_party/blink/renderer/platform/loader/fetch/resource_status.h"
+#include "third_party/blink/renderer/platform/loader/fetch/url_loader/url_loader.h"
+#include "third_party/blink/renderer/platform/loader/fetch/url_loader/url_loader_client.h"
 #include "third_party/blink/renderer/platform/scheduler/public/main_thread_scheduler.h"
 #include "third_party/blink/renderer/platform/scheduler/public/thread_scheduler.h"
 #include "third_party/blink/renderer/platform/testing/empty_web_media_player.h"
@@ -140,6 +155,7 @@
 #include "third_party/blink/renderer/platform/testing/task_environment.h"
 #include "third_party/blink/renderer/platform/testing/testing_platform_support.h"
 #include "third_party/blink/renderer/platform/testing/unit_test_helpers.h"
+#include "third_party/blink/renderer/platform/weborigin/kurl.h"
 #include "third_party/blink/renderer/platform/wtf/casting.h"
 #include "third_party/blink/renderer/platform/wtf/forward.h"
 #include "third_party/blink/renderer/platform/wtf/functional.h"
@@ -163,6 +179,7 @@
 #include "third_party/skia/include/core/SkSurface.h"
 #include "ui/accessibility/accessibility_features.h"
 #include "ui/accessibility/ax_enums.mojom-blink.h"
+#include "ui/accessibility/ax_mode.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size.h"
@@ -196,12 +213,14 @@ using ::cc::DrawColorOp;
 using ::cc::DrawImageRectOp;
 using ::cc::DrawPathOp;
 using ::cc::DrawRectOp;
+using ::cc::DrawTextBlobOp;
 using ::cc::PaintOpEq;
 using ::cc::PaintOpIs;
 using ::cc::RestoreOp;
 using ::cc::SaveLayerAlphaOp;
 using ::cc::SaveLayerOp;
 using ::cc::SaveOp;
+using ::cc::ScaleOp;
 using ::cc::SetMatrixOp;
 using ::cc::TranslateOp;
 using PageVisibilityState = ::blink::mojom::blink::PageVisibilityState;
@@ -300,6 +319,22 @@ void RunIdleTasks() {
       ->ToMainThreadScheduler()
       ->StartIdlePeriodForTesting();
   blink::test::RunPendingTasks();
+}
+
+// Returns true if every pixel of `surface` is `color`.
+bool AllPixelsAre(SkSurface& surface, SkColor color) {
+  SkPixmap pixmap;
+  if (!surface.peekPixels(&pixmap)) {
+    return false;
+  }
+  for (int y = 0; y < pixmap.height(); ++y) {
+    for (int x = 0; x < pixmap.width(); ++x) {
+      if (pixmap.getColor(x, y) != color) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 }  // namespace
@@ -662,6 +697,41 @@ TEST_P(CanvasRenderingContext2DTest, NoRecreationOfResourceProviderAfterDraw) {
   ASSERT_TRUE(surface);
   Context2D()->fillRect(3, 3, 1, 1);
   EXPECT_EQ(surface, Context2D()->GetSoftwareSurfaceForTesting());
+}
+
+// Tests that new software backings are transparent black, which relies on
+// SkSurfaces::Raster() zero-initializing its pixels. This has security
+// implications: not clearing re-used memory could leak private data.
+TEST_P(CanvasRenderingContext2DTest, NewSoftwareBackingIsTransparentBlack) {
+  CreateContext();
+  ASSERT_TRUE(Context2D()->InitializeBacking());
+  SkSurface* surface = Context2D()->GetSoftwareSurfaceForTesting();
+  ASSERT_TRUE(surface);
+  EXPECT_TRUE(AllPixelsAre(*surface, SK_ColorTRANSPARENT));
+
+  // Dirty and drop the backing. The new backing must not show its pixels.
+  surface->getCanvas()->clear(SK_ColorRED);
+  Context2D()->ResetBacking();
+  ASSERT_TRUE(Context2D()->InitializeBacking());
+  surface = Context2D()->GetSoftwareSurfaceForTesting();
+  ASSERT_TRUE(surface);
+  EXPECT_TRUE(AllPixelsAre(*surface, SK_ColorTRANSPARENT));
+}
+
+// Tests that a new software backing of an `{alpha: false}` canvas is opaque
+// black.
+TEST_P(CanvasRenderingContext2DTest, NewOpaqueSoftwareBackingIsOpaqueBlack) {
+  CanvasContextCreationAttributesCore opaque_attrs;
+  opaque_attrs.alpha = false;
+  CanvasElement().GetCanvasRenderingContext(GetExecutionContext(), String("2d"),
+                                            opaque_attrs);
+  auto* context = static_cast<CanvasRenderingContext2D*>(
+      CanvasElement().RenderingContext());
+  ASSERT_NE(context, nullptr);
+  ASSERT_TRUE(context->InitializeBacking());
+  SkSurface* surface = context->GetSoftwareSurfaceForTesting();
+  ASSERT_TRUE(surface);
+  EXPECT_TRUE(AllPixelsAre(*surface, SK_ColorBLACK));
 }
 
 TEST_P(CanvasRenderingContext2DTest,
@@ -3680,6 +3750,59 @@ TEST_P(CanvasRenderingContext2DTestAccelerated,
           PaintOpEq<RestoreOp>())));
 }
 
+TEST_P(CanvasRenderingContext2DTestAccelerated,
+       TaintedCanvasReshapeSameSizeDoesNotReuseSharedImage) {
+  CreateContext();
+  HTMLCanvasElement& canvas = CanvasElement();
+  CanvasRenderingContext2D* context = Context2D();
+  ASSERT_TRUE(SetUpFullAccelerationAndCcLayer(canvas, context));
+  ASSERT_TRUE(context->Is2DCanvasAccelerated());
+  UpdateAllLifecyclePhasesForTest();
+  ASSERT_TRUE(canvas.GetLayoutObject());
+  ASSERT_FALSE(canvas.GetLayoutObject()->ShouldDoFullPaintInvalidation());
+
+  // Taint the canvas by drawing a cross-origin image and flush to populate the
+  // backing SharedImage. Drop the snapshot ref afterward so the context holds
+  // the sole reference to the backing resource.
+  FakeImageSource cross_origin_source({
+      .size = gfx::Size(10, 10),
+      .would_taint_origin = true,
+  });
+  context->drawImage(&cross_origin_source, 0, 0, 10, 10, 0, 0, 10, 10,
+                     ASSERT_NO_EXCEPTION);
+  ASSERT_FALSE(canvas.OriginClean());
+
+  gpu::Mailbox tainted_mailbox;
+  {
+    scoped_refptr<StaticBitmapImage> tainted_snapshot = context->GetImage();
+    ASSERT_TRUE(tainted_snapshot);
+    ASSERT_TRUE(tainted_snapshot->IsTextureBacked());
+    ASSERT_FALSE(tainted_snapshot->OriginClean());
+    tainted_mailbox = tainted_snapshot->GetSharedImage()->mailbox();
+  }
+  ASSERT_FALSE(tainted_mailbox.IsZero());
+
+  // Resizing the tainted canvas to the same dimensions must restore OriginClean
+  // and drop the backing and CcLayer (triggering paint invalidation) rather
+  // than clearing the tainted SharedImage in place.
+  canvas.setWidth(canvas.width(), ASSERT_NO_EXCEPTION);
+  EXPECT_TRUE(canvas.OriginClean());
+  EXPECT_TRUE(context->OriginClean());
+  EXPECT_FALSE(context->HasBacking());
+  EXPECT_EQ(canvas.GetCanvas2DCcLayerForTesting(), nullptr);
+  EXPECT_TRUE(canvas.GetLayoutObject()->ShouldDoFullPaintInvalidation());
+  EXPECT_EQ(context->GetImage(), nullptr);
+
+  // Drawing again after the reset must allocate a fresh SharedImage rather than
+  // reusing the tainted one.
+  DrawSomething();
+  scoped_refptr<StaticBitmapImage> clean_snapshot = context->GetImage();
+  ASSERT_TRUE(clean_snapshot);
+  ASSERT_TRUE(clean_snapshot->IsTextureBacked());
+  EXPECT_TRUE(clean_snapshot->OriginClean());
+  EXPECT_NE(clean_snapshot->GetSharedImage()->mailbox(), tainted_mailbox);
+}
+
 class CanvasRenderingContext2DTestAcceleratedMultipleDisables
     : public CanvasRenderingContext2DTestAccelerated {
  protected:
@@ -4288,10 +4411,9 @@ TEST_P(CanvasRenderingContext2DTest, ContextCreationErrorEventReentrancy) {
   }
 }
 
-// Tests that resizing a tainted canvas to the same dimensions immediately
-// flushes the clear canvas to the backing store instead of dropping the
-// backing (crbug.com/581364640).
-TEST_P(CanvasRenderingContext2DTest, TaintedCanvasReshapeSameSizeFlushesClear) {
+// Tests that resizing a tainted canvas to the same dimensions drops the
+// backing store rather than reusing it (crbug.com/581364640).
+TEST_P(CanvasRenderingContext2DTest, TaintedCanvasReshapeSameSizeDropsBacking) {
   CreateContext();
   HTMLCanvasElement& canvas = CanvasElement();
   CanvasRenderingContext2D* context = Context2D();
@@ -4322,15 +4444,14 @@ TEST_P(CanvasRenderingContext2DTest, TaintedCanvasReshapeSameSizeFlushesClear) {
   EXPECT_TRUE(context->clear_frame());
 
   // Resizing the tainted canvas to the same dimensions restores OriginClean
-  // on the element and retains the backing store, but must immediately flush
-  // the clear canvas so clear_frame() transitions to false as the backing is
-  // erased.
+  // on the element and drops the backing store so cross-origin data cannot
+  // survive in a reused backing.
   canvas.setWidth(canvas.width(), ASSERT_NO_EXCEPTION);
 
   EXPECT_TRUE(canvas.OriginClean());
   EXPECT_TRUE(context->OriginClean());
-  EXPECT_TRUE(context->HasBacking());
-  EXPECT_FALSE(context->clear_frame());
+  EXPECT_FALSE(context->HasBacking());
+  EXPECT_TRUE(context->clear_frame());
 }
 
 // Tests that calling reset() on a tainted canvas immediately flushes the
@@ -4951,4 +5072,182 @@ TEST_P(CanvasRenderingContext2DAsyncActionsDisabledTest,
             SerializeCanvasAXBounds(*cache, button));
 }
 
+namespace {
+
+// A `URLLoader` that synchronously fails asynchronous requests and invokes a
+// test-provided callback to exercise re-entrant canvas mutation during font
+// loading.
+class SyncFailingURLLoader final : public URLLoader {
+ public:
+  explicit SyncFailingURLLoader(base::RepeatingClosure on_load)
+      : on_load_(std::move(on_load)) {}
+
+  void LoadAsynchronously(
+      std::unique_ptr<network::ResourceRequest> request,
+      scoped_refptr<const SecurityOrigin> /*top_frame_origin*/,
+      bool /*no_mime_sniffing*/,
+      std::unique_ptr<ResourceLoadInfoNotifierWrapper>
+      /*resource_load_info_notifier_wrapper*/,
+      CodeCacheHost* /*code_cache_host*/,
+      bool /*should_fetch_code_cache*/,
+      URLLoaderClient* client) override {
+    const WebURL url(KURL(request->url));
+    // `ResourceLoader::HandleError()` destroys `this` synchronously inside
+    // `DidFail()`, so move the callback to a local before calling `DidFail()`.
+    base::RepeatingClosure on_load = std::move(on_load_);
+    client->DidFail(WebURLError(net::ERR_ABORTED, url), base::TimeTicks::Now(),
+                    0, 0, 0);
+    if (on_load) {
+      on_load.Run();
+    }
+  }
+
+ private:
+  base::RepeatingClosure on_load_;
+};
+
+class FontReentrancyWebFrameClient final
+    : public frame_test_helpers::TestWebFrameClient {
+ public:
+  void SetOnLoad(base::RepeatingClosure on_load) {
+    on_load_ = std::move(on_load);
+  }
+
+  std::unique_ptr<URLLoader> CreateURLLoaderForTesting() override {
+    return std::make_unique<SyncFailingURLLoader>(on_load_);
+  }
+
+ private:
+  base::RepeatingClosure on_load_;
+};
+
+// Tests for re-entrant canvas mutations during font loads triggered by
+// `fillText()`. Uses `SyncFailingURLLoader` to run a callback when a remote
+// font load starts during text shaping.
+class CanvasRenderingContext2DFontReentrancyTest
+    : public CanvasRenderingContext2DTest {
+ protected:
+  frame_test_helpers::TestWebFrameClient* GetWebFrameClient() override {
+    return &web_frame_client_;
+  }
+
+  void SetUp() override {
+    CanvasRenderingContext2DTest::SetUp();
+    CreateContext();
+    // Register a remote 'TestFont' face that only loads when shaping 'a'.
+    AddRemoteFontFace();
+    Context2D()->setFont("10px TestFont, sans-serif");
+    UpdateAllLifecyclePhasesForTest();
+  }
+
+  void TearDown() override {
+    web_frame_client_.SetOnLoad(base::NullCallback());
+    CanvasRenderingContext2DTest::TearDown();
+  }
+
+  // Adds a remote 'TestFont' face restricted to 'a' (U+0061) so `PrimaryFont()`
+  // resolves to the fallback font and loading starts during text shaping.
+  void AddRemoteFontFace() {
+    ScriptState* script_state = GetScriptState();
+    ScriptState::Scope scope(script_state);
+    auto* source =
+        MakeGarbageCollected<V8UnionArrayBufferOrArrayBufferViewOrString>(
+            String("url('https://example.test/font1.woff2')"));
+    auto* descriptors = FontFaceDescriptors::Create();
+    descriptors->setUnicodeRange("U+0061");
+    FontFace* face = FontFace::Create(
+        GetExecutionContext(), AtomicString("TestFont"), source, descriptors);
+    FontFaceSetDocument::From(GetDocument())
+        ->addForBinding(script_state, face, ASSERT_NO_EXCEPTION);
+  }
+
+  void SetOnFontLoad(base::RepeatingClosure action) {
+    font_load_count_ = 0;
+    web_frame_client_.SetOnLoad(
+        base::BindLambdaForTesting([this, action = std::move(action)] {
+          ++font_load_count_;
+          if (action) {
+            action.Run();
+          }
+        }));
+  }
+
+  wtf_size_t FontLoadCount() const { return font_load_count_; }
+
+ private:
+  FontReentrancyWebFrameClient web_frame_client_;
+  wtf_size_t font_load_count_ = 0;
+};
+
+INSTANTIATE_PAINT_TEST_SUITE_P(CanvasRenderingContext2DFontReentrancyTest);
+
+TEST_P(CanvasRenderingContext2DFontReentrancyTest,
+       ResizeToZeroDuringMeasurement) {
+  // No recorder exists before `fillText()`, so seeing one in the callback
+  // proves the font load ran after `GetOrCreatePaintCanvas()` (during
+  // measurement).
+  ASSERT_EQ(Context2D()->Recorder(), nullptr);
+  SetOnFontLoad(base::BindLambdaForTesting([this] {
+    EXPECT_NE(Context2D()->Recorder(), nullptr);
+    CanvasElement().setWidth(0, ASSERT_NO_EXCEPTION);
+  }));
+
+  Context2D()->fillText("aaaa", 0, 20, /*max_width=*/4);
+
+  EXPECT_EQ(FontLoadCount(), 1u);
+  EXPECT_EQ(Context2D()->Recorder(), nullptr);
+}
+
+TEST_P(CanvasRenderingContext2DFontReentrancyTest,
+       ResizeToNonZeroDuringMeasurement) {
+  // Confirm the load runs after `GetOrCreatePaintCanvas()` so `setWidth()`
+  // resets a live recorder during measurement.
+  ASSERT_EQ(Context2D()->Recorder(), nullptr);
+  SetOnFontLoad(base::BindLambdaForTesting([this] {
+    EXPECT_NE(Context2D()->Recorder(), nullptr);
+    CanvasElement().setWidth(64, ASSERT_NO_EXCEPTION);
+  }));
+
+  Context2D()->fillText("aaaa", 0, 20, /*max_width=*/4);
+
+  EXPECT_EQ(FontLoadCount(), 1u);
+  EXPECT_EQ(CanvasElement().width(), 64u);
+  EXPECT_THAT(Context2D()->FlushCanvas(FlushReason::kOther),
+              Optional(RecordedOpsAre(PaintOpIs<SaveOp>(), PaintOpIs<ScaleOp>(),
+                                      PaintOpIs<DrawTextBlobOp>(),
+                                      PaintOpIs<RestoreOp>())));
+}
+
+TEST_P(CanvasRenderingContext2DFontReentrancyTest,
+       StateRestoreDuringMeasurementCapturesUpdatedTransform) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(::features::kAccessibilityCanvas);
+  AXContext ax_context(GetDocument(), ui::kAXModeComplete);
+  UpdateAllLifecyclePhasesForTest();
+  ASSERT_TRUE(CanvasElement().ShouldCaptureRenderedText());
+
+  // Push a translated state before `fillText()` and pop it during measurement
+  // so `GetState()` returns a different state object than before measurement.
+  Context2D()->save();
+  Context2D()->translate(150, 0);
+  SetOnFontLoad(base::BindLambdaForTesting(
+      [this] { Context2D()->restore(ASSERT_NO_EXCEPTION); }));
+
+  Context2D()->fillText("aaaa", 0, 20);
+  EXPECT_EQ(FontLoadCount(), 1u);
+
+  HTMLCanvasAccessibilityManager* manager =
+      CanvasElement().GetAccessibilityManagerForTesting();
+  ASSERT_NE(manager, nullptr);
+  manager->UpdateAnnotation();
+  EXPECT_EQ(manager->CanvasAnnotation(), "aaaa");
+
+  // Verify the recorded text bounds used the post-`restore()` identity
+  // transform (near x = 0) rather than the pre-measurement `translate(150, 0)`.
+  Context2D()->clearRect(0, 0, 100, 50);
+  manager->UpdateAnnotation();
+  EXPECT_TRUE(manager->CanvasAnnotation().empty());
+}
+
+}  // namespace
 }  // namespace blink

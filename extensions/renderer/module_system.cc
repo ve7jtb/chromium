@@ -15,10 +15,10 @@
 #include "extensions/common/extension.h"
 #include "extensions/common/mojom/context_type.mojom.h"
 #include "extensions/renderer/console.h"
+#include "extensions/renderer/get_script_context.h"
 #include "extensions/renderer/renderer_extension_registry.h"
 #include "extensions/renderer/safe_builtins.h"
 #include "extensions/renderer/script_context.h"
-#include "extensions/renderer/script_context_set.h"
 #include "extensions/renderer/source_map.h"
 #include "extensions/renderer/v8_helpers.h"
 #include "gin/converter.h"
@@ -89,7 +89,7 @@ void Fatal(ScriptContext* context, const std::string& message) {
 
 void Warn(v8::Isolate* isolate, const std::string& message) {
   ScriptContext* script_context =
-      ScriptContextSet::GetContextByV8Context(isolate->GetCurrentContext());
+      GetScriptContextFromV8Context(isolate->GetCurrentContext());
   console::AddMessage(script_context,
                       blink::mojom::ConsoleMessageLevel::kWarning, message);
 }
@@ -107,7 +107,8 @@ class DefaultExceptionHandler : public ModuleSystem::ExceptionHandler {
     v8::HandleScope handle_scope(context_->isolate());
     std::string stack_trace = "<stack trace unavailable>";
     v8::Local<v8::Value> v8_stack_trace;
-    if (try_catch.StackTrace(context_->v8_context()).ToLocal(&v8_stack_trace)) {
+    if (context_->is_valid() &&
+        try_catch.StackTrace(context_->v8_context()).ToLocal(&v8_stack_trace)) {
       v8::String::Utf8Value stack_value(context_->isolate(), v8_stack_trace);
       if (*stack_value)
         stack_trace.assign(*stack_value, stack_value.length());
@@ -179,7 +180,8 @@ std::string ModuleSystem::ExceptionHandler::CreateExceptionString(
   }
 
   int line_number = 0;
-  if (context_) {  // |context_| can be null in unittests.
+  if (context_ &&
+      context_->is_valid()) {  // |context_| can be null in unittests.
     auto maybe = message->GetLineNumber(context_->v8_context());
     line_number = maybe.IsJust() ? maybe.FromJust() : 0;
   }

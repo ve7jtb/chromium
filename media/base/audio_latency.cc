@@ -8,19 +8,15 @@
 
 #include <algorithm>
 #include <bit>
-#include <cmath>
 #include <numeric>
 
 #include "base/check_op.h"
-#include "base/logging.h"
+#include "base/notreached.h"
+#include "base/numerics/safe_conversions.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
-#include "media/base/limits.h"
+#include "media/base/audio_timestamp_helper.h"
 #include "media/media_buildflags.h"
-
-#if BUILDFLAG(IS_ANDROID)
-#include "base/android/android_info.h"
-#endif
 
 #if BUILDFLAG(IS_FUCHSIA)
 #include "base/fuchsia/scheduler.h"
@@ -28,137 +24,113 @@
 
 namespace media {
 
-// static
+namespace {
+
+constexpr int RoundUpToMultiple(int value, int multiple) {
+  CHECK_GE(value, 0);
+  CHECK_GT(multiple, 0);
+  return base::saturated_cast<int>(
+      ((int64_t{value} + multiple - 1) / multiple) * multiple);
+}
+
+}  // namespace
+
 bool AudioLatency::IsResamplingPassthroughSupported(Type type) {
-#if BUILDFLAG(IS_CHROMEOS)
-  return true;
-#elif BUILDFLAG(IS_FUCHSIA)
+#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
   return true;
 #elif BUILDFLAG(IS_ANDROID)
-  // Only N MR1+ has support for OpenSLES performance modes which allow for
-  // power efficient playback. Per the Android audio team, we shouldn't waste
-  // cycles on resampling when using the playback mode. See OpenSLESOutputStream
-  // for additional implementation details.
-  return type == Type::kPlayback &&
-         base::android::android_info::sdk_int() >=
-             base::android::android_info::SDK_VERSION_NOUGAT_MR1;
+  // Per the Android audio team, we shouldn't waste cycles on resampling when
+  // using the power-saving playback mode. Other latency modes require matching
+  // the native output sample rate so AudioFlinger can use the low-latency fast
+  // path.
+  return type == Type::kPlayback;
 #else
   return false;
 #endif
 }
 
-// static
 int AudioLatency::GetHighLatencyBufferSize(int sample_rate,
                                            int preferred_buffer_size) {
-#if BUILDFLAG(USE_CRAS)
-  // Use 80ms rounded to a power of 2.
-  const double eighty_ms_size = 8.0 * sample_rate / 100;
-  const int high_latency_buffer_size =
-      std::bit_ceil(static_cast<uint32_t>(std::round(eighty_ms_size)));
-#elif BUILDFLAG(IS_FUCHSIA)
-  // Use 80ms buffers. Doesn't need to be aligned to power of 2, but it should
-  // be a multiple of the scheduling period used for audio threads.
-  constexpr base::TimeDelta period = base::Milliseconds(80);
-  static_assert(static_cast<int>(period / base::kAudioSchedulingPeriod) ==
-                period / base::kAudioSchedulingPeriod);
-  const int high_latency_buffer_size = period.InMilliseconds() * sample_rate /
-                                       base::Time::kMillisecondsPerSecond;
-#elif BUILDFLAG(IS_WIN)
-  const double twenty_ms_size = 2.0 * sample_rate / 100;
-  preferred_buffer_size = std::max(preferred_buffer_size, 1);
-
-  // Windows doesn't use power of two buffer sizes, so we should always round up
-  // to the nearest multiple of the output buffer size.
-  const int high_latency_buffer_size =
-      std::ceil(twenty_ms_size / preferred_buffer_size) * preferred_buffer_size;
+#if BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(USE_CRAS)
+  static constexpr base::TimeDelta kDefaultPeriod = base::Milliseconds(80);
 #else
-  // On other platforms use the nearest higher power of two buffer size.  For a
-  // given sample rate, this works out to:
-  //
-  //     <= 3200   : 64
-  //     <= 6400   : 128
-  //     <= 12800  : 256
-  //     <= 25600  : 512
-  //     <= 51200  : 1024
-  //     <= 102400 : 2048
-  //     <= 204800 : 4096
-  //
-  // On Linux, the minimum hardware buffer size is 512, so the lower calculated
-  // values are unused.  OSX may have a value as low as 128.
-  const double twenty_ms_size = 2.0 * sample_rate / 100;
+  static constexpr base::TimeDelta kDefaultPeriod = base::Milliseconds(20);
+#endif
+  const int default_buffer_size = base::saturated_cast<int>(
+      AudioTimestampHelper::TimeToFrames(kDefaultPeriod, sample_rate));
+
+#if BUILDFLAG(IS_FUCHSIA)
+  // Fuchsia doesn't need to be aligned to a power of 2, but it should be a
+  // multiple of the scheduling period used for audio threads.
+  static_assert((kDefaultPeriod % base::kAudioSchedulingPeriod).is_zero());
+  const int high_latency_buffer_size = default_buffer_size;
+#elif BUILDFLAG(IS_WIN)
+  // Windows doesn't use power of two buffer sizes, so we should always round up
+  // to the nearest multiple of the preferred buffer size.
+  preferred_buffer_size = std::max(preferred_buffer_size, 1);
   const int high_latency_buffer_size =
-      std::bit_ceil(static_cast<uint32_t>(std::round(twenty_ms_size)));
+      RoundUpToMultiple(default_buffer_size, preferred_buffer_size);
+#else
+  const int high_latency_buffer_size =
+      std::bit_ceil(static_cast<uint32_t>(default_buffer_size));
 #endif
 
   return std::max(preferred_buffer_size, high_latency_buffer_size);
 }
 
-// static
 int AudioLatency::GetRtcBufferSize(int sample_rate, int hardware_buffer_size) {
-  // Use native hardware buffer size as default. On Windows, we strive to open
-  // up using this native hardware buffer size to achieve best
-  // possible performance and to ensure that no FIFO is needed on the browser
-  // side to match the client request. That is why there is no #if case for
-  // Windows below.
-  int frames_per_buffer = hardware_buffer_size;
+  // WebRTC processes audio in 10 ms frames of `floor(sample_rate / 100)`
+  // samples (see `webrtc::AudioProcessing::GetFrameSize()`), and consumers such
+  // as `WebRtcAudioRenderer` compute their source buffer size the same way. Use
+  // integer division rather than `AudioTimestampHelper::TimeToFrames()` so the
+  // result matches that convention for sample rates not divisible by 100
+  // (e.g. 22050 Hz -> 220, not 221); a mismatch would require an extra FIFO.
+  const int default_buffer_size = sample_rate / 100;
 
-  // No |hardware_buffer_size| is specified, fall back to 10 ms buffer size.
-  if (!frames_per_buffer) {
-    frames_per_buffer = sample_rate / 100;
-    DVLOG(1) << "Using 10 ms sink output buffer size: " << frames_per_buffer;
-    return frames_per_buffer;
+#if BUILDFLAG(IS_ANDROID)
+  if (hardware_buffer_size <= 0) {
+    return default_buffer_size;
   }
-
-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_APPLE) || \
-    BUILDFLAG(IS_FUCHSIA)
-  // On Linux, MacOS and Fuchsia, the low level IO implementations on the
-  // browser side supports all buffer size the clients want. We use the native
-  // peer connection buffer size (10ms) to achieve best possible performance.
-  frames_per_buffer = sample_rate / 100;
-#elif BUILDFLAG(IS_ANDROID)
-  // TODO(olka/henrika): This settings are very old, need to be revisited.
-  int frames_per_10ms = sample_rate / 100;
-  if (frames_per_buffer < 2 * frames_per_10ms) {
-    // Examples of low-latency frame sizes and the resulting |buffer_size|:
-    //  Nexus 7     : 240 audio frames => 2*480 = 960
-    //  Nexus 10    : 256              => 2*441 = 882
-    //  Galaxy Nexus: 144              => 2*441 = 882
-    frames_per_buffer = 2 * frames_per_10ms;
-    DVLOG(1) << "Low-latency output detected on Android";
+  // TODO(crbug.com/449042042): These settings are very old, need to be
+  // revisited.
+  return std::max(hardware_buffer_size, 2 * default_buffer_size);
+#elif BUILDFLAG(IS_WIN)
+  // On Windows, strive to open using the native hardware buffer size to achieve
+  // best performance and to ensure that no FIFO is needed on the browser side
+  // to match the client request. Fall back to 10ms if no hardware buffer size
+  // is specified.
+  if (hardware_buffer_size <= 0) {
+    return default_buffer_size;
   }
+  return hardware_buffer_size;
+#else
+  // On other platforms, the low-level IO implementations on the browser side
+  // support any buffer size requested by clients. Use the native peer
+  // connection buffer size (10ms) to achieve best performance.
+  return default_buffer_size;
 #endif
-
-  DVLOG(1) << "Using sink output buffer size: " << frames_per_buffer;
-  return frames_per_buffer;
 }
 
-// static
 int AudioLatency::GetInteractiveBufferSize(int hardware_buffer_size) {
   CHECK_GT(hardware_buffer_size, 0);
 
 #if BUILDFLAG(IS_ANDROID)
-  // Always log this because it's relatively hard to get this
-  // information out.
-  LOG(INFO) << "audioHardwareBufferSize = " << hardware_buffer_size;
-
   // WebAudio renderer's quantum size (frames per callback) that is used for
   // calculating the "interactive" buffer size.
   // TODO(crbug.com/40637820): This number needs to be passed down from Blink
   // when user-selectable render quantum size is implemented.
-  const int kWebAudioRenderQuantumSize = 128;
+  static constexpr int kWebAudioRenderQuantumSize = 128;
 
-  if (hardware_buffer_size >= kWebAudioRenderQuantumSize)
+  if (hardware_buffer_size >= kWebAudioRenderQuantumSize) {
     return hardware_buffer_size;
+  }
 
   // HW buffer size is smaller than the Web Audio's render quantum size, so
   // compute LCM to avoid glitches and regulate the workload per callback.
   // (e.g. 96 vs 128 -> 384) Also cap the buffer size to 4 render quanta
   // (512 frames ~= 10ms at 48K) if LCM goes beyond interactive latency range.
-  int sensible_buffer_size =
-      std::min(std::lcm(hardware_buffer_size, kWebAudioRenderQuantumSize),
-               kWebAudioRenderQuantumSize * 4);
-
-  return sensible_buffer_size;
+  return std::min(std::lcm(hardware_buffer_size, kWebAudioRenderQuantumSize),
+                  kWebAudioRenderQuantumSize * 4);
 #else
   return hardware_buffer_size;
 #endif  // BUILDFLAG(IS_ANDROID)
@@ -170,6 +142,7 @@ int AudioLatency::GetExactBufferSize(base::TimeDelta duration,
                                      int min_hardware_buffer_size,
                                      int max_hardware_buffer_size,
                                      int max_allowed_buffer_size) {
+  CHECK_GT(sample_rate, 0);
   DCHECK_NE(0, hardware_buffer_size);
   DCHECK_NE(0, max_allowed_buffer_size);
   DCHECK_GE(hardware_buffer_size, min_hardware_buffer_size);
@@ -178,15 +151,19 @@ int AudioLatency::GetExactBufferSize(base::TimeDelta duration,
          hardware_buffer_size <= max_hardware_buffer_size);
   DCHECK_LE(hardware_buffer_size, max_allowed_buffer_size);
 
-  int requested_buffer_size = std::round(duration.InSecondsF() * sample_rate);
+  // TODO(crbug.com/579139544): Use `AudioTimestampHelper::TimeToFrames()` once
+  // it saturates on extreme durations without overflow.
+  const int requested_buffer_size =
+      base::ClampRound<int>(duration.InSecondsF() * sample_rate);
 
   if (min_hardware_buffer_size &&
       requested_buffer_size <= min_hardware_buffer_size) {
     return min_hardware_buffer_size;
   }
 
-  if (requested_buffer_size <= hardware_buffer_size)
+  if (requested_buffer_size <= hardware_buffer_size) {
     return hardware_buffer_size;
+  }
 
 #if BUILDFLAG(IS_WIN)
   // On Windows we allow either exactly the minimum buffer size (using
@@ -198,18 +175,15 @@ int AudioLatency::GetExactBufferSize(base::TimeDelta duration,
                                                       : hardware_buffer_size;
 #endif
 
-  int buffer_size =
-      std::ceil(requested_buffer_size / static_cast<double>(multiplier)) *
-      multiplier;
+  int buffer_size = RoundUpToMultiple(requested_buffer_size, multiplier);
 
   // If the user is requesting a buffer size >= max_hardware_buffer_size then we
   // want the hardware to run at this max and then only return sizes that are
   // multiples of this here so that we don't end up with Web Audio running with
   // a period that's misaligned with the hardware one.
   if (max_hardware_buffer_size && buffer_size >= max_hardware_buffer_size) {
-    buffer_size = std::ceil(requested_buffer_size /
-                            static_cast<double>(max_hardware_buffer_size)) *
-                  max_hardware_buffer_size;
+    buffer_size =
+        RoundUpToMultiple(requested_buffer_size, max_hardware_buffer_size);
   }
 
   const int platform_max_buffer_size =
@@ -222,7 +196,6 @@ int AudioLatency::GetExactBufferSize(base::TimeDelta duration,
   return std::min(buffer_size, platform_max_buffer_size);
 }
 
-// static
 // Used for UMA histogram names, do not change the lookup.
 const char* AudioLatency::ToString(Type type) {
   switch (type) {
@@ -237,5 +210,7 @@ const char* AudioLatency::ToString(Type type) {
     case Type::kUnknown:
       return "LatencyUnknown";
   }
+  NOTREACHED();
 }
+
 }  // namespace media

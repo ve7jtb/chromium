@@ -58,6 +58,8 @@
 #include "components/contextual_search/contextual_search_metrics_recorder.h"
 #include "components/contextual_search/contextual_search_service.h"
 #include "components/contextual_search/contextual_search_session_handle.h"
+#include "components/contextual_search/footprints/public/drive_disclaimer_controller.h"
+#include "components/contextual_search/footprints/public/fpop_service.h"
 #include "components/contextual_search/input_state_model.h"
 #include "components/contextual_search/input_state_model_routing.h"
 #include "components/contextual_search/pref_names.h"
@@ -89,9 +91,11 @@
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_widget_host_view.h"
+#include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/common/url_constants.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "third_party/omnibox_proto/aim_eligibility_response.pb.h"
 #include "third_party/omnibox_proto/searchbox_config.pb.h"
 #include "ui/base/base_window.h"
@@ -120,13 +124,9 @@
 #include "chrome/browser/ui/webui/drive_picker_host/drive_picker_host_request.h"
 #include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_web_contents_helper.h"
 #include "chrome/grit/branded_strings.h"
-#include "components/contextual_search/footprints/public/drive_disclaimer_controller.h"
-#include "components/contextual_search/footprints/public/fpop_service.h"
 #include "components/signin/public/base/signin_metrics.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
 #include "content/public/browser/browser_thread.h"
-#include "content/public/browser/storage_partition.h"
-#include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/views/widget/widget.h"
 #endif  // !BUILDFLAG(IS_ANDROID)
@@ -135,7 +135,51 @@
 #include "chrome/browser/ui/views/search_ai_mode/signin_promo_controller.h"
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
+#if BUILDFLAG(IS_ANDROID)
+#include "base/android/callback_android.h"
+#include "base/android/jni_string.h"
+#include "components/contextual_search/drive_file_sanitizer.h"
+#include "net/base/mime_util.h"
+#include "third_party/jni_zero/default_conversions.h"
+#include "ui/android/window_android.h"
+
+// Must come after headers that provide symbols used by @JniType.
+#include "chrome/browser/ui/android/omnibox/jni_headers/DriveAttachmentMetadata_jni.h"
+#include "chrome/browser/ui/android/omnibox/jni_headers/DrivePickerBridge_jni.h"
+
+namespace jni_zero {
+template <>
+inline contextual_search::ContextualSearchSessionHandle::DriveUploadParams
+FromJniType<
+    contextual_search::ContextualSearchSessionHandle::DriveUploadParams>(
+    JNIEnv* env,
+    const JavaRef<jobject>& j_metadata) {
+  contextual_search::ContextualSearchSessionHandle::DriveUploadParams params;
+  params.drive_id = Java_DriveAttachmentMetadata_getDriveId(env, j_metadata);
+  params.resource_key =
+      Java_DriveAttachmentMetadata_getResourceKey(env, j_metadata);
+  params.file_name = Java_DriveAttachmentMetadata_getTitle(env, j_metadata);
+  params.mime_type = Java_DriveAttachmentMetadata_getMimeType(env, j_metadata);
+  return params;
+}
+}  // namespace jni_zero
+#endif  // BUILDFLAG(IS_ANDROID)
+
 namespace {
+
+#if BUILDFLAG(IS_ANDROID)
+std::optional<GURL> GetDriveFileTypeIconUrl(const std::string& top_level_type,
+                                            const std::string& subtype) {
+  static constexpr char kBaseFileIconUrl[] =
+      "https://drive-thirdparty.googleusercontent.com/32/type/";
+  GURL url(base::StrCat({kBaseFileIconUrl, top_level_type, "/", subtype}));
+  if (!url.is_valid() || url.has_query() || url.has_ref() ||
+      url.path() != base::StrCat({"/32/type/", top_level_type, "/", subtype})) {
+    return std::nullopt;
+  }
+  return url;
+}
+#endif  // BUILDFLAG(IS_ANDROID)
 
 constexpr int kThumbnailWidth = 125;
 constexpr int kThumbnailHeight = 200;
@@ -471,17 +515,20 @@ void ContextualSearchboxHandler::GetTabPreview(int32_t tab_id,
     return;
   }
 
-  const tabs::TabHandle handle = tabs::TabHandle(tab_id);
-  tabs::TabInterface* const tab = handle.Get();
-  if (!tab || tab->GetProfile() != profile_) {
+  tabs::TabInterface* const tab = GetTabForProfile(tab_id);
+  if (!tab) {
     std::move(callback).Run(std::nullopt);
     return;
   }
 
   lens::TabContextualizationController* tab_context_controller =
       lens::TabContextualizationController::From(tab);
-
   content::WebContents* web_contents = tab->GetContents();
+  if (!tab_context_controller || !web_contents) {
+    std::move(callback).Run(std::nullopt);
+    return;
+  }
+
   tab_context_controller->CaptureScreenshot(
       CreateTabPreviewEncodingOptions(web_contents),
       base::BindOnce(&ContextualSearchboxHandler::OnPreviewReceived,
@@ -491,6 +538,10 @@ void ContextualSearchboxHandler::GetTabPreview(int32_t tab_id,
 void ContextualSearchboxHandler::OnPreviewReceived(
     GetTabPreviewCallback callback,
     const SkBitmap& preview_bitmap) {
+  if (!IsContextualSearchTabSharingEligible()) {
+    std::move(callback).Run(std::nullopt);
+    return;
+  }
   std::move(callback).Run(
       preview_bitmap.isNull()
           ? std::nullopt
@@ -515,14 +566,23 @@ ContextualSearchboxHandler::CreateTabPreviewEncodingOptions(
 void ContextualSearchboxHandler::WaitForTabFaviconLoad(
     int32_t tab_id,
     WaitForTabFaviconLoadCallback callback) {
-  const tabs::TabHandle handle = tabs::TabHandle(tab_id);
-  tabs::TabInterface* const tab = handle.Get();
-  if (!tab || tab->GetProfile() != profile_) {
+  if (!IsContextualSearchTabSharingEligible()) {
     std::move(callback).Run(std::nullopt);
     return;
   }
-
-  tab_favicon_helper_->WaitForTabFaviconLoad(tab_id, std::move(callback));
+  tab_favicon_helper_->WaitForTabFaviconLoad(
+      tab_id, profile_,
+      base::BindOnce(
+          [](base::WeakPtr<ContextualSearchboxHandler> self,
+             WaitForTabFaviconLoadCallback callback,
+             const std::optional<GURL>& favicon_data_url) {
+            if (!self || !self->IsContextualSearchTabSharingEligible()) {
+              std::move(callback).Run(std::nullopt);
+              return;
+            }
+            std::move(callback).Run(favicon_data_url);
+          },
+          weak_ptr_factory_.GetWeakPtr(), std::move(callback)));
 }
 
 // Helper class that observes the WebContents of the active tab for navigation.
@@ -630,13 +690,15 @@ ContextualSearchboxHandler::ContextualSearchboxHandler(
               web_contents,
               this,
               screenshare_delegate)) {
-  if (auto* aim_eligibility_service =
-          AimEligibilityServiceFactory::GetForProfile(profile)) {
-    aim_eligibility_subscription_ =
-        aim_eligibility_service->RegisterEligibilityChangedCallback(
-            base::BindRepeating(
-                &ContextualSearchboxHandler::OnAimEligibilityChanged,
-                weak_ptr_factory_.GetWeakPtr()));
+  if (profile) {
+    if (auto* aim_eligibility_service =
+            AimEligibilityServiceFactory::GetForProfile(profile)) {
+      aim_eligibility_subscription_ =
+          aim_eligibility_service->RegisterEligibilityChangedCallback(
+              base::BindRepeating(
+                  &ContextualSearchboxHandler::OnAimEligibilityChanged,
+                  weak_ptr_factory_.GetWeakPtr()));
+    }
   }
   InitializeInputStateModel();
   tab_favicon_helper_ = std::make_unique<ContextualSearchboxTabFaviconHelper>();
@@ -647,13 +709,16 @@ ContextualSearchboxHandler::ContextualSearchboxHandler(
   ObserveEmbeddingWindowTabs();
 
   contextual_tasks_context_service_ =
-      contextual_tasks::ContextualTasksContextServiceFactory::GetForProfile(
-          profile);
+      profile ? contextual_tasks::ContextualTasksContextServiceFactory::
+                    GetForProfile(profile)
+              : nullptr;
   if (contextual_tasks_context_service_ && IsSmartTabSharingActive()) {
     contextual_tasks_context_service_->EnsureObservingPageEmbeddingsService();
   }
   contextual_tasks_service_ =
-      contextual_tasks::ContextualTasksServiceFactory::GetForProfile(profile);
+      profile ? contextual_tasks::ContextualTasksServiceFactory::GetForProfile(
+                    profile)
+              : nullptr;
   // It is safe to use base::Unretained(this) here because `desktop_delegate_`
   // is owned by `this` and will be destroyed when `this` is destroyed,
   // cancelling any pending callbacks.
@@ -783,6 +848,10 @@ ContextualSearchboxHandler::~ContextualSearchboxHandler() {
     context_controller_->RemoveObserver(this);
   }
 
+#if BUILDFLAG(IS_ANDROID)
+  CancelAndroidDrivePicker();
+#endif
+
   // The `drive_upload_click_callback_` might be non-null if the handler is
   // destroyed (e.g. due to the user closing the window/tab) while the drive
   // picker UI is open. The callback must be run with a default response to
@@ -869,7 +938,7 @@ void ContextualSearchboxHandler::UpdateTabLoadStopObservers(
     if (!tab_info->is_loading) {
       continue;
     }
-    tabs::TabInterface* tab = tabs::TabHandle(tab_info->tab_id).Get();
+    tabs::TabInterface* tab = GetTabForProfile(tab_info->tab_id);
     if (!tab || !tab->GetContents()) {
       continue;
     }
@@ -936,6 +1005,7 @@ void ContextualSearchboxHandler::OnAimEligibilityChanged() {
   contextual_tasks::ContextualTasksWebContentsUserData::
       UpdateInputStateModelIdentity(GetActiveTabWebContents(web_contents_),
                                     input_state_model_.get());
+  UpdateDrivePickerAvailability();
   auto* aim_eligibility_service =
       AimEligibilityServiceFactory::GetForProfile(profile_);
   const omnibox::SearchboxConfig* config =
@@ -1340,9 +1410,10 @@ void ContextualSearchboxHandler::ContinueAddTabContext(
     AddTabContextCallback callback) {
   // TODO(crbug.com/458050417): Move more of the tab context logic to
   // ContextualSessionHandle.
-  const tabs::TabHandle handle = tabs::TabHandle(tab_id);
-  tabs::TabInterface* const tab = handle.Get();
-  if (!tab || tab->GetProfile() != profile_) {
+  tabs::TabInterface* const tab = GetTabForProfile(tab_id);
+  lens::TabContextualizationController* const tab_contextualization_controller =
+      tab ? lens::TabContextualizationController::From(tab) : nullptr;
+  if (!tab || !tab_contextualization_controller) {
     if (contextual_search::
             ContextualSearchSessionHandle* contextual_session_handle =
                 GetContextualSessionHandle()) {
@@ -1369,8 +1440,6 @@ void ContextualSearchboxHandler::ContinueAddTabContext(
     }
   }
 
-  lens::TabContextualizationController* tab_contextualization_controller =
-      lens::TabContextualizationController::From(tab);
   auto* contextual_session_handle = GetContextualSessionHandle();
   auto fetch = std::make_unique<TabContextFetch>();
   fetch->tab_id = tab_id;
@@ -1435,8 +1504,18 @@ void ContextualSearchboxHandler::AddTabContext(
     return;
   }
 
-  if (!contextual_search::ContextualSearchService::IsContextSharingEnabled(
+  if (!profile_ ||
+      !contextual_search::ContextualSearchService::IsContextSharingEnabled(
           profile_->GetPrefs())) {
+    std::move(callback).Run(base::unexpected(
+        contextual_search::ContextUploadErrorType::kBrowserProcessingError));
+    return;
+  }
+  // Validate before mutating session state or minting a token;
+  // `ContinueAddTabContext()` re-checks for subclass callers that mint their
+  // own token directly.
+  tabs::TabInterface* const tab = GetTabForProfile(tab_id);
+  if (!tab || !lens::TabContextualizationController::From(tab)) {
     std::move(callback).Run(base::unexpected(
         contextual_search::ContextUploadErrorType::kBrowserProcessingError));
     return;
@@ -1575,22 +1654,24 @@ void ContextualSearchboxHandler::OnPickerLoaded() {}
 #endif
 
 void ContextualSearchboxHandler::CleanupDrivePicker() {
-#if !BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_ANDROID)
+  // Keep `drive_disclaimer_controller_` owned for the handler's lifetime so
+  // in-flight `GetDriveDisclaimerStatus()` calls are not canceled and
+  // `FpopServiceImpl` is not destroyed synchronously inside its own callback.
+  CancelAndroidDrivePicker();
+#else
+  drive_disclaimer_controller_.reset();
   drive_picker_result_handler_receiver_.reset();
   drive_picker_controller_.reset();
-  drive_disclaimer_controller_.reset();
   drive_picker_deactivation_blocker_.reset();
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
   composebox_drive_signin_promo_controller_.reset();
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
-#endif  // !BUILDFLAG(IS_ANDROID)
+#endif  // BUILDFLAG(IS_ANDROID)
 }
 
 void ContextualSearchboxHandler::OnDriveUploadClicked(
     OnDriveUploadClickedCallback callback) {
-#if BUILDFLAG(IS_ANDROID)
-  std::move(callback).Run(searchbox::mojom::DriveUploadResponse::New());
-#else
   CHECK(
       base::FeatureList::IsEnabled(omnibox::kComposeboxDriveContextMenuOption));
   CHECK(contextual_search::ContextualSearchService::IsContextSharingEnabled(
@@ -1601,6 +1682,9 @@ void ContextualSearchboxHandler::OnDriveUploadClicked(
     return;
   }
 
+#if BUILDFLAG(IS_ANDROID)
+  drive_upload_click_callback_ = std::move(callback);
+#else
   if (drive_picker_result_handler_receiver_.is_bound()) {
     std::move(callback).Run(searchbox::mojom::DriveUploadResponse::New());
     return;
@@ -1692,6 +1776,7 @@ void ContextualSearchboxHandler::OnDriveUploadClicked(
   // is cleanly reset and all C++ and WebUI state is torn down.
   drive_picker_controller_->set_on_close_callback(base::BindOnce(
       &ContextualSearchboxHandler::OnCancel, weak_ptr_factory_.GetWeakPtr()));
+#endif  // BUILDFLAG(IS_ANDROID)
 
   if (base::FeatureList::IsEnabled(omnibox::kForceDriveDisclaimerAccepted)) {
     ShowDrivePicker(
@@ -1711,7 +1796,6 @@ void ContextualSearchboxHandler::OnDriveUploadClicked(
   disclaimer_controller->CheckDisclaimerStatusAsync(
       base::BindOnce(&ContextualSearchboxHandler::ShowDrivePicker,
                      weak_ptr_factory_.GetWeakPtr()));
-#endif
 }
 
 std::vector<base::UnguessableToken>
@@ -1789,6 +1873,7 @@ void ContextualSearchboxHandler::GetInputState(GetInputStateCallback callback) {
     contextual_tasks::ContextualTasksWebContentsUserData::
         UpdateInputStateModelIdentity(GetActiveTabWebContents(web_contents_),
                                       input_state_model_.get());
+    UpdateDrivePickerAvailability();
   }
   if (input_state_model_) {
     std::move(callback).Run(input_state_model_->GetInputState());
@@ -1874,6 +1959,16 @@ void ContextualSearchboxHandler::UpdateServerSrpInputMode() {
       contextual_search::ServerSrpInputModeFromResponse(response));
 }
 
+void ContextualSearchboxHandler::UpdateDrivePickerAvailability() {
+#if BUILDFLAG(IS_ANDROID)
+  if (!input_state_model_) {
+    return;
+  }
+  input_state_model_->SetDrivePickerAvailable(DrivePickerBridgeJni::isAvailable(
+      jni_zero::AttachCurrentThread(), profile_));
+#endif  // BUILDFLAG(IS_ANDROID)
+}
+
 void ContextualSearchboxHandler::InitializeInputStateModel() {
   auto* previous_model = input_state_model_.get();
   input_state_model_ = GetOrCreateInputStateModel();
@@ -1890,6 +1985,7 @@ void ContextualSearchboxHandler::InitializeInputStateModel() {
   input_state_model_->TogglePermanentlyDisabledInputType(
       omnibox::InputType::INPUT_TYPE_BROWSER_TAB,
       !IsContextualSearchTabSharingEligible());
+  UpdateDrivePickerAvailability();
 
   if (input_state_model_.get() == previous_model && input_state_subscription_) {
     return;
@@ -1910,6 +2006,11 @@ bool ContextualSearchboxHandler::IsContextualSearchTabSharingEligible() const {
   // panel composebox) can override this to enforce custom or dynamic
   // eligibility.
   return true;
+}
+
+tabs::TabInterface* ContextualSearchboxHandler::GetTabForProfile(
+    int32_t tab_id) {
+  return contextual_tasks::GetTabForProfile(tab_id, profile_);
 }
 
 void ContextualSearchboxHandler::RecordTabAddedMetric(
@@ -2154,10 +2255,6 @@ void ContextualSearchboxHandler::GetDriveDisclaimerStatus(
     return;
   }
 
-#if BUILDFLAG(IS_ANDROID)
-  std::move(callback).Run(searchbox::mojom::DriveDisclaimerStatus::kRestricted);
-#else
-
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
   // Bypass backend disclaimer check when not signed in with valid credentials
   // so WebUI allows the click to proceed to `OnDriveUploadClicked` to show
@@ -2210,8 +2307,10 @@ void ContextualSearchboxHandler::GetDriveDisclaimerStatus(
             break;
         }
       },
-      weak_ptr_factory_.GetWeakPtr(), std::move(callback)));
-#endif
+      weak_ptr_factory_.GetWeakPtr(),
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          std::move(callback),
+          searchbox::mojom::DriveDisclaimerStatus::kRestricted)));
 }
 
 void ContextualSearchboxHandler::OnDriveDisclaimerAccepted() {
@@ -2531,7 +2630,7 @@ void ContextualSearchboxHandler::ReleaseTabContextFetchResources(
   }
   auto* tab_contextualization_controller =
       lens::TabContextualizationController::From(
-          tabs::TabHandle(fetch.tab_id).Get());
+          GetTabForProfile(fetch.tab_id));
   if (tab_contextualization_controller) {
     tab_contextualization_controller->CancelPageContextRequest(context_token);
   }
@@ -2597,11 +2696,14 @@ void ContextualSearchboxHandler::UploadTabContext(
 void ContextualSearchboxHandler::ProcessContextAndOpenUrl(
     GURL url,
     const ui::mojom::WindowOpenDisposition disposition) {
-  if (!url.is_valid()) {
+  if (!url.is_valid() || !profile_) {
     return;
   }
 
   auto* contextual_session_handle = GetContextualSessionHandle();
+  if (!contextual_session_handle) {
+    return;
+  }
 
   // A Search results page URL opens like a normal search: skip the AIM side
   // panel and don't hand the session to the target tab, where a later AIM
@@ -2623,10 +2725,16 @@ void ContextualSearchboxHandler::ProcessContextAndOpenUrl(
 
   auto* contextual_session_service =
       ContextualSearchServiceFactory::GetForProfile(profile_);
+  if (!contextual_session_service) {
+    return;
+  }
   std::unique_ptr<contextual_search::ContextualSearchSessionHandle>
       new_contextual_session_handle = contextual_session_service->GetSession(
           contextual_session_handle->session_id(),
           contextual_session_handle->invocation_source());
+  if (!new_contextual_session_handle) {
+    return;
+  }
   new_contextual_session_handle->set_smart_tab_sharing_active(
       IsSmartTabSharingActive());
   new_contextual_session_handle->set_smart_tab_sharing_toggled_since_last_turn(
@@ -2865,6 +2973,7 @@ void ContextualSearchboxHandler::ShowDrivePicker(
       base::BindOnce(&ContextualSearchboxHandler::OnDrivePickerDisconnected,
                      weak_ptr_factory_.GetWeakPtr()));
 }
+#endif  // !BUILDFLAG(IS_ANDROID)
 
 void ContextualSearchboxHandler::UpdateDriveConsentPref(
     drive_picker::DriveDisclaimerController::DisclaimerStatus status) {
@@ -2894,11 +3003,13 @@ void ContextualSearchboxHandler::UpdateDriveConsentPref(
                     static_cast<int>(consent_state));
 }
 
+#if !BUILDFLAG(IS_ANDROID)
 bool ContextualSearchboxHandler::IsSignedInWithValidCredentials() const {
   auto* identity_manager = IdentityManagerFactory::GetForProfile(profile_);
   return contextual_tasks::IsSignedInToBrowserWithValidCredentials(
       identity_manager);
 }
+#endif  // !BUILDFLAG(IS_ANDROID)
 
 drive_picker::DriveDisclaimerController*
 ContextualSearchboxHandler::GetDriveDisclaimerController() {
@@ -2917,7 +3028,124 @@ ContextualSearchboxHandler::GetDriveDisclaimerController() {
   }
   return drive_disclaimer_controller_.get();
 }
-#endif  // !BUILDFLAG(IS_ANDROID)
+
+#if BUILDFLAG(IS_ANDROID)
+void ContextualSearchboxHandler::ShowDrivePicker(
+    drive_picker::DriveDisclaimerController::DisclaimerStatus status) {
+  UpdateDriveConsentPref(status);
+  if (drive_upload_click_callback_.is_null()) {
+    CleanupDrivePicker();
+    return;
+  }
+
+  ui::WindowAndroid* window =
+      web_contents_ ? web_contents_->GetTopLevelNativeWindow() : nullptr;
+  using DisclaimerStatus =
+      drive_picker::DriveDisclaimerController::DisclaimerStatus;
+  if (!window || status == DisclaimerStatus::kRestricted) {
+    std::move(drive_upload_click_callback_)
+        .Run(searchbox::mojom::DriveUploadResponse::New());
+    CleanupDrivePicker();
+    return;
+  }
+
+  JNIEnv* env = jni_zero::AttachCurrentThread();
+  drive_picker_bridge_.Reset(DrivePickerBridgeJni::start(
+      env, window, profile_,
+      /*needsConsent=*/status != DisclaimerStatus::kAccepted,
+      base::android::ToJniCallback(
+          env, base::BindOnce(&ContextualSearchboxHandler::OnDriveFilesPicked,
+                              weak_ptr_factory_.GetWeakPtr()))
+          .As<JJniOnceCallback<JList<JDriveAttachmentMetadata>>>()));
+}
+
+void ContextualSearchboxHandler::OnDriveFilesPicked(
+    const jni_zero::JavaRef<jobject>& j_files) {
+  drive_picker_bridge_.Reset();
+  if (drive_upload_click_callback_.is_null()) {
+    CleanupDrivePicker();
+    return;
+  }
+  ProcessPickedDriveFiles(
+      jni_zero::FromJniCollection<std::vector<
+          contextual_search::ContextualSearchSessionHandle::DriveUploadParams>>(
+          jni_zero::AttachCurrentThread(), j_files));
+}
+
+void ContextualSearchboxHandler::ProcessPickedDriveFiles(
+    const std::vector<
+        contextual_search::ContextualSearchSessionHandle::DriveUploadParams>&
+        files) {
+  if (drive_upload_click_callback_.is_null()) {
+    CleanupDrivePicker();
+    return;
+  }
+
+  auto response = searchbox::mojom::DriveUploadResponse::New();
+  auto* contextual_session_handle = GetContextualSessionHandle();
+  const int max_total_inputs = GetValidInputState().max_total_inputs;
+  if (!contextual_session_handle || max_total_inputs <= 0) {
+    std::move(drive_upload_click_callback_).Run(std::move(response));
+    CleanupDrivePicker();
+    return;
+  }
+
+  // Register each picked file for backend upload until `max_files` is reached,
+  // counting the files already attached.
+  const size_t max_files = static_cast<size_t>(max_total_inputs);
+  size_t valid_files_count =
+      contextual_session_handle->GetUploadedContextFileInfos().size();
+  for (const auto& file : files) {
+    std::string top_level_type;
+    std::string subtype;
+    if (!contextual_search::IsValidDriveId(file.drive_id) ||
+        !net::ParseMimeTypeWithoutParameter(file.mime_type, &top_level_type,
+                                            &subtype)) {
+      continue;
+    }
+    std::optional<std::string> sanitized_name =
+        contextual_search::SanitizeDriveFileName(file.file_name);
+    if (!sanitized_name) {
+      continue;
+    }
+    if (valid_files_count >= max_files) {
+      response->error = searchbox::mojom::DriveUploadError::kMaxFilesExceeded;
+      break;
+    }
+
+    contextual_search::ContextualSearchSessionHandle::DriveUploadParams
+        sanitized_file = file;
+    sanitized_file.file_name = std::move(*sanitized_name);
+    sanitized_file.mime_type = base::StrCat({top_level_type, "/", subtype});
+    if (sanitized_file.resource_key &&
+        !contextual_search::IsValidDriveId(*sanitized_file.resource_key)) {
+      sanitized_file.resource_key = std::nullopt;
+    }
+
+    base::UnguessableToken token =
+        contextual_session_handle->CreateContextToken();
+    contextual_session_handle->StartDriveContextUploadFlow(token,
+                                                           sanitized_file);
+
+    auto success_file = searchbox::mojom::DriveFile::New();
+    success_file->token = token;
+    success_file->file_name = sanitized_file.file_name;
+    success_file->mime_type = sanitized_file.mime_type;
+    success_file->icon_url = GetDriveFileTypeIconUrl(top_level_type, subtype);
+    response->files.push_back(std::move(success_file));
+    valid_files_count++;
+  }
+
+  std::move(drive_upload_click_callback_).Run(std::move(response));
+  CleanupDrivePicker();
+}
+
+void ContextualSearchboxHandler::CancelAndroidDrivePicker() {
+  if (auto bridge = std::move(drive_picker_bridge_)) {
+    Java_DrivePickerBridge_destroy(jni_zero::AttachCurrentThread(), bridge);
+  }
+}
+#endif  // BUILDFLAG(IS_ANDROID)
 
 void ContextualSearchboxHandler::ShowScreenshotMenu(
     const gfx::Rect& anchor_rect) {
@@ -2951,6 +3179,21 @@ bool ContextualSearchboxHandler::CancelChromeDefaultPicker() {
     return screenshare_controller_->CancelChromeDefaultPicker();
   }
   return false;
+}
+
+void ContextualSearchboxHandler::CaptureWindow(
+    const content::DesktopMediaID& window,
+    StartScreenshareCallback callback) {
+  if (!screenshare_controller_) {
+    std::move(callback).Run(std::nullopt);
+    return;
+  }
+  screenshare_controller_->CaptureWindow(window, std::move(callback));
+}
+
+bool ContextualSearchboxHandler::IsScreenshareInProgress() const {
+  return screenshare_controller_ &&
+         screenshare_controller_->IsScreenshareInProgress();
 }
 
 void ContextualSearchboxHandler::UploadScreenshot(

@@ -15,6 +15,7 @@ import "components/optimization_guide/proto/common_types.proto";
 
 import option "google/protobuf/cpp_features.proto";
 
+option features.default_symbol_visibility = STRICT;
 option features.(pb.cpp).string_type = STRING;
 option features.(pb.cpp).enum_name_uses_string_view = false;
 option objc_class_prefix = "TTC";
@@ -40,6 +41,7 @@ message TtcClientFrame {
     ToolResponse tool_response = 6;
     PlaybackStatus playback_status = 7;
     CloseSessionRequest close_request = 8;
+    AudioStreamEnd audio_stream_end = 10;
   }
 
   // Client timestamp in milliseconds since the Unix epoch (Jan 1, 1970 UTC).
@@ -53,6 +55,7 @@ message TtcClientFrame {
 message TtcServerFrame {
   // Previously `ToolCall tool_call`, replaced by `tool_call_batch`.
   reserved 3;
+
   reserved tool_call;
 
   oneof frame {
@@ -320,6 +323,7 @@ message ToolsetUpdate {
 message ToolDefinition {
   // Deprecated in favor of tool_declaration below.
   reserved 1, 2, 3;
+
   reserved name, description, parameters_json_schema;
 
   enum ExecutionBehavior {
@@ -371,6 +375,19 @@ message VisualContent {
   // MIME type of the visual content (e.g. "image/png", "image/jpeg",
   // "image/webp").
   string mime_type = 2;
+
+  // Compositor-synced iframe geometry captured alongside `image_data` for
+  // cross-origin iframe redaction. Each `iframe_info.bounding_box` is in
+  // `screenshot_info.screenshot_size` pixel coordinates (the server scales
+  // boxes to `image_data` dimensions when resized). May be unset by older
+  // clients or when capture geometry is unavailable.
+  ScreenshotInfo screenshot_info = 3;
+
+  // Security origin of the primary main frame at the exact time `image_data`
+  // was captured. Paired with `screenshot_info` so the server can evaluate
+  // cross-origin iframe redaction without relying on a potentially stale
+  // `ContextUpdate`.
+  SecurityOrigin main_frame_origin = 4;
 }
 
 // Tool execution response sent from client to server.
@@ -400,6 +417,12 @@ message CloseSessionRequest {
   // Client reason for closing the session.
   string reason = 1;
 }
+
+// Signals that the client audio input stream has paused or ended (e.g., when
+// the user mutes the microphone), allowing the server to flush buffered audio
+// and finalize any active user speech turn without waiting for trailing
+// silence.
+message AudioStreamEnd {}
 
 // Notifies client of an error condition encountered during streaming.
 message ServerErrorNotification {

@@ -1,0 +1,98 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_SIGNIN_ACCOUNT_SWITCHING_METRICS_H_
+#define CHROME_BROWSER_SIGNIN_ACCOUNT_SWITCHING_METRICS_H_
+
+#include <optional>
+
+#include "base/containers/span.h"
+#include "base/time/time.h"
+
+class GaiaId;
+class PrefService;
+class Profile;
+class ProfileAttributesEntry;
+
+namespace profile_metrics {
+enum class ProfileActivityThreshold;
+}  // namespace profile_metrics
+
+namespace signin_metrics {
+enum class AccessPoint;
+}  // namespace signin_metrics
+
+// Smart Account Switching metrics, sliced by the
+// `SigninPrefs::AccountSwitchingTag` carried by the primary account of a
+// profile (see `SigninPrefs`). The profile-taking `MaybeRecord*()` functions
+// are no-ops unless `profile` is a regular profile whose primary account
+// carries a tag. All functions are no-ops when
+// !BUILDFLAG(ENABLE_DICE_SUPPORT).
+namespace signin {
+
+// Records the `SigninPrefs::AccountSwitchingTag` (`kSwitchedFrom`,
+// `kSwitchedTo`, `kSwitchedBack`) for each active tagged profile in `entries`
+// for `activity_threshold`.
+void MaybeRecordAccountSwitchingActiveProfiles(
+    base::span<ProfileAttributesEntry* const> entries,
+    profile_metrics::ProfileActivityThreshold activity_threshold);
+
+// Records the number of days since the switch if `profile`'s primary account
+// carries a tag. Called on browser activation.
+void MaybeRecordAccountSwitchingProfileActive(Profile* profile);
+
+// Records the duration of a browsing session of `profile` if its primary
+// account carries a tag.
+void MaybeRecordAccountSwitchingSessionDuration(Profile* profile,
+                                                base::TimeDelta session_length);
+
+// Records that `profile` was opened from the Profile Picker if its primary
+// account carries a tag.
+void MaybeRecordAccountSwitchingProfilePicked(Profile* profile);
+
+// Records that `profile` is being deleted if its primary account carries a tag.
+// Must be called while the primary account of `profile` is still set.
+void MaybeRecordAccountSwitchingProfileDeleted(Profile* profile);
+
+// Tag writers for a successful promo-initiated switch from `original_gaia_id`
+// to `target_gaia_id`. They clear the previous tags of the profiles they write
+// to. Call them after `target_gaia_id` is set as the primary account so failed
+// or aborted switches do not leave bogus tags and intermediate sign-out pruning
+// cannot wipe them.
+//
+// In-profile switch (Arm 1): tags `target_gaia_id` as `kSwitchedTo` in `prefs`
+// and stores `original_gaia_id`'s `GaiaIdHash` on `target_gaia_id` so
+// `original_gaia_id` is tagged `kSwitchedBack` (preserving `switch_time`) only
+// if the user later switches back to it.
+void MarkInProfileAccountSwitch(PrefService& prefs,
+                                const GaiaId& original_gaia_id,
+                                const GaiaId& target_gaia_id,
+                                base::Time switch_time);
+
+// Switch to a new profile (Arm 2): tags `original_gaia_id` as `kSwitchedFrom`
+// in `original_prefs` and `target_gaia_id` as `kSwitchedTo` in `new_prefs`,
+// storing `original_gaia_id`'s `GaiaIdHash` on `target_gaia_id` so
+// `original_gaia_id` is tagged `kSwitchedBack` (preserving `switch_time`) only
+// if the user later switches back to it in the new profile.
+void MarkNewProfileAccountSwitch(PrefService& original_prefs,
+                                 PrefService& new_prefs,
+                                 const GaiaId& original_gaia_id,
+                                 const GaiaId& target_gaia_id,
+                                 base::Time switch_time);
+
+// Updates the tags in `prefs` when `primary_gaia_id` becomes the primary
+// account of a regular profile: tagged accounts keep their tag, returning to
+// the original account of an in-profile or new-profile switch tags it
+// `kSwitchedBack` (preserving `switch_time`) and records
+// days-before-switch-back for the source implied by `access_point`, and any
+// other untagged account clears all tags in `prefs`, leaving an untagged
+// profile.
+void OnAccountSwitchingPrimaryAccountSet(
+    PrefService& prefs,
+    const GaiaId& primary_gaia_id,
+    std::optional<signin_metrics::AccessPoint> access_point);
+
+}  // namespace signin
+
+#endif  // CHROME_BROWSER_SIGNIN_ACCOUNT_SWITCHING_METRICS_H_

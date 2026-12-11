@@ -8,8 +8,11 @@
 #include <optional>
 #include <string>
 
+#include "base/auto_reset.h"
 #include "base/containers/circular_deque.h"
 #include "base/containers/lru_cache.h"
+#include "base/containers/span.h"
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/sequence_checker.h"
 #include "base/time/time.h"
@@ -59,14 +62,14 @@ class ContextualCueingService : public KeyedService {
   };
 
   // Called when the user clicks the cue action button.
-  void OnCueClicked(CueTargetType type, bool record_ucb_stats);
+  void OnCueClicked(UcbTargetKey key, bool record_ucb_stats);
 
   // Called when the user dismisses the cue.
-  void OnCueDismissed(CueTargetType type, bool record_ucb_stats);
+  void OnCueDismissed(UcbTargetKey key, bool record_ucb_stats);
 
   // Called when the cue is shown to the user.
   void OnCueShown(const GURL& url,
-                  CueTargetType type,
+                  UcbTargetKey key,
                   bool record_ucb_stats,
                   CueIntrusiveness intrusiveness = CueIntrusiveness::kLoud);
 
@@ -79,12 +82,35 @@ class ContextualCueingService : public KeyedService {
   std::pair<AllowedIntrusivenessResult, ContextualCueingDecision>
   GetAllowedIntrusiveness(const GURL& url) const;
 
-  // Returns the UCB score for the given target, incorporating per-target
+  struct UcbSelectionResult {
+    size_t candidate_index = 0;
+    double score = 0.0;
+    // True when all eligible candidates scored below the UCB control-arm
+    // baseline threshold and this candidate was selected via probabilistic
+    // re-exploration.
+    bool is_reexploration = false;
+  };
+  // Returns the UCB score for the given target key, incorporating per-target
   // interaction stats and UCB hyperparameters from Finch.
-  double GetUcbScore(CueTargetType type) const;
+  double GetUcbScore(UcbTargetKey key) const;
 
-  // Returns the per-target interaction stats for the given target.
-  const TargetStats& GetStatsForTarget(CueTargetType type) const;
+  // Evaluates `candidates` via UCB scoring and selects the winning candidate.
+  // Preserves `candidates` order when UCB scores are equal. When
+  // `kContextualCueingV2UcbControlArm` is enabled and all candidates score
+  // below `kUcbControlArmBaselineThreshold`, returns std::nullopt unless
+  // probabilistic re-exploration (`kUcbControlArmReexploreProbability`) selects
+  // the highest-scoring suppressed candidate. Also returns std::nullopt if
+  // `candidates` is empty.
+  std::optional<UcbSelectionResult> SelectUcbWinner(
+      base::span<const UcbTargetKey> candidates) const;
+
+  // Overrides the uniform random generator in [0.0, 1.0) used for probabilistic
+  // UCB re-exploration for the lifetime of the returned AutoReset. `generator`
+  // must be non-null, and `this` must outlive the returned AutoReset.
+  [[nodiscard]] base::AutoReset<base::RepeatingCallback<double()>>
+  SetRandDoubleGeneratorForTesting(base::RepeatingCallback<double()> generator);
+  // Returns the per-target interaction stats for the given target key.
+  const TargetStats& GetStatsForTarget(UcbTargetKey key) const;
 
   // Returns the total number of impressions across all targets.
   int GetTotalImpressions() const;
@@ -127,10 +153,14 @@ class ContextualCueingService : public KeyedService {
   base::LRUCache<url::Origin, NudgeCapTracker> recent_visited_origins_;
 
   // Per-target interaction stats used by the UCB scorer.
-  absl::flat_hash_map<CueTargetType, TargetStats> target_stats_;
+  absl::flat_hash_map<UcbTargetKey, TargetStats> target_stats_;
 
-  // Writes the stats for `type` to the profile prefs.
-  void WriteStatsToPref(CueTargetType type);
+  // Generates a uniform random double in [0.0, 1.0) for probabilistic
+  // re-exploration of suppressed UCB arms. Overridable in tests.
+  base::RepeatingCallback<double()> rand_double_generator_;
+
+  // Writes the stats for `key` to the profile prefs.
+  void WriteStatsToPref(UcbTargetKey key);
 
   // Not owned. Guaranteed to outlive this service (profile lifetime).
   const raw_ptr<PrefService> profile_prefs_;

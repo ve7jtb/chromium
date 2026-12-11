@@ -38,7 +38,7 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.IfChange(CreationSource) -->
 
-<!-- Note: kUnknown and kTest are not recorded as histogram variants. -->
+<!-- Note: kTest is not recorded as a histogram variant. -->
 
 <variants name="CreationSource">
   <variant name=".AllSources" summary="Aggregated across all sources"/>
@@ -195,7 +195,6 @@ chromium-metrics-reviews@google.com.
   <variant name=".Feed"/>
   <variant name=".Feedback"/>
   <variant name=".HistoryClustersSidePanel"/>
-  <variant name=".HistorySidePanel"/>
   <variant name=".LensOverlayUntrusted"/>
   <variant name=".LensSidePanelUntrusted"/>
   <variant name=".MakoUntrusted"/>
@@ -223,7 +222,6 @@ chromium-metrics-reviews@google.com.
   <variant name="Downloads"/>
   <variant name="History"/>
   <variant name="HistoryClustersSidePanel"/>
-  <variant name="HistorySidePanel"/>
   <variant name="NewTabPage"/>
   <variant name="NewTabPageThirdParty"/>
   <variant name="ReadAnythingSidePanel"/>
@@ -747,10 +745,9 @@ chromium-metrics-reviews@google.com.
     browser window to its first paint. {CreationSource} {ExistingWindow}
     {Version}.
 
-    This metric is used to measure the impact of window show deferral. It is
-    recorded only once per window lifecycle. If multiple windows are shown
-    during startup, e.g. due to session restore, the first window is measured in
-    &quot;InitialWebUI.Startup&quot; and not in this histogram.
+    This metric is recorded only once per window lifecycle. If multiple windows
+    are shown during startup, e.g. due to session restore, the first window is
+    measured in &quot;InitialWebUI.Startup&quot; and not in this histogram.
 
     This is only recorded for desktop platforms when the InitialWebUIMetrics is
     enabled.
@@ -762,7 +759,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="InitialWebUI.NewWindow{CreationSource}.{ExistingWindow}.BrowserWindowToReloadButton.FirstPaintGap{Version}"
-    units="ms" expires_after="2027-04-04">
+    units="ms" expires_after="2027-06-06">
   <owner>mych@chromium.org</owner>
   <owner>chrome-webium-product-eng@google.com</owner>
   <summary>
@@ -802,7 +799,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="InitialWebUI.ReloadButton.BrowserPaintToReloadButtonPaint{SurfaceSyncState}"
-    units="ms" expires_after="2027-04-01">
+    units="ms" expires_after="2027-06-06">
   <owner>mych@chromium.org</owner>
   <owner>chrome-webium-product-eng@google.com</owner>
   <summary>
@@ -871,7 +868,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="InitialWebUI.ReloadButton.PaintedAtBrowserFirstPaint{SurfaceSyncState}"
-    enum="Boolean" expires_after="2027-04-01">
+    enum="Boolean" expires_after="2027-06-06">
   <owner>mych@chromium.org</owner>
   <owner>chrome-webium-product-eng@google.com</owner>
   <summary>
@@ -885,7 +882,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="InitialWebUI.ReloadButton.PaintedWithin10SecondsAfterBrowserPaint{SurfaceSyncState}"
-    enum="Boolean" expires_after="2027-04-01">
+    enum="Boolean" expires_after="2027-06-06">
   <owner>mych@chromium.org</owner>
   <owner>chrome-webium-product-eng@google.com</owner>
   <summary>
@@ -899,7 +896,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="InitialWebUI.ReloadButton.SurfaceSync.Result"
-    enum="InitialWebUISurfaceSyncResult" expires_after="2027-04-01">
+    enum="InitialWebUISurfaceSyncResult" expires_after="2027-06-06">
   <owner>mych@chromium.org</owner>
   <owner>chrome-webium-product-eng@google.com</owner>
   <summary>
@@ -918,7 +915,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="InitialWebUI.ReloadButton.SurfaceSync.TimeToPaintAfterBrowserPresentation"
-    units="ms" expires_after="2027-04-01">
+    units="ms" expires_after="2027-06-06">
   <owner>mych@chromium.org</owner>
   <owner>chrome-webium-product-eng@google.com</owner>
   <summary>
@@ -975,11 +972,10 @@ chromium-metrics-reviews@google.com.
     browser window during {Scenario} startup to its first
     paint{StartupTemperature}.
 
-    This metric is used to measure the impact of window show deferral. It is
-    recorded only once per browser process. If multiple windows are shown during
-    startup, e.g. due to session restore, only the first window is measured, and
-    all the others are measured in the &quot;InitialWebUI.NewWindow&quot;
-    histogram.
+    This metric is recorded only once per browser process. If multiple windows
+    are shown during startup, e.g. due to session restore, only the first window
+    is measured, and all the others are measured in the
+    &quot;InitialWebUI.NewWindow&quot; histogram.
 
     This is only recorded for desktop platforms when the InitialWebUIMetrics
     feature is enabled.
@@ -990,7 +986,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="InitialWebUI.Startup{Scenario}.BrowserWindowToReloadButton.FirstPaintGap{StartupTemperature}"
-    units="ms" expires_after="2027-04-04">
+    units="ms" expires_after="2027-06-06">
   <owner>mych@chromium.org</owner>
   <owner>chrome-webium-product-eng@google.com</owner>
   <summary>
@@ -1057,7 +1053,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="InitialWebUI.Startup{Scenario}.ReloadButton.{PaintType}{StartupTemperature}"
-    units="ms" expires_after="2027-04-04">
+    units="ms" expires_after="2027-06-06">
   <owner>mych@chromium.org</owner>
   <owner>chrome-webium-product-eng@google.com</owner>
   <summary>
@@ -1212,13 +1208,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="RenderTextHarfBuzz.MissingGlyphCount" units="count"
-    expires_after="2025-07-13">
-  <owner>dayeung@chromium.org</owner>
-  <owner>etienneb@chromium.org</owner>
-  <summary>Count of missing glyphs at the end of text shaping.</summary>
-</histogram>
-
 <histogram name="RenderTextHarfBuzz.ShapeRunsFallback" enum="ShapeRunFallback"
     expires_after="2027-05-23">
   <owner>dayeung@chromium.org</owner>
@@ -1250,7 +1239,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="RenderViewContextMenu.Shown" enum="RenderViewContextMenuItem"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>avi@chromium.org</owner>
   <owner>edwardjung@chromium.org</owner>
   <owner>mpearson@chromium.org</owner>
@@ -1443,7 +1432,7 @@ features through Chrome Labs. -->
 
 <histogram
     name="Views.{Process}.NumColorProvidersInitializedDuringOnNativeThemeUpdated"
-    units="providers" expires_after="2027-04-04">
+    units="providers" expires_after="2027-06-06">
   <owner>pkasting@chromium.org</owner>
   <owner>tluk@chromium.org</owner>
   <owner>skau@chromium.org</owner>
@@ -1514,11 +1503,25 @@ features through Chrome Labs. -->
   <summary>URLs for which Chrome creates WebUIControllers.</summary>
 </histogram>
 
+<histogram name="WebUI.Dino.GameStart.EntryPoint" enum="DinoImpressionSource"
+    expires_after="2027-05-01">
+  <owner>amyhwang@chromium.org</owner>
+  <owner>musalmaan@chromium.org</owner>
+  <owner>yeroshkin@chromium.org</owner>
+  <owner>chrome-desktop-ui-waterloo@google.com</owner>
+  <summary>
+    Records the entry point on the first Chrome Dino game start per page load.
+    Uses the qualifying navigation source on chrome://dino, or Network Error
+    Page on offline error pages.
+  </summary>
+</histogram>
+
 <histogram name="WebUI.Dino.HasBookmark" enum="Boolean"
     expires_after="2027-05-01">
   <owner>musalmaan@chromium.org</owner>
   <owner>amyhwang@chromium.org</owner>
   <owner>yeroshkin@chromium.org</owner>
+  <owner>chrome-desktop-ui-waterloo@google.com</owner>
   <summary>
     Records whether the user profile has chrome://dino saved in its bookmark
     model. Emitted once per profile load when the BookmarkModel finishes
@@ -1531,11 +1534,58 @@ features through Chrome Labs. -->
   <owner>musalmaan@chromium.org</owner>
   <owner>amyhwang@chromium.org</owner>
   <owner>yeroshkin@chromium.org</owner>
+  <owner>chrome-desktop-ui-waterloo@google.com</owner>
   <summary>
     Records the impression source (the reason the user saw the Chrome Dino game
     page) when a primary main-frame navigation commits for chrome://dino or for
     an offline network error page (ERR_INTERNET_DISCONNECTED), regardless of
     whether the user starts playing the game.
+  </summary>
+</histogram>
+
+<histogram name="WebUI.Dino.Saver.BookmarkRetained28d" enum="Boolean"
+    expires_after="2027-05-01">
+  <owner>amyhwang@chromium.org</owner>
+  <owner>musalmaan@chromium.org</owner>
+  <owner>yeroshkin@chromium.org</owner>
+  <owner>chrome-desktop-ui-waterloo@google.com</owner>
+  <summary>
+    Whether an IPH saver still has chrome://dino bookmarked 28+ days after the
+    first save (Windows/Mac/Linux). Emitted once per profile on the first
+    profile load after day 28 when the BookmarkModel finishes loading.
+  </summary>
+</histogram>
+
+<histogram name="WebUI.Dino.Saver.DaysSinceSave.{Route}" units="days"
+    expires_after="2027-05-01">
+  <owner>amyhwang@chromium.org</owner>
+  <owner>musalmaan@chromium.org</owner>
+  <owner>yeroshkin@chromium.org</owner>
+  <owner>chrome-desktop-ui-waterloo@google.com</owner>
+  <summary>
+    Whole days since an IPH saver first saved chrome://dino (0-90, 91+ overflow,
+    negatives clamped to 0; Windows/Mac/Linux). Emitted on the first game start
+    per qualifying chrome://dino visit ({Route}; Bookmark is a subset of
+    AnyRoute).
+  </summary>
+  <token key="Route">
+    <variant name="AnyRoute"
+        summary="reached via any qualifying chrome://dino entry point"/>
+    <variant name="Bookmark"
+        summary="reached via a Bookmark Saved via Promo navigation"/>
+  </token>
+</histogram>
+
+<histogram name="WebUI.Dino.Visit.IphState" enum="DinoVisitIphState"
+    expires_after="2027-05-01">
+  <owner>amyhwang@chromium.org</owner>
+  <owner>musalmaan@chromium.org</owner>
+  <owner>yeroshkin@chromium.org</owner>
+  <owner>chrome-desktop-ui-waterloo@google.com</owner>
+  <summary>
+    Profile's Dino bookmark IPH state on qualifying chrome://dino navigations
+    (Windows/Mac/Linux; excludes reloads, back/forward, and restores).
+    Precedence (highest first): Saved, Dismissed, Shown (No Action), Not Shown.
   </summary>
 </histogram>
 
@@ -1651,18 +1701,6 @@ features through Chrome Labs. -->
   <token key="WebUIName" variants="TopChromeWebUIName"/>
 </histogram>
 
-<histogram name="WebUI.WebUIURLLoaderFactory.URLRequestLoadTime" units="ms"
-    expires_after="2022-10-30">
-  <owner>dpapad@chromium.org</owner>
-  <owner>etienneb@chromium.org</owner>
-  <owner>tluk@chromium.org</owner>
-  <summary>
-    The elapsed time for URL requests made through the WebUIURLLoaderFactory.
-    The reported duration is the time spent in the browser process from the
-    reception of the mojo request up to the content delivery through mojo call.
-  </summary>
-</histogram>
-
 <histogram name="WebUICodeCache.FeatureEnabled" enum="Boolean"
     expires_after="2025-06-08">
   <owner>tluk@chromium.org</owner>
@@ -1718,8 +1756,9 @@ features through Chrome Labs. -->
   <owner>emshack@chromium.org</owner>
   <owner>top-chrome-desktop-ui@google.com</owner>
   <summary>
-    Records whether focus entered the app menu search bar via mouse/touch input
-    or keyboard navigation. Emitted each time the search bar gains focus.
+    Records whether initial focus entered the app menu search bar via
+    mouse/touch input or keyboard navigation. Emitted at most once per menu
+    session, on the first time the search bar gains focus.
   </summary>
 </histogram>
 
@@ -1798,8 +1837,10 @@ features through Chrome Labs. -->
   <owner>emshack@chromium.org</owner>
   <owner>top-chrome-desktop-ui@google.com</owner>
   <summary>
-    Number of query changes evaluated during an app menu session where the user
-    interacted with the search bar. Emitted once when the search session ends.
+    Number of non-prefix query revisions made after a committed query reaches
+    the minimum query length during an app menu session. Emitted once when the
+    app menu closes, only if a committed query met the minimum query length
+    during the session.
   </summary>
 </histogram>
 
@@ -2000,7 +2041,6 @@ features through Chrome Labs. -->
     <variant name=".SendToDevices"/>
     <variant name=".SetBrowserAsDefault"/>
     <variant name=".Settings"/>
-    <variant name=".SharingHubScreenshot"/>
     <variant name=".ShowAddresses"/>
     <variant name=".ShowBookmarkBar"/>
     <variant name=".ShowBookmarkMgr"/>

@@ -4,10 +4,17 @@
 
 #include "chrome/browser/ttc/core/test_utils.h"
 
+#include <memory>
+
+#include "base/functional/bind.h"
+#include "base/location.h"
 #include "base/notreached.h"
 #include "base/run_loop.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/test_timeouts.h"
+#include "chrome/browser/ttc/core/output_volume_monitor.h"
+#include "content/public/browser/web_contents.h"
 
 namespace ttc {
 
@@ -24,6 +31,10 @@ Profile* FakeSessionViewDelegate::GetProfile() {
 }
 
 BrowserWindowInterface* FakeSessionViewDelegate::GetBrowserWindowInterface() {
+  return nullptr;
+}
+
+content::WebContents* FakeSessionViewDelegate::GetVoiceFocusedWebContents() {
   return nullptr;
 }
 
@@ -59,6 +70,24 @@ void FakeSessionViewDelegate::AnswerHotlConfirmationAsync(bool approved) {}
 
 SessionJournal& FakeSessionViewDelegate::GetJournal() {
   NOTREACHED();
+}
+
+struct ScopedNullOutputVolumeMonitor::Impl {
+  OutputVolumeMonitor::ScopedFactoryForTesting factory{base::BindRepeating(
+      [](OutputVolumeMonitor::StateChangedCallback)
+          -> std::unique_ptr<OutputVolumeMonitor> { return nullptr; })};
+};
+
+ScopedNullOutputVolumeMonitor::ScopedNullOutputVolumeMonitor()
+    : impl_(std::make_unique<Impl>()) {}
+
+ScopedNullOutputVolumeMonitor::~ScopedNullOutputVolumeMonitor() = default;
+
+void FlushMessageLoop() {
+  base::RunLoop run_loop;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, run_loop.QuitClosure());
+  run_loop.Run();
 }
 
 void TinyWait() {

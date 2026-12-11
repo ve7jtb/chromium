@@ -99,10 +99,10 @@ void LayoutSVGShape::StyleDidChange(
     SetNeedsBoundariesUpdate();
   }
 
-  TransformHelper::UpdateOffsetPath(*GetElement(), old_style);
+  transform_helper::UpdateOffsetPath(*GetElement(), old_style);
   transform_uses_reference_box_ =
-      TransformHelper::DependsOnReferenceBox(new_style);
-  SVGResources::UpdatePaints(*this, old_style, new_style);
+      transform_helper::DependsOnReferenceBox(new_style);
+  svg_resources::UpdatePaints(*this, old_style, new_style);
 
   if (old_style) {
     // Most of the stroke attributes (caps, joins, miters, width, etc.) will
@@ -119,8 +119,8 @@ void LayoutSVGShape::StyleDidChange(
     }
 
     if (transform_uses_reference_box_ && !needs_transform_update_) {
-      if (TransformHelper::CheckReferenceBoxDependencies(*old_style,
-                                                         new_style)) {
+      if (transform_helper::CheckReferenceBoxDependencies(*old_style,
+                                                          new_style)) {
         SetNeedsTransformUpdate();
         SetNeedsPaintPropertyUpdate();
       }
@@ -148,7 +148,7 @@ void LayoutSVGShape::StyleDidChange(
 
 void LayoutSVGShape::WillBeDestroyed(const ComputedStyle* style) {
   NOT_DESTROYED();
-  SVGResources::ClearPaints(*this, style);
+  svg_resources::ClearPaints(*this, style);
   LayoutSVGModelObject::WillBeDestroyed(style);
 }
 
@@ -258,8 +258,8 @@ gfx::RectF LayoutSVGShape::StrokeBoundingBox() const {
     return ApproximateStrokeBoundingBox(fill_bounding_box_);
   }
   StrokeData stroke_data;
-  SVGLayoutSupport::ApplyStrokeStyleToStrokeData(stroke_data, Style(), *this,
-                                                 DashScaleFactor());
+  svg_layout_support::ApplyStrokeStyleToStrokeData(stroke_data, Style(), *this,
+                                                   DashScaleFactor());
   // Reset the dash pattern.
   //
   // "...set box to be the union of box and the tightest rectangle in
@@ -295,8 +295,8 @@ bool LayoutSVGShape::ShapeDependentStrokeContains(
     }
 
     StrokeData stroke_data;
-    SVGLayoutSupport::ApplyStrokeStyleToStrokeData(stroke_data, Style(), *this,
-                                                   DashScaleFactor());
+    svg_layout_support::ApplyStrokeStyleToStrokeData(stroke_data, Style(),
+                                                     *this, DashScaleFactor());
 
     stroke_path_cache_ =
         std::make_unique<Path>(path->StrokePath(stroke_data, root_transform));
@@ -324,7 +324,7 @@ static bool HasPaintServer(const LayoutObject& object, const SVGPaint& paint) {
   if (paint.HasColor())
     return true;
   if (paint.HasUrl()) {
-    SVGResourceClient* client = SVGResources::GetClient(object);
+    SVGResourceClient* client = SVGElementResourceClient::From(object);
     if (GetSVGResourceAsType<LayoutSVGResourcePaintServer>(*client,
                                                            paint.Resource()))
       return true;
@@ -456,7 +456,7 @@ bool LayoutSVGShape::UpdateAfterSVGLayout(const SVGLayoutInfo& layout_info,
   bool updated_transform = false;
   if (needs_transform_update_) {
     local_transform_ =
-        TransformHelper::ComputeTransformIncludingMotion(*GetElement());
+        transform_helper::ComputeTransformIncludingMotion(*GetElement());
     needs_transform_update_ = false;
     updated_transform = true;
   }
@@ -587,7 +587,7 @@ bool LayoutSVGShape::NodeAtPoint(HitTestResult& result,
     gfx::RectF bounds;
     if (result.GetHitTestRequest().IsHitTestVisualOverflow()) [[unlikely]] {
       bounds =
-          SVGLayoutSupport::ApplyFiltersToRect(*this, DecoratedBoundingBox());
+          svg_layout_support::ApplyFiltersToRect(*this, DecoratedBoundingBox());
     } else if (hit_rules.can_hit_bounding_box) {
       bounds = ObjectBoundingBox();
     }
@@ -609,7 +609,7 @@ bool LayoutSVGShape::HitTestShape(const HitTestRequest& request,
 
   if (is_visual_overflow) [[unlikely]] {
     gfx::RectF bounds =
-        SVGLayoutSupport::ApplyFiltersToRect(*this, DecoratedBoundingBox());
+        svg_layout_support::ApplyFiltersToRect(*this, DecoratedBoundingBox());
     if (!local_location.Intersects(bounds)) {
       return false;
     }

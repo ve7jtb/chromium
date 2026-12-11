@@ -98,6 +98,7 @@ Kontrolloji fjalëkalimet e tua në çdo kohë te <ph name="GOOGLE_PASSWORD_MANA
 <translation id="1094158807129647987">Pyet rreth "<ph name="SELECTION" />"</translation>
 <translation id="1095879482467973146">"Menaxheri i fjalëkalimeve i Google" në ueb</translation>
 <translation id="1097016918605049747">Kjo faqe nuk mund të përkthehej</translation>
+<translation id="1099464891222954946">{COUNT,plural, =0{Ndaj}=1{Ndaj (1)}other{Ndaj (#)}}</translation>
 <translation id="1099962274138857708">Imazhi u kopjua nga <ph name="DEVICE_NAME" /></translation>
 <translation id="1100040363679327583">Rishiko detyrën. Pyet Gemini</translation>
 <translation id="1100504063505580045">Ikona aktuale</translation>
@@ -249,6 +250,7 @@ Kontrolloji fjalëkalimet e tua në çdo kohë te <ph name="GOOGLE_PASSWORD_MANA
 <translation id="1239841552505950173">Hap aplikacionin</translation>
 <translation id="1241066500170667906">Zgjidh gjendjen eksperimentale për <ph name="EXPERIMENT_NAME" /></translation>
 <translation id="1241968867980182121">Mbyll pamjen lart</translation>
+<translation id="1242021766834951264">Ndaj skedat me Gemini</translation>
 <translation id="1242044645101871359">Identifikohu përsëri</translation>
 <translation id="1242633766021457174"><ph name="THIRD_PARTY_TOOL_NAME" /> dëshiron të rivendosë cilësimet e tua.</translation>
 <translation id="1243314992276662751">Ngarko</translation>
@@ -371,6 +373,7 @@ Kontrolloji fjalëkalimet e tua në çdo kohë te <ph name="GOOGLE_PASSWORD_MANA
 <translation id="1396139853388185343">Gabim në konfigurimin e printerit</translation>
 <translation id="1398853756734560583">Zmadho</translation>
 <translation id="1402426911829176748">Po lidhet me pajisjen tënde</translation>
+<translation id="1404030265605479999">Gemini shikon vetëm skedat e zgjedhura</translation>
 <translation id="1405779994569073824">U ndërpre aksidentalisht.</translation>
 <translation id="1407135791313364759">Hapi të gjitha</translation>
 <translation id="1407970155431887387">Kliko për të hapur dialogun "Modifiko" për <ph name="SEARCH_ENGINE_NAME" /></translation>
@@ -404,7 +407,9 @@ Kontrolloji fjalëkalimet e tua në çdo kohë te <ph name="GOOGLE_PASSWORD_MANA
 <translation id="144518587530125858">Nuk mundi të ngarkonte "<ph name="IMAGE_PATH" />" për temën.</translation>
 <translation id="1447895950459090752">Karta e pamjes paraprake pas qëndrimit pezull te skeda</translation>
 <translation id="1450484535522155181">Hap profilin e vizitorit</translation>
+<translation id="1450831951450934841">Mëso më shumë rreth shfletimit automatik të Gemini Enterprise</translation>
 <translation id="1451375123200651445">Faqja e uebit, një skedar i vetëm</translation>
+<translation id="1451820830020478570">Shkurtoret e Chrome</translation>
 <translation id="1452651021404174820">Zgjidh një pajisje</translation>
 <translation id="1453561711872398978">Dërgo <ph name="BEGIN_LINK" />evidencat e korrigjimit<ph name="END_LINK" /> (rekomandohet)</translation>
 <translation id="1454223536435069390">&amp;Nxirr një pamje të ekranit</translation>
@@ -550,6 +555,7 @@ Kontrolloji fjalëkalimet e tua në çdo kohë te <ph name="GOOGLE_PASSWORD_MANA
 <translation id="1601560923496285236">Zbato</translation>
 <translation id="1603116295689434284">Informacionet e sistemit të Chrome</translation>
 <translation id="1603914832182249871">(I fshehtë)</translation>
+<translation id="1604656450599422676">Audio e padobishme</translation>
 <translation id="1605744057217831567">Shiko të gjitha të dhënat dhe lejet e sajtit</translation>
 <translation id="1606379448341930963">Për të vazhduar aty ku e ke lënë, identifikohu në të njëjtën llogari në të dyja pajisjet</translation>
 <translation id="1606566847233779212">Të hiqen sajtet specifike që shtove?</translation>
@@ -723,6 +729,7 @@ Kontrolloji fjalëkalimet e tua në çdo kohë te <ph name="GOOGLE_PASSWORD_MANA
 <translation id="1798726622311813209">Kartat e kreditit dhe të debitit</translation>
 <translation id="1802687198411089702">Faqja nuk po përgjigjet. Mund të presësh ose mund të dalësh.</translation>
 <translation id="1803287124763873748">Të identifikohesh në telefon?</translation>
+<translation id="1803357771926359311">Historiku i bisedës ose cilësimet e tua mund të preken.</translation>
 <translation id="1803531841600994172">Gjuha në të cilën do të përkthehet</translation>
 <translation id="1803703903842028149">Kartat e kreditit dhe të debitit dhe numrat IBAN</translation>
 <translation id="180441032496361123">Kliko për të aktivizuar <ph name="SEARCH_ENGINE_NAME" /></translation>
@@ -999,7 +1006,6 @@ Kontrolloji fjalëkalimet e tua në çdo kohë te <ph name="GOOGLE_PASSWORD_MANA
 <translation id="2111670510994270194">Skedë e re djathtas</translation>
 <translation id="2111778868023567359">Nuk do t'i shohësh më grupet e skedave në këtë faqe</translation>
 <translation id="2112554630428445878">Mirë se erdhe, <ph name="USERNAME" /></translation>
-<translation id="211293389175579495"><ph name="NUM_MEGABYTES" /> MB</translation>
 <translation id="2113314491145966441">Shiko certifikatat e importuara nga macOS</translation>
 <translation id="21133533946938348">Gozhdimi i skedës</translation>
 <translation id="2113479184312716848">Hap &amp;skedarin...</translation>
@@ -1135,6 +1141,7 @@ Kontrolloji fjalëkalimet e tua në çdo kohë te <ph name="GOOGLE_PASSWORD_MANA
 <translation id="2241634353105152135">Vetëm një herë</translation>
 <translation id="2242687258748107519">Informacioni i skedarit</translation>
 <translation id="2243452222143104807">Skedë joaktive</translation>
+<translation id="2243830411213202683">Përmbajtjet e faqeve dhe URL-të që Gemini Enterprise përdor gjatë një detyre do të ndahen me Google dhe mund të shqyrtohen për çështje sigurie.</translation>
 <translation id="2244790431750694258"><ph name="APP_NAME" /> - <ph name="APP_TITLE" /></translation>
 <translation id="2246104792527215550">Ndrysho fjalëkalimet automatikisht</translation>
 <translation id="2246549592927364792">Të merren përshkrimet e imazhit nga Google?</translation>
@@ -1183,7 +1190,6 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="229524410604268773">Çaktivizo te "Cilësimet"</translation>
 <translation id="2295864384543949385"><ph name="NUM_RESULTS" /> rezultate</translation>
 <translation id="2296218178174497398">Zbulimi i pajisjes</translation>
-<translation id="2297822946037605517">Ndaje këtë faqe</translation>
 <translation id="229871422646860597">Zhgozhdo nga shiriti i veglave</translation>
 <translation id="2299734369537008228">Rrëshqitësi: <ph name="MIN_LABEL" /> në <ph name="MAX_LABEL" /></translation>
 <translation id="2300332192655962933">Skedari nuk ofrohej në sajt</translation>
@@ -1301,7 +1307,6 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="2438853563451647815">Nuk është e lidhur me printerin</translation>
 <translation id="2439626940657133600"><ph name="WINDOW_TITLE" /> po ngarkohet</translation>
 <translation id="2440604414813129000">Shiko b&amp;urimin</translation>
-<translation id="244071666433939959">Aplikacionet hapen në një dritare</translation>
 <translation id="2442916515643169563">Hija e tekstit</translation>
 <translation id="2443487764245141020">Sajtet mund të kenë nevojë po ashtu ta njohin pajisjen tënde duke përdorur një identifikues</translation>
 <translation id="2444282212665587861">përditëso, përditësimet, përmirëso, versioni, ndërtimi, informacione, kontrollo për përditësime</translation>
@@ -1591,6 +1596,7 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="2744221223678373668">Të ndara</translation>
 <translation id="2744919074068076548">Hap pamjen e ndarë</translation>
 <translation id="2745080116229976798">Varësia e kualifikuar e Microsoft</translation>
+<translation id="2747970947836470432">Ndaj skedat me <ph name="ORIGIN" /></translation>
 <translation id="2749881179542288782">Kontrollo gramatikën me drejtshkrimin</translation>
 <translation id="2750602041558385535">Shkarkimi i paverifikuar u bllokua</translation>
 <translation id="2751320815618312249">+ <ph name="NUM" /> të tjera</translation>
@@ -1701,6 +1707,7 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="2871029453856004998">Ky aplikacion është potencialisht i rrezikshëm dhe është bllokuar nga Google</translation>
 <translation id="2871733351037274014">Ngarkimi paraprak i faqeve</translation>
 <translation id="2871813825302180988">Kjo llogari përdoret tashmë në këtë pajisje.</translation>
+<translation id="2872736500963950098">Organizata jote ka përditësuar politikat e saj për Gemini Enterprise në Chrome</translation>
 <translation id="2874939134665556319">Kënga e mëparshme</translation>
 <translation id="2875698561019555027">(Faqet e gabimit të Chrome)</translation>
 <translation id="2876369937070532032">Dërgon URL-të e disa faqeve që viziton te Google, kur siguria jote është në rrezik</translation>
@@ -2014,6 +2021,7 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="3195773549050092642">Gemini do ta ndalojë detyrën</translation>
 <translation id="3199637719075529971">Kjo skedë është e lidhur me një portë seriale</translation>
 <translation id="3201237270673604992">Nga Z-ja tek A-ja</translation>
+<translation id="3201749168732432347">Ofertat dhe kartat e besnikërisë</translation>
 <translation id="3202499879214571401">Vendos në pauzë transmetimin e ekranit te <ph name="DEVICE_NAME" /></translation>
 <translation id="3202578601642193415">Më të rejat</translation>
 <translation id="3207344462385471911">Po shikon kërkime të sugjeruara dhe zbritje çmimi për blerjet që mund të të interesojnë bazuar në aktivitetin tënd së fundi.
@@ -2027,6 +2035,7 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="3209703592917353472">Një sajt që viziton mund të ruajë informacione për gjërat që ti po bën që ai të mund të funksionojë siç pritet, p.sh. për të të mbajtur të identifikuar në një sajt ose për të ruajtur artikuj në karrocën e blerjeve. Shpesh sajtet i ruajnë këto informacione përkohësisht në pajisjen tënde.</translation>
 <translation id="3210736980143419785">Shkarkimi nuk mund të përfundohej</translation>
 <translation id="321084946921799184">E verdhë dhe e bardhë</translation>
+<translation id="3212691651066766046">Mbaj kursorin pezull ose zgjidh një skedë për ta shikuar paraprakisht</translation>
 <translation id="321367297115597343">Shto një faqeshënues te kjo dosje</translation>
 <translation id="3213681682237645841">Po shkarkohen zërat në <ph name="LANGUAGE" />...</translation>
 <translation id="3217843140356091325">Të krijohet një shkurtore?</translation>
@@ -2125,6 +2134,7 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
         <ph name="BREAK" />
         <ph name="BREAK" />
         Mund t'i menaxhosh cilësimet nga menyja e kartave ose të shikosh opsione të tjera te "Personalizo Chrome".</translation>
+<translation id="3307355280394823921">Hap "Historikun"</translation>
 <translation id="3308604065765626613">{GROUP_COUNT,plural, =1{Skedat do të qëndrojnë të hapura në këtë pajisje, por grupi do të fshihet përgjithmonë.}other{Skedat do të qëndrojnë të hapura në këtë pajisje, por grupet do të fshihen përgjithmonë.}}</translation>
 <translation id="3309124184713871355">Struktura</translation>
 <translation id="3309330461362844500">ID-ja e profilit të certifikatës</translation>
@@ -2172,7 +2182,6 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="3359465538772230055">Nuk ka detyra</translation>
 <translation id="3360297538363969800">Printimi dështoi. Kontrollo printerin dhe provo sërish.</translation>
 <translation id="3360306038446926262">Dritaret</translation>
-<translation id="3361954577771524115">Nga aplikacioni</translation>
 <translation id="3362915550009543917">Një pikturë e qetë me bojëra vaji që shfaq një livadh me nuancë të verdhë, që krijon një ndjesi qetësie dhe reflektimi intelektual.</translation>
 <translation id="3363202073972776113">Ky profil i ri do të menaxhohet nga organizata jote. <ph name="BEGIN_LINK" />Mëso më shumë<ph name="END_LINK" /></translation>
 <translation id="3365598184818502391">Përdor ose Ctrl, ose Alt</translation>
@@ -2321,7 +2330,6 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="3519014757432845220">Ndihmo në përmirësimin e mbrojtjes nga përmbajtjet e bezdisshme duke ndarë përmbajtjet e njoftimeve dhe URL-në e sajtit me Google. Përmbajtjet mund të shqyrtohen nga njerëzit.</translation>
 <translation id="3519382402703204668">Zgjidh një skedë</translation>
 <translation id="3519564332031442870">Shërbimi kryesor i printimit</translation>
-<translation id="3519938335881974273">Ruaje faqen si...</translation>
 <translation id="3521388823983121502">Nuk mund të vazhdosh me <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /></translation>
 <translation id="3521405806571557477">Fshi të dhënat e ruajtura për <ph name="SITE_NAME" /></translation>
 <translation id="3523447078673133727">Mos lejo që sajtet të gjurmojnë duart e tua</translation>
@@ -2423,6 +2431,7 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="3619115746895587757">Kapuçino</translation>
 <translation id="3619294456800709762">Sajtet mund të kalojnë automatikisht në modalitetin "figurë brenda figurës"</translation>
 <translation id="3620136223548713675">Vendndodhja gjeografike</translation>
+<translation id="3620199734340040152">Cilësimet e lidhura</translation>
 <translation id="3621841019087952625">Cakto më vonë</translation>
 <translation id="3623318122257816196">Sajtet që viziton mund të integrojnë përmbajtje nga sajte të tjera, p.sh. imazhe, reklama dhe tekste. Këto sajte të tjera mund të kërkojnë leje që të përdorin informacionet që kanë ruajtur në lidhje me ty kur ti shfleton në sajt.</translation>
 <translation id="362333465072914957">Në pritje të lëshimit të certifikatës nga autoriteti i certifikatave</translation>
@@ -2724,6 +2733,7 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="3899457911440165602">Gabim gjatë fshirjes së certifikatave</translation>
 <translation id="3900966090527141178">Eksporto fjalëkalimet</translation>
 <translation id="3904572359926093799">Doreza e ndryshimit të përmasave për pamjen e ndarë (e zvarritshme)</translation>
+<translation id="3908715699339898190">Luajtja me IA-në</translation>
 <translation id="3909456989251621103">Nëse fshin një certifikatë serveri, Chrome nuk do ta përdorë më atë për të identifikuar serverët.</translation>
 <translation id="3909701002594999354">Shfaq të gjitha &amp;kontrollet</translation>
 <translation id="3909791450649380159">Pri&amp;te</translation>
@@ -2904,6 +2914,7 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="4120817667028078560">Shtegu është shumë i gjatë</translation>
 <translation id="4124823734405044952">Çelësi yt i sigurisë është rivendosur</translation>
 <translation id="4124935795427217608">Njëbrirësh</translation>
+<translation id="4125194502694636697">Sajti shikon vetëm skedat e zgjedhura</translation>
 <translation id="412730574613779332">Spandex</translation>
 <translation id="4130199216115862831">Evidenca e pajisjes</translation>
 <translation id="4130948219446157616">Mbyll pamjen poshtë</translation>
@@ -3069,7 +3080,6 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="4306810703452026910">Chrome nuk do t'i raportojë më njoftimet nga ky sajt si të bezdisshme</translation>
 <translation id="4309035504231554969">Instalimi dështoi për shkak të një arsyeje të panjohur.</translation>
 <translation id="4309183709806093061">Ndaj po ashtu audion e sistemit. Kjo pajisje do të vendoset në heshtje për të parandaluar reagimet.</translation>
-<translation id="4309420042698375243"><ph name="NUM_KILOBYTES" /> KB (<ph name="NUM_KILOBYTES_LIVE" /> KB të drejtpërdrejta)</translation>
 <translation id="4310496734563057511">Nëse e ndan këtë pajisje me të tjerët, mund të aktivizosh Windows Hello për të verifikuar që je ti sa herë që përdor një fjalëkalim të ruajtur</translation>
 <translation id="431076611119798497">&amp;Detajet</translation>
 <translation id="431127643228811252">Pamja e ndarë e bën më të lehtë kryerjen e shumë detyrave</translation>
@@ -3142,7 +3152,6 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="4381997246130185847">Mund të vazhdosh aty ku e ke lënë ose mund të krijosh grupe të reja skedash kur je në lëvizje</translation>
 <translation id="4384652540891215547">Aktivizo shtesën</translation>
 <translation id="438503109373656455">Saratoga</translation>
-<translation id="4385146930797718821">Pamja e ekranit u kopjua në kujtesën e fragmenteve</translation>
 <translation id="4385985255515673508">{NUM_EXTENSIONS,plural, =1{Kjo shtesë u çaktivizua sepse nuk mbështetet më}other{Këto shtesa u çaktivizuan sepse nuk mbështeten më}}</translation>
 <translation id="4386435410933281983">Nuk mund të ruhet. Provo përsëri</translation>
 <translation id="4387890294700445764">Fjalëkalimet e komprometuara</translation>
@@ -3323,6 +3332,7 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="4593021220803146968">&amp;Shko te <ph name="URL" /></translation>
 <translation id="4593962599442730215">Ndrysho preferencat</translation>
 <translation id="4595560905247879544">Aplikacionet dhe shtesat mund të modifikohen vetëm nga menaxheri (<ph name="CUSTODIAN_NAME" />).</translation>
+<translation id="4595827772758283031">Historiku i bisedave ose cilësimet e tua mund të preken</translation>
 <translation id="4598345735110653698">Menaxho çelësat e kalimit</translation>
 <translation id="4600978165652322776">Ndodhi një gabim në rrjet. Kontrollo lidhjen e internetit dhe cilësimet e rrjetit.</translation>
 <translation id="4601095002996233687">Skanime të thella për shkarkime të dyshimta.</translation>
@@ -3341,6 +3351,7 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="4610022258080608778">Shkurtorja e modifikimit të zgjedhjes</translation>
 <translation id="4610493438923139095">Jo e besuar</translation>
 <translation id="4610637590575890427">Mos dëshiron të shkosh te <ph name="SITE" />?</translation>
+<translation id="4611391350618233018">Gemini Enterprise përdor shfletimin automatik për të punuar në skedat e tua dhe për të përfunduar detyrat që ti i jep. <ph name="LINK_BEGIN" />Mëso më shumë<ph name="LINK_END" /></translation>
 <translation id="4616024182698834938">Zvarrit dhe lësho skedarët këtu</translation>
 <translation id="461613135510474570">Fjalia</translation>
 <translation id="4617001782309103936">Shumë i shkurtër</translation>
@@ -3441,6 +3452,7 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="4715631922189108923">Redakto emrin e përdoruesit</translation>
 <translation id="47158868804223727">Kliko emrin e grupit për ta zgjeruar ose për ta palosur atë</translation>
 <translation id="471759229191973607">Ndrysho temën</translation>
+<translation id="4721436080211542611">Organizata jote ka përditësuar politikat e saj për Gemini Enterprise në Chrome dhe kërkon që të rinisësh shfletuesin për të vazhduar.</translation>
 <translation id="4722332387043141878">Sajtet përdorin zakonisht sensorët e lëvizjes dhe të dritës të pajisjes për veçoritë si realiteti virtual ose monitorimi i fitnesit</translation>
 <translation id="4722676601353983425">{GROUP_COUNT,plural, =1{Fshi grupin}other{Fshi grupet}}</translation>
 <translation id="4722735765955348426">Fjalëkalimi për <ph name="USERNAME" /></translation>
@@ -3705,6 +3717,7 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="4994754230098574403">Po konfiguron</translation>
 <translation id="4995676741161760215">Aktive, shtesa e aktivizuar</translation>
 <translation id="4997086284911172121">Nuk ka lidhje me internetin.</translation>
+<translation id="4999850761179946438">Pyet Gemini për këtë imazh</translation>
 <translation id="5001526427543320409">Kukit e palëve të treta</translation>
 <translation id="5003993274120026347">Fjalia tjetër</translation>
 <translation id="5005498671520578047">Kopjo fjalëkalimin</translation>
@@ -3721,6 +3734,7 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="5020008942039547742">Zgjidh një dritare tjetër</translation>
 <translation id="5020146655450187658">Je offline. Kontrollo lidhjen e internetit për të menaxhuar sajtet ku Gemini mund të të identifikojë.</translation>
 <translation id="5021500396464456616">Kontakto me personin që e dërgoi këtë lidhje</translation>
+<translation id="5022002733221273941">Përmbajtja e faqes</translation>
 <translation id="5024511550058813796">Do të kesh historikun në të gjitha pajisjet e sinkronizuara, në mënyrë që të vazhdosh atë që po bëje</translation>
 <translation id="5024992827689317672">Të dhënat u fshinë</translation>
 <translation id="5026572062076949786">kontrollet, personalizimi, gjuha, privatësia, parazgjedhjet, të përparuara</translation>
@@ -4168,7 +4182,6 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="5533001281916885985"><ph name="SITE_NAME" /> dëshiron</translation>
 <translation id="5533343601674003130">Shërbimi i skedarëve PDF</translation>
 <translation id="5535769176698670170">Ndërro me pamjen lart</translation>
-<translation id="5536642445914063887">Ndërro profilin</translation>
 <translation id="5537725057119320332">Transmeto</translation>
 <translation id="553876896781261711">fshi, hiq, siguria, privatësia, pastrimi, hapësira ruajtëse, rivendos, memoria specifike, kukit, i ngadaltë, shpejtësia, historiku</translation>
 <translation id="5541091577812545428">Fjalëkalimi nuk u ndryshua</translation>
@@ -4406,7 +4419,6 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="5820751560028604030">Shkarkimi lokal u bllokua</translation>
 <translation id="5821565227679781414">Krijo shkurtore</translation>
 <translation id="5826993284769733527">Gjysmë-transparent</translation>
-<translation id="5827056944126565928">Kodet promocionale dhe kartat e besnikërisë</translation>
 <translation id="5827266244928330802">Safari</translation>
 <translation id="5827835011646404677">"Aftësitë" ruhen në "Llogarinë tënde të Google"</translation>
 <translation id="5828181959764767444">Perëndimi i diellit</translation>
@@ -4559,6 +4571,7 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="5990386583461751448">Përkthyer</translation>
 <translation id="5991039386730545918">Tema e zgjedhur e ngjyrave të faqeve përdoret vetëm kur kontrasti i lartë i sistemit është aktiv</translation>
 <translation id="5992652489368666106">Pa bordurë</translation>
+<translation id="599463189994396731">Skedarët që hap ose që ndahen me ty shfaqen këtu</translation>
 <translation id="5996490984199062729">Profili yt nuk është konfiguruar</translation>
 <translation id="5997337190805127100">Mëso më shumë për qasjen te sajti</translation>
 <translation id="5997562608469198702">Shfaq detajet për "<ph name="MODEL_CATEGORY" />"</translation>
@@ -4592,6 +4605,7 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="6027945736510816438">Mos dëshiron të thuash <ph name="WEBSITE" />?</translation>
 <translation id="6028117231645531007">Shto gjurmë gishti</translation>
 <translation id="6032715498678347852">Për të lejuar qasjen e një shtese te ky sajt, kliko te shtesa.</translation>
+<translation id="6034356080386006056">Dritare të tjera</translation>
 <translation id="6037727536002947990">Parku kombëtar Zion</translation>
 <translation id="6038929619733116134">Bllokoje nëse sajti shfaq reklama ndërhyrëse ose mashtruese</translation>
 <translation id="6040143037577758943">Mbyll</translation>
@@ -4610,7 +4624,6 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="6057312498756061228">Ky skedar është shumë i madh për kontroll sigurie. Mund të hapësh skedarë deri në 50 MB.</translation>
 <translation id="6057381398996433816">Kësaj faqeje i është bllokuar përdorimi i sensorëve të lëvizjes dhe të dritës.</translation>
 <translation id="6059652578941944813">Hierarkia e certifikatave</translation>
-<translation id="6063284707309177505">Krijo kod QR</translation>
 <translation id="606449270532897041">Menaxho të dhënat e sajtit</translation>
 <translation id="6065289257230303064">Atributet e direktorisë së subjektit të certifikatës</translation>
 <translation id="6069799426896362048">Ndaj pamjet</translation>
@@ -4660,6 +4673,7 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="611080676871930948">Dërgo komente për modalitetin e leximit</translation>
 <translation id="611445235536308485">Detyrë pa titull</translation>
 <translation id="6119008366402292080">Nuk ofrohet asnjë printer</translation>
+<translation id="6120683816534325867">Lëviz skedat prapa</translation>
 <translation id="6121773125605585883">Shiko fjalëkalimin me emrin e përdoruesit <ph name="USERNAME" /> për <ph name="WEBSITE" /></translation>
 <translation id="6122093587541546701">Mail-i (opsional):</translation>
 <translation id="6122095009389448667">Vazhdo të bllokosh këtë sajt që të mos shikojë kujtesën e fragmenteve</translation>
@@ -4840,6 +4854,7 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="6303023592034094909">Ofrohet një version i ri i këtij aplikacioni</translation>
 <translation id="630308129961693966">Zgjidh pozicionin e shiritit të adresave</translation>
 <translation id="6304017513498618504">Mund të kërkosh gjithashtu gjëra të tilla si p.sh. “përmblidh”</translation>
+<translation id="6305257382500066042">Provoje tani</translation>
 <translation id="6307884029666635765">Krijo një kod &amp;QR</translation>
 <translation id="6307990684951724544">Sistemi është i zënë</translation>
 <translation id="6308778163698400658">Shto te shiriti i veglave</translation>
@@ -5045,6 +5060,7 @@ Për ndihmë lidhur me zgjidhjen e problemeve të transmetimit, drejtohu te <ph 
 <translation id="6543442716664192638">Të krijohet profili?</translation>
 <translation id="654871471440386944">Të aktivizohet shfletimi me kursorin e tekstit?</translation>
 <translation id="6549689063733911810">Të fundit</translation>
+<translation id="6550289909915742225">Ofertat dhe shpërblimet</translation>
 <translation id="6550675742724504774">Opsionet</translation>
 <translation id="6550790536557204077"><ph name="BEGIN_LINK" />Profili yt menaxhohet<ph name="END_LINK" /> nga <ph name="MANAGER" /></translation>
 <translation id="6550891580932862748">Nuk të mbron nga uebsajtet, shkarkimet dhe shtesat e rrezikshme. Cilësimet e tua të "Shfletimit të sigurt" në produktet e tjera të Google nuk do të preken.</translation>
@@ -5267,6 +5283,7 @@ Ke edhe # fjalëkalime të tjera të komprometuara. "Menaxheri i fjalëkalimeve 
 <translation id="6774766462964447244">Për të bërë sugjerime në kohë për ndryshimin e fjalëkalimeve, përmbajtjet dhe URL-të e faqeve që viziton mund të përpunohen në një hapësirë private në renë kompjuterike. <ph name="LINK" /></translation>
 <translation id="6776589734354015877">Merr veçori të tjera</translation>
 <translation id="6777817260680419853">Ridrejtimi u bllokua</translation>
+<translation id="677790449852070664">Faleminderit! Komentet e tua ndihmojnë.</translation>
 <translation id="6779092717724412415">Për të krijuar një theksim të tillë, zgjidh çdo tekst dhe kliko me të djathtin.</translation>
 <translation id="6779348349813025131">"Menaxheri i fjalëkalimeve i Google" ka nevojë për qasje te MacOS Keychain</translation>
 <translation id="677965093459947883">Shumë të vogla</translation>
@@ -5379,6 +5396,7 @@ Ke edhe # fjalëkalime të tjera të komprometuara. "Menaxheri i fjalëkalimeve 
 <translation id="6874986444867497677">Instalimi nuk mund të përfundohej. Provo përsëri ose mbylle këtë dritare.</translation>
 <translation id="6876155724392614295">Biçikletë</translation>
 <translation id="6876469544038980967">Jo i dobishëm</translation>
+<translation id="6877400790008150835">Audio e dobishme</translation>
 <translation id="6878422606530379992">Sensorët lejohen</translation>
 <translation id="6878862640969460273">Horizontal</translation>
 <translation id="6880587130513028875">Imazhet u bllokuan në këtë faqe.</translation>
@@ -5611,6 +5629,7 @@ Ke edhe # fjalëkalime të tjera të komprometuara. "Menaxheri i fjalëkalimeve 
 <translation id="7130680050151101667">Mos e shfaq këtë kartë</translation>
 <translation id="7131040479572660648">Lexo të dhënat e tua në <ph name="WEBSITE_1" />, <ph name="WEBSITE_2" /> dhe <ph name="WEBSITE_3" /></translation>
 <translation id="713122686776214250">Shto &amp;faqe...</translation>
+<translation id="7133176876277573225">Gemini Enterprise mund të të ndihmojë të navigosh në sajte, të plotësosh formularë ose mund të kryejë detyra të tjera që ti i jep.</translation>
 <translation id="7134227297966612037">Pyet rreth kësaj faqeje</translation>
 <translation id="7134951043985383439">U shkarkua një skedar i rrezikshëm</translation>
 <translation id="7135729336746831607">Të aktivizohet Bluetooth-i?</translation>
@@ -5655,6 +5674,7 @@ Ke edhe # fjalëkalime të tjera të komprometuara. "Menaxheri i fjalëkalimeve 
 <translation id="718427252411067142">Për t'i ndaluar të tjerët që të mos përdorin fjalëkalimin tënd, hap aplikacionin për të ndryshuar fjalëkalimin</translation>
 <translation id="718512729823942418">Nuk ka asnjë mikrofon të disponueshëm</translation>
 <translation id="7186303001964993981"><ph name="ORIGIN" /> nuk mund ta hapë këtë dosje sepse përmban skedarë sistemi</translation>
+<translation id="7186467208993616698">Lëviz skedat përpara</translation>
 <translation id="7186568385131859684">Kontrollo se si përdoret historiku i shfletimit me të dhënat e tua të tjera nëpër shërbimet e Google</translation>
 <translation id="7186903260115204164">Shto vizatime me dorë të lirë, nënshkrime dhe theksime me veglën e re "Vizato"</translation>
 <translation id="7186935534137027449">Komanda e aplikacionit</translation>
@@ -5666,6 +5686,7 @@ Ke edhe # fjalëkalime të tjera të komprometuara. "Menaxheri i fjalëkalimeve 
 <translation id="7191063546666816478">Disa lidhje të mbështetura do të vazhdojnë të hapen në <ph name="APP_NAME" />, <ph name="APP_NAME_2" />, <ph name="APP_NAME_3" /> dhe <ph name="NUMBER_OF_OTHER_APPS" /> aplikacione të tjera.</translation>
 <translation id="7191631508323321927">Korridor</translation>
 <translation id="7191632649590906354">Anëtarët e familjes mund të përdorin tani emrin e përdoruesit dhe fjalëkalimin tënd kur përdorin "Menaxherin e fjalëkalimeve të Google". Thuaju që të shkojnë te <ph name="WEBSITE" /> për t'u identifikuar.</translation>
+<translation id="7193316103691252734">Nuk ka skeda që përputhen</translation>
 <translation id="7193374945610105795">Nuk ka asnjë fjalëkalim të ruajtur për <ph name="ORIGIN" /></translation>
 <translation id="7193887851827841439">Ruaj një imazh të kuadrit të videos nga "Kontrollet e medias"</translation>
 <translation id="7194343495483122559">Zgjero skedat</translation>
@@ -5783,6 +5804,7 @@ Ke edhe # fjalëkalime të tjera të komprometuara. "Menaxheri i fjalëkalimeve 
 <translation id="7312040805247765153">Aplikacioni nuk mund të instalohet</translation>
 <translation id="731239254927333251">Alt+L</translation>
 <translation id="7314722166530073269">{NUM_EVENTS,plural, =1{1 ngjarje nuk mund të datohej dhe nuk shfaqet}other{# ngjarje nuk mund të datoheshin dhe nuk shfaqen}}</translation>
+<translation id="7314814439604294185">Gemini Enterprise tregon hapat e tij dhe përpiqet t'i konfirmojë para se të kryejë hapa delikatë. Mund ta ndalosh ose ta marrësh kontrollin në çdo kohë.</translation>
 <translation id="7314989823816739632">Romantik</translation>
 <translation id="7317342082064136423">Verifiko llogarinë tënde</translation>
 <translation id="731827437403763009">Novacionet e IA-së</translation>
@@ -5832,7 +5854,6 @@ Ke edhe # fjalëkalime të tjera të komprometuara. "Menaxheri i fjalëkalimeve 
 <translation id="7362387053578559123">Sajtet mund të kërkojnë të lidhen me pajisjet me Bluetooth</translation>
 <translation id="7363349185727752629">Udhëzues për zgjedhjet e tua të privatësisë</translation>
 <translation id="7364591875953874521">Kërkohet qasje</translation>
-<translation id="7364745943115323529">Transmeto...</translation>
 <translation id="7364796246159120393">Zgjidh skedarin</translation>
 <translation id="7365995455115045224"><ph name="WINDOW_TITLE" /> - gozhduar</translation>
 <translation id="7366415735885268578">Shto një sajt</translation>
@@ -5903,6 +5924,7 @@ Ke edhe # fjalëkalime të tjera të komprometuara. "Menaxheri i fjalëkalimeve 
 <translation id="7425037327577270384">Më ndihmo të shkruaj</translation>
 <translation id="7427348830195639090">Faqja në sfond: <ph name="BACKGROUND_PAGE_URL" /></translation>
 <translation id="7427729970025360383">Ky profil është i menaxhuar</translation>
+<translation id="7428628421298269695">Përdor hyrjen zanore</translation>
 <translation id="7429568074268678162"><ph name="FILENAME" /> mund të jetë i rrezikshëm. Shto një fjalëkalim nëse dëshiron që Chrome të verifikojë që je ti ose mund ta shkarkosh drejtpërdrejt.</translation>
 <translation id="7431719494109538750">Nuk u gjetën pajisje HID</translation>
 <translation id="7431991332293347422">Kontrollo se si përdoret historiku i shfletimit për të personalizuar "Kërkimin" dhe shumë të tjera</translation>
@@ -6045,11 +6067,13 @@ Ke edhe # fjalëkalime të tjera të komprometuara. "Menaxheri i fjalëkalimeve 
 <translation id="7605594153474022051">Sinkronizimi nuk po funksionon.</translation>
 <translation id="7606802863538485839">Luaj efektet</translation>
 <translation id="7607002721634913082">Ndërprerë</translation>
+<translation id="7611951270190687683">Përdore Gemini Enterprise me kujdes. Ai mund të bëjë gabime dhe të prodhojë rezultate të papritura.</translation>
 <translation id="7612050744024016345">Të gjitha shtesat</translation>
 <translation id="7612497353238585898">Sajti aktiv</translation>
 <translation id="7612989789287281429">Po identifikohesh…</translation>
 <translation id="76131528886466333">Instalo shtesën e "Kërko në Google" për Microsoft Edge</translation>
 <translation id="7613308212159091597">Fokusuar në: <ph name="GROUP_LABEL" /></translation>
+<translation id="7615983329033515783">Nuk ofrohet asnjë skedë e hapur</translation>
 <translation id="7616964248951412133">Sajtet e përdorin këtë veçori për të regjistruar dhe për të përdorur veprimet me miun, si p.sh. për lojërat ose për aplikacionet e desktopit në distancë.</translation>
 <translation id="7617648809369507487">Përdor mesazhe më të qeta</translation>
 <translation id="7620049858153799769">Bisedat për skedat e ndara mund të shikohen nga shqyrtues njerëzorë për të përmirësuar Gemini.</translation>
@@ -6460,6 +6484,7 @@ Mbaje skedarin e çelësit tënd në një vend të sigurt. Do të të duhet për
 <translation id="8053390638574070785">Ringarkoje faqen</translation>
 <translation id="8054517699425078995">Ky lloj skedari mund ta dëmtojë pajisjen tënde. Dëshiron që ta mbash <ph name="FILE_NAME" /> gjithsesi?</translation>
 <translation id="8054883179223321715">Ofrohet për sajte specifike për video</translation>
+<translation id="8056380829138945153">Shfaq "Lenten e Google" dhe "Modalitetin e IA-së"</translation>
 <translation id="8058655154417507695">Viti i skadimit</translation>
 <translation id="8058859727260002063">U ndryshua në <ph name="USER_EMAIL" /></translation>
 <translation id="8058986560951482265">Me dridhje</translation>
@@ -6526,7 +6551,6 @@ Mbaje skedarin e çelësit tënd në një vend të sigurt. Do të të duhet për
 <translation id="8133297578569873332">E pranueshme - FM</translation>
 <translation id="8133676275609324831">&amp;Shfaq në dosje</translation>
 <translation id="8134188842648614148"><ph name="PROFILE_NAME" /> • <ph name="TIER_NAME" /></translation>
-<translation id="8135557862853121765"><ph name="NUM_KILOBYTES" /> KB</translation>
 <translation id="8136269678443988272">Kodet PIN që fute nuk përputhen</translation>
 <translation id="8137559199583651773">Menaxho shtesat</translation>
 <translation id="8137711267692884979">{NUM_EXTENSIONS,plural, =1{Rishiko 1 shtesë që mund të jetë e pasigurt}other{Rishiko {NUM_EXTENSIONS} shtesa që mund të jenë të pasigurta}}</translation>
@@ -6575,6 +6599,7 @@ Mbaje skedarin e çelësit tënd në një vend të sigurt. Do të të duhet për
 <translation id="8189257540098107776">"Menaxheri i fjalëkalimeve i Google" nuk mund të arrihet</translation>
 <translation id="8191230140820435481">Menaxho aplikacionet e tua, shtesat dhe temat</translation>
 <translation id="8192944472786724289"><ph name="APP_NAME" /> dëshiron të ndajë përmbajtjen e ekranit tënd.</translation>
+<translation id="8192987867137903606">Ndalo hyrjen zanore</translation>
 <translation id="8193195501228940758">Hiq <ph name="WEBSITE" /></translation>
 <translation id="8197673340773315084">Shto një emër ose një etiketë, si p.sh. "Puna" ose "Personale"</translation>
 <translation id="8198181050118789419">Tema: <ph name="THEME_NAME" /></translation>
@@ -6608,6 +6633,7 @@ Mbaje skedarin e çelësit tënd në një vend të sigurt. Do të të duhet për
 <translation id="8226222018808695353">Ndalohet</translation>
 <translation id="8227119283605456246">Bashkëngjit skedarin</translation>
 <translation id="8227793900613581774">Fut dhe prek çelësin e sigurisë për ta konfiguruar atë për <ph name="APP_NAME" /></translation>
+<translation id="8228175756124063692">Fshihe këtë sugjerim</translation>
 <translation id="8228783756378591900">Po kontrollon këtë dokument me politikat e sigurisë së organizatës sate...</translation>
 <translation id="8230134520748321204">Të ruhet fjalëkalimi për <ph name="ORIGIN" />?</translation>
 <translation id="8230326817897075865">Fshi <ph name="CREDENTIAL_TYPE" /></translation>
@@ -6665,6 +6691,7 @@ Mbaje skedarin e çelësit tënd në një vend të sigurt. Do të të duhet për
 <translation id="8284326494547611709">Titrat</translation>
 <translation id="8285625579699113397">Llogaria jote</translation>
 <translation id="8286036467436129157">Identifikohu</translation>
+<translation id="8287009018010202411">Produktivitet</translation>
 <translation id="8287902281644548111">Kërko sipas thirrjes së API-së/URL-së</translation>
 <translation id="8288032458496410887">Çinstalo <ph name="APP" />...</translation>
 <translation id="8291415872436043161">Shkarko Chrome</translation>
@@ -7402,6 +7429,7 @@ Kjo mund të përfshijë informacione për softuerët e instaluar, skedarët, sh
 <translation id="9084064520949870008">Hape si dritare</translation>
 <translation id="9084383457260170045">Aplikacionet e izoluara të uebit mund të kërkojnë që të kontrollojnë lexuesit e kartave inteligjente</translation>
 <translation id="9085256200913095638">Dupliko skedën e zgjedhur</translation>
+<translation id="9087278630667466898">Nuk ka ende asnjë skedar</translation>
 <translation id="9088234649737575428"><ph name="PLUGIN_NAME" /> është bllokuar nga politika e ndërmarrjes</translation>
 <translation id="90885733430013283">Identifikuesi SSID i WiFi</translation>
 <translation id="9088578317174654338">"Fleta e poshtme" e Gemini u mbyll.</translation>

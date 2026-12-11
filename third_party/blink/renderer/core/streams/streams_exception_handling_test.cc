@@ -8,9 +8,12 @@
 #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_testing.h"
 #include "third_party/blink/renderer/core/dom/document.h"
+#include "third_party/blink/renderer/core/streams/miscellaneous_operations.h"
 #include "third_party/blink/renderer/core/streams/readable_stream.h"
 #include "third_party/blink/renderer/core/streams/underlying_byte_source_base.h"
+#include "third_party/blink/renderer/core/streams/writable_stream.h"
 #include "third_party/blink/renderer/core/testing/dummy_page_holder.h"
+#include "third_party/blink/renderer/platform/bindings/exception_state.h"
 #include "third_party/blink/renderer/platform/bindings/to_blink_string.h"
 #include "third_party/blink/renderer/platform/bindings/v8_binding.h"
 #include "third_party/blink/renderer/platform/testing/task_environment.h"
@@ -103,7 +106,8 @@ TEST(StreamsExceptionHandlingTest, CreateByteStreamWhileTerminatingAtTopLevel) {
 
 // Regression test for https://crbug.com/590747423.
 // Creating an internal byte stream while nested inside an outer v8::TryCatch
-// must not trip ASSERT_NO_EXCEPTION and must propagate termination.
+// must not trip ASSERT_NO_EXCEPTION and must either propagate termination or
+// leave the pending termination request intact.
 TEST(StreamsExceptionHandlingTest,
      CreateByteStreamPropagatesNestedTermination) {
   test::TaskEnvironment task_environment;
@@ -122,11 +126,103 @@ TEST(StreamsExceptionHandlingTest,
   ReadableStream* stream =
       ReadableStream::CreateByteStream(script_state, source);
   EXPECT_NE(stream, nullptr);
+  if (!outer_try_catch.HasTerminated()) {
+    // `v8::Promise::Then` does not perform an interrupt check; verify that the
+    // pending termination request was not swallowed.
+    v8::Local<v8::Context> context = script_state->GetContext();
+    v8::MicrotasksScope microtasks_scope(
+        context, v8::MicrotasksScope::kDoNotRunMicrotasks);
+    v8::Local<v8::Script> script =
+        v8::Script::Compile(context, V8String(isolate, "0")).ToLocalChecked();
+    EXPECT_TRUE(script->Run(context).IsEmpty());
+  }
   EXPECT_TRUE(isolate->IsExecutionTerminating());
   EXPECT_TRUE(outer_try_catch.HasTerminated());
 
   isolate->CancelTerminateExecution();
   outer_try_catch.Reset();
+}
+
+// `TerminateExecution()` only requests a stack-guard interrupt; V8 does not
+// enter the `IsExecutionTerminating()` state until JS executes and throws the
+// termination exception.
+void TriggerExecutionTermination(ScriptState* script_state) {
+  v8::Isolate* isolate = script_state->GetIsolate();
+  v8::Local<v8::Context> context = script_state->GetContext();
+  v8::Local<v8::Script> script =
+      v8::Script::Compile(context, V8String(isolate, "0")).ToLocalChecked();
+  isolate->TerminateExecution();
+  ASSERT_TRUE(script->Run(context).IsEmpty());
+  ASSERT_TRUE(isolate->IsExecutionTerminating());
+}
+
+// Regression test for https://crbug.com/593891795.
+// When V8 execution is already terminating, ScriptPromise::FromV8Value returns
+// an empty promise without triggering a fresh TryRethrowScope.
+TEST(StreamsExceptionHandlingTest, CreateByteStreamWhileAlreadyTerminating) {
+  test::TaskEnvironment task_environment;
+  V8TestingScope scope;
+  ScriptState* script_state = scope.GetScriptState();
+  v8::Isolate* isolate = scope.GetIsolate();
+  auto* source = MakeGarbageCollected<DummyUnderlyingByteSource>(script_state);
+
+  v8::TryCatch try_catch(isolate);
+  TriggerExecutionTermination(script_state);
+
+  ReadableStream* stream =
+      ReadableStream::CreateByteStream(script_state, source);
+  EXPECT_NE(stream, nullptr);
+  EXPECT_TRUE(isolate->IsExecutionTerminating());
+  EXPECT_TRUE(try_catch.HasTerminated());
+
+  isolate->CancelTerminateExecution();
+}
+
+TEST(StreamsExceptionHandlingTest,
+     CreateReadableStreamWhileAlreadyTerminating) {
+  test::TaskEnvironment task_environment;
+  V8TestingScope scope;
+  ScriptState* script_state = scope.GetScriptState();
+  v8::Isolate* isolate = scope.GetIsolate();
+
+  v8::TryCatch try_catch(isolate);
+  TriggerExecutionTermination(script_state);
+
+  DummyExceptionStateForTesting exception_state;
+  ReadableStream* stream = ReadableStream::Create(
+      script_state, CreateTrivialStartAlgorithm(),
+      CreateTrivialStreamAlgorithm(), CreateTrivialStreamAlgorithm(), 1,
+      CreateDefaultSizeAlgorithm(), exception_state);
+  EXPECT_NE(stream, nullptr);
+  EXPECT_FALSE(exception_state.HadException());
+  EXPECT_TRUE(isolate->IsExecutionTerminating());
+  EXPECT_TRUE(try_catch.HasTerminated());
+
+  isolate->CancelTerminateExecution();
+}
+
+TEST(StreamsExceptionHandlingTest,
+     CreateWritableStreamWhileAlreadyTerminating) {
+  test::TaskEnvironment task_environment;
+  V8TestingScope scope;
+  ScriptState* script_state = scope.GetScriptState();
+  v8::Isolate* isolate = scope.GetIsolate();
+
+  v8::TryCatch try_catch(isolate);
+  TriggerExecutionTermination(script_state);
+
+  DummyExceptionStateForTesting exception_state;
+  WritableStream* stream = WritableStream::Create(
+      script_state, CreateTrivialStartAlgorithm(),
+      CreateTrivialStreamAlgorithm(), CreateTrivialStreamAlgorithm(),
+      CreateTrivialStreamAlgorithm(), 1, CreateDefaultSizeAlgorithm(),
+      exception_state);
+  EXPECT_NE(stream, nullptr);
+  EXPECT_FALSE(exception_state.HadException());
+  EXPECT_TRUE(isolate->IsExecutionTerminating());
+  EXPECT_TRUE(try_catch.HasTerminated());
+
+  isolate->CancelTerminateExecution();
 }
 
 }  // namespace

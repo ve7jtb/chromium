@@ -77,7 +77,6 @@
 <translation id="1217294226280635614">Visualização dividida</translation>
 <translation id="1218730690561976633">Ativar/desativar a verificação de usuário do preenchimento automático aprimorado</translation>
 <translation id="1219674500290482172">Não foi possível se conectar à Internet.</translation>
-<translation id="1223498995510244364">Resumir</translation>
 <translation id="1227113644794103810">Guias inativas</translation>
 <translation id="1231733316453485619">Ativar sincronização?</translation>
 <translation id="1238794841176717085">Compartilhar esta página</translation>
@@ -183,7 +182,6 @@
 <translation id="1513858653616922153">Excluir senha</translation>
 <translation id="1517166097004694782">Ocultar "Continuar com esta guia"</translation>
 <translation id="1520027731907768768">Receba alertas de redução no preço dos produtos que você monitora.</translation>
-<translation id="1521366073263497277">Acesse a grade de guias</translation>
 <translation id="1523567067736644845">Desbloqueie para mostrar a senha</translation>
 <translation id="1524563461097350801">Agora não</translation>
 <translation id="1531038290222364269">Mostrar guias</translation>
@@ -202,6 +200,7 @@
 <translation id="1558391695376153246">Fechar guias anônimas</translation>
 <translation id="1560153516220021659">Botão da barra de ferramentas secundária fechado</translation>
 <translation id="1562601408588733317">Gerencie a busca e o preenchimento de informações com o Gemini</translation>
+<translation id="156345786953026804">O conteúdo da página e os URLs que o Gemini usa durante uma atividade são compartilhados com o Google.</translation>
 <translation id="1565371473877914088">Nova guia anônima</translation>
 <translation id="1567960978791353852">Mostrar Modo de Leitura</translation>
 <translation id="1571780780926010134">Guias anônimas</translation>
@@ -420,7 +419,6 @@
 <translation id="222798989929574238">Você usou mais de 20 fotos para pesquisar</translation>
 <translation id="2230173723195178503">Página da Web carregada</translation>
 <translation id="2236949375853147973">Minha atividade</translation>
-<translation id="2237869114829007407">Tenha uma visão geral e insights importantes sobre qualquer página ou tema</translation>
 <translation id="2240256190924001613">Perfil de configuração disponível</translation>
 <translation id="2245007488813216650">Traduzindo…</translation>
 <translation id="2246445006133863463">Isso permite que você converse com o Gemini por comandos de voz</translation>
@@ -441,7 +439,6 @@
 <translation id="2273327106802955778">Menu "Mais"</translation>
 <translation id="2274179746480077483">Ative o preenchimento automático de informações vindas de apps como Gmail e Fotos. Com tecnologia da Inteligência Personalizada.</translation>
 <translation id="2287614783861766820">{count,plural, =1{O endereço vai ser excluído deste dispositivo.}one{O endereço vai ser excluído deste dispositivo.}other{Os endereços vão ser excluídos deste dispositivo.}}</translation>
-<translation id="2295236662082735391">Toque e segure uma imagem na web para editar com o Gemini</translation>
 <translation id="2297989278479054870">Depois que você sair, os favoritos, as senhas e outros itens da sua Conta do Google serão removidos deste dispositivo.</translation>
 <translation id="2299218006564889602">Suas senhas são criptografadas no dispositivo antes de serem salvas no Gerenciador de senhas do Google.</translation>
 <translation id="2306265833370324042">Mostrar detalhes de <ph name="SEARCH_ENGINE_NAME" /></translation>
@@ -772,7 +769,6 @@
 <translation id="3378214228000661758">Crie uma chave de acesso para</translation>
 <translation id="3380352560400387991">O site está tentando abrir um aplicativo. Isso fará você sair da navegação anônima.</translation>
 <translation id="3391765987934722383">Não perca nenhuma redução no preço</translation>
-<translation id="3392923070107623576">Crie grupos de guias para manter a organização</translation>
 <translation id="3404232721752787413">Salvar no Google Fotos</translation>
 <translation id="3406506285180498376">Compartilhar página…</translation>
 <translation id="340669334496430859">Última modificação</translation>
@@ -787,7 +783,6 @@
 <translation id="3441673211568148613">Mantenha a privacidade da sua navegação</translation>
 <translation id="3445288400492335833"><ph name="MINUTES" /> minutos</translation>
 <translation id="344589138074534176">Saiba mais sobre o Google Lens</translation>
-<translation id="3449029510150690417">Crie um novo grupo de guias atribuindo um nome e uma cor a ele</translation>
 <translation id="345348365500626747">Endereço encontrado</translation>
 <translation id="3453878468834191501">A guia atual é compartilhada com o Gemini quando você inicia uma nova conversa. <ph name="BEGIN_LINK" />Saiba mais sobre IA e privacidade<ph name="END_LINK" /></translation>
 <translation id="3459644598174926977">Converse Live com o Gemini para perguntar sobre uma página, discutir ideias em voz alta e bater papo.</translation>
@@ -847,6 +842,7 @@
 <translation id="3610866916973186448">Sim, excluir</translation>
 <translation id="3616161326314492065">Tire fotos e compartilhe com o Gemini para criar e fazer montagens de imagens.</translation>
 <translation id="3622175633937495219">Pesquisar no histórico (<ph name="COUNT" /> encontrados)</translation>
+<translation id="3622367523017909177">O Gemini precisa da sua ajuda com esta etapa</translation>
 <translation id="3625008969091706597">Deslize a borda da tela para voltar.</translation>
 <translation id="362709345066740529">Personalize os cards, o feed e muito mais</translation>
 <translation id="3630104167004786843">Não receber atualizações</translation>
@@ -950,7 +946,6 @@
 <translation id="395377504920307820">Usar sem uma conta</translation>
 <translation id="3955740319737378355">OK</translation>
 <translation id="3955822496205734389">Você tem senhas fracas.</translation>
-<translation id="3957016963627617921">Faça mais com o Gemini no Chrome</translation>
 <translation id="3957737662589242353"><ph name="NAME" />, <ph name="EMAIL" />, assinatura do Google.</translation>
 <translation id="3958312024468322930">Arraste até o Dock na parte de baixo da tela inicial</translation>
 <translation id="3962326069546168954">Salvar</translation>
@@ -1005,7 +1000,6 @@
 <translation id="4154753961803534698">Pesquisar com a câmera</translation>
 <translation id="4158491215857439601">Gerenciador de Senhas</translation>
 <translation id="4159430626587776301">Veja avaliações de produtos que você pesquisou recentemente</translation>
-<translation id="4161488339191275792">Crie grupos de guias para organizar as guias abertas</translation>
 <translation id="4163699139741158298">{count,plural, =1{Favorito salvo em "{title}". Ele fica salvo apenas neste dispositivo.}one{{count} favorito salvo em "{title}". Ele fica salvo apenas neste dispositivo.}other{{count} favoritos salvos em "{title}". Eles ficam salvos apenas neste dispositivo.}}</translation>
 <translation id="4164514562270305824">Exclusão automática de downloads</translation>
 <translation id="4165986682804962316">Configurações de sites</translation>
@@ -1016,6 +1010,7 @@
 <translation id="417273154673973994">{count,plural, =1{1 grupo de guias fechado e salvo}one{{count} grupo de guias fechado e salvo}other{{count} grupos de guias fechados e salvos}}</translation>
 <translation id="4180726336228139707">Somente neste dispositivo</translation>
 <translation id="4181841719683918333">Idiomas</translation>
+<translation id="4182186201916145900">Se você fechar esta guia, a tarefa será encerrada. Abra uma nova guia para manter a tarefa ativa enquanto visita outros sites.</translation>
 <translation id="4183350924949589798">Mais segurança?</translation>
 <translation id="4184063163998877398">{count,plural, =1{{count} senha fraca}one{{count} senha fraca}other{{count} senhas fracas}}</translation>
 <translation id="4196758674971560031">Os grupos de guias que você criar serão salvos na seção dedicada e atualizados em todos os seus dispositivos.</translation>
@@ -1558,7 +1553,6 @@ A "Transição" também deve ser ativada na seção "Geral" das configurações.
 <translation id="5859715514067755465">Avançar</translation>
 <translation id="5860491529813859533">Ativar</translation>
 <translation id="5868644772996939262">Preenchimento automático de senhas e chaves de acesso</translation>
-<translation id="5873179562631407582">Toque e pressione as guias abertas</translation>
 <translation id="5887400589839399685">Cartão salvo</translation>
 <translation id="5888889603768021126">Login feito com</translation>
 <translation id="5889333064153755823">Excluir dados de navegação</translation>
@@ -1614,7 +1608,6 @@ A "Transição" também deve ser ativada na seção "Geral" das configurações.
 <translation id="6052269326659653305">Trocar de perfil</translation>
 <translation id="605721222689873409">AA</translation>
 <translation id="6059830886158432458">Controle suas matérias e atividade aqui</translation>
-<translation id="6063802271331271857">Transforme imagens com o Remix</translation>
 <translation id="6066301408025741299">Toque para cancelar.</translation>
 <translation id="6074656473835429958">Receba notificações</translation>
 <translation id="607620096698446287">Não foi possível fazer upload do arquivo <ph name="FILENAME" /> (<ph name="FILESIZE" />)</translation>
@@ -1630,7 +1623,6 @@ A "Transição" também deve ser ativada na seção "Geral" das configurações.
 <translation id="6099466082815574659">Este iPad está configurado para crianças</translation>
 <translation id="6100617279104942061">Login feito como <ph name="USER_EMAIL" />. Abre as configurações.</translation>
 <translation id="6100676328067737810">Seus dados serão salvos na sua Conta do Google, <ph name="USER_EMAIL" /></translation>
-<translation id="610083648014322104">Receba respostas relevantes com base no conteúdo da página em que você está</translation>
 <translation id="6103540626693881831">Criptografia no dispositivo</translation>
 <translation id="611361228753138223">Os sites acessados recentemente neste dispositivo</translation>
 <translation id="611705554202268369">Toque e mantenha pressionado para adicionar a um grupo de guias</translation>
@@ -1660,7 +1652,6 @@ A "Transição" também deve ser ativada na seção "Geral" das configurações.
 <translation id="6187302354554850004">Última sincronização: <ph name="LAST_USED_TIME" /></translation>
 <translation id="6188737759358894319">Criado em <ph name="DATE" /></translation>
 <translation id="6189413832092199491">Não lidas</translation>
-<translation id="6192388920090306326">Viagem para Tóquio</translation>
 <translation id="6193448654517602979">Selecionar guias</translation>
 <translation id="6196207969502475924">Pesquisa por voz</translation>
 <translation id="6198252989419008588">Alterar PIN</translation>
@@ -1881,7 +1872,6 @@ A "Transição" também deve ser ativada na seção "Geral" das configurações.
 <translation id="6782311720357312958">Pergunte ao Google</translation>
 <translation id="6782531425936234573">Exportar dados</translation>
 <translation id="6789665473250283877">Remover <ph name="TOOL_NAME" /></translation>
-<translation id="6791425686608802741">Toque em "Adicionar guia ao novo grupo"</translation>
 <translation id="6794476726485507147">Escolha uma data e um horário para receber uma notificação de lembrete para voltar a esta página</translation>
 <translation id="6797543908718012274">Ativar modo de leitura</translation>
 <translation id="6806550742467879742">Ferramentas da página</translation>
@@ -1949,7 +1939,6 @@ Para continuar pelo computador, mude para <ph name="OTHER_EMAIL" />. Você vai r
 <translation id="6979737339423435258">Todo o período</translation>
 <translation id="6980507581230208647">Tema rosa</translation>
 <translation id="6983306615164277634">Você também pode manter a barra endereço pressionada para mudar a posição dela.</translation>
-<translation id="6989636517316575338">Pergunte sobre qualquer página</translation>
 <translation id="6990519590575500580">Converse por FaceTime</translation>
 <translation id="6998236305642926573">Todas as tarefas</translation>
 <translation id="7004032350256606903">Sua organização requer o uso do modo de navegação privada.
@@ -2068,6 +2057,7 @@ Você pode reiniciar a qualquer momento.</translation>
 <translation id="741204030948306876">Sim</translation>
 <translation id="7419565702166471774">Sempre usar conexões seguras</translation>
 <translation id="7423098979219808738">Perguntar primeiro</translation>
+<translation id="7424722281312397605">Encerrar esta tarefa</translation>
 <translation id="7425053386765766120">Adicionar forma de pagamento…</translation>
 <translation id="7425346204213733349">Alterações feitas nos seus favoritos, histórico, senhas e outras configurações não serão mais sincronizadas com sua Conta do Google. No entanto, os dados já existentes permanecerão armazenados na Conta do Google.</translation>
 <translation id="742664698522525515">Manter grupo?</translation>
@@ -2120,7 +2110,6 @@ Você pode reiniciar a qualquer momento.</translation>
 <translation id="754655535278952384">Verificada <ph name="TIME" /></translation>
 <translation id="7554645225856321710">Fechar todas</translation>
 <translation id="7557508262441527045">Saiu</translation>
-<translation id="7561196759112975576">Sempre</translation>
 <translation id="7561982940498449837">Fechar menu</translation>
 <translation id="7562347727679121642">Adicionar imagem à sua pesquisa</translation>
 <translation id="7566349809380613217">Abrir <ph name="GROUP_TITLE" />, grupo compartilhado de <ph name="NUMBER_OF_TABS" />, <ph name="CREATION_TEXT" /></translation>
@@ -2207,7 +2196,6 @@ Você pode reiniciar a qualquer momento.</translation>
 <translation id="7812377703891978671">Você pode acessar todo seu histórico de navegação selecionando <ph name="HISTORY_BUTTON_ACCESSIBILITY_LABEL" />.</translation>
 <translation id="78146569776629510">Downloads</translation>
 <translation id="7815852444315004084">Ocultar por enquanto</translation>
-<translation id="7825973332242257878">Grupos de guias</translation>
 <translation id="7828344837949522075">Mostrar sugestão</translation>
 <translation id="7839994177130598711">Os membros da sua família agora podem usar seu nome de usuário e sua senha ao fazer login em <ph name="BEGIN_BOLD" /><ph name="WEBSITE" /><ph name="END_BOLD" /> com o Gerenciador de senhas do Google.</translation>
 <translation id="7841180087127694526">Pesquisar texto copiado</translation>
@@ -2641,7 +2629,6 @@ Você pode reiniciar a qualquer momento.</translation>
 <translation id="9090979472668095374">Falar as respostas</translation>
 <translation id="9094033019050270033">Atualizar senha</translation>
 <translation id="9098541895599151034">Excluir <ph name="NUMBER_OF_ACCOUNTS" /> senhas?</translation>
-<translation id="909874878420399003">Envio automático</translation>
 <translation id="9099233023029360602">Sempre perguntar qual conta usar</translation>
 <translation id="9099821309562615674">Confira se o texto que você está traduzindo está nítido e enquadrado.</translation>
 <translation id="9100610230175265781">Senha longa necessária</translation>
@@ -2660,7 +2647,6 @@ Você pode reiniciar a qualquer momento.</translation>
 <translation id="9144230693397287797">Receba atualizações sobre os lembretes que você definiu e as guias de outros dispositivos</translation>
 <translation id="914781932147356857">Marcar tudo…</translation>
 <translation id="9148126808321036104">Faça login novamente</translation>
-<translation id="914964947703922647">Revisar tarefa</translation>
 <translation id="9149866541089851383">Editar...</translation>
 <translation id="9152637745605628097">Escolha entre temas e cores ou faça upload de uma imagem</translation>
 <translation id="9153159728062222866">Pular a etapa de copiar e colar</translation>
@@ -2711,6 +2697,7 @@ Você pode reiniciar a qualquer momento.</translation>
 <translation id="973788791897303708">Este grupo de guias está cheio</translation>
 <translation id="981498610235328462">Sua organização permite que você faça login apenas com determinadas contas. As contas que não têm permissão para fazer login ficam ocultas.</translation>
 <translation id="984275831282074731">Formas de pagamento</translation>
+<translation id="98469283110283864">Fechar guia e encerrar tarefa?</translation>
 <translation id="985379595344853742">Fechar todas as guias anônimas</translation>
 <translation id="988141524645182168">Outros dispositivos</translation>
 <translation id="994184244350700431">Na Carteira do Google de <ph name="USER_EMAIL" />.</translation>

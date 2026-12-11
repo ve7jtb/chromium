@@ -33,6 +33,7 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
+#include "net/base/address_family.h"
 #include "net/base/completion_once_callback.h"
 #include "net/base/connection_migration_information.h"
 #include "net/base/ech_mode.h"
@@ -495,7 +496,8 @@ class NET_EXPORT_PRIVATE QuicChromiumClientSession
 #if BUILDFLAG(ENABLE_WEBSOCKETS)
     // For creation of streams for WebSockets over HTTP/3
     bool for_websockets_ = false;
-    raw_ptr<WebSocketQuicStreamAdapter::Delegate> websocket_adapter_delegate_;
+    raw_ptr<WebSocketQuicStreamAdapter::Delegate> websocket_adapter_delegate_ =
+        nullptr;
     base::OnceCallback<void(std::unique_ptr<WebSocketQuicStreamAdapter>)>
         start_websocket_callback_;
 #endif  // BUILDFLAG(ENABLE_WEBSOCKETS)
@@ -721,6 +723,10 @@ class NET_EXPORT_PRIVATE QuicChromiumClientSession
   void MarkClosedByProactiveIpPooling() {
     closed_by_proactive_ip_pooling_ = true;
   }
+
+  // Called by QuicSessionPool when it activates this session, which makes the
+  // session available to requests.
+  void OnActivated();
 
   const QuicConnectionReuseDetails& quic_connection_reuse_details() const {
     return quic_connection_reuse_details_;
@@ -1078,6 +1084,12 @@ class NET_EXPORT_PRIVATE QuicChromiumClientSession
   typedef std::set<raw_ptr<Handle>> HandleSet;
   typedef std::list<raw_ptr<StreamRequest>> StreamRequestQueue;
 
+  // Recorded when the session is activated before 1-RTT keys are available.
+  struct ActivationBeforeConfirmation {
+    base::TimeTicks time;
+    AddressFamily peer_address_family;
+  };
+
   bool WasConnectionEverUsed();
 
   QuicChromiumClientStream* CreateOutgoingReliableStreamImpl(
@@ -1432,6 +1444,10 @@ class NET_EXPORT_PRIVATE QuicChromiumClientSession
   bool ignore_read_error_ = false;
 
   bool attempted_zero_rtt_ = false;
+
+  // Set when QuicSessionPool activated this session before 1-RTT keys were
+  // available, so requests could use it while the handshake was unconfirmed.
+  std::optional<ActivationBeforeConfirmation> activation_before_confirmation_;
 
   // The reason to report if the handshake ends up offering no session ticket.
   // Unset until CryptoConnect() is called, or if the reason is unknown.

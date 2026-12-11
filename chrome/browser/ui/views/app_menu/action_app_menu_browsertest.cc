@@ -78,7 +78,9 @@
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/compositor/layer_tree_owner.h"
 #include "ui/events/event.h"
+#include "ui/events/event_constants.h"
 #include "ui/events/keycodes/keyboard_codes.h"
+#include "ui/events/types/event_type.h"
 #include "ui/gfx/color_palette.h"
 #include "ui/views/controls/menu/menu_controller.h"
 #include "ui/views/controls/menu/menu_item_view.h"
@@ -306,8 +308,8 @@ IN_PROC_BROWSER_TEST_F(ActionAppMenuBrowserTest, BookmarksDragAndDropReorder) {
   SimulateBookmarkDragAndDrop(action_menu, item_b, item_a,
                               views::MenuDelegate::DropPosition::kBefore);
 
-  EXPECT_EQ(bb_node->children()[0].get(), node_b);
-  EXPECT_EQ(bb_node->children()[1].get(), node_a);
+  EXPECT_EQ(bb_node->children()[0], node_b);
+  EXPECT_EQ(bb_node->children()[1], node_a);
 
   // Verify the live menu updated in place with Bookmark B before Bookmark A.
   views::MenuItemView* updated_b =
@@ -356,7 +358,7 @@ IN_PROC_BROWSER_TEST_F(ActionAppMenuBrowserTest,
   SimulateBookmarkDragAndDrop(action_menu, item_a, item_b,
                               views::MenuDelegate::DropPosition::kOn);
   ASSERT_EQ(folder_b->children().size(), 1u);
-  EXPECT_EQ(folder_b->children()[0].get(), node_a);
+  EXPECT_EQ(folder_b->children()[0], node_a);
 
   // Verify Bookmark A now appears inside Folder B's submenu in the live menu.
   views::MenuItemView* updated_b =
@@ -370,8 +372,8 @@ IN_PROC_BROWSER_TEST_F(ActionAppMenuBrowserTest,
                               views::MenuDelegate::DropPosition::kBefore);
   EXPECT_TRUE(folder_b->children().empty());
   ASSERT_EQ(bb_node->children().size(), 2u);
-  EXPECT_EQ(bb_node->children()[0].get(), node_a);
-  EXPECT_EQ(bb_node->children()[1].get(), folder_b);
+  EXPECT_EQ(bb_node->children()[0], node_a);
+  EXPECT_EQ(bb_node->children()[1], folder_b);
 
   menu_control->CloseMenu();
 }

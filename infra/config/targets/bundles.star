@@ -557,6 +557,8 @@ targets.bundle(
         # https://crbug.com/40204012#comment5
         "cc_unittests",
         "viz_unittests",
+        # Covers physical ARM64/Widevine/MediaCodec hardware paths.
+        "media_unittests",
     ],
 )
 
@@ -2933,6 +2935,11 @@ targets.bundle(
             # with has_native_resultdb_integration is not supported yet.
             remove_mixins = ["upload_inv_extended_properties"],
         ),
+        "gpu_unittests": targets.mixin(
+            args = [
+                "--use-gpu-in-tests",
+            ],
+        ),
         "hardware_accelerated_feature_tests": targets.per_test_modification(
             # TODO(crbug.com/337058844): Merging upload_inv_extended_properties
             # with has_native_resultdb_integration is not supported yet.
@@ -4378,6 +4385,7 @@ targets.bundle(
 targets.bundle(
     name = "gpu_fyi_linux_release_telemetry_tests",
     targets = [
+        "trace_test",
         # TODO(jonross): remove this once Vulkan Swiftshader and Vulkan GL interop
         # paths are merged.
         "vulkan_pixel_skia_gold_test",
@@ -4527,6 +4535,7 @@ targets.bundle(
     name = "gpu_fyi_win_release_gtests",
     targets = [
         "gpu_default_and_optional_win_media_foundation_specific_gtests",
+        "gpu_default_and_optional_win_specific_gtests",
         "gpu_fyi_and_optional_non_linux_gtests",
         "gpu_fyi_and_optional_win_specific_gtests",
     ],
@@ -4550,6 +4559,7 @@ targets.bundle(
         "context_lost_passthrough_graphite_tests",
         "expected_color_pixel_passthrough_graphite_test",
         "pixel_skia_gold_passthrough_graphite_test",
+        "trace_test",
         "screenshot_sync_passthrough_graphite_tests",
         "webcodecs_tests",
         "webrtc_tests",
@@ -4594,7 +4604,6 @@ targets.bundle(
         "info_collection_tests",
         "pixel_skia_gold_passthrough_test",
         "screenshot_sync_passthrough_tests",
-        "trace_test",
         "webgl_conformance_tests",
     ],
 )
@@ -4702,6 +4711,7 @@ targets.bundle(
     name = "gpu_win_debug_telemetry_tests",
     targets = [
         "gpu_win_release_telemetry_tests",
+        "trace_test",
     ],
 )
 
@@ -4709,7 +4719,6 @@ targets.bundle(
     name = "gpu_win_release_gtests",
     targets = [
         "gpu_common_gtests_passthrough",
-        "gpu_default_and_optional_win_specific_gtests",
 
         # Migrated individual tests below.
         # TODO(crbug.com/541312843): Remove this comment once all tests are
@@ -4740,7 +4749,6 @@ targets.bundle(
         "info_collection_tests",
         "pixel_skia_gold_passthrough_test",
         "screenshot_sync_passthrough_tests",
-        "trace_test",
     ],
 )
 

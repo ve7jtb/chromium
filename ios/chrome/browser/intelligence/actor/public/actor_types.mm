@@ -62,6 +62,12 @@ PerformActionsResult::PerformActionsResult(PerformActionsResult&&) = default;
 PerformActionsResult& PerformActionsResult::operator=(PerformActionsResult&&) =
     default;
 
+PerformActionsResult MakePerformActionsResult(mojom::ActionResultCode code) {
+  PerformActionsResult result;
+  result.action_results = MakeActionResults(code);
+  return result;
+}
+
 // ConfirmationInterrupt.
 ConfirmationInterrupt::ConfirmationInterrupt() = default;
 ConfirmationInterrupt::ConfirmationInterrupt(const ConfirmationInterrupt&) =
@@ -82,6 +88,10 @@ InterruptReply InterruptReply::Confirmed() {
 InterruptReply InterruptReply::Answered(std::string answer) {
   CHECK(!answer.empty());
   return InterruptReply(InterruptResponse::kAnswered, std::move(answer));
+}
+
+InterruptReply InterruptReply::TakeoverCompleted() {
+  return InterruptReply(InterruptResponse::kTakeoverCompleted, std::string());
 }
 
 InterruptReply InterruptReply::PausedAndResumed() {

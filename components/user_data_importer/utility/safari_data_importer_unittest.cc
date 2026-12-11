@@ -4,26 +4,39 @@
 
 #include "components/user_data_importer/utility/safari_data_importer.h"
 
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <string_view>
+
+#include "base/containers/span.h"
+#include "base/files/file.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/i18n/language_tag.h"
+#include "base/numerics/byte_conversions.h"
 #include "base/path_service.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/mock_callback.h"
 #include "base/test/run_until.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/test/scoped_mock_clock_override.h"
 #include "base/test/task_environment.h"
 #include "base/time/default_clock.h"
+#include "base/values.h"
 #include "build/blink_buildflags.h"
 #include "components/affiliations/core/browser/fake_affiliation_service.h"
 #include "components/autofill/core/browser/foundations/test_autofill_client.h"
+#include "components/autofill/core/common/autofill_features.h"
 #include "components/autofill/core/common/autofill_prefs.h"
 #include "components/bookmarks/browser/bookmark_model.h"
+#include "components/bookmarks/browser/bookmark_node.h"
 #include "components/bookmarks/common/bookmark_pref_names.h"
 #include "components/bookmarks/test/bookmark_test_helpers.h"
 #include "components/bookmarks/test/test_bookmark_client.h"
@@ -52,6 +65,7 @@
 #include "mojo/public/cpp/bindings/remote.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/zlib/google/zip.h"
 #if !BUILDFLAG(IS_IOS)
 #include "components/user_data_importer/content/content_bookmark_parser.h"
 #include "components/user_data_importer/content/fake_bookmark_html_parser.h"
@@ -72,6 +86,7 @@ using password_manager::ImportResults;
 
 using testing::_;
 using testing::AllOf;
+using testing::AnyNumber;
 using testing::Assign;
 using testing::ElementsAre;
 using testing::Field;
@@ -96,6 +111,7 @@ class MockSafariDataImportClient : public SafariDataImportClient {
 
   MOCK_METHOD(void, OnTotalFailure, (), (override));
   MOCK_METHOD(void, OnBookmarksReady, (CountOrError), (override));
+  MOCK_METHOD(void, OnReadingListReady, (CountOrError), (override));
   MOCK_METHOD(void, OnHistoryReady, (CountOrError), (override));
   MOCK_METHOD(void,
               OnPasswordsReady,
@@ -104,6 +120,7 @@ class MockSafariDataImportClient : public SafariDataImportClient {
               (override));
   MOCK_METHOD(void, OnPaymentCardsReady, (CountOrError), (override));
   MOCK_METHOD(void, OnBookmarksImported, (size_t count), (override));
+  MOCK_METHOD(void, OnReadingListImported, (size_t count), (override));
   MOCK_METHOD(void, OnHistoryImported, (size_t count), (override));
   MOCK_METHOD(void,
               OnPasswordsImported,
@@ -145,10 +162,14 @@ class SafariDataImporterTest : public testing::Test {
       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
 #endif  // BUILDFLAG(USE_BLINK)
 
+  // Whether the history service is backed by a database. Without a database,
+  // imported history entries are not stored and can't be queried.
+  virtual bool ShouldCreateHistoryDatabase() const { return false; }
+
   void SetUp() override {
     CHECK(history_dir_.CreateUniqueTempDir());
-    history_service_ = history::CreateHistoryService(history_dir_.GetPath(),
-                                                     /*create_db=*/false);
+    history_service_ = history::CreateHistoryService(
+        history_dir_.GetPath(), /*create_db=*/ShouldCreateHistoryDatabase());
 
     auto bookmark_client = std::make_unique<bookmarks::TestBookmarkClient>();
 
@@ -175,6 +196,8 @@ class SafariDataImporterTest : public testing::Test {
         bookmarks::prefs::kEditBookmarksEnabled, true);
     pref_service_.registry()->RegisterBooleanPref(
         autofill::prefs::kAutofillCreditCardEnabled, true);
+    pref_service_.registry()->RegisterListPref(
+        autofill::prefs::kAutofillTypesBlocked);
 
 #if BUILDFLAG(IS_IOS)
     auto parser = MakeBookmarkParser();
@@ -205,6 +228,13 @@ class SafariDataImporterTest : public testing::Test {
     presenter_.Init(base::BindOnce(&SafariDataImporterTest::OnPresenterReady,
                                    base::Unretained(this)));
     WaitUntilPresenterIsReady();
+
+    // Most tests have no Reading List entry. The client may be informed of
+    // that any number of times, so that only the tests which have Reading List
+    // entries, or in which their import is blocked, need to expect it.
+    EXPECT_CALL(client_, OnReadingListReady(IsOkAndHolds(0u)))
+        .Times(AnyNumber());
+    EXPECT_CALL(client_, OnReadingListImported(0)).Times(AnyNumber());
   }
 
   void TearDown() override {
@@ -236,6 +266,37 @@ class SafariDataImporterTest : public testing::Test {
     Synchronize();
   }
 
+  // Provides the importer with `parsed_bookmarks`, as the bookmark parser
+  // does once it has parsed the bookmarks file.
+  void PrepareParsedBookmarks(
+      BookmarkParser::ParsedBookmarks parsed_bookmarks) {
+    importer_->OnBookmarksParsed(std::move(parsed_bookmarks));
+    Synchronize();
+  }
+
+  // Provides the importer with two parsed bookmarks and three parsed Reading
+  // List entries.
+  void PrepareTwoBookmarksAndThreeReadingListEntries() {
+    auto make_entry = [](const char* url, const char16_t* title) {
+      ImportedBookmarkEntry entry;
+      entry.in_toolbar = false;
+      entry.is_folder = false;
+      entry.url = GURL(url);
+      entry.title = title;
+      entry.creation_time = base::Time::Now();
+      return entry;
+    };
+    BookmarkParser::ParsedBookmarks parsed_bookmarks;
+    parsed_bookmarks.bookmarks = {
+        make_entry("https://www.example.com/bookmark1", u"Bookmark 1"),
+        make_entry("https://www.example.com/bookmark2", u"Bookmark 2")};
+    parsed_bookmarks.reading_list = {
+        make_entry("https://www.example.com/article1", u"Article 1"),
+        make_entry("https://www.example.com/article2", u"Article 2"),
+        make_entry("https://www.example.com/article3", u"Article 3")};
+    PrepareParsedBookmarks(std::move(parsed_bookmarks));
+  }
+
   void PreparePasswords(std::string csv_data) {
     importer_->PreparePasswords(std::move(csv_data));
     Synchronize();
@@ -258,11 +319,42 @@ class SafariDataImporterTest : public testing::Test {
     PrepareFile(base::FilePath(FILE_PATH_LITERAL("/invalid/path/to/zip/file")));
   }
 
-  void PrepareImportFromFile() {
+  void PrepareImportFromFile(
+      SafariDataImporter::HistoryProfileScope history_scope =
+          SafariDataImporter::HistoryProfileScope::kAllProfiles) {
     base::FilePath zip_archive_path;
     ASSERT_TRUE(base::PathService::Get(base::DIR_ASSETS, &zip_archive_path));
     PrepareFile(
-        zip_archive_path.Append(FILE_PATH_LITERAL("valid_test_archive.zip")));
+        zip_archive_path.Append(FILE_PATH_LITERAL("valid_test_archive.zip")),
+        history_scope);
+  }
+
+  // Prepares an import from an archive whose only file is the history of a
+  // non-default Safari profile.
+  void PrepareImportFromNonDefaultProfileHistoryFile(
+      SafariDataImporter::HistoryProfileScope history_scope) {
+    base::FilePath zip_archive_path;
+    ASSERT_TRUE(base::PathService::Get(base::DIR_ASSETS, &zip_archive_path));
+    PrepareFile(zip_archive_path.Append(FILE_PATH_LITERAL(
+                    "non_default_profile_history_test_archive.zip")),
+                history_scope);
+  }
+
+  // Returns the URLs stored by the history service.
+  std::vector<GURL> GetHistoryUrls() {
+    history::QueryResults results;
+    history_service()->QueryHistory(
+        u"", history::QueryOptions(),
+        base::BindLambdaForTesting(
+            [&](history::QueryResults r) { results = std::move(r); }),
+        &task_tracker_);
+    history::BlockUntilHistoryProcessesPendingRequests(history_service());
+
+    std::vector<GURL> urls;
+    for (const history::URLResult& result : results) {
+      urls.push_back(result.url());
+    }
+    return urls;
   }
 
   void PrepareImportFromGarbageFile() {
@@ -277,6 +369,26 @@ class SafariDataImporterTest : public testing::Test {
     ASSERT_TRUE(base::PathService::Get(base::DIR_ASSETS, &zip_archive_path));
     PrepareFile(zip_archive_path.Append(
         base::FilePath(FILE_PATH_LITERAL("non_ascii测试文件.zip"))));
+  }
+
+  // Creates a deflated ZIP archive in `temp_dir` containing `entries`
+  // (filename -> uncompressed contents) and returns its path.
+  base::FilePath CreateZipArchive(
+      base::ScopedTempDir& temp_dir,
+      const std::vector<std::pair<std::string, std::string>>& entries) {
+    CHECK(temp_dir.CreateUniqueTempDir());
+    base::FilePath staging_dir = temp_dir.GetPath().AppendASCII("staging");
+    CHECK(base::CreateDirectory(staging_dir));
+    for (const auto& [filename, content] : entries) {
+      CHECK(base::WriteFile(staging_dir.AppendASCII(filename), content));
+    }
+    base::FilePath zip_path = temp_dir.GetPath().AppendASCII("crafted.zip");
+    CHECK(zip::Zip(staging_dir, zip_path, /*include_hidden_files=*/false));
+    return zip_path;
+  }
+
+  void PrepareImportFromCustomZip(const base::FilePath& zip_path) {
+    PrepareFile(zip_path);
   }
 
   void CancelImport() { importer_->CancelImport(); }
@@ -299,6 +411,13 @@ class SafariDataImporterTest : public testing::Test {
         .Times(times)
         .WillRepeatedly(Assign(&bookmarks_idle_, true));
   }
+
+  // Sets an expectation of a call to `OnReadingListReady`.
+  void ExpectReadingListReady(auto result, int times = 1) {
+    EXPECT_CALL(client_, OnReadingListReady(result)).Times(times);
+  }
+
+  void MarkBookmarksIdle() { bookmarks_idle_ = true; }
 
   const bookmarks::BookmarkNode* GetOtherBookmarkNode() {
     return bookmark_model_->other_node();
@@ -376,10 +495,11 @@ class SafariDataImporterTest : public testing::Test {
             AllOf(Field(&ImportResults::number_imported, 0u),
                   Field(&ImportResults::number_to_import, 3u)))));
 
-#if BUILDFLAG(IS_IOS)
-    ExpectBookmarksReady(IsOkAndHolds(6u));
-#else
     ExpectBookmarksReady(IsOkAndHolds(5u));
+#if BUILDFLAG(IS_IOS)
+    // The Reading List of the archive is empty, but the iOS parser counts the
+    // folder which holds it.
+    ExpectReadingListReady(IsOkAndHolds(1u));
 #endif
 
     EXPECT_CALL(client_, OnPaymentCardsReady(IsOkAndHolds(3u)));
@@ -423,9 +543,11 @@ class SafariDataImporterTest : public testing::Test {
 
   void OnPresenterReady() { presenter_ready_ = true; }
 
-  void PrepareFile(const base::FilePath& file) {
+  void PrepareFile(const base::FilePath& file,
+                   SafariDataImporter::HistoryProfileScope history_scope =
+                       SafariDataImporter::HistoryProfileScope::kAllProfiles) {
     bookmarks_idle_ = false;
-    importer_->PrepareImport(file);
+    importer_->PrepareImport(file, history_scope);
     Synchronize();
   }
 
@@ -659,7 +781,8 @@ TEST_F(SafariDataImporterTest, Bookmarks_Folders) {
 
 #if BUILDFLAG(IS_IOS)
 TEST_F(SafariDataImporterTest, Bookmarks_ReadingList) {
-  ExpectBookmarksReady(IsOkAndHolds(4u));
+  ExpectBookmarksReady(IsOkAndHolds(1u));
+  ExpectReadingListReady(IsOkAndHolds(3u));
 
   PrepareBookmarks(
       R"(<!DOCTYPE NETSCAPE-Bookmark-file-1>
@@ -921,6 +1044,7 @@ TEST_F(SafariDataImporterTest, HandleNonASCIIFile) {
 
 TEST_F(SafariDataImporterTest, CancelImport) {
   ExpectBookmarksReady(_);
+  EXPECT_CALL(client_, OnReadingListReady(_));
   EXPECT_CALL(client_, OnHistoryReady(_));
   EXPECT_CALL(client_, OnPasswordsReady(_));
   EXPECT_CALL(client_, OnPaymentCardsReady(_));
@@ -952,6 +1076,92 @@ TEST_F(SafariDataImporterTest, ImportFileEndToEndWithDefaultThreshold) {
   CompleteImport({});
 }
 
+// Test fixture whose history service is backed by a database, so that tests
+// can verify which history entries were stored.
+class SafariDataImporterWithHistoryDatabaseTest
+    : public SafariDataImporterTest {
+ protected:
+  bool ShouldCreateHistoryDatabase() const override { return true; }
+};
+
+// Tests that the history of every Safari profile is imported by default.
+TEST_F(SafariDataImporterWithHistoryDatabaseTest,
+       ImportHistoryFromAllProfiles) {
+  SetUpEndToEndPrepareExpectations();
+  SetUpEndToEndCompleteExpectations();
+
+  PrepareImportFromFile(SafariDataImporter::HistoryProfileScope::kAllProfiles);
+  CompleteImport({});
+
+  EXPECT_THAT(GetHistoryUrls(),
+              testing::IsSupersetOf({GURL("https://sebsg.github.io/"),
+                                     GURL("https://www.whatsmydns.net/")}));
+}
+
+// Tests that only the history of the default Safari profile is imported when
+// requested, and that the other data types are unaffected. The archive holds
+// "History.json" and "History - Profile 2.json".
+TEST_F(SafariDataImporterWithHistoryDatabaseTest,
+       ImportHistoryFromDefaultProfileOnly) {
+  EXPECT_CALL(client_,
+              OnPasswordsReady(Property(
+                  &base::expected<ImportResults, ImportPreparationError>::value,
+                  Field(&ImportResults::number_to_import, 3u))));
+  ExpectBookmarksReady(IsOkAndHolds(5u));
+#if BUILDFLAG(IS_IOS)
+  // The Reading List of the archive is empty, but the iOS parser counts the
+  // folder which holds it.
+  ExpectReadingListReady(IsOkAndHolds(1u));
+#endif
+  EXPECT_CALL(client_, OnPaymentCardsReady(IsOkAndHolds(3u)));
+  // The estimate only accounts for the default profile's file.
+  EXPECT_CALL(client_, OnHistoryReady(IsOkAndHolds(10u)));
+
+  PrepareImportFromFile(
+      SafariDataImporter::HistoryProfileScope::kDefaultProfileOnly);
+
+  EXPECT_CALL(client_,
+              OnPasswordsImported(Field(&ImportResults::number_imported, 3u)));
+  EXPECT_CALL(client_, OnBookmarksImported(5u));
+  EXPECT_CALL(client_, OnPaymentCardsImported(3u));
+  EXPECT_CALL(client_, OnHistoryImported(5u));
+
+  CompleteImport({});
+
+  std::vector<GURL> urls = GetHistoryUrls();
+  EXPECT_THAT(urls, testing::Contains(GURL("https://sebsg.github.io/")));
+  EXPECT_THAT(
+      urls,
+      testing::Not(testing::Contains(GURL("https://www.whatsmydns.net/"))));
+  EXPECT_THAT(urls, testing::Not(testing::Contains(GURL(
+                        "https://www.whatsmydns.net/example-multi-redirect"))));
+}
+
+// Tests that a history file is imported when it is the only one in the
+// archive, even if it is named like the history of a non-default profile.
+// Without another history file to compare it to, it can't be told apart from
+// the default profile's history.
+TEST_F(SafariDataImporterWithHistoryDatabaseTest,
+       ImportHistoryFromDefaultProfileOnlySingleFile) {
+  EXPECT_CALL(client_, OnPasswordsReady(_));
+  ExpectBookmarksReady(IsOkAndHolds(0u));
+  EXPECT_CALL(client_, OnPaymentCardsReady(IsOkAndHolds(0u)));
+  EXPECT_CALL(client_, OnHistoryReady(IsOkAndHolds(4u)));
+
+  PrepareImportFromNonDefaultProfileHistoryFile(
+      SafariDataImporter::HistoryProfileScope::kDefaultProfileOnly);
+
+  EXPECT_CALL(client_, OnPasswordsImported(_));
+  EXPECT_CALL(client_, OnBookmarksImported(0));
+  EXPECT_CALL(client_, OnPaymentCardsImported(0));
+  EXPECT_CALL(client_, OnHistoryImported(2u));
+
+  CompleteImport({});
+
+  EXPECT_THAT(GetHistoryUrls(),
+              testing::Contains(GURL("https://www.whatsmydns.net/")));
+}
+
 // Smoke test to make sure that PrepareImport is idempotent(ish).
 TEST_F(SafariDataImporterTest, PrepareImportFileTwice) {
   // Despite running twice, the results should be identical both times.
@@ -962,10 +1172,11 @@ TEST_F(SafariDataImporterTest, PrepareImportFileTwice) {
                         Field(&ImportResults::number_to_import, 3u)))))
       .Times(2);
 
-#if BUILDFLAG(IS_IOS)
-  ExpectBookmarksReady(IsOkAndHolds(6u), /*times=*/2);
-#else
   ExpectBookmarksReady(IsOkAndHolds(5u), /*times=*/2);
+#if BUILDFLAG(IS_IOS)
+  // The Reading List of the archive is empty, but the iOS parser counts the
+  // folder which holds it.
+  ExpectReadingListReady(IsOkAndHolds(1u), /*times=*/2);
 #endif
 
   EXPECT_CALL(client_, OnPaymentCardsReady(IsOkAndHolds(3u))).Times(2);
@@ -1092,7 +1303,8 @@ TEST_F(SafariDataImporterTest, ImportsEmptyFolder) {
 // Tests that the reading lists are imported into the Reading List model on iOS.
 #if BUILDFLAG(IS_IOS)
 TEST_F(SafariDataImporterTest, ImportsMultipleReadingListItems) {
-  ExpectBookmarksReady(IsOkAndHolds(5u));
+  ExpectBookmarksReady(IsOkAndHolds(0u));
+  ExpectReadingListReady(IsOkAndHolds(5u));
   PrepareBookmarks(
       R"(<!DOCTYPE NETSCAPE-Bookmark-file-1>
                           <DL>
@@ -1106,7 +1318,8 @@ TEST_F(SafariDataImporterTest, ImportsMultipleReadingListItems) {
                             </DL>
                           </DL>)");
 
-  EXPECT_CALL(client_, OnBookmarksImported(3u));
+  EXPECT_CALL(client_, OnBookmarksImported(0u));
+  EXPECT_CALL(client_, OnReadingListImported(3u));
   EXPECT_CALL(client_, OnHistoryImported(0));
   EXPECT_CALL(client_, OnPaymentCardsImported(0));
   EXPECT_CALL(client_, OnPasswordsImported(
@@ -1135,6 +1348,25 @@ TEST_F(SafariDataImporterTest, ImportsMultipleReadingListItems) {
   EXPECT_EQ(entry3->Title(), "Third Item");
 }
 #endif  // BUILDFLAG(IS_IOS)
+
+// Tests that the client is informed of the bookmarks and of the Reading List
+// entries separately, when they are ready and when they are imported.
+TEST_F(SafariDataImporterTest, ReportsReadingListSeparatelyFromBookmarks) {
+  ExpectBookmarksReady(IsOkAndHolds(2u));
+  ExpectReadingListReady(IsOkAndHolds(3u));
+  PrepareTwoBookmarksAndThreeReadingListEntries();
+
+  EXPECT_CALL(client_, OnPasswordsImported(_));
+  EXPECT_CALL(client_, OnHistoryImported(0));
+  EXPECT_CALL(client_, OnPaymentCardsImported(0));
+  EXPECT_CALL(client_, OnBookmarksImported(2u));
+  EXPECT_CALL(client_, OnReadingListImported(3u));
+  CompleteImport({});
+
+  EXPECT_EQ(GetReadingListModel()->GetKeys().size(), 3u);
+  ASSERT_EQ(GetOtherBookmarkNode()->children().size(), 1u);
+  EXPECT_EQ(GetOtherBookmarkNode()->children()[0]->children().size(), 2u);
+}
 
 TEST_F(SafariDataImporterTest, DuplicateBookmarkFolders) {
 // TODO(crbug.com/407587751): Align behaviour of ContentBookmarkParser and
@@ -1179,7 +1411,7 @@ TEST_F(SafariDataImporterTest, DuplicateBookmarkFolders) {
   CompleteImport({});
 
   const bookmarks::BookmarkNode* import_folder =
-      GetOtherBookmarkNode()->children().at(0).get();
+      GetOtherBookmarkNode()->children().at(0);
 
 #if BUILDFLAG(IS_IOS)
   EXPECT_THAT(
@@ -1325,10 +1557,11 @@ TEST_F(SafariDataImporterTest, ImportHistoryBlockedByPolicy) {
                   &base::expected<ImportResults, ImportPreparationError>::value,
                   AllOf(Field(&ImportResults::number_imported, 0u),
                         Field(&ImportResults::number_to_import, 3u)))));
-#if BUILDFLAG(IS_IOS)
-  ExpectBookmarksReady(IsOkAndHolds(6u));
-#else
   ExpectBookmarksReady(IsOkAndHolds(5u));
+#if BUILDFLAG(IS_IOS)
+  // The Reading List of the archive is empty, but the iOS parser counts the
+  // folder which holds it.
+  ExpectReadingListReady(IsOkAndHolds(1u));
 #endif
   EXPECT_CALL(client_, OnPaymentCardsReady(IsOkAndHolds(3u)));
   EXPECT_CALL(client_, OnHistoryReady(
@@ -1364,6 +1597,7 @@ TEST_F(SafariDataImporterTest, ImportBookmarksBlockedByPolicy) {
                                std::make_unique<base::Value>(false));
 
   ExpectBookmarksReady(IsError(ImportPreparationError::kBlockedByPolicy));
+  ExpectReadingListReady(IsError(ImportPreparationError::kBlockedByPolicy));
   PrepareBookmarks(R"(
       <!DOCTYPE NETSCAPE-Bookmark-file-1>
       <DL><DT><A HREF="https://www.google.com/">Google</A></DL>)");
@@ -1385,6 +1619,7 @@ TEST_F(SafariDataImporterTest, ImportReadingListBlockedByPolicy) {
                                std::make_unique<base::Value>(false));
 
   ExpectBookmarksReady(IsError(ImportPreparationError::kBlockedByPolicy));
+  ExpectReadingListReady(IsError(ImportPreparationError::kBlockedByPolicy));
   PrepareBookmarks(
       R"(<!DOCTYPE NETSCAPE-Bookmark-file-1>
           <DL>
@@ -1430,6 +1665,410 @@ TEST_F(SafariDataImporterTest, ImportPaymentCardsBlockedByPolicy) {
                   .payments_data_manager()
                   .GetCreditCards()
                   .empty());
+}
+
+// Test fixture which enables the AutofillSettings enterprise policy, which
+// replaces the AutofillCreditCardEnabled policy.
+class SafariDataImporterAutofillSettingsPolicyTest
+    : public SafariDataImporterTest {
+ protected:
+  // Sets the AutofillSettings policy to block `blocked_type` on the websites
+  // which match `url_pattern`.
+  void SetAutofillSettingsPolicy(std::string_view url_pattern,
+                                 std::string_view blocked_type) {
+    pref_service_.SetManagedPref(
+        autofill::prefs::kAutofillTypesBlocked,
+        base::ListValue().Append(
+            base::DictValue()
+                .Set(autofill::prefs::kAutofillBlockedTypesUrlPatternKey,
+                     url_pattern)
+                .Set(autofill::prefs::kAutofillBlockedTypesBlockedTypesKey,
+                     base::ListValue().Append(blocked_type))));
+  }
+
+  // Prepares the import of a single valid payment card.
+  void PrepareValidPaymentCard() {
+    PreparePaymentCards({PaymentCardEntry{.card_number = "4417123456789113",
+                                          .card_name = "Test Card",
+                                          .cardholder_name = "Test Name",
+                                          .card_expiration_month = 12,
+                                          .card_expiration_year = 2032}});
+  }
+
+  // Completes the import and expects `imported_cards` payment cards to be
+  // reported to the client and stored.
+  void CompleteImportAndExpectPaymentCards(size_t imported_cards) {
+    EXPECT_CALL(client_, OnPasswordsImported(_));
+    EXPECT_CALL(client_, OnBookmarksImported(0));
+    EXPECT_CALL(client_, OnHistoryImported(0));
+    EXPECT_CALL(client_, OnPaymentCardsImported(imported_cards));
+
+    CompleteImport({});
+
+    EXPECT_THAT(autofill_client()
+                    ->GetPersonalDataManager()
+                    .payments_data_manager()
+                    .GetCreditCards(),
+                SizeIs(imported_cards));
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_{
+      autofill::features::kAutofillEnableAutofillSettingsEnterprisePolicy};
+};
+
+// Tests that payment card import is blocked when the AutofillSettings policy
+// blocks payment methods on every website.
+TEST_F(SafariDataImporterAutofillSettingsPolicyTest,
+       PaymentCardsBlockedOnAllWebsites) {
+  SetAutofillSettingsPolicy(
+      "*", autofill::prefs::kAutofillBlockedTypesPaymentsValue);
+
+  EXPECT_CALL(client_, OnPaymentCardsReady(
+                           IsError(ImportPreparationError::kBlockedByPolicy)));
+  PrepareValidPaymentCard();
+
+  CompleteImportAndExpectPaymentCards(0u);
+}
+
+// Tests that payment card import is blocked when the AutofillSettings policy
+// blocks every data type on every website.
+TEST_F(SafariDataImporterAutofillSettingsPolicyTest,
+       AllTypesBlockedOnAllWebsites) {
+  SetAutofillSettingsPolicy("*",
+                            autofill::prefs::kAutofillBlockedTypesAllValue);
+
+  EXPECT_CALL(client_, OnPaymentCardsReady(
+                           IsError(ImportPreparationError::kBlockedByPolicy)));
+  PrepareValidPaymentCard();
+
+  CompleteImportAndExpectPaymentCards(0u);
+}
+
+// Tests that payment cards are imported when the AutofillSettings policy only
+// blocks payment methods on some websites, since imported cards are not tied
+// to a website.
+TEST_F(SafariDataImporterAutofillSettingsPolicyTest,
+       PaymentCardsBlockedOnSomeWebsites) {
+  SetAutofillSettingsPolicy(
+      "[*.]example.com", autofill::prefs::kAutofillBlockedTypesPaymentsValue);
+
+  EXPECT_CALL(client_, OnPaymentCardsReady(IsOkAndHolds(1u)));
+  PrepareValidPaymentCard();
+
+  CompleteImportAndExpectPaymentCards(1u);
+}
+
+// Tests that payment cards are imported when the AutofillSettings policy
+// blocks a data type other than payment methods.
+TEST_F(SafariDataImporterAutofillSettingsPolicyTest,
+       OtherTypeBlockedOnAllWebsites) {
+  SetAutofillSettingsPolicy(
+      "*", autofill::prefs::kAutofillBlockedTypesContactInfoValue);
+
+  EXPECT_CALL(client_, OnPaymentCardsReady(IsOkAndHolds(1u)));
+  PrepareValidPaymentCard();
+
+  CompleteImportAndExpectPaymentCards(1u);
+}
+
+// Tests that the deprecated AutofillCreditCardEnabled policy still blocks
+// payment card import when the AutofillSettings policy is supported.
+TEST_F(SafariDataImporterAutofillSettingsPolicyTest,
+       PaymentCardsBlockedByDeprecatedPolicy) {
+  pref_service_.SetManagedPref(autofill::prefs::kAutofillCreditCardEnabled,
+                               base::Value(false));
+
+  EXPECT_CALL(client_, OnPaymentCardsReady(
+                           IsError(ImportPreparationError::kBlockedByPolicy)));
+  PrepareValidPaymentCard();
+
+  CompleteImportAndExpectPaymentCards(0u);
+}
+
+// Tests that a small high-compression-ratio ZIP containing an oversized
+// `Bookmarks.html` entry is rejected with `BookmarksImportError::kTooBig`
+// instead of decompressing the full entry into memory and parsing it.
+TEST_F(SafariDataImporterTest, ZipBomb_RejectsOversizedBookmarks) {
+  constexpr size_t kOversizedBookmarksBytes = 26 * 1024 * 1024;  // 26 MB
+  std::string bookmarks_html = "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<!--";
+  bookmarks_html.append(kOversizedBookmarksBytes, ' ');
+  bookmarks_html.append(
+      "-->\n<DL><DT><A HREF=\"https://www.example.com/\">Example</A></DL>\n");
+
+  base::ScopedTempDir temp_dir;
+  base::FilePath zip_path =
+      CreateZipArchive(temp_dir, {{"Bookmarks.html", bookmarks_html}});
+
+  std::optional<int64_t> compressed_size = base::GetFileSize(zip_path);
+  ASSERT_TRUE(compressed_size.has_value());
+  // Confirm high compression ratio: >26 MB uncompressed fits in <100 KB on
+  // disk.
+  ASSERT_LT(*compressed_size, 100 * 1024);
+
+  base::HistogramTester histogram_tester;
+  std::optional<CountOrError> bookmarks_result;
+  // Always mark bookmarks idle on callback so a failing assertion never hangs
+  // `Synchronize()`.
+  EXPECT_CALL(client_, OnBookmarksReady(_)).WillOnce([&](CountOrError result) {
+    bookmarks_result = std::move(result);
+    MarkBookmarksIdle();
+  });
+  EXPECT_CALL(client_, OnPasswordsReady(_));
+  EXPECT_CALL(client_, OnPaymentCardsReady(IsOkAndHolds(0u)));
+  EXPECT_CALL(client_, OnHistoryReady(IsOkAndHolds(0u)));
+
+  PrepareImportFromCustomZip(zip_path);
+
+  ASSERT_TRUE(bookmarks_result.has_value());
+  ASSERT_TRUE(bookmarks_result->has_value());
+  EXPECT_EQ(bookmarks_result->value(), 0u);
+  histogram_tester.ExpectUniqueSample("UserDataImporter.Safari.Bookmarks.Error",
+                                      BookmarksImportError::kTooBig, 1);
+  histogram_tester.ExpectTotalCount(
+      "UserDataImporter.Safari.Bookmarks.FileSize", 0);
+}
+
+// Tests that a small high-compression-ratio ZIP containing an oversized
+// `Passwords.csv` entry is rejected during bounded decompression rather than
+// inflating the full payload into Rust and C++ memory before
+// `PasswordImporter` checks the size limit.
+TEST_F(SafariDataImporterTest,
+       ZipBomb_RejectsOversizedPasswordsBeforeFullDecompression) {
+  constexpr size_t kOversizedPasswordsBytes = 5 * 1024 * 1024;  // 5 MB
+  std::string passwords_csv = "Url,Username,Password,Note\n";
+  passwords_csv.append(kOversizedPasswordsBytes, ' ');
+
+  base::ScopedTempDir temp_dir;
+  base::FilePath zip_path =
+      CreateZipArchive(temp_dir, {{"Passwords.csv", passwords_csv}});
+
+  std::optional<int64_t> compressed_size = base::GetFileSize(zip_path);
+  ASSERT_TRUE(compressed_size.has_value());
+  // Confirm high compression ratio: >5 MB uncompressed fits in <50 KB on disk.
+  ASSERT_LT(*compressed_size, 50 * 1024);
+
+  base::HistogramTester histogram_tester;
+  ExpectBookmarksReady(IsOkAndHolds(0u));
+  EXPECT_CALL(client_,
+              OnPasswordsReady(Property(
+                  &base::expected<ImportResults, ImportPreparationError>::value,
+                  Field(&ImportResults::status, ImportResults::Status::NONE))));
+  EXPECT_CALL(client_, OnPaymentCardsReady(IsOkAndHolds(0u)));
+  EXPECT_CALL(client_, OnHistoryReady(IsOkAndHolds(0u)));
+
+  PrepareImportFromCustomZip(zip_path);
+
+  histogram_tester.ExpectUniqueSample("UserDataImporter.Safari.Passwords.Error",
+                                      PasswordsImportError::kTooBig, 1);
+  // Bounded decompression should stop at the cap and never pass the full 5 MB
+  // CSV string to `PreparePasswords` to log its uncompressed size.
+  histogram_tester.ExpectTotalCount(
+      "UserDataImporter.Safari.Passwords.FileSize", 0);
+}
+
+// Tests that a small high-compression-ratio ZIP containing oversized
+// `PaymentCards.json` and `History.json` entries (padded with ignored fields)
+// is rejected by bounded JSON streaming rather than decompressing the full
+// entries during archive preparation.
+TEST_F(SafariDataImporterTest, ZipBomb_RejectsOversizedJsonEntries) {
+  constexpr size_t kOversizedJsonPaddingBytes = 10 * 1024 * 1024;  // 10 MB
+
+  std::string payment_cards_json =
+      R"({"metadata":{"data_type":"payment_cards"},"padding":")";
+  payment_cards_json.append(kOversizedJsonPaddingBytes, ' ');
+  payment_cards_json.append(
+      R"(","payment_cards":[{"card_number":"4111111111111111",)"
+      R"("card_name":"Card","cardholder_name":"User",)"
+      R"("card_expiration_month":12,"card_expiration_year":2030}]})");
+
+  std::string history_json = R"({"padding":")";
+  history_json.append(kOversizedJsonPaddingBytes, ' ');
+  history_json.append(
+      R"(","metadata":{"data_type":"history"},"history":[)"
+      R"({"url":"https://www.example.com/","time_usec":1700000000000000,)"
+      R"("visit_count":1}]})");
+
+  base::ScopedTempDir temp_dir;
+  base::FilePath zip_path =
+      CreateZipArchive(temp_dir, {{"PaymentCards.json", payment_cards_json},
+                                  {"History.json", history_json}});
+
+  std::optional<int64_t> compressed_size = base::GetFileSize(zip_path);
+  ASSERT_TRUE(compressed_size.has_value());
+  // Confirm high compression ratio: >20 MB uncompressed fits in <100 KB on
+  // disk.
+  ASSERT_LT(*compressed_size, 100 * 1024);
+
+  std::optional<CountOrError> payment_cards_result;
+  std::optional<CountOrError> history_result;
+  ExpectBookmarksReady(IsOkAndHolds(0u));
+  EXPECT_CALL(client_, OnPasswordsReady(_));
+  EXPECT_CALL(client_, OnPaymentCardsReady(_))
+      .WillOnce([&](CountOrError result) {
+        payment_cards_result = std::move(result);
+      });
+  EXPECT_CALL(client_, OnHistoryReady(_)).WillOnce([&](CountOrError result) {
+    history_result = std::move(result);
+  });
+
+  PrepareImportFromCustomZip(zip_path);
+
+  ASSERT_TRUE(payment_cards_result.has_value());
+  ASSERT_TRUE(payment_cards_result->has_value());
+  EXPECT_EQ(payment_cards_result->value(), 0u);
+  ASSERT_TRUE(history_result.has_value());
+  ASSERT_TRUE(history_result->has_value());
+  EXPECT_EQ(history_result->value(), 0u);
+}
+
+namespace {
+
+// Must match `TotalFailureError` in `safari_data_importer.cc`.
+constexpr char kTotalFailureErrorHistogram[] =
+    "UserDataImporter.Safari.TotalFailureError";
+constexpr int kTotalFailureErrorFileTooBig = 1;
+constexpr int kTotalFailureErrorUnzipFailed = 2;
+
+size_t FindSignatureOffset(base::span<const uint8_t> bytes,
+                           std::array<uint8_t, 4> signature) {
+  auto found = std::ranges::search(bytes, signature);
+  CHECK(!found.empty());
+  return static_cast<size_t>(std::distance(bytes.begin(), found.begin()));
+}
+
+}  // namespace
+
+// Tests that a ZIP file larger than `MAX_ZIP_ARCHIVE_FILE_SIZE_BYTES` (50 MB)
+// is rejected on open with `TotalFailureError::kFileTooBig`.
+TEST_F(SafariDataImporterTest, ZipBomb_RejectsOversizedArchiveFile) {
+  base::ScopedTempDir temp_dir;
+  ASSERT_TRUE(temp_dir.CreateUniqueTempDir());
+  base::FilePath zip_path = temp_dir.GetPath().AppendASCII("oversized.zip");
+  base::File file(zip_path, base::File::FLAG_CREATE | base::File::FLAG_WRITE);
+  ASSERT_TRUE(file.IsValid());
+  ASSERT_TRUE(file.SetLength(50 * 1024 * 1024 + 1));
+  file.Close();
+
+  base::HistogramTester histogram_tester;
+  ExpectTotalFailure();
+  PrepareImportFromCustomZip(zip_path);
+
+  histogram_tester.ExpectUniqueSample(kTotalFailureErrorHistogram,
+                                      kTotalFailureErrorFileTooBig, 1);
+}
+
+// Tests that a ZIP archive with more than `MAX_ARCHIVE_ENTRIES` (128) entries
+// is rejected on open with `TotalFailureError::kFileTooBig`.
+TEST_F(SafariDataImporterTest, ZipBomb_RejectsExcessiveEntryCount) {
+  std::vector<std::pair<std::string, std::string>> entries;
+  entries.reserve(129);
+  for (int i = 0; i < 129; ++i) {
+    entries.emplace_back("entry_" + base::NumberToString(i) + ".txt", "x");
+  }
+
+  base::ScopedTempDir temp_dir;
+  base::FilePath zip_path = CreateZipArchive(temp_dir, entries);
+
+  base::HistogramTester histogram_tester;
+  ExpectTotalFailure();
+  PrepareImportFromCustomZip(zip_path);
+
+  histogram_tester.ExpectUniqueSample(kTotalFailureErrorHistogram,
+                                      kTotalFailureErrorFileTooBig, 1);
+}
+
+// Tests that a ZIP archive whose central directory contains overlapping entry
+// data ranges is rejected on open with `TotalFailureError::kUnzipFailed`.
+TEST_F(SafariDataImporterTest, ZipBomb_RejectsOverlappingEntries) {
+  base::ScopedTempDir temp_dir;
+  base::FilePath zip_path =
+      CreateZipArchive(temp_dir, {{"a.txt", "hello world"}});
+
+  std::optional<std::vector<uint8_t>> maybe_bytes =
+      base::ReadFileToBytes(zip_path);
+  ASSERT_TRUE(maybe_bytes.has_value());
+  std::vector<uint8_t> bytes = std::move(*maybe_bytes);
+
+  // Duplicate the single central directory entry under a second name pointing
+  // at the same local header offset, creating an overlapping compressed range.
+  const size_t cd_pos = FindSignatureOffset(bytes, {0x50, 0x4b, 0x01, 0x02});
+  const size_t eocd_pos = FindSignatureOffset(bytes, {0x50, 0x4b, 0x05, 0x06});
+  std::vector<uint8_t> dup_cd(bytes.begin() + static_cast<ptrdiff_t>(cd_pos),
+                              bytes.begin() + static_cast<ptrdiff_t>(eocd_pos));
+  ASSERT_GT(dup_cd.size(), 46u);
+  ASSERT_EQ(dup_cd[46], 'a');
+  dup_cd[46] = 'b';
+  bytes.insert(bytes.begin() + static_cast<ptrdiff_t>(eocd_pos), dup_cd.begin(),
+               dup_cd.end());
+
+  const size_t new_eocd_pos = eocd_pos + dup_cd.size();
+  auto eocd = base::span(bytes).subspan(new_eocd_pos);
+  eocd.subspan(8u, 2u).copy_from(base::U16ToLittleEndian(2));
+  eocd.subspan(10u, 2u).copy_from(base::U16ToLittleEndian(2));
+  eocd.subspan(12u, 4u).copy_from(
+      base::U32ToLittleEndian(static_cast<uint32_t>(dup_cd.size() * 2)));
+  ASSERT_TRUE(base::WriteFile(zip_path, bytes));
+
+  base::HistogramTester histogram_tester;
+  ExpectTotalFailure();
+  PrepareImportFromCustomZip(zip_path);
+
+  histogram_tester.ExpectUniqueSample(kTotalFailureErrorHistogram,
+                                      kTotalFailureErrorUnzipFailed, 1);
+}
+
+// Tests that a Safari history entry exceeding `MAX_HISTORY_FILE_SIZE_BYTES`
+// (100 MB) records `HistoryImportError::kTooBig` and `ImportOutcome::kFailure`
+// (not `kNotPresent`), and that `CompleteImport` skips importing it without
+// double-logging `History.Outcome`.
+TEST_F(SafariDataImporterTest, ZipBomb_OversizedHistoryRecordsFailureOutcome) {
+  const int64_t recent_time_usec =
+      (base::Time::Now() - base::Time::UnixEpoch()).InMicroseconds();
+  const std::string history_json =
+      R"({"metadata":{"data_type":"history"},"history":[)"
+      R"({"url":"https://www.example.com/","title":"Example","time_usec":)" +
+      base::NumberToString(recent_time_usec) + R"(,"visit_count":1}]})";
+  base::ScopedTempDir temp_dir;
+  base::FilePath zip_path =
+      CreateZipArchive(temp_dir, {{"History.json", history_json}});
+
+  std::optional<std::vector<uint8_t>> maybe_bytes =
+      base::ReadFileToBytes(zip_path);
+  ASSERT_TRUE(maybe_bytes.has_value());
+  std::vector<uint8_t> bytes = std::move(*maybe_bytes);
+
+  // Forge the entry's declared uncompressed size in both the local and central
+  // headers so `get_file_size_bytes` sees >100 MB while metadata probing
+  // succeeds within the first 64 KB.
+  constexpr uint32_t kOversizedHistoryBytes = 101 * 1024 * 1024;
+  const auto oversized_le = base::U32ToLittleEndian(kOversizedHistoryBytes);
+  const size_t lfh_pos = FindSignatureOffset(bytes, {0x50, 0x4b, 0x03, 0x04});
+  const size_t cd_pos = FindSignatureOffset(bytes, {0x50, 0x4b, 0x01, 0x02});
+  base::span(bytes).subspan(lfh_pos + 22, 4u).copy_from(oversized_le);
+  base::span(bytes).subspan(cd_pos + 24, 4u).copy_from(oversized_le);
+  ASSERT_TRUE(base::WriteFile(zip_path, bytes));
+
+  base::HistogramTester histogram_tester;
+  ExpectBookmarksReady(IsOkAndHolds(0u));
+  EXPECT_CALL(client_, OnPasswordsReady(_));
+  EXPECT_CALL(client_, OnPaymentCardsReady(IsOkAndHolds(0u)));
+  EXPECT_CALL(client_, OnHistoryReady(IsOkAndHolds(0u)));
+
+  PrepareImportFromCustomZip(zip_path);
+
+  EXPECT_CALL(client_, OnBookmarksImported(0));
+  EXPECT_CALL(client_, OnPasswordsImported(_));
+  EXPECT_CALL(client_, OnPaymentCardsImported(0));
+  EXPECT_CALL(client_, OnHistoryImported(0));
+
+  CompleteImport({});
+
+  histogram_tester.ExpectUniqueSample("UserDataImporter.Safari.History.Error",
+                                      HistoryImportError::kTooBig, 1);
+  histogram_tester.ExpectUniqueSample("UserDataImporter.Safari.History.Outcome",
+                                      DataTypeMetrics::ImportOutcome::kFailure,
+                                      1);
 }
 
 }  // namespace user_data_importer

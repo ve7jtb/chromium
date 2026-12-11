@@ -660,6 +660,12 @@ interface LocalFrameHost {
   // the frame disowns its opener for the lifetime of the window.
   DidChangeOpener(blink.mojom.LocalFrameToken? opener_frame);
 
+  // Sent when the frame changes its browsing context name (e.g. via
+  // window.name). `unique_name` is the quasi-stable unique name used to match
+  // session history items; it only changes while the frame is still on its
+  // initial empty document before any navigation has committed.
+  DidChangeName(string name, string unique_name);
+
   // Notifies the browser that sandbox flags or container policy have changed
   // for a subframe of this frame.
   DidChangeFramePolicy(blink.mojom.FrameToken child_frame_token,
@@ -869,6 +875,18 @@ struct SnapshotAccessibilityTreeParams {
   // a few more nodes may be added in order to ensure a well-formed tree.
   // Use 0 for no timeout.
   mojo_base.mojom.TimeDelta timeout;
+};
+
+// Implemented in the browser process (extensions::TabHelper) and bound per
+// RenderFrameHost via BrowserInterfaceBroker from Blink renderer local roots
+// (ExtensionScriptTracker). Notifies the browser when an injected script
+// executes a cross-site external HTTP(S) child script.
+interface InjectedScriptHost {
+  // Notifies the browser that an injected script executed a cross-site
+  // external HTTP(S) child script. `script_injector_id` is an untrusted
+  // extension ID string from the renderer and is validated against the
+  // browser's enabled extension registry before recording metrics.
+  DidExecuteUnbundledScriptFromInjectedScript(string script_injector_id);
 };
 
 // Implemented in Blink, this interface defines frame-specific methods that will

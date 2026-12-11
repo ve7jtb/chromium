@@ -83,6 +83,7 @@
             "os": "Ubuntu-22.04",
             "pool": "chromium.tests.avd"
           },
+          "hard_timeout": 7200,
           "named_caches": [
             {
               "name": "android_32_google_apis_x64_foldable",
@@ -95,7 +96,7 @@
             }
           },
           "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com",
-          "shards": 12
+          "shards": 5
         },
         "test": "android_browsertests",
         "test_id_prefix": "ninja://chrome/test:android_browsertests/"
@@ -456,7 +457,9 @@
         "precommit_args": [
           "--gerrit-issue=${patch_issue}",
           "--gerrit-patchset=${patch_set}",
-          "--buildbucket-id=${buildbucket_build_id}"
+          "--buildbucket-id=${buildbucket_build_id}",
+          "--code-review-system=${patch_host}",
+          "--continuous-integration-system=${ci_system}"
         ],
         "resultdb": {
           "enable": true,
@@ -531,7 +534,7 @@
             }
           },
           "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com",
-          "shards": 6
+          "shards": 2
         },
         "test": "blink_unittests",
         "test_id_prefix": "ninja://third_party/blink/renderer/controller:blink_unittests/"
@@ -897,7 +900,9 @@
         "precommit_args": [
           "--gerrit-issue=${patch_issue}",
           "--gerrit-patchset=${patch_set}",
-          "--buildbucket-id=${buildbucket_build_id}"
+          "--buildbucket-id=${buildbucket_build_id}",
+          "--code-review-system=${patch_host}",
+          "--continuous-integration-system=${ci_system}"
         ],
         "resultdb": {
           "enable": true,
@@ -953,7 +958,9 @@
         "precommit_args": [
           "--gerrit-issue=${patch_issue}",
           "--gerrit-patchset=${patch_set}",
-          "--buildbucket-id=${buildbucket_build_id}"
+          "--buildbucket-id=${buildbucket_build_id}",
+          "--code-review-system=${patch_host}",
+          "--continuous-integration-system=${ci_system}"
         ],
         "resultdb": {
           "enable": true,
@@ -1065,6 +1072,7 @@
             "os": "Ubuntu-22.04",
             "pool": "chromium.tests.avd"
           },
+          "hard_timeout": 7200,
           "named_caches": [
             {
               "name": "android_32_google_apis_x64_foldable",
@@ -1076,8 +1084,7 @@
               "caches": "android_32_google_apis_x64_foldable"
             }
           },
-          "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com",
-          "shards": 6
+          "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com"
         },
         "test": "components_unittests",
         "test_id_prefix": "ninja://components:components_unittests/"
@@ -1116,6 +1123,7 @@
             "os": "Ubuntu-22.04",
             "pool": "chromium.tests.avd"
           },
+          "hard_timeout": 7200,
           "named_caches": [
             {
               "name": "android_32_google_apis_x64_foldable",
@@ -1128,7 +1136,7 @@
             }
           },
           "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com",
-          "shards": 3
+          "shards": 2
         },
         "test": "content_shell_test_apk",
         "test_id_prefix": "ninja://content/shell/android:content_shell_test_apk/"
@@ -3193,6 +3201,7 @@
             "os": "Ubuntu-22.04",
             "pool": "chromium.tests.avd"
           },
+          "hard_timeout": 7200,
           "named_caches": [
             {
               "name": "android_32_google_apis_x64_foldable",
@@ -3205,7 +3214,7 @@
             }
           },
           "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com",
-          "shards": 9
+          "shards": 2
         },
         "test": "webview_instrumentation_test_apk",
         "test_id_prefix": "ninja://android_webview/test:webview_instrumentation_test_apk/"

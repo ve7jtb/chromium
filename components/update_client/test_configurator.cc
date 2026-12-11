@@ -12,10 +12,12 @@
 
 #include "base/check.h"
 #include "base/containers/flat_map.h"
+#include "base/files/file_path.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/path_service.h"
+#include "base/sequence_checker.h"
 #include "base/test/bind.h"
 #include "base/time/time.h"
 #include "base/version.h"
@@ -228,6 +230,11 @@ scoped_refptr<CrxCache> TestConfigurator::GetCrxCache() const {
   return crx_cache_;
 }
 
+std::optional<base::FilePath> TestConfigurator::GetDownloadCacheRoot() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return std::nullopt;
+}
+
 #if BUILDFLAG(CHROME_FOR_TESTING)
 std::vector<std::string> TestConfigurator::GetRequiredComponents() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
@@ -238,6 +245,16 @@ std::vector<std::string> TestConfigurator::GetRequiredComponents() const {
 bool TestConfigurator::IsConnectionMetered() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   return is_network_connection_metered_;
+}
+
+bool TestConfigurator::IsVisiblePageLoading() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return is_visible_page_loading_;
+}
+
+void TestConfigurator::SetIsVisiblePageLoading(bool is_visible_page_loading) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  is_visible_page_loading_ = is_visible_page_loading;
 }
 
 void TestConfigurator::SetOnDemandTime(base::TimeDelta time) {

@@ -1245,7 +1245,7 @@ export class DescriptorPanel {
       rawData: Uint8Array, offset: number, indexMsOs20: number) {
     const parentClassName = `descriptor-ms-os-20-${indexMsOs20}`;
     const msOs20Item =
-        customTreeItem(`Microsoft OS 2.0 Descriptor`, parentClassName);
+        customTreeItem('Microsoft OS 2.0 Descriptor', parentClassName);
     rawDataTreeRoot.add(msOs20Item);
 
     const fields = [
@@ -1306,7 +1306,7 @@ export class DescriptorPanel {
     const parentClassName =
         `descriptor-ms-os-20-set-info-${indexMsOs20DescriptorSetInfo}`;
     const msOs20SetInfoItem = customTreeItem(
-        `Microsoft OS 2.0 Descriptor Set Information`, parentClassName);
+        'Microsoft OS 2.0 Descriptor Set Information', parentClassName);
     rawDataTreeRoot.add(msOs20SetInfoItem);
 
     const fields = [
@@ -1326,9 +1326,10 @@ export class DescriptorPanel {
         formatter: formatByte,
         extraTreeItemFormatter:
             (rawData: Uint8Array, offset: number, item: CrTreeItemElement,
-             _fieldLabel: string) =>
-                this.renderMsOs20DescriptorVendorSpecific_(
-                    rawData, offset - MS_OS_20_VENDOR_CODE_ITEM_OFFSET, item),
+             _fieldLabel: string) => {
+              this.renderMsOs20DescriptorVendorSpecific_(
+                  rawData, offset - MS_OS_20_VENDOR_CODE_ITEM_OFFSET, item);
+            },
       },
       {
         label: 'Alternate Enumeration Code: ',
@@ -1336,9 +1337,10 @@ export class DescriptorPanel {
         formatter: formatByte,
         extraTreeItemFormatter:
             (rawData: Uint8Array, offset: number, item: CrTreeItemElement,
-             _fieldLabel: string) =>
-                this.renderMsOs20DescriptorSetAltEnum_(
-                    rawData, offset - MS_OS_20_ALT_ENUM_CODE_ITEM_OFFSET, item),
+             _fieldLabel: string) => {
+              this.renderMsOs20DescriptorSetAltEnum_(
+                  rawData, offset - MS_OS_20_ALT_ENUM_CODE_ITEM_OFFSET, item);
+            },
       },
     ];
 
@@ -1363,7 +1365,7 @@ export class DescriptorPanel {
     const parentClassName =
         `descriptor-unknownbos-${indexUnknownDevCapability}`;
     const unknownBosItem =
-        customTreeItem(`Unknown BOS Descriptor`, parentClassName);
+        customTreeItem('Unknown BOS Descriptor', parentClassName);
     rawDataTreeRoot.add(unknownBosItem);
 
     const fields = [
@@ -1903,10 +1905,11 @@ export class DescriptorPanel {
         formatter: formatUnknown,
         extraTreeItemFormatter:
             (rawData: Uint8Array, offset: number, item: CrTreeItemElement,
-             fieldLabel: string) =>
-                this.renderFeatureRegistryPropertyDataItem_(
-                    rawData, offset, item, fieldLabel,
-                    featureRegistryPropertyDataType, propertyNameLength),
+             fieldLabel: string) => {
+              this.renderFeatureRegistryPropertyDataItem_(
+                  rawData, offset, item, fieldLabel,
+                  featureRegistryPropertyDataType, propertyNameLength);
+            },
       },
     ];
 
@@ -1928,10 +1931,11 @@ export class DescriptorPanel {
           formatter: formatUnknown,
           extraTreeItemFormatter:
               (rawData: Uint8Array, offset: number, item: CrTreeItemElement,
-               fieldLabel: string) =>
-                  this.renderFeatureRegistryPropertyDataItem_(
-                      rawData, offset, item, fieldLabel,
-                      featureRegistryPropertyDataType, propertyDataLength),
+               fieldLabel: string) => {
+                this.renderFeatureRegistryPropertyDataItem_(
+                    rawData, offset, item, fieldLabel,
+                    featureRegistryPropertyDataType, propertyDataLength);
+              },
         },
       ];
       offset = renderRawDataTree(

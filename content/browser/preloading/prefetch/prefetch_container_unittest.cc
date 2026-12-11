@@ -146,10 +146,10 @@ class PrefetchContainerTestBase : public PrefetchingMetricsTestBase,
                           /*no_vary_search_hint=*/std::nullopt,
                           /*priority=*/std::nullopt);
                   network::HttpRequestHeadersUpdateParams
-                      ui_thread_pre_calculated_headers;
+                      pre_prefetch_headers_cache_entry;
                   return PrePrefetchContainer::CreateAndStartForTesting(
                       std::move(prefetch_request), std::move(factory),
-                      ui_thread_pre_calculated_headers,
+                      pre_prefetch_headers_cache_entry,
                       /*non_ui_thread_update_headers_callbacks=*/{});
                 },
                 base::Unretained(this), prefetch_url,
@@ -2004,7 +2004,6 @@ class TestPrefetchContainerObserver final : public PrefetchContainerObserver {
   void OnDeterminedHead(const PrefetchContainer& prefetch_container) override {}
   void OnPrefetchCompletedOrFailed(
       const PrefetchContainer& prefetch_container) override {}
-  void OnPrefetchStale(const PrefetchContainer& prefetch_container) override {}
 
   base::OnceClosure callback_;
 };

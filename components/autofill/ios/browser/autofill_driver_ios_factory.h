@@ -5,10 +5,13 @@
 #ifndef COMPONENTS_AUTOFILL_IOS_BROWSER_AUTOFILL_DRIVER_IOS_FACTORY_H_
 #define COMPONENTS_AUTOFILL_IOS_BROWSER_AUTOFILL_DRIVER_IOS_FACTORY_H_
 
+#import <cstdint>
 #import <map>
 #import <memory>
+#import <optional>
 #import <string>
 
+#import "base/containers/flat_set.h"
 #import "base/memory/raw_ptr.h"
 #import "components/autofill/core/browser/foundations/autofill_client.h"
 #import "components/autofill/core/browser/foundations/autofill_driver_factory.h"
@@ -18,6 +21,7 @@
 #import "ios/web/public/web_state_observer.h"
 
 namespace web {
+class NavigationContext;
 class WebFrame;
 class WebState;
 }  // namespace web
@@ -75,6 +79,11 @@ class AutofillDriverIOSFactory final
   // necessary, or returns `nullptr` if no main frame exists.
   AutofillDriverIOS* DriverForMainFrame();
 
+  // Deletes the driver of `frame_id` (from `web::WebFrame::GetFrameId()`), if
+  // any, and blocks `DriverForFrame()` from creating a new one until the next
+  // committed cross-document main-frame navigation.
+  void DeleteDriver(const std::string& frame_id);
+
   AutofillDriverRouter& router() { return router_; }
 
   std::vector<AutofillDriver*> GetExistingDrivers() override;
@@ -83,6 +92,10 @@ class AutofillDriverIOSFactory final
   friend class AutofillDriverIOSFactoryTestApi;
 
   // web::WebStateObserver:
+  void DidStartNavigation(web::WebState* web_state,
+                          web::NavigationContext* navigation_context) override;
+  void DidFinishNavigation(web::WebState* web_state,
+                           web::NavigationContext* navigation_context) override;
   void WebStateDestroyed(web::WebState* web_state) override;
 
   // web::WebFramesManager::Observer:
@@ -94,6 +107,10 @@ class AutofillDriverIOSFactory final
   web::WebFramesManager& GetWebFramesManager();
   web::WebState* web_state();
 
+  // Returns whether the most recently started cross-document navigation of the
+  // main frame has not finished yet.
+  bool IsCrossDocumentNavigationInProgress() const;
+
   raw_ref<AutofillClientIOS> client_;
   AutofillDriverRouter router_;
   id<AutofillDriverIOSBridge> bridge_ = nil;
@@ -101,6 +118,13 @@ class AutofillDriverIOSFactory final
   // Indicates whether WebStateDestroyed() has been fired already to prevent
   // that subsequent DriverForFrame() calls create new drivers.
   bool web_state_destroyed_ = false;
+
+  // The ID of the most recent cross-document navigation that has started but
+  // not finished. Only the most recent navigation is tracked because iOS may
+  // report the end of a replaced navigation late, or not at all. If iOS drops
+  // the most recent navigation without reporting its end, this stays set until
+  // a later cross-document navigation finishes.
+  std::optional<int64_t> pending_cross_document_navigation_id_;
 
   // Owns the drivers. Drivers are created lazily in DriverForFrame() and
   // destroyed in WebFrameBecameUnavailable(). An entry with a null driver
@@ -121,6 +145,11 @@ class AutofillDriverIOSFactory final
   // The map type must be so that `driver_map_.emplace()` does *not* invalidate
   // references. Otherwise, recursive DriverForFrame() calls are unsafe.
   std::map<std::string, std::unique_ptr<AutofillDriverIOS>> driver_map_;
+
+  // Frame IDs blocked by `DeleteDriver()` from recreating a driver on the same
+  // page, even if the frame is later removed and re-added. Cleared on committed
+  // non-same-document main-frame navigations.
+  base::flat_set<std::string> blocked_frame_ids_;
 
   // The maximum number of coexisting drivers over the lifetime of this factory.
   // TODO: crbug.com/365097975 - Remove the counter and the metric.

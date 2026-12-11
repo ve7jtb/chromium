@@ -20,6 +20,7 @@ class StatusBubbleViews;
 class WebContentsCloseHandler;
 
 namespace ui {
+class ColorProviderSource;
 class LayerTreeOwner;
 }  // namespace ui
 
@@ -74,12 +75,17 @@ class ContentsWebView : public views::WebView,
   void CloneWebContentsLayer() override;
   void DestroyClonedLayer() override;
 
+ protected:
+  // views::WebView overrides:
+  ui::ColorProviderSource* GetColorProviderSourceForWebContents() override;
+
  private:
   void UpdateBackgroundColor();
   std::unique_ptr<StatusBubbleViews> status_bubble_;
   std::unique_ptr<WebContentsCloseHandler> web_contents_close_handler_;
 
   bool background_visible_ = true;
+  gfx::RoundedCornersF background_radii_;
   bool is_animating_bounds_ = false;
   const bool use_default_deadline_when_animating_;
 

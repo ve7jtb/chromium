@@ -174,8 +174,8 @@ export class SettingsOnDeviceAiPageElement extends
     // browser has deleted it.
     const deletedIndex =
         this.matchingCapabilities_.findIndex(item => item.id === e.detail);
-    assert(deletedIndex !== -1);
     const capability = this.matchingCapabilities_[deletedIndex];
+    assert(capability);
     const deletedEntry = e.currentTarget as HTMLElement;
     const capabilities =
         await this.onDeviceAiBrowserProxy_.deleteOnDeviceAiCapability(e.detail);
@@ -190,26 +190,29 @@ export class SettingsOnDeviceAiPageElement extends
       if (!deletedEntry.isConnected) {
         const entries = this.shadowRoot.querySelectorAll<HTMLElement>(
             'settings-on-device-ai-page-entry');
-        focusWithoutInk(
-            entries.length > 0 ?
-                entries[Math.min(deletedIndex, entries.length - 1)] :
-                this.$.onDeviceAiToggle);
+        const nextEntry = entries.length > 0 ?
+            entries[Math.min(deletedIndex, entries.length - 1)] :
+            this.$.onDeviceAiToggle;
+        assert(nextEntry);
+        focusWithoutInk(nextEntry);
       }
     }
   }
 
   private updateCapabilities_(capabilities: OnDeviceAiCapability[]) {
-    this.capabilities_ = capabilities.filter(
-        item => item.status === OnDeviceModelStatus.READY ||
-            item.status === OnDeviceModelStatus.DOWNLOADING ||
-            item.status === OnDeviceModelStatus.UPDATING);
+    this.capabilities_ = capabilities.filter(item => {
+      return item.status === OnDeviceModelStatus.READY ||
+          item.status === OnDeviceModelStatus.DOWNLOADING ||
+          item.status === OnDeviceModelStatus.UPDATING;
+    });
   }
 
   private computeMatchingCapabilities_(): OnDeviceAiCapability[] {
     const searchTerm = this.searchTerm_.trim().toLowerCase();
-    return this.capabilities_.filter(
-        item => [item.categoryTitle, item.description, item.modelName].some(
-            text => text.toLowerCase().includes(searchTerm)));
+    return this.capabilities_.filter(item => {
+      return [item.categoryTitle, item.description, item.modelName].some(
+          text => text.toLowerCase().includes(searchTerm));
+    });
   }
 
   private setOnDeviceAiPref_(onDeviceAiEnabled: OnDeviceAiEnabled) {

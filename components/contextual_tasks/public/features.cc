@@ -359,6 +359,9 @@ BASE_FEATURE(kEnableNotifyZeroStateRenderedCapability,
 BASE_FEATURE(kContextualTasksSendFullVersionListEnabled,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
+BASE_FEATURE(kContextualTasksStripAuthHeaderOnRedirect,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 BASE_FEATURE(kContextualTasksUrlRedirectToAimUrl,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -495,12 +498,6 @@ size_t GetABASearchJourneysMinWordsWithoutHint() {
 BASE_FEATURE(kContextualTasksEnableSpatialModelToolbarLayout,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
-BASE_FEATURE(kContextualSearchContextualCuesHandleEdu,
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
-BASE_FEATURE(kContextualSearchContextualCuesHandleShopping,
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
 BASE_FEATURE(kContextualTasksRearchitecture, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kContextualTasksSidePanelRearchitecture,
@@ -508,6 +505,9 @@ BASE_FEATURE(kContextualTasksSidePanelRearchitecture,
 
 BASE_FEATURE(kContextualTasksSidePanelRearchitectureExpandToFullTab,
              base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kContextualTasksSidePanelAllowWindowOpen,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kContextualTasksEnableStickyConversation,
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -1371,6 +1371,11 @@ bool IsContextualTasksSidePanelRearchitectureExpandToFullTabEnabled() {
   return IsContextualTasksSidePanelRearchitectureEnabled() &&
          base::FeatureList::IsEnabled(
              kContextualTasksSidePanelRearchitectureExpandToFullTab);
+}
+
+bool IsContextualTasksSidePanelAllowWindowOpenEnabled() {
+  return IsContextualTasksSidePanelRearchitectureEnabled() &&
+         base::FeatureList::IsEnabled(kContextualTasksSidePanelAllowWindowOpen);
 }
 
 bool IsContextualTasksClobberActiveTabEnabled() {

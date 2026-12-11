@@ -81,21 +81,14 @@ TokenContext CreateTokenContext(const TokenOptions& options = TokenOptions()) {
 
   // 4. Construct and Sign EVT
   sdjwt::SdJwt token;
-  sdjwt::Header h;
-  h.typ = options.evt_typ;
-  h.alg = options.evt_alg;
-  if (options.evt_kid) {
-    h.kid = *options.evt_kid;
-  }
+  sdjwt::Header h(options.evt_alg, options.evt_typ, options.evt_kid);
 
   sdjwt::Payload p;
   p.iss = options.evt_iss;
   p.email = options.evt_email;
   p.email_verified = true;
   p.iat = options.evt_iat;
-  sdjwt::ConfirmationKey cnf;
-  cnf.jwk = browser_jwk;
-  p.cnf = cnf;
+  p.cnf = sdjwt::ConfirmationKey(browser_jwk);
 
   auto issuer_signer = sdjwt::CreateJwtSigner(issuer_key);
   sdjwt::Jwt issued_jwt;
@@ -107,9 +100,7 @@ TokenContext CreateTokenContext(const TokenOptions& options = TokenOptions()) {
   std::string evt_string = token.Serialize();
 
   // 5. Construct and Sign KB-JWT
-  sdjwt::Header kb_header;
-  kb_header.alg = options.kb_alg;
-  kb_header.typ = options.kb_typ;
+  sdjwt::Header kb_header(options.kb_alg, options.kb_typ);
 
   sdjwt::Payload kb_payload;
   kb_payload.aud = options.kb_aud;
@@ -205,7 +196,7 @@ TEST_F(EvtVerifierTest, MldsaVerification) {
 
     // Passing a different valid ML-DSA key of the same algorithm as the
     // expected holder key must fail the `cnf.jwk` comparison (guarding
-    // `Jwk::pub` equality).
+    // `Jwk::GetPub()` equality).
     auto other_browser_key = test_case.generate();
     sdjwt::Jwk other_browser_jwk = *sdjwt::ExportPublicKey(other_browser_key);
     EXPECT_EQ(EvtVerifier::Verify(ctx.full_token, ctx.issuer_origin, ctx.jwks,

@@ -127,6 +127,14 @@ bool IsValidMessagingSource(
     const std::optional<ExtensionId>& source_endpoint_extension_id,
     const PortContext& source_context,
     bool allow_unprivileged_context) {
+  // Dedicated PDF content processes are never allowed to initiate extension
+  // messaging (for extensions, content/user scripts, or web pages).
+  if (process.IsPdf()) {
+    bad_message::ReceivedBadMessage(
+        &process, bad_message::EMF_INVALID_CHANNEL_SOURCE_TYPE);
+    return false;
+  }
+
   switch (source_endpoint_type) {
     case MessagingEndpoint::Type::kNativeApp:
       // Requests for channels initiated by native applications don't originate
@@ -250,6 +258,12 @@ bool IsValidMessagingTarget(RenderProcessHost& process,
 // untrustworthy `source_context`).
 bool IsValidSourceContext(RenderProcessHost& process,
                           const PortContext& source_context) {
+  if (process.IsPdf()) {
+    bad_message::ReceivedBadMessage(
+        &process, bad_message::EMF_INVALID_CHANNEL_SOURCE_TYPE);
+    return false;
+  }
+
   if (source_context.is_for_service_worker()) {
     const PortContext::WorkerContext& worker_context =
         source_context.worker.value();
@@ -652,6 +666,46 @@ void MessageService::OpenChannelToTab(
   OpenChannelToTabImpl(source, source_port_id, tab_id, frame_id, document_id,
                        *extension_id, channel_type, channel_name,
                        std::move(port), std::move(port_host));
+}
+
+void MessageService::OpenChannelToDriver(
+    const ChannelEndpoint& source,
+    const PortId& source_port_id,
+    mojo::PendingAssociatedRemote<extensions::mojom::MessagePort> port,
+    mojo::PendingAssociatedReceiver<extensions::mojom::MessagePortHost>
+        port_host) {
+  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  auto* process =
+      content::RenderProcessHost::FromID(source.render_process_id());
+  if (!process) {
+    return;
+  }
+  debug::ScopedPortContextCrashKeys port_context_crash_keys(
+      source.port_context());
+  if (!source_port_id.is_opener) {
+    bad_message::ReceivedBadMessage(process,
+                                    bad_message::EMF_NON_OPENER_PORT_ID);
+    return;
+  }
+  std::optional<ExtensionId> extension_id =
+      ValidateSourceContextAndExtractExtensionId(*process,
+                                                 source.port_context());
+  // chrome.driver.connect() is only available to privileged extension
+  // contexts, so validate against a kExtension endpoint type.
+  constexpr mojom::MessagingEndpointType endpoint_type =
+      mojom::MessagingEndpointType::kExtension;
+  if (!extension_id ||
+      !IsValidMessagingSource(*process, endpoint_type, extension_id,
+                              source.port_context(),
+                              /*allow_unprivileged_context=*/false)) {
+    // No need to call ReceivedBadMessage here, because it will be called (when
+    // appropriate) within ValidateSourceContextAndExtractExtensionId() or
+    // IsValidMessagingSource().
+    return;
+  }
+
+  OpenChannelToDriverImpl(source, source_port_id, *extension_id,
+                          std::move(port), std::move(port_host));
 }
 
 }  // namespace extensions

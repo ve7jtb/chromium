@@ -113,11 +113,13 @@ source_set("model") {
     "//ios/web/common",
     "//ios/web/public",
     "//ios/web/public/download",
+    "//net",
     "//sql",
     "//ui/base",
   ]
 
   frameworks = [
+    "Contacts.framework",
     "UIKit.framework",
     "PassKit.framework",
     "QuartzCore.framework",
@@ -179,6 +181,7 @@ source_set("unit_tests") {
     "//components/prefs:test_support",
     "//components/sync:test_support",
     "//ios/chrome/browser/download/model",
+    "//ios/chrome/browser/download/model/auto_deletion",
     "//ios/chrome/browser/download/ui:features",
     "//ios/chrome/browser/drive/model:drive_tab_helper",
     "//ios/chrome/browser/drive/model:policy",
@@ -214,6 +217,7 @@ source_set("unit_tests") {
     "//third_party/ocmock",
     "//url",
   ]
+  frameworks = [ "Contacts.framework" ]
 }
 
 source_set("test_support") {
@@ -236,6 +240,9 @@ source_set("eg_app_support+eg2") {
     ":model",
     "//base",
     "//base/test:test_support",
+    "//components/prefs",
+    "//ios/chrome/browser/shared/model/application_context",
+    "//ios/chrome/browser/shared/model/prefs:pref_names",
     "//ios/chrome/test/app:test_support",
   ]
 }

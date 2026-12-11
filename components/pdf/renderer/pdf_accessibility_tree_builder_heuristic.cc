@@ -7,8 +7,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <numeric>
 #include <optional>
 #include <ranges>
@@ -17,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/auto_reset.h"
 #include "base/check.h"
 #include "base/check_op.h"
 #include "base/containers/extend.h"
@@ -24,6 +27,7 @@
 #include "base/containers/flat_set.h"
 #include "base/containers/span.h"
 #include "base/feature_list.h"
+#include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/raw_span.h"
 #include "base/metrics/histogram.h"
@@ -39,6 +43,7 @@
 #include "base/types/expected.h"
 #include "base/types/optional_ref.h"
 #include "components/pdf/renderer/pdf_accessibility_metrics.h"
+#include "components/pdf/renderer/pdf_accessibility_run_geometry.h"
 #include "components/pdf/renderer/pdf_accessibility_table_detector.h"
 #include "components/pdf/renderer/pdf_accessibility_text_utils.h"
 #include "components/pdf/renderer/pdf_accessibility_tree_builder.h"
@@ -170,8 +175,8 @@ constexpr float kSideMarginRatio = 0.085f;
 // margins to be considered a page number.
 constexpr float kMaxPageNumberWidthRatio = 0.30f;
 
-// Maximum page area and height ratios for a form graphic to be treated as an
-// embedded figure rather than a full-page background or sidebar template.
+// Maximum page area and height ratios for a form graphic or image to be treated
+// as an embedded figure rather than a full-page background or sidebar template.
 constexpr float kMaxGraphicPageAreaRatio = 0.8f;
 constexpr float kMaxGraphicPageHeightRatio = 0.85f;
 
@@ -180,32 +185,13 @@ constexpr float kMaxGraphicPageHeightRatio = 0.85f;
 // decorative spacer artifacts.
 constexpr float kMinImageDimension = 5.0f;
 
-// Font size ratio below which a run counts as substantially smaller than the
-// text beside it on the same line, such as a superscript.
-constexpr float kSmallTextFontSizeRatio = 0.85f;
+// Images with an aspect ratio at least this large are thin strips, such as
+// rules or dividers.
+constexpr float kThinStripAspectRatio = 10.0f;
 
-// Maximum number of characters in a text run for it to be considered a
-// superscript or subscript. Superscripts and subscripts are short markers or
-// expressions (e.g., footnote numbers, citations, or chemical indices), not
-// full phrases or sentences.
-constexpr size_t kMaxSuperOrSubScriptCharCount = 8;
-
-// Vertical tolerance (as a fraction of the host run's height) allowed when
-// checking whether a superscript or subscript run stays near the host run's
-// vertical span.
-constexpr float kSuperOrSubScriptVerticalToleranceRatio = 0.10f;
-
-// Maximum horizontal gap (as a fraction of the host run's height) between a
-// superscript or subscript run and its host run.
-//
-// Leaves room for a word space between them. A host with no capitals or
-// descenders, such as "with", has a glyph box well under its font size, while a
-// space in a monospace font such as Courier is 0.6 em wide.
-constexpr float kMaxSuperOrSubScriptHorizontalGapRatio = 1.5f;
-
-// Tolerance used for comparisons, so that values that differ only by floating
-// point imprecision compare as equal.
-constexpr float kComparisonEpsilon = 0.01f;
+// Images whose longest side is under this many pixels are tiny icons, such as
+// bullets or checkboxes.
+constexpr float kTinyIconMaxDimension = 32.0f;
 
 // As defined in ISO 32000-1:2008, section 9.6.4: "Font Subsets".
 // For a font subset, the PostScript name shall begin with 6 uppercase letters
@@ -350,6 +336,12 @@ constexpr auto kContainerBlockRoles = std::to_array<ax::mojom::Role>({
     ax::mojom::Role::kTable,
 });
 
+// Roles of blocks that can become a table's caption.
+constexpr auto kTableCaptionCandidateRoles = std::to_array<ax::mojom::Role>({
+    ax::mojom::Role::kHeading,
+    ax::mojom::Role::kParagraph,
+});
+
 enum class HeaderFooterRole {
   kNone,
   kHeader,
@@ -403,6 +395,14 @@ struct OrderedListCheck {
   std::optional<size_t> lookahead_lines;
 };
 
+// Indices of the runs just before and after a text run, if any. For a run in a
+// table cell, these can be non-sequential page indices rather than `index +- 1`
+// because PDFs often emit table rows across columns.
+struct NeighborRunIndices {
+  std::optional<size_t> previous;
+  std::optional<size_t> next;
+};
+
 float PointsToPixels(float points) {
   return printing::ConvertUnitFloat(points, printing::kPointsPerInch,
                                     printing::kPixelsPerInch);
@@ -413,39 +413,6 @@ float PointsToPixels(float points) {
 bool IsValidHeadingLevel(int heading_level) {
   return heading_level >= kLargestHeadingLevel &&
          heading_level <= kSmallestHeadingLevel;
-}
-
-// Helper to determine whether two vertical spans overlap enough to be on the
-// same line.
-bool DoBoundsOverlapOnLine(float top1,
-                           float height1,
-                           float top2,
-                           float height2) {
-  if (height1 == 0.0f || height2 == 0.0f) {
-    return false;
-  }
-
-  float clamped_top = std::max(top1, top2);
-  float clamped_bottom = std::min(top1 + height1, top2 + height2);
-  if (clamped_bottom < clamped_top) {
-    return false;
-  }
-
-  // See if it falls within the line (within the threshold). Measure against
-  // the shorter box when the enhancements flag is enabled so a smaller raised
-  // or lowered run still counts as sharing the line with its taller neighbor.
-  float reference_height =
-      features::IsPdfAccessibilityHeuristicEnhancementsEnabled()
-          ? std::min(height1, height2)
-          : height2;
-  float coverage = (clamped_bottom - clamped_top) / reference_height;
-  constexpr float kLineCoverageThreshold = 0.25f;
-  if (features::IsPdfAccessibilityHeuristicEnhancementsEnabled()) {
-    // Include an exact 25% overlap, with epsilon tolerance for floating-point
-    // rounding from PDF point-to-pixel scaling.
-    return (coverage + kComparisonEpsilon) >= kLineCoverageThreshold;
-  }
-  return coverage > kLineCoverageThreshold;
 }
 
 template <typename T>
@@ -934,6 +901,41 @@ void RecordHeadingToBodySizeRatioHistogram(std::string_view name, int sample) {
   histogram->Add(sample);
 }
 
+// Heading metrics for a block created as a heading.
+struct HeadingMetricsData {
+  raw_ref<const ui::AXNodeData> node;
+  HeadingClassifier classifier;
+  // The heading's font size divided by the page's median font size, if known.
+  std::optional<float> size_ratio;
+};
+
+// Records heading metrics for the blocks in `headings` that are still headings
+// once the page is built, since a heading can later become something else.
+void RecordHeadingMetrics(base::span<const HeadingMetricsData> headings) {
+  std::optional<float> min_ratio;
+  std::optional<float> max_ratio;
+  for (const HeadingMetricsData& heading : headings) {
+    if (heading.node->role != ax::mojom::Role::kHeading) {
+      continue;
+    }
+    base::UmaHistogramEnumeration(
+        "Accessibility.PdfHeuristics.HeadingClassifier", heading.classifier);
+    if (heading.size_ratio.has_value()) {
+      const float ratio = heading.size_ratio.value();
+      min_ratio = std::min(min_ratio.value_or(ratio), ratio);
+      max_ratio = std::max(max_ratio.value_or(ratio), ratio);
+    }
+  }
+  if (min_ratio.has_value() && max_ratio.has_value()) {
+    RecordHeadingToBodySizeRatioHistogram(
+        "Accessibility.PdfHeuristics.HeadingToBodySizeRatioMax",
+        base::ClampRound(max_ratio.value() * 100.0f));
+    RecordHeadingToBodySizeRatioHistogram(
+        "Accessibility.PdfHeuristics.HeadingToBodySizeRatioMin",
+        base::ClampRound(min_ratio.value() * 100.0f));
+  }
+}
+
 // Records the body-facing edge of each header (bottom) and footer (top) block
 // as a percentage of the page height, matching the edges the margin checks
 // use. Called once block roles are final, since later runs can promote or
@@ -976,6 +978,113 @@ void RecordHeaderFooterLocationHistograms(
   }
 }
 
+// Returns whether `image_bounds` contains the center of a text run in
+// `text_runs`. Checking the center skips captions that only touch the image's
+// edge. Runs with empty bounds, such as whitespace, are skipped.
+bool ImageOverlapsText(
+    const gfx::RectF& image_bounds,
+    base::span<const chrome_pdf::AccessibilityTextRunInfo> text_runs) {
+  return std::ranges::any_of(
+      text_runs, [&](const chrome_pdf::AccessibilityTextRunInfo& run) {
+        return !run.bounds.IsEmpty() &&
+               image_bounds.Contains(run.bounds.CenterPoint());
+      });
+}
+
+// Returns whether `bounds` is fully inside the top or bottom margin of the
+// page. Like headers and footers, a page too short to have margins has none.
+bool IsInHeaderOrFooterMargin(const gfx::RectF& bounds,
+                              const HeuristicPageProperties& page_properties) {
+  return page_properties.page_height >= kMinHeaderFooterPageHeight &&
+         (bounds.bottom() <= page_properties.top_margin ||
+          bounds.y() >= page_properties.bottom_page_number_margin);
+}
+
+// Returns the first trait of `image` that suggests it's not a normal figure,
+// checking the strongest signs first: whole-page images, then text drawn on
+// top, then shape, then position.
+ImageClassification ClassifyImage(
+    const chrome_pdf::AccessibilityImageInfo& image,
+    base::span<const chrome_pdf::AccessibilityTextRunInfo> text_runs,
+    const gfx::RectF& page_bounds,
+    const HeuristicPageProperties& page_properties) {
+  // Image bounds include the page's offset in the document, unlike text runs
+  // and `page_properties` margins.
+  const gfx::RectF bounds = image.bounds - page_bounds.OffsetFromOrigin();
+  if (IsSubMinDimensionImage(bounds)) {
+    CHECK(!image.alt_text.empty());
+    return ImageClassification::kSmallWithAltText;
+  }
+  if (CoversMostOfPage(bounds, page_bounds)) {
+    return ImageClassification::kFullPageBackground;
+  }
+  if (ImageOverlapsText(bounds, text_runs)) {
+    return ImageClassification::kOverlapsText;
+  }
+  const float min_side = std::min(bounds.width(), bounds.height());
+  const float max_side = std::max(bounds.width(), bounds.height());
+  if (max_side >= min_side * kThinStripAspectRatio) {
+    return ImageClassification::kThinStrip;
+  }
+  if (max_side < kTinyIconMaxDimension) {
+    return ImageClassification::kTinyIcon;
+  }
+  if (IsInHeaderOrFooterMargin(bounds, page_properties)) {
+    return ImageClassification::kInHeaderOrFooterMargin;
+  }
+  return ImageClassification::kNormalImage;
+}
+
+// Records image count, classification, and reading order histograms for the
+// images added to a non-OCR page's tree.
+void RecordHeuristicImageMetrics(
+    base::span<const chrome_pdf::AccessibilityImageInfo> images,
+    base::span<const chrome_pdf::AccessibilityTextRunInfo> text_runs,
+    const gfx::RectF& page_bounds,
+    const HeuristicPageProperties& page_properties) {
+  CHECK(features::IsPdfAccessibilityHeuristicEnhancementsEnabled());
+  base::UmaHistogramCounts100("Accessibility.PdfHeuristics.ImageCountPerPage",
+                              images.size());
+  if (images.empty()) {
+    return;
+  }
+
+  // Images are read after all text on their page, so the share of body text
+  // below an image shows how far from its position it's read. Header and footer
+  // runs are left out since they sit above or below nearly every image, and so
+  // are runs with empty bounds, such as whitespace.
+  std::vector<float> body_run_center_ys;
+  body_run_center_ys.reserve(text_runs.size());
+  for (const auto& run : text_runs) {
+    if (!run.bounds.IsEmpty() &&
+        !IsInHeaderOrFooterMargin(run.bounds, page_properties)) {
+      body_run_center_ys.push_back(run.bounds.CenterPoint().y());
+    }
+  }
+  std::ranges::sort(body_run_center_ys);
+  for (const auto& image : images) {
+    base::UmaHistogramEnumeration(
+        "Accessibility.PdfHeuristics.ImageClassification",
+        ClassifyImage(image, text_runs, page_bounds, page_properties));
+    // Image bounds include the page's offset in the document, unlike text runs.
+    const gfx::RectF bounds = image.bounds - page_bounds.OffsetFromOrigin();
+    // Header and footer images and full-page backgrounds always have all or
+    // none of the text below them, which would skew the signal.
+    if (body_run_center_ys.empty() || CoversMostOfPage(bounds, page_bounds) ||
+        IsInHeaderOrFooterMargin(bounds, page_properties)) {
+      continue;
+    }
+    // Binary search for the first run below the image. Since the list is
+    // sorted, every run after it is also below the image.
+    const ptrdiff_t runs_below = std::distance(
+        std::ranges::upper_bound(body_run_center_ys, bounds.bottom()),
+        body_run_center_ys.end());
+    base::UmaHistogramPercentage(
+        "Accessibility.PdfHeuristics.ImageTextBelowPercentage",
+        base::ClampRound(100.0 * runs_below / body_run_center_ys.size()));
+  }
+}
+
 // Returns a span of AccessibilityCharInfo corresponding to the text run at
 // `text_run_index`.
 base::span<const chrome_pdf::AccessibilityCharInfo> GetTextRunChars(
@@ -998,131 +1107,57 @@ std::string GetTrimmedText(
   return std::string(base::TrimWhitespaceASCII(result, base::TRIM_ALL));
 }
 
-// Checks whether `candidate` is positioned and sized like a superscript or
-// subscript relative to `host` on the same visual line.
-ax::mojom::TextPosition ClassifySuperOrSubScriptRelativeToHost(
-    const chrome_pdf::AccessibilityTextRunInfo& candidate,
-    const chrome_pdf::AccessibilityTextRunInfo& host) {
-  if (candidate.style.font_size <= 0.0f || host.style.font_size <= 0.0f ||
-      candidate.bounds.height() <= 0.0f || host.bounds.height() <= 0.0f) {
-    return ax::mojom::TextPosition::kNone;
-  }
-
-  // Must be short and substantially smaller in font size than the host run.
-  if (candidate.len > kMaxSuperOrSubScriptCharCount ||
-      candidate.style.font_size >=
-          host.style.font_size * kSmallTextFontSizeRatio) {
-    return ax::mojom::TextPosition::kNone;
-  }
-
-  // Must be horizontally adjacent to the host run, so that smaller text in a
-  // separate column, sidebar, or table cell on the same visual line is not
-  // misclassified.
-  const float horizontal_gap =
-      std::max(candidate.bounds.x() - host.bounds.right(),
-               host.bounds.x() - candidate.bounds.right());
-  if (horizontal_gap >
-      host.bounds.height() * kMaxSuperOrSubScriptHorizontalGapRatio) {
-    return ax::mojom::TextPosition::kNone;
-  }
-
-  const float candidate_top = candidate.bounds.y();
-  const float candidate_bottom = candidate.bounds.bottom();
-  const float candidate_mid = candidate.bounds.CenterPoint().y();
-
-  const float host_top = host.bounds.y();
-  const float host_bottom = host.bounds.bottom();
-  const float host_mid = host.bounds.CenterPoint().y();
-  const float tolerance =
-      host.bounds.height() * kSuperOrSubScriptVerticalToleranceRatio;
-
-  // Must be on the same visual line as the host run. A raised run whose glyph
-  // box ends at the host's top edge, such as a footnote marker, doesn't
-  // overlap the host vertically but is still on its line.
-  const bool is_raised_to_host_top =
-      candidate_top < host_top && candidate_bottom >= host_top - tolerance;
-  if (!is_raised_to_host_top &&
-      !DoBoundsOverlapOnLine(candidate_top, candidate.bounds.height(), host_top,
-                             host.bounds.height())) {
-    return ax::mojom::TextPosition::kNone;
-  }
-
-  // Superscript: vertical center sits above the host's vertical center, and
-  // bottom does not extend significantly past the host's vertical center.
-  // Bounds come from glyph boxes, so a smaller run on the host's baseline that
-  // lacks descenders while the host has a descender (e.g. 'p' or 'g') ends at
-  // the shared baseline rather than in the upper half of the host's box, and is
-  // not a superscript.
-  if (candidate_mid < host_mid && candidate_bottom <= host_mid + tolerance) {
-    return ax::mojom::TextPosition::kSuperscript;
-  }
-
-  // Subscript: vertical center sits below the host's vertical center, the top
-  // does not rise significantly above the host's top, and the bottom drops past
-  // the host's bottom. Bounds come from glyph boxes, so a run that merely sets
-  // smaller type on the host's baseline, such as an acronym in small caps,
-  // shares the host's bottom edge and is not a subscript.
-  if (candidate_mid > host_mid && candidate_top >= host_top - tolerance &&
-      candidate_bottom > host_bottom) {
-    return ax::mojom::TextPosition::kSubscript;
-  }
-
-  return ax::mojom::TextPosition::kNone;
-}
-
-// Returns whether `candidate` is raised like a superscript on `host`'s line,
-// e.g. a footnote marker or an accent emitted as its own run.
-bool IsSmallRaisedRun(const chrome_pdf::AccessibilityTextRunInfo& candidate,
-                      const chrome_pdf::AccessibilityTextRunInfo& host) {
-  return features::IsPdfAccessibilityHeuristicEnhancementsEnabled() &&
-         ClassifySuperOrSubScriptRelativeToHost(candidate, host) ==
-             ax::mojom::TextPosition::kSuperscript;
-}
-
-bool AreRunsOnSameLine(const chrome_pdf::AccessibilityTextRunInfo& run1,
-                       const chrome_pdf::AccessibilityTextRunInfo& run2) {
-  return DoBoundsOverlapOnLine(run1.bounds.y(), run1.bounds.height(),
-                               run2.bounds.y(), run2.bounds.height()) ||
-         IsSmallRaisedRun(run1, run2) || IsSmallRaisedRun(run2, run1);
-}
-
-// Returns the right edge of the visual line that starts with the text run at
-// `run_index`.
-float GetLineRightEdge(
-    base::span<const chrome_pdf::AccessibilityTextRunInfo> text_runs,
-    size_t run_index) {
-  const chrome_pdf::AccessibilityTextRunInfo& first = text_runs[run_index];
-  float right = first.bounds.right();
-  for (const auto& run : text_runs.subspan(run_index + 1)) {
-    if (!AreRunsOnSameLine(first, run)) {
-      break;
+// Returns the indices of the runs just before and after `text_run_index`.
+NeighborRunIndices GetNeighborRunIndices(const PageLayoutData& layout,
+                                         size_t text_run_index) {
+  NeighborRunIndices neighbors;
+  if (!layout.active_cell_text_run_indices.empty()) {
+    // A cell's runs may not be sequential on the page, so look up its
+    // neighbors within the cell.
+    const base::span<const size_t> cell_runs =
+        layout.active_cell_text_run_indices;
+    const auto it = std::ranges::lower_bound(cell_runs, text_run_index);
+    CHECK(it != cell_runs.end() && *it == text_run_index);
+    if (it != cell_runs.begin()) {
+      neighbors.previous = *std::prev(it);
     }
-    right = std::max(right, run.bounds.right());
+    if (std::next(it) != cell_runs.end()) {
+      neighbors.next = *std::next(it);
+    }
+    return neighbors;
   }
-  return right;
+  // A table ends the current block, so a run just outside a table isn't a
+  // neighbor of a run just inside it.
+  const base::flat_set<size_t>& table_runs = *layout.table_text_run_indices;
+  CHECK(!table_runs.contains(text_run_index));
+  if (text_run_index > 0 && !table_runs.contains(text_run_index - 1)) {
+    neighbors.previous = text_run_index - 1;
+  }
+  if (text_run_index + 1 < layout.text_runs.size() &&
+      !table_runs.contains(text_run_index + 1)) {
+    neighbors.next = text_run_index + 1;
+  }
+  return neighbors;
 }
 
 TextRunContext GetTextRunContext(const PageLayoutData& layout,
                                  size_t text_run_index) {
-  // A table ends the current block, so a run just inside a table isn't a
-  // neighbor of a run just outside it.
-  const base::flat_set<size_t>& table_runs = *layout.table_text_run_indices;
-  const bool is_table_run = table_runs.contains(text_run_index);
-  const bool has_previous =
-      text_run_index > 0 &&
-      table_runs.contains(text_run_index - 1) == is_table_run;
-  const size_t next_index = text_run_index + 1;
-  const bool has_next = next_index < layout.text_runs.size() &&
-                        table_runs.contains(next_index) == is_table_run;
+  const NeighborRunIndices neighbors =
+      GetNeighborRunIndices(layout, text_run_index);
   return {
       .run = raw_ref(layout.text_runs[text_run_index]),
-      .previous_run =
-          has_previous ? &layout.text_runs[text_run_index - 1] : nullptr,
-      .next_run = has_next ? &layout.text_runs[next_index] : nullptr,
+      .previous_run = neighbors.previous.has_value()
+                          ? &layout.text_runs[*neighbors.previous]
+                          : nullptr,
+      .next_run = neighbors.next.has_value()
+                      ? &layout.text_runs[*neighbors.next]
+                      : nullptr,
       .chars = GetTextRunChars(layout, text_run_index),
-      .next_chars = has_next
-                        ? GetTextRunChars(layout, next_index)
+      .next_chars = neighbors.next.has_value()
+                        ? GetTextRunChars(layout, *neighbors.next)
                         : base::span<const chrome_pdf::AccessibilityCharInfo>(),
+      .is_above_table =
+          layout.above_table_text_run_indices->contains(text_run_index),
   };
 }
 
@@ -1382,8 +1417,9 @@ HeadingClassifier GetHeadingClassifier(
       (uppercase_count > 0 && is_same_line &&
        CountAllUppercaseLetters(run_context.next_chars) > 0);
   if (style.font_size == page_properties.median_font_size) {
-    // If this is the last run of the page, label this body text.
-    if (!next_run) {
+    // If this is the last run of the page, label this body text. A run above a
+    // table has no `next_run` either, but it may be part of a table title.
+    if (!next_run && !run_context.is_above_table) {
       return HeadingClassifier::kNone;
     }
 
@@ -1397,6 +1433,16 @@ HeadingClassifier GetHeadingClassifier(
     // text. All caps text continuing onto a new line with the same style is
     // more likely a heading.
     if (!is_run_all_uppercase && !is_same_line && is_same_style) {
+      return HeadingClassifier::kNone;
+    }
+
+    // The last line of a table title has no `next_run`, so check whether it
+    // continues the line above it with the same style instead.
+    const chrome_pdf::AccessibilityTextRunInfo* previous_run =
+        run_context.previous_run;
+    if (!next_run && !is_run_all_uppercase && previous_run &&
+        !AreRunsOnSameLine(*previous_run, current_run) &&
+        AreStylesAndFontsEquivalent(previous_run->style, style)) {
       return HeadingClassifier::kNone;
     }
   }
@@ -2584,11 +2630,6 @@ void ConnectPreviousAndNextOnLine(ui::AXNodeData* previous_on_line_node,
                                      previous_on_line_node->id);
 }
 
-bool OverlapsHorizontally(const gfx::RectF& a, const gfx::RectF& b) {
-  return a.x() + kComparisonEpsilon < b.right() &&
-         b.x() + kComparisonEpsilon < a.right();
-}
-
 // Returns whether the candidate block at `candidate_index` was emitted before a
 // band block above it in the same column (overlapping it horizontally). Only
 // then must the band end above the candidate so sorting can move it. Otherwise
@@ -2776,6 +2817,112 @@ ui::AXNodeData* CreateTableStructureNode(PdfAccessibilityTreeBuilder& builder,
   return node;
 }
 
+// Returns whether `bounds` is right under one of `tables` with no text in
+// between. A label right under a table is more likely that table's caption.
+// Tables in `captioned_tables` don't count.
+bool IsBelowUncaptionedTable(
+    const gfx::RectF& bounds,
+    base::span<const HeuristicTable> tables,
+    const base::flat_set<const HeuristicTable*>& captioned_tables,
+    base::span<const chrome_pdf::AccessibilityTextRunInfo> text_runs) {
+  for (const HeuristicTable& table : tables) {
+    if (!captioned_tables.contains(&table) &&
+        table.bounds.bottom() <= bounds.y() + kComparisonEpsilon &&
+        OverlapsHorizontally(table.bounds, bounds) &&
+        !HasTextInGap(text_runs,
+                      gfx::RectF(table.bounds.x(), table.bounds.bottom(),
+                                 table.bounds.width(),
+                                 bounds.y() - table.bounds.bottom()))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Returns whether `bounds` is right above one of `tables` other than `table`
+// with no text in between, like a line holding the captions of 2 tables side by
+// side.
+bool IsAboveOtherTable(
+    const gfx::RectF& bounds,
+    const HeuristicTable& table,
+    base::span<const HeuristicTable> tables,
+    base::span<const chrome_pdf::AccessibilityTextRunInfo> text_runs) {
+  for (const HeuristicTable& other_table : tables) {
+    if (&other_table != &table &&
+        bounds.bottom() <= other_table.bounds.y() + kComparisonEpsilon &&
+        OverlapsHorizontally(other_table.bounds, bounds) &&
+        !HasTextInGap(text_runs,
+                      gfx::RectF(other_table.bounds.x(), bounds.bottom(),
+                                 other_table.bounds.width(),
+                                 other_table.bounds.y() - bounds.bottom()))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Returns whether the block starting at `block_start_text_run_index`, which
+// ends just before `table`, reads like the table's caption: it starts with a
+// word and a number, like "Table 1:", and it is right above the table with no
+// text in between. A block that is also right above another of `tables`, or
+// right under one that has no caption, is skipped, since it may belong to that
+// table. Any word works as the label, since a list of words like "Table" would
+// miss other languages, so a heading like "Chapter 3" right above a table also
+// becomes its caption. The label is checked across the whole block, since it
+// can be split into runs, like a bold "Table" followed by " 1:".
+// TODO(crbug.com/574033561): Monitor how often headings that aren't captions
+// are picked up, and narrow the label check if needed.
+bool IsTableCaption(
+    const PageLayoutData& layout,
+    const HeuristicTable& table,
+    base::span<const HeuristicTable> tables,
+    const base::flat_set<const HeuristicTable*>& captioned_tables,
+    size_t block_start_text_run_index) {
+  const size_t anchor = table.anchor_text_run_index;
+  if (anchor == 0 ||
+      !layout.above_table_text_run_indices->contains(anchor - 1)) {
+    return false;
+  }
+  const uint32_t block_chars_start =
+      layout.text_run_start_indices[block_start_text_run_index];
+  const uint32_t block_chars_end = layout.text_run_start_indices[anchor - 1] +
+                                   layout.text_runs[anchor - 1].len;
+  if (!StartsWithLabelAndNumber(layout.chars.subspan(
+          block_chars_start, block_chars_end - block_chars_start))) {
+    return false;
+  }
+  // The block's bottom is its lowest run rather than its last one, since the
+  // last run may be a footnote marker raised above the line.
+  gfx::RectF block_bounds;
+  for (const chrome_pdf::AccessibilityTextRunInfo& run :
+       layout.text_runs.subspan(block_start_text_run_index,
+                                anchor - block_start_text_run_index)) {
+    block_bounds.Union(run.bounds);
+  }
+  // Text between the block and the table, such as a subheading that comes later
+  // in text order, means the block isn't the caption.
+  return OverlapsHorizontally(block_bounds, table.bounds) &&
+         !HasTextInGap(layout.text_runs,
+                       gfx::RectF(table.bounds.x(), block_bounds.bottom(),
+                                  table.bounds.width(),
+                                  table.bounds.y() - block_bounds.bottom())) &&
+         !IsBelowUncaptionedTable(block_bounds, tables, captioned_tables,
+                                  layout.text_runs) &&
+         !IsAboveOtherTable(block_bounds, table, tables, layout.text_runs);
+}
+
+// Turns `block_node` into the caption of `table_node`. `table_node` must have
+// been created before `block_node`, since `ui::AXTree` requires parents to come
+// before their children.
+void MakeTableCaption(ui::AXNodeData& block_node, ui::AXNodeData& table_node) {
+  block_node.role = ax::mojom::Role::kCaption;
+  block_node.RemoveIntAttribute(ax::mojom::IntAttribute::kHierarchicalLevel);
+  block_node.AddStringAttribute(ax::mojom::StringAttribute::kHtmlTag,
+                                "caption");
+  table_node.child_ids.insert(table_node.child_ids.begin(), block_node.id);
+  table_node.relative_bounds.bounds.Union(block_node.relative_bounds.bounds);
+}
+
 // Adds the indices of the text runs in `range` to `indices`. Ignores runs at or
 // past `text_run_count`.
 void AppendTextRunRange(const chrome_pdf::AccessibilityTextRunRangeInfo& range,
@@ -2847,10 +2994,10 @@ void RecordTableDetectionLimitExceeded(TableDetectionLimitExceeded limit) {
       "Accessibility.PdfHeuristics.TableDetectionLimitExceeded", limit);
 }
 
-// Detects grid tables on the page and collects the text runs in them. Skips
-// tables with a run covered by a link, highlight, or graphic. Returns no
-// tables when heuristic enhancements are disabled or the page has no text.
-// Records table metrics.
+// Detects grid tables on the page and collects the text runs in them and the
+// runs just above them. Skips tables with a run covered by a link, highlight,
+// or graphic. Returns no tables when heuristic enhancements are disabled or the
+// page has no text. Records table metrics.
 PageTables ComputePageTables(
     const PdfAccessibilityTreeBuilder& builder,
     const std::vector<chrome_pdf::AccessibilityFormGraphicInfo>& graphics) {
@@ -2910,6 +3057,8 @@ PageTables ComputePageTables(
   }
   result.table_text_run_indices =
       base::flat_set<size_t>(std::move(table_text_run_indices));
+  result.above_table_text_run_indices = GetAboveTableTextRunIndices(
+      result.tables, result.table_text_run_indices, builder.text_runs());
   return result;
 }
 
@@ -3151,24 +3300,17 @@ PdfAccessibilityTreeBuilderHeuristic::PdfAccessibilityTreeBuilderHeuristic(
           .text_run_start_indices = builder.text_run_start_indices(),
           .table_text_run_indices =
               raw_ref(page_tables_.table_text_run_indices),
+          .above_table_text_run_indices =
+              raw_ref(page_tables_.above_table_text_run_indices),
       } {}
 
 PdfAccessibilityTreeBuilderHeuristic::~PdfAccessibilityTreeBuilderHeuristic() =
     default;
 
 void PdfAccessibilityTreeBuilderHeuristic::BuildPageTree() {
-  std::optional<float> min_heading_ratio;
-  std::optional<float> max_heading_ratio;
-  absl::Cleanup run_on_exit = [&min_heading_ratio, &max_heading_ratio] {
-    if (features::IsPdfAccessibilityHeuristicEnhancementsEnabled() &&
-        min_heading_ratio.has_value() && max_heading_ratio.has_value()) {
-      RecordHeadingToBodySizeRatioHistogram(
-          "Accessibility.PdfHeuristics.HeadingToBodySizeRatioMax",
-          static_cast<int>(std::round(*max_heading_ratio * 100.0f)));
-      RecordHeadingToBodySizeRatioHistogram(
-          "Accessibility.PdfHeuristics.HeadingToBodySizeRatioMin",
-          static_cast<int>(std::round(*min_heading_ratio * 100.0f)));
-    }
+  std::vector<HeadingMetricsData> heading_metrics_data;
+  absl::Cleanup run_on_exit = [&heading_metrics_data] {
+    RecordHeadingMetrics(heading_metrics_data);
   };
 
   const gfx::RectF& page_bounds = builder_->page_node()->relative_bounds.bounds;
@@ -3185,6 +3327,8 @@ void PdfAccessibilityTreeBuilderHeuristic::BuildPageTree() {
                                      page_bounds);
 
   ui::AXNodeData* block_node = nullptr;
+  // The index of the text run that `block_node` starts with.
+  size_t block_start_text_run_index = 0;
   // Blocks that are direct children of the page node, with each `kList` in
   // place of its `kListItem` blocks.
   std::vector<ui::AXNodeData*> block_nodes;
@@ -3202,6 +3346,8 @@ void PdfAccessibilityTreeBuilderHeuristic::BuildPageTree() {
 #endif
   // Index into `page_tables_.tables` of the next table to add.
   size_t next_table_index = 0;
+  // Tables in `page_tables_.tables` given a caption.
+  base::flat_set<const HeuristicTable*> captioned_tables;
   // Build the tables before the blocks around them, so that a block can later
   // be moved into a table. `ui::AXTree` requires parents to come before their
   // children.
@@ -3217,6 +3363,8 @@ void PdfAccessibilityTreeBuilderHeuristic::BuildPageTree() {
     // so the paragraph code below is skipped.
     if (page_layout_.table_text_run_indices->contains(text_run_index)) {
       BuildStaticNode(&static_text_state);
+      // The block that ends just before a table may be its caption.
+      ui::AXNodeData* block_before_table = block_node;
       block_node = nullptr;
       previous_on_line_node = nullptr;
       current_heading_classifier = HeadingClassifier::kNone;
@@ -3231,8 +3379,24 @@ void PdfAccessibilityTreeBuilderHeuristic::BuildPageTree() {
       if (next_table_index < page_tables_.tables.size() &&
           page_tables_.tables[next_table_index].anchor_text_run_index ==
               text_run_index) {
+        const HeuristicTable& table = page_tables_.tables[next_table_index];
         ui::AXNodeData* table_node = table_nodes[next_table_index++];
-        builder_->page_node()->child_ids.push_back(table_node->id);
+        std::vector<ui::AXNodeID>& page_child_ids =
+            builder_->page_node()->child_ids;
+        if (block_before_table &&
+            std::ranges::contains(kTableCaptionCandidateRoles,
+                                  block_before_table->role) &&
+            IsTableCaption(page_layout_, table, page_tables_.tables,
+                           captioned_tables, block_start_text_run_index)) {
+          // Paragraphs and headings are added to both lists when created.
+          CHECK_EQ(block_nodes.back(), block_before_table);
+          CHECK_EQ(page_child_ids.back(), block_before_table->id);
+          page_child_ids.pop_back();
+          block_nodes.pop_back();
+          MakeTableCaption(*block_before_table, *table_node);
+          captioned_tables.insert(&table);
+        }
+        page_child_ids.push_back(table_node->id);
         block_nodes.push_back(table_node);
       }
       continue;
@@ -3289,6 +3453,7 @@ void PdfAccessibilityTreeBuilderHeuristic::BuildPageTree() {
       BlockLevelNodeResult result = CreateBlockLevelNode(
           text_run_index, page_properties, current_graphic);
       block_node = result.node;
+      block_start_text_run_index = text_run_index;
       current_heading_classifier = result.heading_classifier;
       list_marker_kind = result.list_marker_kind;
       block_starts_with_superscript_marker =
@@ -3311,17 +3476,15 @@ void PdfAccessibilityTreeBuilderHeuristic::BuildPageTree() {
 
       if (features::IsPdfAccessibilityHeuristicEnhancementsEnabled() &&
           current_heading_classifier != HeadingClassifier::kNone) {
-        base::UmaHistogramEnumeration(
-            "Accessibility.PdfHeuristics.HeadingClassifier",
-            current_heading_classifier);
+        std::optional<float> size_ratio;
         if (page_properties.median_font_size > 0) {
-          float ratio =
+          size_ratio =
               text_run.style.font_size / page_properties.median_font_size;
-          min_heading_ratio =
-              std::min(min_heading_ratio.value_or(ratio), ratio);
-          max_heading_ratio =
-              std::max(max_heading_ratio.value_or(ratio), ratio);
         }
+        heading_metrics_data.push_back(
+            {.node = raw_ref(*block_node),
+             .classifier = current_heading_classifier,
+             .size_ratio = size_ratio});
       }
     }
 
@@ -3551,6 +3714,16 @@ void PdfAccessibilityTreeBuilderHeuristic::BuildPageTree() {
                        : nullptr;
     }
     RecordHeaderFooterLocationHistograms(block_nodes, page_properties);
+#if BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)
+    // Pages OCR'd by Chrome don't add their images to the tree.
+    const bool should_record_image_metrics = !has_ocr_text;
+#else
+    constexpr bool should_record_image_metrics = true;
+#endif
+    if (should_record_image_metrics) {
+      RecordHeuristicImageMetrics(images, builder_->text_runs(), page_bounds,
+                                  page_properties);
+    }
   }
 
 #if BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)
@@ -4181,6 +4354,9 @@ ui::AXNodeData* PdfAccessibilityTreeBuilderHeuristic::BuildTableNode(
       ui::AXNodeData* cell_node = CreateTableStructureNode(
           *builder_, ax::mojom::Role::kCell, "td", cell.bounds);
       row_node->child_ids.push_back(cell_node->id);
+
+      base::AutoReset<base::raw_span<const size_t>> scoped_cell(
+          &page_layout_.active_cell_text_run_indices, cell.text_run_indices);
 
       // Add the cell's text runs in order. Like in a paragraph, runs on the
       // same line are linked as previous and next on line.

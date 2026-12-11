@@ -7,6 +7,7 @@ package org.chromium.chrome.browser.appearance.settings;
 import static org.mockito.Mockito.anyInt;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -46,9 +47,7 @@ import org.chromium.components.bookmarks.BookmarkBarVisibilityState;
 import org.chromium.components.browser_ui.settings.BlankUiTestActivitySettingsTestRule;
 import org.chromium.components.feature_engagement.EventConstants;
 import org.chromium.components.feature_engagement.Tracker;
-import org.chromium.components.prefs.PrefChangeRegistrar;
 import org.chromium.components.prefs.PrefChangeRegistrar.PrefObserver;
-import org.chromium.components.prefs.PrefChangeRegistrarJni;
 import org.chromium.components.prefs.PrefService;
 import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.components.user_prefs.UserPrefsJni;
@@ -69,11 +68,11 @@ public class BookmarkBarSettingsFragmentTest {
 
     @Rule public final MockitoRule mMockitoRule = MockitoJUnit.rule();
 
-    @Mock private PrefChangeRegistrar.Natives mPrefChangeRegistrarJni;
-    @Mock private PrefService mPrefService;
     @Mock private Profile mProfile;
     @Mock private Tracker mTracker;
     @Mock private UserPrefs.Natives mUserPrefsJni;
+
+    private final PrefService mPrefService = spy(PrefService.createForTesting());
 
     private Set<PrefObserver> mBookmarkBarSettingObserverCache;
     private SettableNonNullObservableSupplier<Integer> mBookmarkBarSettingSupplier;
@@ -88,7 +87,6 @@ public class BookmarkBarSettingsFragmentTest {
         TrackerFactory.setTrackerForTests(mTracker);
 
         // Set up natives.
-        PrefChangeRegistrarJni.setInstanceForTesting(mPrefChangeRegistrarJni);
         UserPrefsJni.setInstanceForTesting(mUserPrefsJni);
         BookmarkBarUtils.setDeviceBookmarkBarCompatibleForTesting(true);
 
@@ -118,7 +116,6 @@ public class BookmarkBarSettingsFragmentTest {
 
     @AfterClass
     public static void tearDown() {
-        PrefChangeRegistrarJni.setInstanceForTesting(null);
         UserPrefsJni.setInstanceForTesting(null);
         BookmarkBarUtils.setDeviceBookmarkBarCompatibleForTesting(null);
         TrackerFactory.setTrackerForTests(null);
@@ -212,6 +209,7 @@ public class BookmarkBarSettingsFragmentTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     BookmarkBarUtils.setDevicePrefBookmarkBarVisibilityState(
+                            mProfile,
                             BookmarkBarVisibilityState.ALWAYS_SHOW,
                             BookmarkBarSettingChangeOrigin.APPEARANCE_SETTINGS);
                 });
@@ -230,7 +228,8 @@ public class BookmarkBarSettingsFragmentTest {
         Assert.assertEquals(
                 BookmarkBarVisibilityState.ONLY_SHOW_ON_NTP,
                 BookmarkBarUtils.getDevicePrefBookmarkBarVisibilityState(mProfile));
-        Assert.assertTrue(BookmarkBarUtils.hasUserSetDevicePrefBookmarkBarVisibilityState());
+        Assert.assertTrue(
+                BookmarkBarUtils.hasUserSetDevicePrefBookmarkBarVisibilityState(mProfile));
 
         ThreadUtils.runOnUiThreadBlocking(
                 bookmarkBarPref.getAlwaysHideButtonForTesting()::performClick);
@@ -238,7 +237,8 @@ public class BookmarkBarSettingsFragmentTest {
         Assert.assertEquals(
                 BookmarkBarVisibilityState.ALWAYS_HIDE,
                 BookmarkBarUtils.getDevicePrefBookmarkBarVisibilityState(mProfile));
-        Assert.assertTrue(BookmarkBarUtils.hasUserSetDevicePrefBookmarkBarVisibilityState());
+        Assert.assertTrue(
+                BookmarkBarUtils.hasUserSetDevicePrefBookmarkBarVisibilityState(mProfile));
 
         ThreadUtils.runOnUiThreadBlocking(
                 bookmarkBarPref.getAlwaysShowButtonForTesting()::performClick);
@@ -246,7 +246,8 @@ public class BookmarkBarSettingsFragmentTest {
         Assert.assertEquals(
                 BookmarkBarVisibilityState.ALWAYS_SHOW,
                 BookmarkBarUtils.getDevicePrefBookmarkBarVisibilityState(mProfile));
-        Assert.assertTrue(BookmarkBarUtils.hasUserSetDevicePrefBookmarkBarVisibilityState());
+        Assert.assertTrue(
+                BookmarkBarUtils.hasUserSetDevicePrefBookmarkBarVisibilityState(mProfile));
     }
 
     @Test
@@ -256,6 +257,7 @@ public class BookmarkBarSettingsFragmentTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     BookmarkBarUtils.setDevicePrefBookmarkBarVisibilityState(
+                            mProfile,
                             BookmarkBarVisibilityState.ALWAYS_SHOW,
                             BookmarkBarSettingChangeOrigin.APPEARANCE_SETTINGS);
                 });
@@ -271,6 +273,7 @@ public class BookmarkBarSettingsFragmentTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () ->
                         BookmarkBarUtils.setDevicePrefBookmarkBarVisibilityState(
+                                mProfile,
                                 BookmarkBarVisibilityState.ONLY_SHOW_ON_NTP,
                                 BookmarkBarSettingChangeOrigin.APPEARANCE_SETTINGS));
         Assert.assertTrue(bookmarkBarPref.getOnlyShowOnNtpButtonForTesting().isChecked());
@@ -278,6 +281,7 @@ public class BookmarkBarSettingsFragmentTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () ->
                         BookmarkBarUtils.setDevicePrefBookmarkBarVisibilityState(
+                                mProfile,
                                 BookmarkBarVisibilityState.ALWAYS_HIDE,
                                 BookmarkBarSettingChangeOrigin.APPEARANCE_SETTINGS));
         Assert.assertTrue(bookmarkBarPref.getAlwaysHideButtonForTesting().isChecked());
@@ -285,6 +289,7 @@ public class BookmarkBarSettingsFragmentTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () ->
                         BookmarkBarUtils.setDevicePrefBookmarkBarVisibilityState(
+                                mProfile,
                                 BookmarkBarVisibilityState.ALWAYS_SHOW,
                                 BookmarkBarSettingChangeOrigin.APPEARANCE_SETTINGS));
         Assert.assertTrue(bookmarkBarPref.getAlwaysShowButtonForTesting().isChecked());

@@ -53,6 +53,14 @@ import {installContextMenuToggleCloseListeners, PostMenuHoverSuppressor} from '.
 // engine's icon and when there is no default search engine.
 const LOUPE_ICON = '//resources/cr_components/searchbox/icons/search_cr23.svg';
 
+export function getSearchEngineIconPath(
+    info: SearchEngineInfo|null|undefined, isDarkMode: boolean): string {
+  if (!info) {
+    return LOUPE_ICON;
+  }
+  return isDarkMode ? info.darkModeIconPath : info.iconPath;
+}
+
 // Default hold and cross-fade durations for rotating placeholder hints,
 // aligned with NTP Realbox's cycling placeholder config (2000ms hold, 250ms
 // fade).
@@ -139,7 +147,7 @@ export class OmniboxEverywhereOmniboxElement extends
         reflect: true,
       },
       searchEngineInfo: {type: Object},
-      isDarkMode_: {type: Boolean},
+      isDarkMode: {type: Boolean},
       searchboxVoiceSearchEnabled_: {
         type: Boolean,
         reflect: true,
@@ -244,7 +252,7 @@ export class OmniboxEverywhereOmniboxElement extends
   // (loupe, no placeholder) and voice search stays available. Null when there
   // is no default search engine (e.g. disabled by policy).
   accessor searchEngineInfo: SearchEngineInfo|null|undefined = undefined;
-  private accessor isDarkMode_: boolean = false;
+  accessor isDarkMode: boolean = false;
   protected accessor searchboxVoiceSearchEnabled_: boolean =
       loadTimeData.getBoolean('searchboxVoiceSearch');
   protected accessor searchboxLensSearchEnabled_: boolean =
@@ -277,9 +285,8 @@ export class OmniboxEverywhereOmniboxElement extends
   private currentCyclerInputEl_: HTMLInputElement|HTMLTextAreaElement|null =
       null;
   private isPlaceholderCycling_: boolean = false;
-  private darkModeMediaQuery_: MediaQueryList =
-      window.matchMedia('(prefers-color-scheme: dark)');
   private eventTracker_: EventTracker = new EventTracker();
+  private registeredLensButton_: HTMLElement|null = null;
 
   constructor() {
     super();
@@ -315,10 +322,7 @@ export class OmniboxEverywhereOmniboxElement extends
 
   override connectedCallback() {
     super.connectedCallback();
-    this.updateDarkMode_();
     document.addEventListener('visibilitychange', this.onVisibilityChange_);
-    this.eventTracker_.add(
-        this.darkModeMediaQuery_, 'change', () => this.updateDarkMode_());
     this.eventTracker_.add(
         document, 'visibilitychange', () => this.updatePlaceholderCycler_());
     this.autocompleteResultChangedListenerId_ =
@@ -349,9 +353,13 @@ export class OmniboxEverywhereOmniboxElement extends
         this.callbackRouter_.onScreenshotMenuClosed.addListener(() => {
           this.isScreenshotMenuOpen = false;
         });
-    this.pageHandler_.getInputState().then((response) => {
-      this.inputState_ = response.state;
-    });
+    // The handler is refused when this page isn't hosted in the popup.
+    this.pageHandler_.getInputState()
+        .then((response) => {
+          this.inputState_ = response.state;
+        })
+        .catch(() => {});
+    this.updateLensHelpBubbleRegistration_();
   }
 
   override disconnectedCallback() {
@@ -390,6 +398,7 @@ export class OmniboxEverywhereOmniboxElement extends
     }
     this.placeholderCycler_?.stop();
     this.isPlaceholderCycling_ = false;
+    this.registeredLensButton_ = null;
   }
 
   override willUpdate(changedProperties: PropertyValues<this>) {
@@ -414,19 +423,6 @@ export class OmniboxEverywhereOmniboxElement extends
     super.firstUpdated(changedProperties);
     this.$.lensPlaceholder.innerHTML = this.i18nAdvanced(
         'searchBoxHintLens', {substitutions: ['<span></span>']});
-    const lensButton =
-        this.shadowRoot?.querySelector<HTMLElement>('#lensSearchButton');
-    if (lensButton) {
-      this.registerHelpBubble(
-          'kOmniboxEverywhereLensButtonElementId', lensButton, {
-            onHelpBubbleShown: () => {
-              this.isLensHelpBubbleShowing = true;
-            },
-            onHelpBubbleHidden: () => {
-              this.isLensHelpBubbleShowing = false;
-            },
-          });
-    }
     installContextMenuToggleCloseListeners(
         this.shadowRoot, () => this.omniboxEverywhereUnboundedEnabled,
         () => this.getContextEntrypoint_(), () => this.isContextMenuOpen,
@@ -435,6 +431,7 @@ export class OmniboxEverywhereOmniboxElement extends
 
   override updated(changedProperties: PropertyValues<this>) {
     super.updated(changedProperties);
+    this.updateLensHelpBubbleRegistration_();
     if (changedProperties.has('multiLineEnabled') ||
         this.$.input?.isUpdatePending) {
       this.$.input.updateComplete.then(() => {
@@ -445,6 +442,36 @@ export class OmniboxEverywhereOmniboxElement extends
       return;
     }
     this.updatePlaceholderCycler_();
+  }
+
+  // Keep the Lens help-bubble anchor synced with the conditionally rendered
+  // `#lensSearchButton`. Leaving a detached button registered causes
+  // `HelpBubbleController.show()` to insert `<help-bubble>` into detached DOM
+  // and throw when `focus()` accesses `this.$.buttons`.
+  private updateLensHelpBubbleRegistration_() {
+    const lensButton =
+        this.shadowRoot?.querySelector<HTMLElement>('#lensSearchButton') ??
+        null;
+    if (lensButton === this.registeredLensButton_) {
+      return;
+    }
+    if (this.registeredLensButton_) {
+      this.hideHelpBubble('kOmniboxEverywhereLensButtonElementId');
+      this.unregisterHelpBubble('kOmniboxEverywhereLensButtonElementId');
+      this.registeredLensButton_ = null;
+    }
+    if (lensButton) {
+      this.registerHelpBubble(
+          'kOmniboxEverywhereLensButtonElementId', lensButton, {
+            onHelpBubbleShown: () => {
+              this.isLensHelpBubbleShowing = true;
+            },
+            onHelpBubbleHidden: () => {
+              this.isLensHelpBubbleShowing = false;
+            },
+          });
+      this.registeredLensButton_ = lensButton;
+    }
   }
 
   focusInput() {
@@ -646,11 +673,7 @@ export class OmniboxEverywhereOmniboxElement extends
   }
 
   protected searchboxIcon_(): string {
-    if (!this.searchEngineInfo) {
-      return LOUPE_ICON;
-    }
-    return this.isDarkMode_ ? this.searchEngineInfo.darkModeIconPath :
-                              this.searchEngineInfo.iconPath;
+    return getSearchEngineIconPath(this.searchEngineInfo, this.isDarkMode);
   }
 
   protected showVoiceSearchButton_(): boolean {
@@ -659,10 +682,6 @@ export class OmniboxEverywhereOmniboxElement extends
 
   protected showLensSearchButton_(): boolean {
     return this.isFuseboxEnabled && this.searchboxLensSearchEnabled_;
-  }
-
-  private updateDarkMode_() {
-    this.isDarkMode_ = this.darkModeMediaQuery_.matches;
   }
 
   protected computePlaceholderText_(): string {

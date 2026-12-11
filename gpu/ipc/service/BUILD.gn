@@ -33,7 +33,6 @@ component("service") {
     "gpu_channel_manager_delegate.h",
     "gpu_channel_shared_image_interface.cc",
     "gpu_channel_shared_image_interface.h",
-    "gpu_config.h",
     "gpu_init.cc",
     "gpu_init.h",
     "gpu_init_2.cc",
@@ -122,6 +121,7 @@ component("service") {
       "image_transport_surface_overlay_mac.mm",
     ]
     deps += [ "//ui/accelerated_widget_mac" ]
+    frameworks = [ "IOSurface.framework" ]
     if (is_mac) {
       sources += [ "image_transport_surface_mac.mm" ]
       deps += [
@@ -129,9 +129,8 @@ component("service") {
         "//ui/display/types",
       ]
       lib_dirs = [ "$mac_sdk_path/usr/lib" ]
-      frameworks = [
+      frameworks += [
         "CoreGraphics.framework",
-        "IOSurface.framework",
         "OpenGL.framework",
         "QuartzCore.framework",
       ]

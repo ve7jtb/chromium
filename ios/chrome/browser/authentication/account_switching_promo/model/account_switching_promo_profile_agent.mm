@@ -32,6 +32,8 @@
 #import "components/supervised_user/core/browser/family_link_user_capabilities.h"
 #import "google_apis/gaia/core_account_id.h"
 #import "google_apis/gaia/gaia_id.h"
+#import "ios/chrome/app/application_delegate/app_state.h"
+#import "ios/chrome/app/application_delegate/app_state_observer.h"
 #import "ios/chrome/app/profile/profile_init_stage.h"
 #import "ios/chrome/app/profile/profile_state.h"
 #import "ios/chrome/app/profile/profile_state_observer.h"
@@ -45,12 +47,11 @@
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
 #import "ios/chrome/browser/shared/model/profile/profile_ios_util.h"
 #import "ios/chrome/browser/signin/model/account_preview_data_service_factory.h"
-#import "ios/chrome/browser/signin/model/authentication_service.h"
-#import "ios/chrome/browser/signin/model/authentication_service_factory.h"
 #import "ios/chrome/browser/signin/model/chrome_account_manager_service.h"
 #import "ios/chrome/browser/signin/model/chrome_account_manager_service_factory.h"
 #import "ios/chrome/browser/signin/model/identity_manager_factory.h"
 #import "ios/chrome/browser/signin/model/system_identity.h"
+#import "ios/chrome/browser/signin/model/system_identity_util.h"
 
 namespace {
 constexpr base::TimeDelta kMinDaysSinceLastSignin = base::Days(28);
@@ -61,7 +62,8 @@ constexpr base::TimeDelta kMinDaysSinceLastSignin = base::Days(28);
 BOOL gPromoAlreadyEvaluated = NO;
 }  // namespace
 
-@interface AccountSwitchingPromoProfileAgent () <IdentityManagerObserving>
+@interface AccountSwitchingPromoProfileAgent () <AppStateObserver,
+                                                 IdentityManagerObserving>
 @end
 
 @implementation AccountSwitchingPromoProfileAgent {
@@ -94,14 +96,19 @@ BOOL gPromoAlreadyEvaluated = NO;
   if (!accountPreviewDataService) {
     return nil;
   }
-  AuthenticationService* authService =
-      AuthenticationServiceFactory::GetForProfile(profile);
-  id<SystemIdentity> primaryIdentity = authService->GetPrimaryIdentity();
-  if (!primaryIdentity || authService->HasPrimaryIdentityManaged()) {
-    return nil;
-  }
   signin::IdentityManager* identityManager =
       IdentityManagerFactory::GetForProfile(profile);
+  ChromeAccountManagerService* accountManagerService =
+      ChromeAccountManagerServiceFactory::GetForProfile(profile);
+  id<SystemIdentity> primaryIdentity =
+      GetPrimarySystemIdentity(identityManager, accountManagerService);
+  if (!primaryIdentity ||
+      identityManager
+              ->FindExtendedAccountInfo(identityManager->GetPrimaryAccountInfo(
+                  signin::ConsentLevel::kSignin))
+              .IsManaged() == signin::Tribool::kTrue) {
+    return nil;
+  }
   if (supervised_user::IsPrimaryAccountSubjectToParentalControls(
           identityManager) != signin::Tribool::kFalse) {
     return nil;
@@ -118,8 +125,8 @@ BOOL gPromoAlreadyEvaluated = NO;
     return nil;
   }
   id<SystemIdentity> targetIdentity =
-      ChromeAccountManagerServiceFactory::GetForProfile(profile)
-          ->GetIdentityOnDeviceWithGaiaID(switchingPref->gaia_id);
+      accountManagerService->GetIdentityOnDeviceWithGaiaID(
+          switchingPref->gaia_id);
   if (!targetIdentity || targetIdentity.gaiaId == primaryIdentity.gaiaId) {
     // Early return: no distinct switching candidate identity in the profile.
     return nil;
@@ -139,11 +146,13 @@ BOOL gPromoAlreadyEvaluated = NO;
 #pragma mark - ObservingProfileAgent
 
 - (void)setProfileState:(ProfileState*)profileState {
-  [super setProfileState:profileState];
   if (!profileState) {
-    // The agent was removed from its profile state.
+    // The agent is being removed from its profile state. Clear observers before
+    // `[super setProfileState:nil]` clears `self.profileState` so
+    // `self.profileState.appState` is still available.
     [self profileDestroyed];
   }
+  [super setProfileState:profileState];
 }
 
 #pragma mark - ProfileStateObserver
@@ -166,6 +175,12 @@ BOOL gPromoAlreadyEvaluated = NO;
     [self maybeRecordRetentionMetrics];
   }
   [self maybeEvaluatePromoAtStartup];
+}
+
+#pragma mark - AppStateObserver
+
+- (void)appStateWillSwitchProfile:(AppState*)appState {
+  [self deregisterPromoIfIneligible];
 }
 
 #pragma mark - IdentityManagerObserving
@@ -233,6 +248,7 @@ BOOL gPromoAlreadyEvaluated = NO;
                                  [agent deregisterPromoIfIneligible];
                                },
                                weakSelf));
+  [self.profileState.appState addObserver:self];
   _profileDestroyedSubscription =
       profile->RegisterProfileDestroyedCallback(base::BindOnce(
           [](AccountSwitchingPromoProfileAgent* agent) {
@@ -241,12 +257,13 @@ BOOL gPromoAlreadyEvaluated = NO;
           weakSelf));
 }
 
-// Clears all profile-scoped observers when the profile is destroyed or when the
-// agent is removed from its profile state.
+// Clears all profile-scoped and app-state observers when the profile is
+// destroyed or when the agent is removed from its profile state.
 - (void)profileDestroyed {
   _profileDestroyedSubscription = {};
   _prefChangeRegistrar.RemoveAll();
   _identityManagerObserver.reset();
+  [self.profileState.appState removeObserver:self];
 }
 
 // Returns whether the profile is currently the personal profile (`YES` if
@@ -324,9 +341,9 @@ BOOL gPromoAlreadyEvaluated = NO;
   }
 
   ProfileIOS* profile = self.profileState.profile;
-  id<SystemIdentity> primaryIdentity =
-      AuthenticationServiceFactory::GetForProfile(profile)
-          ->GetPrimaryIdentity();
+  id<SystemIdentity> primaryIdentity = GetPrimarySystemIdentity(
+      IdentityManagerFactory::GetForProfile(profile),
+      ChromeAccountManagerServiceFactory::GetForProfile(profile));
   signin::MaybeRecordAccountSwitchingRetention(
       *profile->GetPrefs(),
       primaryIdentity ? primaryIdentity.gaiaId : GaiaId());
@@ -334,6 +351,11 @@ BOOL gPromoAlreadyEvaluated = NO;
 
 // Returns whether the promo may be offered for the current primary account.
 - (BOOL)isPromoEligible {
+  if (self.profileState.appState.hasSwitchedProfile) {
+    // A profile switch occurred during this Chrome run; do not show the promo
+    // right after the switch, even when the 28-day cooldown is skipped.
+    return NO;
+  }
   id<SystemIdentity> targetIdentity = self.targetIdentity;
   if (!targetIdentity) {
     // The profile or primary account is ineligible, or there is no distinct
@@ -343,9 +365,9 @@ BOOL gPromoAlreadyEvaluated = NO;
   // `targetIdentity` is non-nil only if the profile is loaded and has a
   // primary identity.
   ProfileIOS* profile = self.profileState.profile;
-  id<SystemIdentity> primaryIdentity =
-      AuthenticationServiceFactory::GetForProfile(profile)
-          ->GetPrimaryIdentity();
+  id<SystemIdentity> primaryIdentity = GetPrimarySystemIdentity(
+      IdentityManagerFactory::GetForProfile(profile),
+      ChromeAccountManagerServiceFactory::GetForProfile(profile));
 
   if (switches::kEnableAccountPreviewSwitchingAccountSkipCooldown.Get()) {
     return YES;

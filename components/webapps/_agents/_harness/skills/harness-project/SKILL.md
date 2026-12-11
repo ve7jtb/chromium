@@ -35,22 +35,23 @@ the human:
    defects, such as representable invalid states or repeated manual fixes.
 2. **Verify Assumptions:** Use a read-only subagent (or direct investigation) to
    verify non-obvious IPC, threading, or platform assumptions.
-3. **Draft and Critique:** Follow [DESIGNS.md](../../DESIGNS.md) and
-   [harness-doc-writer](../harness-doc-writer/SKILL.md) to draft the Design, run
-   adversarial critique with `chromium_design_reviewer`, and prune obvious prose
-   while keeping brief context on cross-references.
+3. **Draft and Critique:** Follow [DESIGNS.md](../../DESIGNS.md) and the Fresh
+   Review Gate in [harness-doc-writer](../harness-doc-writer/SKILL.md) to draft
+   the Design and run its fresh `chromium_design_reviewer` pass.
 4. **Human Gate:** Stop for human review (and Gerrit review if uploaded) until
    approved.
 
 ## Phase 2: Autonomous Execution Planning
 
-Once the Design is approved, author the Plan using the
-[Execution Plan template](../../PLANS.md) and the
-[harness-doc-writer](../harness-doc-writer/SKILL.md) workflow. Skip human review
-unless the user asked for a Plan check. Have `chromium_design_reviewer` review
-the Plan (including the **Testability** and **Reviewability** principles in the
-template), and iterate until approved. If planning exposes a Design flaw or a
-simpler Design, return to Phase 1.
+Once the Design is approved, author the Plan using [PLANS.md](../../PLANS.md)
+and follow the Fresh Review Gate in
+[harness-doc-writer](../harness-doc-writer/SKILL.md) with a fresh
+`chromium_design_reviewer` pass (checking `PLANS.md` and
+[REVIEWS.md](../../REVIEWS.md) milestone CL-split and testability criteria).
+`Changes requested` (once applied), `Nits`, and open clarifying questions
+outside `Blocking` do not require another fresh review round or pause autonomous
+execution; skip human Plan review unless requested, and return to Phase 1 if
+planning exposes a Design flaw or a simpler Design.
 
 ## Phase 3: Inner Loop: Serial Stacked-Branch Execution
 
@@ -61,16 +62,18 @@ Execute dependent milestones serially so each builds on a verified parent:
    `git branch --set-upstream-to=<parent-branch>`.
 2. **Implement:** Have a write-enabled subagent (or the primary agent if none is
    available) write code and tests, build (`autoninja`), run
-   `tools/autotest.py --run-all`, and format (`git cl format`). Stage explicit
-   file paths rather than `git add -u` or `git commit -a`.
+   `tools/autotest.py -C out/<Dir> --run-all <test-files>`, and format
+   (`git cl format`). Stage explicit file paths rather than `git add -u` or
+   `git commit -a`.
 3. **Commit & Presubmit:** Commit staged paths following the project's CL title
    and description conventions (see the project's dev skill or `AGENTS.md`),
    then run `git cl presubmit -u --force`.
 4. **Escalate Stalls:** If an implementer stalls twice on the same obstacle, try
    a stronger model or take over directly.
 5. **Code Review:** Run `code_reviewer` on the full `HEAD` diff for correctness,
-   Design fit, refactors, and simpler or clearer alternatives. Route fixes to
-   the implementer until approved.
+   Design fit, refactors, and simpler or clearer alternatives. As secondary
+   context, ask it to flag weakened or bypassed existing tests and dropped
+   Design invariants or gotchas. Route fixes to the implementer until approved.
 6. **Update Plan:** Update checkboxes, `Surprises & Discoveries`, and
    `Decision Log` after each milestone.
 
@@ -85,14 +88,14 @@ structural snag. Run `code_reviewer` at the chain tip to inspect `git log` and
 `chromium_design_reviewer`):
 
 1. **Design Fit:** Does the Design hold against code reality, edge cases, memory
-   footprint, and binary size?
+   footprint, binary size, and non-obvious Design invariants and gotchas?
 2. **Simplicity & Alternatives:** Would a simpler or easier-to-understand
    architecture or earlier refactor improve the chain? Flag redundant guards,
    oversized abstractions, and duplicate helpers or test doubles added during
    fixes.
 3. **Testability & Guards:** Does each milestone compile and pass tests across
    platforms, guard synced files (such as via lint blocks or tests), and
-   preserve earlier fixes?
+   preserve earlier fixes and existing test strength?
 4. **Reviewability & Splits:** Can mixed CLs split into smaller mechanical and
    behavioral CLs while staying compilable? Do CL titles and descriptions follow
    project conventions (see the project's dev skill or `AGENTS.md`)?

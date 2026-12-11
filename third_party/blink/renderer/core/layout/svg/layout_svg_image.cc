@@ -67,9 +67,9 @@ void LayoutSVGImage::StyleDidChange(
     const ComputedStyle& new_style,
     const StyleChangeContext& style_change_context) {
   NOT_DESTROYED();
-  TransformHelper::UpdateOffsetPath(*GetElement(), old_style);
+  transform_helper::UpdateOffsetPath(*GetElement(), old_style);
   transform_uses_reference_box_ =
-      TransformHelper::DependsOnReferenceBox(new_style);
+      transform_helper::DependsOnReferenceBox(new_style);
 
   if (old_style && EverHadLayout()) {
     bool length_attribute_changed = old_style->X() != new_style.X() ||
@@ -204,7 +204,7 @@ bool LayoutSVGImage::UpdateAfterSVGLayout(const SVGLayoutInfo& layout_info,
   }
   if (needs_transform_update_) {
     local_transform_ =
-        TransformHelper::ComputeTransformIncludingMotion(*GetElement());
+        transform_helper::ComputeTransformIncludingMotion(*GetElement());
     needs_transform_update_ = false;
     return true;
   }
@@ -253,7 +253,7 @@ bool LayoutSVGImage::NodeAtPoint(HitTestResult& result,
       hit_rules.can_hit_bounding_box) {
     gfx::RectF bounds = object_bounding_box_;
     if (is_visual_overflow) [[unlikely]] {
-      bounds = SVGLayoutSupport::ApplyFiltersToRect(*this, bounds);
+      bounds = svg_layout_support::ApplyFiltersToRect(*this, bounds);
     }
     if (local_location->Intersects(bounds)) {
       UpdateHitTestResult(result, PhysicalOffset::FromPointFRound(

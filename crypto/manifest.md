@@ -268,9 +268,11 @@ Each section is structured like so:
   [ChromeOS](../extensions/browser/api/feedback_private/feedback_service.cc)),
   Personal Context payload encryption with ML-KEM-768
   ([source](../components/personal_context/core/personal_context_key_manager.h)),
-  DWA / Private Metrics confidential compute encryption
-  ([source](../components/metrics/dwa/dwa_service.cc), via
-  [federated_compute](../third_party/federated_compute))
+  Private Insights confidential compute encryption
+  ([source](../components/private_insights), via
+  [federated_compute](../third_party/federated_compute); replacing deprecated
+  DWA / Private Metrics in
+  [dwa_service.cc](../components/metrics/dwa/dwa_service.cc))
 * Standard: [RFC 9180][rfc-9180]
 
 ### RSA-OAEP
@@ -332,7 +334,12 @@ Each section is structured like so:
   FIDO/WebAuthn ([source](../device/fido/public_key.cc)), Encrypted Reporting
   ([source](../components/reporting/encryption/primitives.cc)), HTTP Message
   Signatures for Subresource Integrity
-  ([source](../services/network/public/cpp/sri_message_signatures.cc))
+  ([source](../services/network/public/cpp/sri_message_signatures.cc)), FedCM
+  Email Verification Protocol (ephemeral holder keys when advertised, and
+  `evt+jwt` verification, accepting `"Ed25519"` and deprecated `"EdDSA"`;
+  [source](../content/browser/webid/delegation/email_verification_request.cc),
+  [source](../content/browser/webid/delegation/evt_verifier.cc),
+  [source](../content/browser/webid/delegation/jwt_signer.cc))
 * Standard: [RFC 8032][rfc-8032]
 
 ### ECDSA (P-256)
@@ -354,22 +361,34 @@ Each section is structured like so:
   [platform_keys_service_nss.cc](../chrome/browser/ash/platform_keys/platform_keys_service_nss.cc))
 * Aliases: ES256, ECDSA-P256, secp256r1, prime256v1, SHA256withECDSA
 * Used: pervasively (including TLS, X.509 certificates, Certificate
-  Transparency, WebCrypto, FIDO/WebAuthn, CRX3, Signed Web Bundles, and
-  hardware-backed unexportable keys). ECDSA with SHA-1 is deprecated and only
-  retained for legacy TLS 1.2 client certificates and WebCrypto.
+  Transparency, WebCrypto, FIDO/WebAuthn, CRX3, Signed Web Bundles,
+  hardware-backed unexportable keys, WebRTC peer certificates
+  ([source](../third_party/webrtc/rtc_base/openssl_key_pair.cc)), Trusted Vault
+  recovery key store HSM certificates
+  ([source](../components/trusted_vault/recovery_key_store_certificate.cc)),
+  Private Insights endorsement verifying keys
+  ([source](../components/private_insights/endorsement_options/contextual_cues_endorsement_options.txtpb),
+  via [federated_compute](../third_party/federated_compute)), and FedCM
+  Delegation (`ES256` ephemeral holder keys for SD-JWT `kb+jwt` and Email
+  Verification Protocol;
+  [source](../content/browser/webid/delegation/federated_sd_jwt_handler.cc),
+  [source](../content/browser/webid/delegation/jwt_signer.cc))). ECDSA with
+  SHA-1 is deprecated and only retained for legacy TLS 1.2 client certificates
+  and WebCrypto.
 * Standard: [FIPS 186-5][fips-186-5], [SEC 1][sec-1]
 
 ### ECDSA (P-384)
 
 * Implementations: [boringssl][boringssl], Android JCA
   ([source](../net/ssl/ssl_platform_key_android.cc)), Apple Security framework
-  ([source](../net/ssl/ssl_platform_key_mac.cc)), Windows CNG
-  ([source](../net/ssl/ssl_platform_key_win.cc)), NSS
+  ([source](../net/ssl/ssl_platform_key_mac.cc)), Windows CNG (used in
+  [ssl_platform_key_win.cc](../net/ssl/ssl_platform_key_win.cc) and
+  [unexportable_key_win.cc](unexportable_key_win.cc)), NSS
   ([source](../net/ssl/ssl_platform_key_nss.cc))
 * Aliases: ES384, ECDSA-P384, secp384r1, SHA384withECDSA
 * Used: TLS, X.509 certificates, WebCrypto
   ([source](../components/webcrypto/algorithms/ecdsa.cc)), FIDO enclave
-  attestation ([source](../device/fido/enclave/attestation.cc))
+  attestation (deprecated; [source](../device/fido/enclave/attestation.cc))
 * Standard: [FIPS 186-5][fips-186-5], [SEC 1][sec-1]
 
 ### ECDSA (P-521)
@@ -395,7 +414,10 @@ Each section is structured like so:
 * Used: TLS 1.2 and TLS 1.3, X.509 certificates, QUIC
   ([source](../net/quic/crypto/proof_source_chromium.cc)), WebCrypto
   ([source](../components/webcrypto/algorithms/rsa_pss.cc)), 2-QWACs
-  ([source](../net/cert/two_qwac.cc))
+  ([source](../net/cert/two_qwac.cc)), Chrome Remote Desktop host key signing
+  ([source](../remoting/base/rsa_key_pair.cc)), FIDO enclave AMD SEV-SNP VCEK
+  attestation root (deprecated;
+  [source](../device/fido/enclave/attestation.cc))
 * Standard: [RFC 8017][rfc-8017]
 
 ### RSA-PKCS1-v1.5
@@ -414,8 +436,17 @@ Each section is structured like so:
   ([source](../components/webcrypto/algorithms/rsa_ssa.cc)), CRX3
   ([source](../components/crx_file/crx_verifier.cc)), Cast device certificates
   ([source](../components/media_router/common/providers/cast/certificate/cast_cert_validator.cc)),
-  FIDO/WebAuthn, and cloud policy verification
-  ([source](../components/policy/core/common/cloud/cloud_policy_validator.cc))).
+  FIDO/WebAuthn, cloud policy verification
+  ([source](../components/policy/core/common/cloud/cloud_policy_validator.cc)),
+  Trusted Vault recovery key store HSM certificates
+  ([source](../components/trusted_vault/recovery_key_store_certificate.cc)),
+  Chrome Remote Desktop host certificates
+  ([source](../remoting/base/rsa_key_pair.cc)), WebRTC peer certificates
+  ([source](../third_party/webrtc/rtc_base/openssl_key_pair.cc)), and FedCM
+  Email Verification Protocol (`RS256` RSA-2048 holder keys when advertised,
+  and `evt+jwt` verification;
+  [source](../content/browser/webid/delegation/email_verification_request.cc),
+  [source](../content/browser/webid/delegation/evt_verifier.cc))).
   RSA-PKCS1-v1.5 with SHA-1 is deprecated.
 * Standard: [RFC 8017][rfc-8017]
 
@@ -432,7 +463,10 @@ Each section is structured like so:
   ([source](../components/network_time/network_time_tracker.cc)), TLS and X.509
   certificates, WebCrypto (experimental,
   [source](../components/webcrypto/algorithms/ml_dsa.cc)), FIDO/WebAuthn
-  ([source](../device/fido/public_key.cc))
+  ([source](../device/fido/public_key.cc)), FedCM Email Verification Protocol
+  ([source](../content/browser/webid/delegation/email_verification_request.cc),
+  [source](../content/browser/webid/delegation/evt_verifier.cc),
+  [source](../content/browser/webid/delegation/jwt_signer.cc))
 * Standard: [FIPS 204][fips-204]
 
 ### ML-DSA-65
@@ -445,7 +479,10 @@ Each section is structured like so:
 * Aliases: MLDSA65, `MLDSA_65`
 * Used: TLS and X.509 certificates, WebCrypto (experimental,
   [source](../components/webcrypto/algorithms/ml_dsa.cc)), FIDO/WebAuthn
-  ([source](../device/fido/public_key.cc))
+  ([source](../device/fido/public_key.cc)), FedCM Email Verification Protocol
+  ([source](../content/browser/webid/delegation/email_verification_request.cc),
+  [source](../content/browser/webid/delegation/evt_verifier.cc),
+  [source](../content/browser/webid/delegation/jwt_signer.cc))
 * Standard: [FIPS 204][fips-204]
 
 ### ML-DSA-87
@@ -457,18 +494,22 @@ Each section is structured like so:
 * Aliases: MLDSA87, `MLDSA_87`
 * Used: TLS and X.509 certificates, WebCrypto (experimental,
   [source](../components/webcrypto/algorithms/ml_dsa.cc)), FIDO/WebAuthn
-  ([source](../device/fido/public_key.cc))
+  ([source](../device/fido/public_key.cc)), FedCM Email Verification Protocol
+  ([source](../content/browser/webid/delegation/email_verification_request.cc),
+  [source](../content/browser/webid/delegation/evt_verifier.cc),
+  [source](../content/browser/webid/delegation/jwt_signer.cc))
 * Standard: [FIPS 204][fips-204]
 
 ### RSA Blind Signatures
 
-* Implementations: [anonymous-tokens][anonymous-tokens] (built on
+* Implementations: [`anonymous_tokens`][anonymous-tokens] (built on
   [boringssl][boringssl])
-* Aliases: RSABSSA, RSA-BSSA
-* Used: Private AI blind-signed auth tokens
+* Aliases: RSABSSA, RSA-BSSA, Partially Blind RSA Signatures
+* Used: Private AI blind-signed authentication tokens
   ([source](../components/private_ai/phosphor/blind_sign_auth_factory_impl.cc))
-  via QUICHE ([source](../net/third_party/quiche))
-* Standard: [RFC 9474][rfc-9474]
+  via QUICHE `BlindSignAuth` ([source](../net/third_party/quiche))
+* Standard: [RFC 9474][rfc-9474],
+  [draft-amjad-cfrg-partially-blind-rsa][draft-partially-blind-rsa]
 
 ## Key Exchange
 
@@ -476,13 +517,16 @@ Each section is structured like so:
 
 * Implementations: [boringssl][boringssl]
 * Aliases: Curve25519
-* Recommended: yes
 * Used: pervasively (including TLS, QUIC, WebRTC DTLS, WebCrypto
   ([source](../components/webcrypto/algorithms/x25519.cc)), HPKE
   ([source](hpke.cc)), Sync cross-user sharing
   ([source](../components/sync/nigori/cross_user_sharing_public_private_key_pair.cc)),
+  encrypted messages
+  ([source](../components/encrypted_messages/message_encrypter.cc)),
   encrypted reporting ([source](../components/reporting/encryption/primitives.cc)),
-  and Oblivious HTTP)
+  Private Insights ([source](../components/private_insights), via
+  [federated_compute](../third_party/federated_compute)), and Oblivious HTTP).
+  New key exchanges should use X25519MLKEM768 or ML-KEM-768 instead.
 * Standard: [RFC 7748][rfc-7748]
 
 ### X25519MLKEM768
@@ -535,10 +579,9 @@ Each section is structured like so:
   SecureBox ([source](../components/trusted_vault/securebox.cc)), ChromeOS Fast
   Pair ([source](../ash/quick_pair/fast_pair_handshake/fast_pair_encryption.cc)),
   Private AI ([source](../components/private_ai/crypto/secure_session_impl.cc)),
-  UKEY2 / Nearby
-  ([source](../third_party/ukey2/src/src/main/cpp/src/securegcm/ukey2_handshake.cc)),
-  and Open Screen
-  ([source](../third_party/openscreen/src/osp/public/authentication_base.cc)))
+  FIDO enclave Noise transport (deprecated;
+  [source](../device/fido/enclave/transact.cc)), and UKEY2 / Nearby
+  ([source](../third_party/ukey2/src/src/main/cpp/src/securegcm/ukey2_handshake.cc)))
 * Standard: [NIST SP 800-56A Rev. 3][nist-sp-800-56a]
 
 ### ECDH P-384
@@ -647,16 +690,6 @@ Each section is structured like so:
   ([source](../services/network/trust_tokens/boringssl_trust_token_state.cc))
 * Standard: [Private State Token API][pst-spec] (P-384 VOPRF, related to
   [RFC 9497][rfc-9497])
-
-### RSA Blind Signatures
-
-* Implementations: [`anonymous_tokens`][anonymous-tokens] (built on
-  [boringssl][boringssl])
-* Aliases: RSABSSA, RSA-BSSA, Partially Blind RSA Signatures
-* Used: Private AI blind-signed authentication tokens via QUICHE `BlindSignAuth`
-  ([source](../components/private_ai/phosphor/blind_sign_auth_factory_impl.cc))
-* Standard: [RFC 9474][rfc-9474],
-  [draft-amjad-cfrg-partially-blind-rsa][draft-partially-blind-rsa]
 
 ### ATHM
 

@@ -8,6 +8,7 @@
 #include <string_view>
 
 #include "base/check_is_test.h"
+#include "base/check_op.h"
 #include "base/containers/span.h"
 #include "base/feature_list.h"
 #include "base/metrics/histogram_functions.h"
@@ -55,18 +56,43 @@ UsedInstantLoadUma ToUsedInstantLoadUma(
   NOTREACHED();
 }
 
-const char* ToString(UsedInstantLoadUma used_instant_load_uma) {
-  switch (used_instant_load_uma) {
-    case UsedInstantLoadUma::kNoInstantLoad:
-      return "NoInstantLoad";
-    case UsedInstantLoadUma::kPrefetch:
-      return "Prefetch";
-    case UsedInstantLoadUma::kPrerender:
-      return "Prerender";
-    case UsedInstantLoadUma::kBFCache:
-      return "BFCache";
-    case UsedInstantLoadUma::kNoInstantLoadDiskCache:
-      return "NoInstantLoadDiskCache";
+// Returns the instant-load suffix variants to record for PaintTiming UMAs.
+base::span<const std::string_view> GetUsedInstantLoadStrings(
+    content::UsedInstantLoad used_instant_load,
+    bool is_served_by_disk_cache) {
+  static constexpr std::string_view kNone[] = {"All", "None"};
+  static constexpr std::string_view kNoneButDiskCache[] = {"All",
+                                                           "NoneButDiskCache"};
+  static constexpr std::string_view kPrefetch[] = {"All", "Prefetch"};
+  static constexpr std::string_view kPrefetchWithoutPrePrefetch[] = {
+      "All", "Prefetch", "Prefetch.WithoutPrePrefetch"};
+  static constexpr std::string_view kPrefetchWithPrePrefetch[] = {
+      "All", "Prefetch", "Prefetch.WithPrePrefetch"};
+  static constexpr std::string_view kPrerender[] = {"All", "Prerender"};
+
+  switch (used_instant_load) {
+    case content::UsedInstantLoad::kNoInstantLoad:
+      if (is_served_by_disk_cache) {
+        return kNoneButDiskCache;
+      }
+
+      return kNone;
+    case content::UsedInstantLoad::kPrefetchWithoutPrePrefetch:
+      if (base::FeatureList::IsEnabled(features::kPrefetchOffTheMainThread)) {
+        return kPrefetchWithoutPrePrefetch;
+      }
+
+      return kPrefetch;
+    case content::UsedInstantLoad::kPrefetchWithPrePrefetch:
+      if (base::FeatureList::IsEnabled(features::kPrefetchOffTheMainThread)) {
+        return kPrefetchWithPrePrefetch;
+      }
+
+      return kPrefetch;
+    case content::UsedInstantLoad::kPrerender:
+      return kPrerender;
+    case content::UsedInstantLoad::kBFCache:
+      NOTREACHED();
   }
   NOTREACHED();
 }
@@ -137,6 +163,52 @@ bool IsEventInForeground(
                                 event_time, delegate);
 }
 
+base::span<const std::string_view> GetNavigationDestinationSuffixes(
+    bool is_url_srp) {
+  static constexpr std::string_view kAllOnly[] = {"All"};
+  static constexpr std::string_view kAllAndSrp[] = {"All", "SRP"};
+  return is_url_srp ? base::span<const std::string_view>(kAllAndSrp)
+                    : base::span<const std::string_view>(kAllOnly);
+}
+
+// Records `<metric_name>.{,WithoutFiltering.}InitiatedBy{NavigationInitiator}.`
+// `To{NavigationDestinationSuffix}.InstantLoad{InstantLoad}` histograms.
+//
+// Each element of `filterings` must be either `""` or end with a trailing `"."`
+// (e.g., `"WithoutFiltering."`) because it is concatenated directly before
+// `"InitiatedBy"`.
+void RecordPaintTimingWithVariants(
+    std::string_view metric_name,
+    base::TimeDelta timing,
+    base::span<const std::string_view> filterings,
+    content::UsedInstantLoad used_instant_load,
+    bool is_served_by_disk_cache,
+    std::string_view navigation_initiator_string,
+    bool is_url_srp) {
+  // PaintTiming metrics are not recorded for BFCache restores; callers are
+  // responsible for filtering them out.
+  CHECK_NE(used_instant_load, content::UsedInstantLoad::kBFCache);
+
+  const std::array<std::string_view, 2> navigation_initiators = {
+      "All", navigation_initiator_string};
+  const base::span<const std::string_view> used_instant_loads =
+      GetUsedInstantLoadStrings(used_instant_load, is_served_by_disk_cache);
+
+  for (const auto filtering : filterings) {
+    for (const auto navigation_initiator : navigation_initiators) {
+      for (const auto srp_all : GetNavigationDestinationSuffixes(is_url_srp)) {
+        for (const auto instant_load : used_instant_loads) {
+          PAGE_LOAD_HISTOGRAM(
+              base::StrCat({metric_name, ".", filtering, "InitiatedBy",
+                            navigation_initiator, ".To", srp_all,
+                            ".InstantLoad", instant_load}),
+              timing);
+        }
+      }
+    }
+  }
+}
+
 }  // namespace
 
 namespace page_load_metrics_internal {
@@ -149,33 +221,14 @@ void RecordPreloadServingMetricsByNavigationInitiator(
   UsedInstantLoadUma used_instant_load_uma =
       ToUsedInstantLoadUma(used_instant_load, is_served_by_disk_cache);
 
-  // TODO(crbug.com/517725655): Remove these obsolete histograms once
-  // `PreloadServingMetrics.UsedInstantLoad.InitiatedBy{NavigationInitiator}.`
-  // `To{NavigationDestinationSuffix}` are fully rolled out.
-  base::UmaHistogramEnumeration(
-      base::StrCat(
-          {"PreloadServingMetrics.", navigation_initiator_string, ".All"}),
-      used_instant_load_uma);
-  if (is_url_srp) {
-    base::UmaHistogramEnumeration(
-        base::StrCat(
-            {"PreloadServingMetrics.", navigation_initiator_string, ".SRP"}),
-        used_instant_load_uma);
-  }
-
   const std::array<std::string_view, 2> navigation_initiators = {
       "All", navigation_initiator_string};
-  static constexpr std::string_view kToAllOnly[] = {"ToAll"};
-  static constexpr std::string_view kToAllAndToSrp[] = {"ToAll", "ToSRP"};
-  const base::span<const std::string_view> destinations =
-      is_url_srp ? base::span<const std::string_view>(kToAllAndToSrp)
-                 : base::span<const std::string_view>(kToAllOnly);
 
   for (const auto navigation_initiator : navigation_initiators) {
-    for (const auto destination : destinations) {
+    for (const auto srp_all : GetNavigationDestinationSuffixes(is_url_srp)) {
       base::UmaHistogramEnumeration(
           base::StrCat({"PreloadServingMetrics.UsedInstantLoad.InitiatedBy",
-                        navigation_initiator, ".", destination}),
+                        navigation_initiator, ".To", srp_all}),
           used_instant_load_uma);
     }
   }
@@ -196,24 +249,11 @@ void RecordFirstContentfulPaint(
   }
 
   const char* obsolete_suffix = GetObsoleteSuffix(used_instant_load);
-  const char* used_instant_load_string = ToString(
-      ToUsedInstantLoadUma(used_instant_load, is_served_by_disk_cache));
-
   PAGE_LOAD_HISTOGRAM(
       base::StrCat({"PreloadServingMetrics.PageLoad.Clients.PaintTiming."
                     "NavigationToFirstContentfulPaint",
                     obsolete_suffix}),
       corrected_first_contentful_paint);
-
-  const std::array<std::string_view, 2> navigation_initiators = {
-      "All", navigation_initiator_string};
-  static constexpr std::string_view kAllOnly[] = {"All"};
-  static constexpr std::string_view kAllAndSrp[] = {"All", "SRP"};
-  const base::span<const std::string_view> srp_alls =
-      is_url_srp ? base::span<const std::string_view>(kAllAndSrp)
-                 : base::span<const std::string_view>(kAllOnly);
-  const std::array<std::string_view, 2> used_instant_loads = {
-      "All", used_instant_load_string};
 
   static constexpr std::string_view kWithoutFilteringOnly[] = {
       "WithoutFiltering."};
@@ -223,22 +263,11 @@ void RecordFirstContentfulPaint(
       is_in_foreground
           ? base::span<const std::string_view>(kForegroundAndWithoutFiltering)
           : base::span<const std::string_view>(kWithoutFilteringOnly);
-
-  for (const auto filtering : filterings) {
-    for (const auto navigation_initiator : navigation_initiators) {
-      for (const auto srp_all : srp_alls) {
-        for (const auto instant_load : used_instant_loads) {
-          PAGE_LOAD_HISTOGRAM(
-              base::StrCat(
-                  {"PreloadServingMetrics.PageLoad.Clients.PaintTiming."
-                   "NavigationToFirstContentfulPaint.",
-                   filtering, navigation_initiator, ".", srp_all, ".",
-                   instant_load}),
-              corrected_first_contentful_paint);
-        }
-      }
-    }
-  }
+  RecordPaintTimingWithVariants(
+      "PreloadServingMetrics.PageLoad.Clients.PaintTiming."
+      "NavigationToFirstContentfulPaint",
+      corrected_first_contentful_paint, filterings, used_instant_load,
+      is_served_by_disk_cache, navigation_initiator_string, is_url_srp);
 
   if (IsPrefetch(used_instant_load)) {
     if (base::FeatureList::IsEnabled(features::kPrefetchOffTheMainThread)) {
@@ -252,20 +281,6 @@ void RecordFirstContentfulPaint(
                         "NavigationToFirstContentfulPaint.WithPrefetch",
                         pre_prefetch_suffix}),
           corrected_first_contentful_paint);
-
-      for (const auto filtering : filterings) {
-        for (const auto navigation_initiator : navigation_initiators) {
-          for (const auto srp_all : srp_alls) {
-            PAGE_LOAD_HISTOGRAM(
-                base::StrCat(
-                    {"PreloadServingMetrics.PageLoad.Clients.PaintTiming."
-                     "NavigationToFirstContentfulPaint.",
-                     filtering, navigation_initiator, ".", srp_all, ".Prefetch",
-                     pre_prefetch_suffix}),
-                corrected_first_contentful_paint);
-          }
-        }
-      }
     }
   }
 }
@@ -283,52 +298,12 @@ void RecordLargestContentfulPaint(
     return;
   }
 
-  const char* used_instant_load_string = ToString(
-      ToUsedInstantLoadUma(used_instant_load, is_served_by_disk_cache));
-
-  const std::array<std::string_view, 2> navigation_initiators = {
-      "All", navigation_initiator_string};
-  static constexpr std::string_view kAllOnly[] = {"All"};
-  static constexpr std::string_view kAllAndSrp[] = {"All", "SRP"};
-  const base::span<const std::string_view> srp_alls =
-      is_url_srp ? base::span<const std::string_view>(kAllAndSrp)
-                 : base::span<const std::string_view>(kAllOnly);
-  const std::array<std::string_view, 2> used_instant_loads = {
-      "All", used_instant_load_string};
-
-  for (const auto navigation_initiator : navigation_initiators) {
-    for (const auto srp_all : srp_alls) {
-      for (const auto instant_load : used_instant_loads) {
-        PAGE_LOAD_HISTOGRAM(
-            base::StrCat({"PreloadServingMetrics.PageLoad.Clients.PaintTiming."
-                          "NavigationToLargestContentfulPaint2.",
-                          navigation_initiator, ".", srp_all, ".",
-                          instant_load}),
-            corrected_largest_contentful_paint);
-      }
-    }
-  }
-
-  if (IsPrefetch(used_instant_load)) {
-    if (base::FeatureList::IsEnabled(features::kPrefetchOffTheMainThread)) {
-      const char* pre_prefetch_suffix =
-          used_instant_load ==
-                  content::UsedInstantLoad::kPrefetchWithPrePrefetch
-              ? ".WithPrePrefetch"
-              : ".WithoutPrePrefetch";
-      for (const auto navigation_initiator : navigation_initiators) {
-        for (const auto srp_all : srp_alls) {
-          PAGE_LOAD_HISTOGRAM(
-              base::StrCat(
-                  {"PreloadServingMetrics.PageLoad.Clients.PaintTiming."
-                   "NavigationToLargestContentfulPaint2.",
-                   navigation_initiator, ".", srp_all, ".Prefetch",
-                   pre_prefetch_suffix}),
-              corrected_largest_contentful_paint);
-        }
-      }
-    }
-  }
+  static constexpr std::string_view kForegroundOnly[] = {""};
+  RecordPaintTimingWithVariants(
+      "PreloadServingMetrics.PageLoad.Clients.PaintTiming."
+      "NavigationToLargestContentfulPaint2",
+      corrected_largest_contentful_paint, kForegroundOnly, used_instant_load,
+      is_served_by_disk_cache, navigation_initiator_string, is_url_srp);
 }
 
 }  // namespace page_load_metrics_internal

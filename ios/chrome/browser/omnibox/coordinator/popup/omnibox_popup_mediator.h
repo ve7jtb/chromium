@@ -14,7 +14,6 @@
 #import "ios/chrome/browser/omnibox/ui/popup/omnibox_popup_mutator.h"
 #import "ios/chrome/browser/omnibox/ui/popup/row/favicon_retriever.h"
 #import "ios/chrome/browser/omnibox/ui/popup/row/image_retriever.h"
-#import "ui/base/window_open_disposition.h"
 
 @class BrowserActionFactory;
 @protocol BrowserCoordinatorCommands;
@@ -104,6 +103,9 @@ class Tracker;
     NS_DESIGNATED_INITIALIZER;
 
 - (instancetype)init NS_UNAVAILABLE;
+
+/// Disconnects the mediator.
+- (void)disconnect;
 
 @end
 

@@ -222,14 +222,20 @@ ServiceWorkerNewScriptLoader::ServiceWorkerNewScriptLoader(
     }
   }
 
-  network_loader_ = blink::ThrottlingURLLoader::CreateLoaderAndStart(
-      std::move(loader_factory_), std::move(throttles), request_id, options,
-      &resource_request, this,
+  // A throttle can complete the load synchronously inside Start() (calling
+  // OnComplete() -> CommitCompleted(), which resets `network_loader_` and
+  // transitions `network_loader_state_` to kCompleted), so enter
+  // kLoadingHeader before starting. See ThrottlingURLLoader::CreateLoader().
+  network_loader_ = blink::ThrottlingURLLoader::CreateLoader(
+      std::move(throttles), this,
       net::NetworkTrafficAnnotationTag(traffic_annotation),
-      base::SingleThreadTaskRunner::GetCurrentDefault());
-
+      /*client_receiver_delegate=*/nullptr);
   CHECK_EQ(LoaderState::kNotStarted, network_loader_state_);
   network_loader_state_ = LoaderState::kLoadingHeader;
+  network_loader_->Start(std::move(loader_factory_), request_id, options,
+                         &resource_request,
+                         base::SingleThreadTaskRunner::GetCurrentDefault(),
+                         /*cors_exempt_header_list=*/std::nullopt);
 }
 
 ServiceWorkerNewScriptLoader::~ServiceWorkerNewScriptLoader() {
@@ -495,8 +501,6 @@ void ServiceWorkerNewScriptLoader::OnWriteHeadersComplete(net::Error error) {
   CHECK_EQ(WriterState::kWriting, header_writer_state_);
   CHECK_NE(net::ERR_IO_PENDING, error);
   if (error != net::OK) {
-    ServiceWorkerMetrics::CountWriteResponseResult(
-        ServiceWorkerMetrics::WRITE_HEADERS_ERROR);
     CommitCompleted(network::URLLoaderCompletionStatus(error),
                     ServiceWorkerConsts::kDatabaseErrorMessage, nullptr);
     return;
@@ -610,8 +614,6 @@ void ServiceWorkerNewScriptLoader::WriteData(
     case MOJO_RESULT_OK:
       break;
     case MOJO_RESULT_FAILED_PRECONDITION:
-      ServiceWorkerMetrics::CountWriteResponseResult(
-          ServiceWorkerMetrics::WRITE_DATA_ERROR);
       CommitCompleted(network::URLLoaderCompletionStatus(net::ERR_FAILED),
                       ServiceWorkerConsts::kServiceWorkerFetchScriptError,
                       nullptr);
@@ -651,14 +653,10 @@ void ServiceWorkerNewScriptLoader::OnWriteDataComplete(
                   request_id_, kServiceWorkerNewScriptLoaderScope));
   CHECK_NE(net::ERR_IO_PENDING, error);
   if (error != net::OK) {
-    ServiceWorkerMetrics::CountWriteResponseResult(
-        ServiceWorkerMetrics::WRITE_DATA_ERROR);
     CommitCompleted(network::URLLoaderCompletionStatus(error),
                     ServiceWorkerConsts::kDatabaseErrorMessage, nullptr);
     return;
   }
-  ServiceWorkerMetrics::CountWriteResponseResult(
-      ServiceWorkerMetrics::WRITE_OK);
 
   if (bytes_written == 0) {
     // Zero |bytes_written| with net::OK means that all data has been read from

@@ -144,6 +144,7 @@ source_set("impl") {
     "//chrome/browser/optimization_guide",
     "//chrome/browser/predictors",
     "//chrome/browser/preloading/prefetch/no_state_prefetch",
+    "//chrome/browser/renderer_host",
     "//chrome/browser/search",
     "//chrome/browser/search_engines",
     "//chrome/browser/signin",
@@ -209,14 +210,22 @@ source_set("impl") {
 
 if (is_android) {
   android_library("java") {
-    srcjar_deps = [ ":jni_headers" ]
+    srcjar_deps = [
+      ":chrome_navigation_initiator_java_enum",
+      ":jni_headers",
+    ]
     sources = [ "java/src/org/chromium/chrome/browser/page_load_metrics/PageLoadMetrics.java" ]
 
     deps = [
       "//base:base_java",
       "//content/public/android:content_java",
+      "//third_party/androidx:androidx_annotation_annotation_java",
       "//third_party/jni_zero:jni_zero_java",
     ]
+  }
+
+  java_cpp_enum("chrome_navigation_initiator_java_enum") {
+    sources = [ "chrome_navigation_initiator.h" ]
   }
 
   generate_jni("jni_headers") {
@@ -228,6 +237,7 @@ source_set("unit_tests") {
   testonly = true
 
   sources = [
+    "chrome_navigation_initiator_unittest.cc",
     "metrics_web_contents_observer_unittest.cc",
     "observers/agent_context_page_load_metrics_observer_unittest.cc",
     "observers/captcha_metrics_observer_unittest.cc",
@@ -287,6 +297,7 @@ source_set("unit_tests") {
       "page_load_metrics_initialize_unittest.cc",
     ]
     deps += [
+      "//chrome/browser/renderer_host",
       "//chrome/browser/ui:test_support",
       "//chrome/browser/ui/browser_window/test:test_support",
       "//chrome/browser/ui/tabs:test_support",

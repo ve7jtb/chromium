@@ -75,6 +75,7 @@
 #include "components/optimization_guide/core/model_execution/optimization_guide_model_execution_error.h"
 #include "components/optimization_guide/core/optimization_guide_features.h"
 #include "components/optimization_guide/proto/features/context_hub.pb.h"
+#include "components/optimization_guide/proto/features/record_replay.pb.h"
 #include "components/passage_embeddings/core/passage_embeddings_test_util.h"
 #include "components/personal_context/core/mock_personal_context_service.h"
 #include "components/personal_context/core/personal_context_service.h"
@@ -3246,6 +3247,38 @@ class ContextHubPageHandlerGlicTest : public ChromeRenderViewHostTestHarness {
             nullptr));
   }
 
+  std::string RunDedicatedMesSkillGeneration(
+      const optimization_guide::proto::RecordReplayResponse& response,
+      std::string_view expected_skill_markdown) {
+    base::test::ScopedFeatureList dedicated_mes_features;
+    dedicated_mes_features.InitAndEnableFeatureWithParameters(
+        browser::context_hub::mojom::kRecordReplay,
+        {{context_hub::features::kRecordReplayUseDedicatedMes.name, "true"}});
+
+    AttachWebContentsToTab();
+    ExpectInvokeCapturingOptions();
+    RecordSampleAction();
+
+    EXPECT_CALL(
+        *GetMockOptimizationGuideService(),
+        ExecuteModel(optimization_guide::ModelBasedCapabilityKey::kRecordReplay,
+                     _, _, _))
+        .WillOnce(RunOnceCallback<3>(
+            optimization_guide::OptimizationGuideModelExecutionResult(
+                base::ok(optimization_guide::AnyWrapProto(response)), nullptr),
+            nullptr));
+
+    base::test::TestFuture<const std::string&> future;
+    handler_->GenerateSkillFromRecording(future.GetCallback());
+    EXPECT_EQ(future.Get(), expected_skill_markdown);
+    if (!captured_options_.has_value() ||
+        captured_options_->prompts.size() != 1u) {
+      ADD_FAILURE() << "Expected a single captured Glic prompt";
+      return std::string();
+    }
+    return captured_options_->prompts[0];
+  }
+
   base::test::ScopedFeatureList feature_list_;
   // Constructed by default so that most tests exercise the enabled path. Tests
   // covering the disabled path reset it.
@@ -4125,6 +4158,21 @@ TEST_F(ContextHubPageHandlerTest,
   EXPECT_EQ(written_content.size(), kTargetSize);
 }
 
+std::unique_ptr<page_content_annotations::FetchPageContextResult>
+CreateScreenshotFetchResult(std::vector<uint8_t> screenshot_data,
+                            std::string mime_type) {
+  auto result =
+      std::make_unique<page_content_annotations::FetchPageContextResult>();
+  result->annotated_page_content_result =
+      page_content_annotations::PageContentResultWithEndTime(
+          optimization_guide::AIPageContentResult());
+  result->screenshot_result =
+      page_content_annotations::ScreenshotResult(/*dimensions=*/{});
+  result->screenshot_result->screenshot_data = std::move(screenshot_data);
+  result->screenshot_result->mime_type = std::move(mime_type);
+  return result;
+}
+
 TEST_F(ContextHubPageHandlerTest, StartAndStopSkillRecording) {
   SkillRecordingService* service =
       SkillRecordingServiceFactory::GetForProfile(&profile_);
@@ -4137,14 +4185,8 @@ TEST_F(ContextHubPageHandlerTest, StartAndStopSkillRecording) {
   service->CaptureAction(
       browser::context_hub::mojom::SkillRecordingActionType::kLeftClick,
       "Mouse Clicked at X:10, Y:20");
-  auto valid_screenshot =
-      std::make_unique<page_content_annotations::FetchPageContextResult>();
-  valid_screenshot->screenshot_result =
-      page_content_annotations::ScreenshotResult(/*dimensions=*/{});
-  valid_screenshot->screenshot_result->screenshot_data = {1, 2, 3, 4};
-  valid_screenshot->screenshot_result->mime_type = "image/jpeg";
   service->BindScreenshotCapturedCallbackForTesting(0).Run(
-      base::ok(std::move(valid_screenshot)));
+      base::ok(CreateScreenshotFetchResult({1, 2, 3, 4}, "image/jpeg")));
 
   service->CaptureAction(
       browser::context_hub::mojom::SkillRecordingActionType::kLeftClick,
@@ -4153,15 +4195,9 @@ TEST_F(ContextHubPageHandlerTest, StartAndStopSkillRecording) {
   service->CaptureAction(
       browser::context_hub::mojom::SkillRecordingActionType::kLeftClick,
       "Mouse Clicked at X:50, Y:60");
-  auto oversized_screenshot =
-      std::make_unique<page_content_annotations::FetchPageContextResult>();
-  oversized_screenshot->screenshot_result =
-      page_content_annotations::ScreenshotResult(/*dimensions=*/{});
-  oversized_screenshot->screenshot_result->screenshot_data.assign(
-      url::kMaxURLChars, 1);
-  oversized_screenshot->screenshot_result->mime_type = "image/jpeg";
   service->BindScreenshotCapturedCallbackForTesting(2).Run(
-      base::ok(std::move(oversized_screenshot)));
+      base::ok(CreateScreenshotFetchResult(
+          std::vector<uint8_t>(url::kMaxURLChars, 1), "image/jpeg")));
 
   EXPECT_CALL(mock_page_,
               OnTranscriptUpdate("click", base::Milliseconds(100), false));
@@ -4280,12 +4316,6 @@ TEST_F(ContextHubPageHandlerTest,
 
   // Completing the screenshot capture emits an updated action carrying the
   // base64 JPEG data URL with `is_loading_screenshot == false`.
-  auto screenshot_fetch_result =
-      std::make_unique<page_content_annotations::FetchPageContextResult>();
-  screenshot_fetch_result->screenshot_result =
-      page_content_annotations::ScreenshotResult(/*dimensions=*/{});
-  screenshot_fetch_result->screenshot_result->screenshot_data = {1, 2, 3, 4};
-  screenshot_fetch_result->screenshot_result->mime_type = "image/jpeg";
   EXPECT_CALL(mock_page_, OnSkillRecordingActionUpdated(0u, _))
       .WillOnce(
           [](uint32_t index,
@@ -4296,7 +4326,7 @@ TEST_F(ContextHubPageHandlerTest,
                       GURL("data:image/jpeg;base64,AQIDBA=="));
           });
   service->BindScreenshotCapturedCallbackForTesting(0).Run(
-      base::ok(std::move(screenshot_fetch_result)));
+      base::ok(CreateScreenshotFetchResult({1, 2, 3, 4}, "image/jpeg")));
   mock_page_.Flush();
 
   // Connecting a second `ContextHubPageHandler` must not push snapshot events
@@ -4378,14 +4408,8 @@ TEST_F(ContextHubPageHandlerTest,
     service->CaptureAction(
         browser::context_hub::mojom::SkillRecordingActionType::kLeftClick,
         "Action " + base::NumberToString(i));
-    auto fetch_result =
-        std::make_unique<page_content_annotations::FetchPageContextResult>();
-    fetch_result->screenshot_result =
-        page_content_annotations::ScreenshotResult(/*dimensions=*/{});
-    fetch_result->screenshot_result->screenshot_data = jpeg_bytes;
-    fetch_result->screenshot_result->mime_type = "image/jpeg";
     service->BindScreenshotCapturedCallbackForTesting(i).Run(
-        base::ok(std::move(fetch_result)));
+        base::ok(CreateScreenshotFetchResult(jpeg_bytes, "image/jpeg")));
   }
 
   base::test::TestFuture<browser::context_hub::mojom::SkillRecordingStatePtr>
@@ -4927,6 +4951,129 @@ TEST_F(ContextHubPageHandlerGlicTest,
   base::test::TestFuture<const std::string&> future;
   handler_->GenerateSkillFromRecording(future.GetCallback());
   EXPECT_EQ(future.Get(), "");
+}
+
+TEST_F(ContextHubPageHandlerGlicTest,
+       GenerateSkillFromRecordingDedicatedMesIncludesParamsAndFollowups) {
+  optimization_guide::proto::RecordReplayResponse response;
+  auto* compiled_skill = response.mutable_compiled_skill();
+  compiled_skill->set_skill_markdown(
+      "# Book Movie\n1. Search for {{movie_title}}.");
+  auto* param1 = compiled_skill->add_parameters();
+  param1->set_name("movie_title");
+  param1->set_description("Movie to book");
+  param1->set_default_value("Inception");
+  auto* param2 = compiled_skill->add_parameters();
+  param2->set_name("theatre");
+  param2->set_default_value("XYZ Theatre");
+  auto* param3 = compiled_skill->add_parameters();
+  param3->set_name("seat_preference");
+  param3->set_description("Preferred seating section");
+  auto* param4 = compiled_skill->add_parameters();
+  param4->set_name("promo_code");
+
+  auto* followup1 = response.add_followup_questions();
+  followup1->set_question(
+      "Do you always want to book the movie at the XYZ theatre?");
+  followup1->add_options("Yes");
+  followup1->add_options("No, ask before booking");
+
+  auto* followup2 = response.add_followup_questions();
+  followup2->set_question("Do you always want to book for 2 people?");
+  followup2->add_options("Yes");
+  followup2->add_options("No, ask before booking");
+
+  auto* followup3 = response.add_followup_questions();
+  followup3->set_question("Any seating preference?");
+
+  EXPECT_EQ(
+      RunDedicatedMesSkillGeneration(
+          response, "# Book Movie\n1. Search for {{movie_title}}."),
+      "Help me create and save a Chrome skill given the below steps, "
+      "parameters, and follow-up questions:\n\n"
+      "# Book Movie\n1. Search for {{movie_title}}.\n\n"
+      "Parameters:\n"
+      "- movie_title: Movie to book (default: Inception)\n"
+      "- theatre (default: XYZ Theatre)\n"
+      "- seat_preference: Preferred seating section\n"
+      "- promo_code\n\n"
+      "Follow-up Questions:\n"
+      "1. Do you always want to book the movie at the XYZ theatre?\n"
+      "  - Yes\n"
+      "  - No, ask before booking\n"
+      "2. Do you always want to book for 2 people?\n"
+      "  - Yes\n"
+      "  - No, ask before booking\n"
+      "3. Any seating preference?\n\n"
+      "Before creating the skill, check with the user if the parameters "
+      "are correct and ask the follow-up questions listed above one by one "
+      "until they are sufficiently answered. Once done, modify the draft "
+      "steps and parameters if needed based on the user's responses and "
+      "then proceed to saving the final skill.");
+}
+
+TEST_F(ContextHubPageHandlerGlicTest,
+       GenerateSkillFromRecordingDedicatedMesWithOnlyParameters) {
+  optimization_guide::proto::RecordReplayResponse response;
+  auto* compiled_skill = response.mutable_compiled_skill();
+  compiled_skill->set_skill_markdown(
+      "# Book Movie\n1. Search for {{movie_title}}.");
+  auto* param = compiled_skill->add_parameters();
+  param->set_name("movie_title");
+  param->set_description("Movie to book");
+  param->set_default_value("Inception");
+
+  EXPECT_EQ(
+      RunDedicatedMesSkillGeneration(
+          response, "# Book Movie\n1. Search for {{movie_title}}."),
+      "Help me create and save a Chrome skill given the below steps and "
+      "parameters:\n\n"
+      "# Book Movie\n1. Search for {{movie_title}}.\n\n"
+      "Parameters:\n"
+      "- movie_title: Movie to book (default: Inception)\n\n"
+      "Before creating the skill, check with the user if the parameters "
+      "are correct. Once done, modify the draft steps and parameters if "
+      "needed based on the user's responses and then proceed to saving the "
+      "final skill.");
+}
+
+TEST_F(ContextHubPageHandlerGlicTest,
+       GenerateSkillFromRecordingDedicatedMesWithOnlyFollowups) {
+  optimization_guide::proto::RecordReplayResponse response;
+  response.mutable_compiled_skill()->set_skill_markdown(
+      "# Submit Form\n1. Click Submit.");
+  auto* followup = response.add_followup_questions();
+  followup->set_question("Always submit automatically?");
+  followup->add_options("Yes");
+  followup->add_options("No, ask first");
+
+  EXPECT_EQ(
+      RunDedicatedMesSkillGeneration(response,
+                                     "# Submit Form\n1. Click Submit."),
+      "Help me create and save a Chrome skill given the below steps and "
+      "follow-up questions:\n\n"
+      "# Submit Form\n1. Click Submit.\n\n"
+      "Follow-up Questions:\n"
+      "1. Always submit automatically?\n"
+      "  - Yes\n"
+      "  - No, ask first\n\n"
+      "Before creating the skill, ask the follow-up questions listed "
+      "above one by one until they are sufficiently answered. Once done, "
+      "modify the draft steps if needed based on the user's responses and "
+      "then proceed to saving the final skill.");
+}
+
+TEST_F(ContextHubPageHandlerGlicTest,
+       GenerateSkillFromRecordingDedicatedMesWithoutParamsOrFollowups) {
+  optimization_guide::proto::RecordReplayResponse response;
+  response.mutable_compiled_skill()->set_skill_markdown(
+      "# Submit Form\n1. Click Submit.");
+
+  EXPECT_EQ(RunDedicatedMesSkillGeneration(response,
+                                           "# Submit Form\n1. Click Submit."),
+            "Help me create and save a Chrome skill given the below "
+            "steps:\n\n"
+            "# Submit Form\n1. Click Submit.");
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
 

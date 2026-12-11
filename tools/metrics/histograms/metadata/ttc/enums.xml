@@ -18,6 +18,32 @@ https://chromium.googlesource.com/chromium/src.git/+/HEAD/tools/metrics/histogra
 
 <enums>
 
+<!-- LINT.IfChange(TtcAndroidSpeechRestartReason) -->
+
+<enum name="TtcAndroidSpeechRestartReason">
+  <int value="0" label="EndOfSegmentedSession"/>
+  <int value="1" label="ResultsEnded"/>
+  <int value="2" label="PipeWriteFailed"/>
+  <int value="3" label="ErrorNoMatch"/>
+  <int value="4" label="ErrorSpeechTimeout"/>
+  <int value="5" label="ErrorRecognizerBusy"/>
+  <int value="6" label="ErrorServerDisconnected"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/ttc/android/java/src/org/chromium/chrome/browser/ttc/TtcSpeechRecognizer.java:TtcAndroidSpeechRestartReason) -->
+
+<!-- LINT.IfChange(TtcGetPointerAnswerSource) -->
+
+<enum name="TtcGetPointerAnswerSource">
+  <int value="0" label="Word"/>
+  <int value="1" label="Press"/>
+  <int value="2" label="Dwell"/>
+  <int value="3" label="Moving"/>
+  <int value="4" label="Selection"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/ttc/core/get_pointer_tool.h:TtcGetPointerAnswerSource) -->
+
 <!-- LINT.IfChange(TtcGetPointerOutcome) -->
 
 <enum name="TtcGetPointerOutcome">
@@ -31,6 +57,22 @@ https://chromium.googlesource.com/chromium/src.git/+/HEAD/tools/metrics/histogra
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/ttc/core/get_pointer_tool.h:TtcGetPointerOutcome) -->
+
+<!-- LINT.IfChange(TtcGetPointerSnapshotDisposition) -->
+
+<enum name="TtcGetPointerSnapshotDisposition">
+  <int value="0" label="Sent"/>
+  <int value="1" label="Retracted"/>
+  <int value="2" label="Expired"/>
+  <int value="3" label="Evicted"/>
+  <int value="4" label="CaptureFailed"/>
+  <int value="5" label="TurnEnded"/>
+  <int value="6" label="PageOrTabChanged"/>
+  <int value="7" label="SessionEnded"/>
+  <int value="8" label="TakeTimedOut"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/ttc/core/pointer_snapshot_cache.h:TtcGetPointerSnapshotDisposition) -->
 
 </enums>
 

@@ -4,12 +4,13 @@
 
 // clang-format off
 import {COLORS_CSS_SELECTOR} from 'chrome://resources/cr_components/color_change_listener/colors_css_updater.js';
-import type {CrDrawerElement, CrToolbarElement, CrToolbarSearchFieldElement, SettingsUiElement} from 'chrome://settings/settings.js';
-import {loadTimeData, MAX_QUERY_LENGTH, MAX_SEARCH_RESULTS, resetRouterForTesting, Router, routes, settingsSearchBrowserProxyFactory, SettingsSearchManagerImpl} from 'chrome://settings/settings.js';
+import type {CrDrawerElement, CrToolbarElement, CrToolbarSearchFieldElement, SearchResult, SettingsSearchDropdownElement, SettingsUiElement} from 'chrome://settings/settings.js';
+import {loadTimeData, MAX_QUERY_LENGTH, MAX_SEARCH_RESULTS, resetRouterForTesting, Router, routes, SettingId, settingsSearchBrowserProxyFactory, SettingsSearchManagerImpl} from 'chrome://settings/settings.js';
 import {assertDeepEquals, assertEquals, assertFalse, assertNotEquals, assertTrue} from 'chrome://webui-test/chai_assert.js';
+import {keyDownOn} from 'chrome://webui-test/keyboard_mock_interactions.js';
 import {eventToPromise, isVisible, microtasksFinished} from 'chrome://webui-test/test_util.js';
 
-import {TestSettingsSearchHandler} from './test_settings_search_handler.js';
+import {createSearchResult, TestSettingsSearchHandler} from './test_settings_search_handler.js';
 // clang-format on
 
 /** @fileoverview Suite of tests for the Settings layout. */
@@ -257,6 +258,36 @@ suite('SettingsSearch2026', () => {
     searchField = ui.$.toolbar.getSearchField();
   }
 
+  function getDropdown(): SettingsSearchDropdownElement {
+    const dropdown = ui.shadowRoot.querySelector('settings-search-dropdown');
+    assertTrue(!!dropdown);
+    return dropdown;
+  }
+
+  // Types `query` in the search field and waits for `results` to be shown.
+  async function simulateSearchQuery(query: string, results: SearchResult[]) {
+    handler.resetResolver('search');
+    handler.setSearchResults(results);
+    searchField.setValue(query);
+    await handler.whenCalled('search');
+    await microtasksFinished();
+  }
+
+  // Presses `key` in the search input.
+  async function simulateSearchInputKeyDown(key: string) {
+    const input = searchField.getSearchInput();
+    input.focus();
+    keyDownOn(input, 0, [], key);
+    await microtasksFinished();
+  }
+
+  function getSelectedResultTitles(): string[] {
+    return Array.from(
+        getDropdown().$.dropdown.querySelectorAll<HTMLElement>(
+            '.result[aria-selected="true"] .result-title'),
+        el => el.textContent.trim());
+  }
+
   setup(() => {
     window.history.replaceState(undefined, '', routes.BASIC.path);
     loadTimeData.overrideValues({enableSettingsSearch2026: true});
@@ -282,6 +313,190 @@ suite('SettingsSearch2026', () => {
     await microtasksFinished();
     assertEquals('', searchField.getValue());
     assertEquals(0, handler.getCallCount('search'));
+  });
+
+  test('PassesQueryToDropdown', async () => {
+    const dropdown = getDropdown();
+    searchField.setValue('theme');
+    await microtasksFinished();
+    assertEquals('theme', dropdown.query);
+  });
+
+  test('ClearsSearchOnNavigation', async () => {
+    const dropdown = getDropdown();
+    searchField.setValue('theme');
+    await microtasksFinished();
+
+    Router.getInstance().navigateTo(routes.APPEARANCE);
+    await microtasksFinished();
+    assertEquals('', searchField.getValue());
+    assertEquals('', dropdown.query);
+  });
+
+  test('ClearsSearchOnBackNavigation', async () => {
+    const dropdown = getDropdown();
+    searchField.setValue('theme');
+    await microtasksFinished();
+
+    // Going Back to a previously clicked result's entry still leaves search.
+    Router.getInstance().setCurrentRoute(
+        routes.APPEARANCE,
+        new URLSearchParams({settingId: String(SettingId.kThemes)}),
+        /* isPopstate= */ true);
+    await microtasksFinished();
+    assertEquals('', searchField.getValue());
+    assertEquals('', dropdown.query);
+  });
+
+  test('ClearsUnsubmittedSearchOnNavigation', async () => {
+    // Text that hasn't fired 'search-changed' yet, e.g. while the search
+    // field's debounce is pending.
+    searchField.setValue('the', /* noEvent= */ true);
+
+    Router.getInstance().navigateTo(routes.APPEARANCE);
+    await microtasksFinished();
+    assertEquals('', searchField.getValue());
+  });
+
+  test('KeepsSearchAfterResultClick', async () => {
+    const dropdown = getDropdown();
+    const result = createSearchResult({
+      id: SettingId.kFontSize,
+      route: routes.FONTS.path,
+      title: 'Font size',
+    });
+    await simulateSearchQuery('font', [result]);
+
+    const row = dropdown.$.dropdown.querySelector<HTMLElement>('.result');
+    assertTrue(!!row);
+    assertEquals(routes.BASIC, Router.getInstance().getCurrentRoute());
+    row.click();
+    await microtasksFinished();
+    assertEquals(routes.FONTS, Router.getInstance().getCurrentRoute());
+    assertEquals(
+        `settingId=${SettingId.kFontSize}`,
+        Router.getInstance().getQueryParameters().toString());
+    assertEquals('font', searchField.getValue());
+    assertFalse(isVisible(dropdown.$.dropdown));
+  });
+
+  test('KeepsSearchAfterResultClickOnCurrentPageAfterBack', async () => {
+    // Back/Forward to the page first, then click a result on that same page,
+    // which only updates the URL params.
+    Router.getInstance().setCurrentRoute(
+        routes.APPEARANCE, new URLSearchParams(), /* isPopstate= */ true);
+    const dropdown = getDropdown();
+    const result = createSearchResult({
+      id: SettingId.kThemes,
+      route: routes.APPEARANCE.path,
+      title: 'Theme',
+    });
+    await simulateSearchQuery('theme', [result]);
+
+    const row = dropdown.$.dropdown.querySelector<HTMLElement>('.result');
+    assertTrue(!!row);
+    row.click();
+    await microtasksFinished();
+    assertEquals(
+        `settingId=${SettingId.kThemes}`,
+        Router.getInstance().getQueryParameters().toString());
+    assertEquals('theme', searchField.getValue());
+  });
+
+  test('ArrowKeysSelectSearchResults', async () => {
+    await simulateSearchQuery('theme', [
+      createSearchResult({title: 'Theme'}),
+      createSearchResult({id: SettingId.kFontSize, title: 'Font size'}),
+    ]);
+    assertDeepEquals([], getSelectedResultTitles());
+
+    await simulateSearchInputKeyDown('ArrowDown');
+    assertDeepEquals(['Theme'], getSelectedResultTitles());
+
+    await simulateSearchInputKeyDown('ArrowDown');
+    assertDeepEquals(['Font size'], getSelectedResultTitles());
+
+    await simulateSearchInputKeyDown('ArrowUp');
+    assertDeepEquals(['Theme'], getSelectedResultTitles());
+  });
+
+  test('EnterNavigatesToSelectedSearchResult', async () => {
+    const result = createSearchResult({
+      id: SettingId.kFontSize,
+      route: routes.FONTS.path,
+      title: 'Font size',
+    });
+    await simulateSearchQuery('font', [result]);
+
+    await simulateSearchInputKeyDown('Enter');
+    assertEquals(routes.FONTS, Router.getInstance().getCurrentRoute());
+    assertEquals(
+        `settingId=${SettingId.kFontSize}`,
+        Router.getInstance().getQueryParameters().toString());
+    assertEquals('font', searchField.getValue());
+    assertFalse(isVisible(getDropdown().$.dropdown));
+  });
+
+  test('PreventsDefaultOnlyForHandledSearchInputKeys', async () => {
+    const input = searchField.getSearchInput();
+    input.focus();
+
+    function dispatchArrowDown(): KeyboardEvent {
+      const e = new KeyboardEvent(
+          'keydown',
+          {key: 'ArrowDown', bubbles: true, composed: true, cancelable: true});
+      input.dispatchEvent(e);
+      return e;
+    }
+
+    // Without results, the key is left to the search input.
+    assertFalse(dispatchArrowDown().defaultPrevented);
+
+    await simulateSearchQuery('theme', [createSearchResult({title: 'Theme'})]);
+    assertTrue(dispatchArrowDown().defaultPrevented);
+  });
+
+  test('IgnoresSearchInputKeysWithModifiers', async () => {
+    await simulateSearchQuery('theme', [createSearchResult({title: 'Theme'})]);
+    const input = searchField.getSearchInput();
+    input.focus();
+
+    keyDownOn(input, 0, ['shift'], 'ArrowDown');
+    keyDownOn(input, 0, ['ctrl'], 'Enter');
+    await microtasksFinished();
+    assertDeepEquals([], getSelectedResultTitles());
+    assertEquals(routes.BASIC, Router.getInstance().getCurrentRoute());
+  });
+
+  test('IgnoresSearchInputKeysWhileComposing', async () => {
+    await simulateSearchQuery('theme', [createSearchResult({title: 'Theme'})]);
+    const input = searchField.getSearchInput();
+    input.focus();
+
+    // Keys pressed during an IME composition belong to the IME.
+    input.dispatchEvent(new KeyboardEvent(
+        'keydown',
+        {key: 'ArrowDown', isComposing: true, bubbles: true, composed: true}));
+    input.dispatchEvent(new KeyboardEvent(
+        'keydown',
+        {key: 'Enter', isComposing: true, bubbles: true, composed: true}));
+    await microtasksFinished();
+    assertDeepEquals([], getSelectedResultTitles());
+    assertEquals(routes.BASIC, Router.getInstance().getCurrentRoute());
+  });
+
+  test('IgnoresKeysFromOtherToolbarControls', async () => {
+    await simulateSearchQuery('theme', [createSearchResult({title: 'Theme'})]);
+
+    // Keys on the clear button aren't handled by the dropdown.
+    searchField.getSearchInput().focus();
+    const clearButton =
+        searchField.shadowRoot.querySelector<HTMLElement>('#clearSearch');
+    assertTrue(!!clearButton);
+    clearButton.focus();
+    keyDownOn(clearButton, 0, [], 'ArrowDown');
+    await microtasksFinished();
+    assertDeepEquals([], getSelectedResultTitles());
   });
 
   test('DisabledFlagDoesNotUseSearchHandler', () => {

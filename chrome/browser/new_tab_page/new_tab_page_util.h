@@ -6,6 +6,8 @@
 #define CHROME_BROWSER_NEW_TAB_PAGE_NEW_TAB_PAGE_UTIL_H_
 
 #include <set>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/feature_list.h"
@@ -13,6 +15,7 @@
 #include "base/values.h"
 #include "components/ntp_tiles/tile_type.h"
 
+class PrefService;
 class Profile;
 
 namespace variations {
@@ -34,6 +37,7 @@ enum class NtpShortcutsAutoRemovalReason {
 bool IsCartModuleEnabled();
 bool IsDriveModuleEnabled();
 bool IsDriveModuleEnabledForProfile(bool is_managed_profile, Profile* profile);
+bool IsDriveWidgetEnabled();
 bool IsEnUSLocaleOnlyFeatureEnabled(const base::Feature& ntp_feature);
 bool IsFeatureEnabled(const base::Feature& feature);
 bool IsFeatureForceEnabled(const base::Feature& feature);
@@ -53,12 +57,21 @@ namespace ntp {
 // yet, or signin is disabled.
 bool IsManagedProfile(Profile* profile);
 
+// Returns whether the NTP widget platform is enabled for `pref_service`.
+// Returns false when `pref_service` is null, `ntp_features::kNtpWidgetPlatform`
+// is disabled, or `prefs::kNtpModulesVisible` is managed by enterprise policy
+// (e.g. `NTPCardsVisible`).
+bool IsWidgetPlatformEnabled(const PrefService* pref_service);
+
 }  // namespace ntp
 
 // Return the country code as provided by the variations service.
 std::string GetVariationsServiceCountryCode(
     variations::VariationsService* variations_service);
 void LogModuleEnablement(const base::Feature& feature,
+                         bool enabled,
+                         const std::string& reason);
+void LogModuleEnablement(std::string_view name,
                          bool enabled,
                          const std::string& reason);
 void LogModuleDismissed(const base::Feature& feature,

@@ -62,6 +62,7 @@
 #include "third_party/blink/renderer/core/layout/layout_box_model_object.h"
 #include "third_party/blink/renderer/core/layout/layout_object.h"
 #include "third_party/blink/renderer/core/layout/svg/layout_svg_transformable_container.h"
+#include "third_party/blink/renderer/core/page/page.h"
 #include "third_party/blink/renderer/core/paint/compositing/compositing_reason_finder.h"
 #include "third_party/blink/renderer/core/paint/filter_effect_builder.h"
 #include "third_party/blink/renderer/core/paint/object_paint_properties.h"
@@ -657,8 +658,8 @@ CompositorAnimations::CheckCanStartElementOnCompositor(
   // thread but disable threaded animations, and there are situations where
   // threaded animations are enabled globally but this particular LocalFrame
   // does not have a compositor (e.g. for overlays).
-  const Settings* settings = target_element.GetDocument().GetSettings();
-  if ((settings && !settings->GetAcceleratedCompositingEnabled()) ||
+  const Page* page = target_element.GetDocument().GetPage();
+  if ((page && !page->DoesComposite()) ||
       !Platform::Current()->IsThreadedAnimationEnabled()) {
     state.disposition |= kAcceleratedAnimationsDisabled;
   }
@@ -1098,7 +1099,7 @@ void CompositorAnimations::GetAnimationOnCompositor(
             ComputedStyleUtils::ReferenceBoxForTransform(layout_object).size());
         // CSS transforms operate in zoomed pixels, while SVG child transform
         // nodes operate in unzoomed SVG user units because zoom is applied at
-        // the SVG root (see TransformHelper::ComputeTransform3D()).
+        // the SVG root (see transform_helper::ComputeTransform3D()).
         float zoom_factor = 1.0f;
         if (RuntimeEnabledFeatures::
                 CompositeZoomedSVGTransformAnimationsEnabled() &&

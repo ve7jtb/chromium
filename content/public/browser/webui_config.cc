@@ -44,11 +44,11 @@ bool WebUIConfig::ShouldCrashOnJavascriptErrorInDevelopmentBuild() const {
   return false;
 }
 
-bool WebUIConfig::ShouldKeepVisibleUntilFirstVisuallyNonEmptyPaint() {
+bool WebUIConfig::SupportsInProcessResourceLoadingV2() const {
   return false;
 }
 
-bool WebUIConfig::SupportsInProcessResourceLoadingV2() const {
+bool WebUIConfig::IsInitialWebUI() const {
   return false;
 }
 

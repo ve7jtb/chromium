@@ -20,6 +20,7 @@ BASE_DECLARE_FEATURE(kContextualCueingV2AllowOverridingUcbScoring);
 
 extern const base::FeatureParam<double> kEduClassifierThreshold;
 extern const base::FeatureParam<double> kShoppingClassifierThreshold;
+extern const base::FeatureParam<double> kTravelClassifierThreshold;
 
 // If true, discard shopping PDFs from being eligible for cues.
 extern const base::FeatureParam<bool> kDiscardShoppingPdfs;
@@ -51,11 +52,13 @@ extern const base::FeatureParam<int> kCueCapCountPerOrigin;
 extern const base::FeatureParam<int> kVisitedOriginsLimit;
 
 // The amount of time to wait when a nudge is dismissed following the
-// exponential back off rule. The amount of the time to back off each time can
-// be computed as: kDismissBackoffTime * (kDismissBackoffMultiplierBase ^
-// dismissCount).
+// exponential back off rule. The amount of time to back off each time is
+// computed as: min(`kMaxDismissBackoffTime`,
+//                  `kDismissBackoffTime` *
+//                      (`kDismissBackoffMultiplierBase` ^ dismissCount)).
 extern const base::FeatureParam<base::TimeDelta> kDismissBackoffTime;
 extern const base::FeatureParam<double> kDismissBackoffMultiplierBase;
+extern const base::FeatureParam<base::TimeDelta> kMaxDismissBackoffTime;
 
 // The amount of time to wait when a nudge is clicked on.
 extern const base::FeatureParam<base::TimeDelta> kClickBackoffTime;
@@ -73,6 +76,20 @@ extern const base::FeatureParam<double> kUcbAlpha;
 extern const base::FeatureParam<double> kUcbBeta;
 extern const base::FeatureParam<double> kUcbGamma;
 extern const base::FeatureParam<int> kUcbMaxExploreImpressions;
+
+// When enabled, UCB winner selection enforces a baseline score threshold
+// (control/dummy arm) so candidates with poor UCB scores are suppressed instead
+// of always winning when eligible alone, with probabilistic re-exploration so
+// suppressed arms are not permanently banned.
+BASE_DECLARE_FEATURE(kContextualCueingV2UcbControlArm);
+// Minimum UCB score required for the highest-scoring eligible candidate to win
+// without re-exploration. Note: cold-start score at 0 total impressions is
+// beta / gamma (0.5 by default), so thresholds above that suppress brand-new
+// users on their first eligible page load.
+extern const base::FeatureParam<double> kUcbControlArmBaselineThreshold;
+// Probability in [0.0, 1.0] of showing the highest-scoring suppressed candidate
+// when all eligible candidates fall below `kUcbControlArmBaselineThreshold`.
+extern const base::FeatureParam<double> kUcbControlArmReexploreProbability;
 
 // The help center article link.
 extern const base::FeatureParam<std::string> kHelpCenterArticleLink;

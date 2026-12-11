@@ -139,6 +139,9 @@ class FakeSchedulerClient : public SchedulerClient,
       scheduler_->SetNeedsOneBeginImplFrame();
     if (will_begin_impl_frame_causes_redraw_)
       scheduler_->SetNeedsRedraw();
+    if (will_begin_impl_frame_sets_waiting_for_scroll_event_) {
+      scheduler_->SetWaitingForScrollEvent(true);
+    }
     return will_begin_impl_frame_might_have_damage_;
   }
   void DidFinishImplFrame(
@@ -180,6 +183,9 @@ class FakeSchedulerClient : public SchedulerClient,
   void set_did_finish_impl_frame_calls_did_prepare_tiles(bool enable) {
     did_finish_impl_frame_calls_did_prepare_tiles_ = enable;
   }
+  void set_will_begin_impl_frame_sets_waiting_for_scroll_event(bool enable) {
+    will_begin_impl_frame_sets_waiting_for_scroll_event_ = enable;
+  }
   void DidChangeBeginFrameSourcePaused(bool paused) override {}
 
   const viz::BeginFrameArgs& last_begin_impl_frame_args() {
@@ -210,8 +216,7 @@ class FakeSchedulerClient : public SchedulerClient,
       SubmitInfo submit_info;
       scheduler_->DidSubmitCompositorFrame(submit_info);
 
-      if (automatic_ack_ &&
-          !base::FeatureList::IsEnabled(features::kNoCompositorFrameAcks)) {
+      if (automatic_ack_) {
         scheduler_->DidReceiveCompositorFrameAck();
       }
     }
@@ -321,6 +326,7 @@ class FakeSchedulerClient : public SchedulerClient,
   std::optional<FrameSkippedReason> last_frame_skipped_reason_;
   bool next_commit_has_save_directive_for_snapshot_ = false;
   bool did_finish_impl_frame_calls_did_prepare_tiles_ = false;
+  bool will_begin_impl_frame_sets_waiting_for_scroll_event_ = false;
 };
 
 enum BeginFrameSourceType {
@@ -388,37 +394,24 @@ class SchedulerTestTaskRunner : public base::TestMockTimeTaskRunner {
   base::circular_deque<base::TestPendingTask> tasks_to_requeue_;
 };
 
-class SchedulerTest
-    : public testing::Test,
-      public testing::WithParamInterface<std::tuple<bool, bool>> {
+class SchedulerTest : public testing::Test,
+                      public testing::WithParamInterface<bool> {
  public:
   SchedulerTest()
       : task_runner_(base::MakeRefCounted<SchedulerTestTaskRunner>()),
         fake_external_begin_frame_source_(nullptr),
         tracker_collection_(false) {
-    std::vector<base::test::FeatureRef> enabled;
-    std::vector<base::test::FeatureRef> disabled;
-    if (std::get<0>(GetParam())) {
-      enabled.push_back(features::kNoCompositorFrameAcks);
+    if (GetParam()) {
+      scoped_feature_list_.InitAndEnableFeature(
+          features::kThrottleMainFrameTo60Hz);
     } else {
-      disabled.push_back(features::kNoCompositorFrameAcks);
+      scoped_feature_list_.InitAndDisableFeature(
+          features::kThrottleMainFrameTo60Hz);
     }
-
-    if (std::get<1>(GetParam())) {
-      enabled.push_back(features::kThrottleMainFrameTo60Hz);
-    } else {
-      disabled.push_back(features::kThrottleMainFrameTo60Hz);
-    }
-
-    scoped_feature_list_.InitWithFeatures(enabled, disabled);
   }
 
-  static std::string GetTestName(
-      testing::TestParamInfo<std::tuple<bool, bool>> info) {
-    std::string first =
-        std::get<0>(info.param) ? "NoCompositorFrameAck" : "CompositorFrameAck";
-    std::string second = std::get<1>(info.param) ? "Throttled" : "NotThrottled";
-    return first + "_" + second;
+  static std::string GetTestName(testing::TestParamInfo<bool> info) {
+    return info.param ? "Throttled" : "NotThrottled";
   }
 
   ~SchedulerTest() override { client_->set_scheduler(nullptr); }
@@ -2321,34 +2314,22 @@ void SchedulerTest::ImplFrameNotSkippedAfterLateAck() {
     scheduler_->SetNeedsBeginMainFrame();
     EXPECT_FALSE(scheduler_->MainThreadMissedLastDeadline());
     SendNextBeginFrame();
-    if (base::FeatureList::IsEnabled(features::kNoCompositorFrameAcks)) {
-      EXPECT_ACTIONS("WillBeginImplFrame", "ScheduledActionSendBeginMainFrame");
-    } else {
-      EXPECT_ACTIONS("WillBeginImplFrame");
-    }
+    EXPECT_ACTIONS("WillBeginImplFrame");
     EXPECT_TRUE(client_->IsInsideBeginImplFrame());
     EXPECT_FALSE(scheduler_->MainThreadMissedLastDeadline());
 
     client_->Reset();
-    if (!base::FeatureList::IsEnabled(features::kNoCompositorFrameAcks)) {
-      scheduler_->DidReceiveCompositorFrameAck();
-    }
+    scheduler_->DidReceiveCompositorFrameAck();
     scheduler_->NotifyBeginMainFrameStarted(task_runner_->NowTicks());
     scheduler_->NotifyReadyToCommit(nullptr);
     scheduler_->NotifyReadyToActivate();
     task_runner_->RunTasksWhile(client_->InsideBeginImplFrame(true));
 
     // Verify that we don't skip the actions of the BeginImplFrame
-    if (base::FeatureList::IsEnabled(features::kNoCompositorFrameAcks)) {
-      EXPECT_ACTIONS("ScheduledActionCommit", "ScheduledActionPostCommit",
-                     "ScheduledActionActivateSyncTree",
-                     "ScheduledActionDrawIfPossible");
-    } else {
-      EXPECT_ACTIONS("ScheduledActionSendBeginMainFrame",
-                     "ScheduledActionCommit", "ScheduledActionPostCommit",
-                     "ScheduledActionActivateSyncTree",
-                     "ScheduledActionDrawIfPossible");
-    }
+    EXPECT_ACTIONS("ScheduledActionSendBeginMainFrame", "ScheduledActionCommit",
+                   "ScheduledActionPostCommit",
+                   "ScheduledActionActivateSyncTree",
+                   "ScheduledActionDrawIfPossible");
   }
 }
 
@@ -2449,8 +2430,6 @@ TEST_P(SchedulerTest, UnthrottledBeginFrames) {
 
 void SchedulerTest::BeginFramesNotFromClient_IsDrawThrottled(
     BeginFrameSourceType bfs_type) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndDisableFeature(features::kNoCompositorFrameAcks);
   SetUpScheduler(bfs_type);
 
   // Set the draw duration estimate to zero so that deadlines are accurate.
@@ -2494,11 +2473,7 @@ void SchedulerTest::BeginFramesNotFromClient_IsDrawThrottled(
   scheduler_->SetNeedsBeginMainFrame();
   scheduler_->SetNeedsRedraw();
   EXPECT_SCOPED(AdvanceFrame());  // Run posted BeginFrame.
-  if (base::FeatureList::IsEnabled(features::kNoCompositorFrameAcks)) {
-    EXPECT_ACTIONS("WillBeginImplFrame", "ScheduledActionSendBeginMainFrame");
-  } else {
-    EXPECT_ACTIONS("WillBeginImplFrame");
-  }
+  EXPECT_ACTIONS("WillBeginImplFrame");
   EXPECT_TRUE(client_->IsInsideBeginImplFrame());
   client_->Reset();
 
@@ -2522,12 +2497,8 @@ void SchedulerTest::BeginFramesNotFromClient_IsDrawThrottled(
   client_->Reset();
 
   // Take us out of a swap throttled state.
-  if (base::FeatureList::IsEnabled(features::kNoCompositorFrameAcks)) {
-    EXPECT_NO_ACTION();
-  } else {
-    scheduler_->DidReceiveCompositorFrameAck();
-    EXPECT_ACTIONS("ScheduledActionSendBeginMainFrame");
-  }
+  scheduler_->DidReceiveCompositorFrameAck();
+  EXPECT_ACTIONS("ScheduledActionSendBeginMainFrame");
   EXPECT_TRUE(client_->IsInsideBeginImplFrame());
   client_->Reset();
 
@@ -4861,10 +4832,214 @@ TEST_P(SchedulerTest,
             viz::BeginFrameArgs::kManualSourceId);
 }
 
-INSTANTIATE_TEST_SUITE_P(,
-                         SchedulerTest,
-                         Combine(Bool(), Bool()),
-                         &SchedulerTest::GetTestName);
+// When `StartOrStopBeginFrames()` subscribes to a BeginFrameSource inside
+// `ProcessScheduledActions()` and `AddObserver()` synchronously replays a
+// `MISSED` BeginFrame, `ProcessScheduledActions()` must post
+// `HandlePendingBeginFrame` afterwards instead of stranding the `MISSED` args
+// in `pending_begin_frame_args_`.
+TEST_P(SchedulerTest, AddObserverMissedBeginFramePostsPendingTask) {
+  SetUpScheduler(EXTERNAL_BFS);
+  ASSERT_FALSE(scheduler_->begin_frames_expected());
+
+  // Deliver a BeginFrame to the source while the scheduler is unsubscribed so
+  // it is cached as a non-expired `MISSED` frame to replay on `AddObserver()`.
+  const base::TimeDelta interval = viz::BeginFrameArgs::DefaultInterval();
+  task_runner_->AdvanceMockTickClock(interval);
+  const base::TimeTicks now = task_runner_->NowTicks();
+  viz::BeginFrameArgs missed_args = viz::BeginFrameArgs::Create(
+      BEGINFRAME_FROM_HERE, fake_external_begin_frame_source_->source_id(),
+      client_->last_begin_impl_frame_args().frame_id.sequence_number + 1, now,
+      now + interval, interval, viz::BeginFrameArgs::NORMAL);
+  fake_external_begin_frame_source_->TestOnBeginFrame(missed_args);
+  client_->Reset();
+
+  // Subscribing via a single `ProcessScheduledActions()` call receives the
+  // replayed `MISSED` frame and must post `HandlePendingBeginFrame`.
+  scheduler_->SetNeedsRedraw();
+  EXPECT_ACTIONS("AddObserver(this)");
+  client_->Reset();
+
+  task_runner_->RunPendingTasks();
+  EXPECT_ACTIONS("WillBeginImplFrame");
+}
+
+// When `StartOrStopBeginFrames()` subscribes to a BeginFrameSource that became
+// paused while the scheduler was unsubscribed, `AddObserver()` synchronously
+// invokes `OnBeginFrameSourcePausedChanged(true)`. `ProcessScheduledActions()`
+// must re-run actions (forcing activation and aborting the draw) and
+// unsubscribe instead of leaving `ACTIVATE_SYNC_TREE` unprocessed.
+TEST_P(SchedulerTest, AddObserverToPausedBeginFrameSourceForcesActivation) {
+  SetUpScheduler(EXTERNAL_BFS);
+
+  // Send a BeginMainFrame, finish the impl frame, and defer new main frames so
+  // the scheduler unsubscribes while the BeginMainFrame is still in flight.
+  scheduler_->SetNeedsBeginMainFrame();
+  EXPECT_SCOPED(AdvanceFrame());
+  EXPECT_ACTIONS("AddObserver(this)", "WillBeginImplFrame",
+                 "ScheduledActionSendBeginMainFrame");
+  client_->Reset();
+
+  task_runner_->RunTasksWhile(client_->InsideBeginImplFrame(true));
+  scheduler_->SetDeferBeginMainFrame(true);
+  EXPECT_ACTIONS("RemoveObserver(this)");
+  ASSERT_FALSE(scheduler_->begin_frames_expected());
+  ASSERT_FALSE(scheduler_->state_machine().begin_frame_source_paused());
+  client_->Reset();
+
+  // Pause the BeginFrameSource while the scheduler is not observing it.
+  fake_external_begin_frame_source_->SetPaused(true);
+  EXPECT_FALSE(scheduler_->state_machine().begin_frame_source_paused());
+  client_->Reset();
+
+  // Committing creates a pending tree, which causes `StartOrStopBeginFrames()`
+  // to call `AddObserver(this)`. Receiving `OnBeginFrameSourcePausedChanged`
+  // synchronously inside `AddObserver()` must immediately force activation,
+  // abort the draw, and unsubscribe.
+  scheduler_->NotifyBeginMainFrameStarted(task_runner_->NowTicks());
+  scheduler_->NotifyReadyToCommit(nullptr);
+  EXPECT_ACTIONS("ScheduledActionCommit", "ScheduledActionPostCommit",
+                 "AddObserver(this)", "ScheduledActionActivateSyncTree",
+                 "RemoveObserver(this)");
+  EXPECT_TRUE(scheduler_->state_machine().begin_frame_source_paused());
+  EXPECT_FALSE(scheduler_->state_machine().has_pending_tree());
+  EXPECT_EQ(scheduler_->state_machine().NextAction(),
+            SchedulerStateMachine::Action::NONE);
+}
+
+// Ending a scroll while waiting in `DeadlineMode::WAIT_FOR_SCROLL` must
+// immediately process scheduled actions so any blocked BeginMainFrame is sent
+// and the deadline switches to `IMMEDIATE` without waiting for the scroll
+// deadline timer to expire.
+TEST_P(SchedulerTest, ScrollDeadlineEndsImmediatelyWhenScrollEnds) {
+  scheduler_settings_.scroll_deadline_mode_enabled = true;
+  scheduler_settings_.scroll_deadline_ratio = 0.5;
+  SetUpScheduler(EXTERNAL_BFS);
+
+  scheduler_->SetTreePrioritiesAndScrollState(SMOOTHNESS_TAKES_PRIORITY, false);
+  scheduler_->SetIsScrolling(true);
+  client_->set_will_begin_impl_frame_sets_waiting_for_scroll_event(true);
+  scheduler_->SetNeedsBeginMainFrame();
+  scheduler_->SetNeedsRedraw();
+  client_->Reset();
+
+  // Start a frame while scrolling with no scroll event yet: BeginMainFrame is
+  // delayed and the deadline is scheduled at `scroll_deadline_ratio` (not now).
+  EXPECT_SCOPED(AdvanceFrame());
+  EXPECT_ACTIONS("WillBeginImplFrame");
+  client_->Reset();
+  EXPECT_GT(task_runner_->NextPendingTaskDelay(), base::TimeDelta());
+  task_runner_->RunUntilIdle();
+  EXPECT_NO_ACTION();
+  EXPECT_TRUE(client_->IsInsideBeginImplFrame());
+
+  // Ending the scroll clears `is_scrolling_` (matching
+  // `LayerTreeHostImpl::DidEndScroll()`), which must immediately send the
+  // blocked BeginMainFrame and reschedule the deadline to `IMMEDIATE`.
+  scheduler_->SetIsScrolling(false);
+  scheduler_->SetWaitingForScrollEvent(false);
+  EXPECT_ACTIONS("ScheduledActionSendBeginMainFrame");
+  client_->Reset();
+
+  EXPECT_EQ(task_runner_->NextPendingTaskDelay(), base::TimeDelta());
+  task_runner_->RunUntilIdle();
+  EXPECT_ACTIONS("ScheduledActionDrawIfPossible");
+  EXPECT_FALSE(client_->IsInsideBeginImplFrame());
+}
+
+// Clearing `SetWaitingForScrollEvent(false)` while waiting in
+// `DeadlineMode::WAIT_FOR_SCROLL` must immediately unblock BeginMainFrame and
+// reschedule the deadline to `IMMEDIATE`.
+TEST_P(SchedulerTest, ScrollDeadlineEndsImmediatelyWhenScrollEventArrives) {
+  scheduler_settings_.scroll_deadline_mode_enabled = true;
+  scheduler_settings_.scroll_deadline_ratio = 0.5;
+  SetUpScheduler(EXTERNAL_BFS);
+
+  scheduler_->SetTreePrioritiesAndScrollState(SMOOTHNESS_TAKES_PRIORITY, false);
+  scheduler_->SetIsScrolling(true);
+  client_->set_will_begin_impl_frame_sets_waiting_for_scroll_event(true);
+  scheduler_->SetNeedsBeginMainFrame();
+  scheduler_->SetNeedsRedraw();
+  client_->Reset();
+
+  EXPECT_SCOPED(AdvanceFrame());
+  EXPECT_ACTIONS("WillBeginImplFrame");
+  client_->Reset();
+  EXPECT_GT(task_runner_->NextPendingTaskDelay(), base::TimeDelta());
+  task_runner_->RunUntilIdle();
+  EXPECT_NO_ACTION();
+  EXPECT_TRUE(client_->IsInsideBeginImplFrame());
+
+  scheduler_->SetWaitingForScrollEvent(false);
+  EXPECT_ACTIONS("ScheduledActionSendBeginMainFrame");
+  client_->Reset();
+
+  EXPECT_EQ(task_runner_->NextPendingTaskDelay(), base::TimeDelta());
+  task_runner_->RunUntilIdle();
+  EXPECT_ACTIONS("ScheduledActionDrawIfPossible");
+  EXPECT_FALSE(client_->IsInsideBeginImplFrame());
+}
+
+// Enabling `SetRequestHighFramerate(true)` while a BeginMainFrame is throttled
+// inside an active impl frame must immediately process scheduled actions and
+// send the unthrottled BeginMainFrame.
+TEST_P(SchedulerTest,
+       SetRequestHighFramerateUnthrottlesBeginMainFrameImmediately) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {features::kThrottleMainFrameTo60Hz,
+       features::kHighFramerateRequestFromClient},
+      {});
+  SetUpScheduler(EXTERNAL_BFS);
+
+  const base::TimeDelta interval_120hz = base::Hertz(120);
+  uint64_t next_seq =
+      client_->last_begin_impl_frame_args().frame_id.sequence_number + 1;
+
+  // Run an initial 120Hz frame to set `main_frame_throttled_interval_` to 60Hz
+  // and send a BeginMainFrame.
+  task_runner_->AdvanceMockTickClock(base::Milliseconds(100));
+  scheduler_->SetNeedsBeginMainFrame();
+  client_->Reset();
+  {
+    const base::TimeTicks now = task_runner_->NowTicks();
+    viz::BeginFrameArgs args = viz::BeginFrameArgs::Create(
+        BEGINFRAME_FROM_HERE, fake_external_begin_frame_source_->source_id(),
+        next_seq++, now, now + interval_120hz, interval_120hz,
+        viz::BeginFrameArgs::NORMAL);
+    fake_external_begin_frame_source_->TestOnBeginFrame(args);
+  }
+  EXPECT_ACTIONS("WillBeginImplFrame", "ScheduledActionSendBeginMainFrame");
+  client_->Reset();
+
+  scheduler_->NotifyBeginMainFrameStarted(task_runner_->NowTicks());
+  scheduler_->NotifyReadyToCommit(nullptr);
+  scheduler_->NotifyReadyToActivate();
+  task_runner_->RunTasksWhile(client_->InsideBeginImplFrame(true));
+  client_->Reset();
+
+  // Start a second 120Hz frame 8.33ms later: BeginMainFrame is throttled.
+  task_runner_->AdvanceMockTickClock(interval_120hz);
+  scheduler_->SetNeedsBeginMainFrame();
+  client_->Reset();
+  {
+    const base::TimeTicks now = task_runner_->NowTicks();
+    viz::BeginFrameArgs args = viz::BeginFrameArgs::Create(
+        BEGINFRAME_FROM_HERE, fake_external_begin_frame_source_->source_id(),
+        next_seq++, now, now + interval_120hz, interval_120hz,
+        viz::BeginFrameArgs::NORMAL);
+    fake_external_begin_frame_source_->TestOnBeginFrame(args);
+  }
+  EXPECT_ACTIONS("WillBeginImplFrame");
+  client_->Reset();
+
+  // Requesting high framerate must immediately unthrottle and send the pending
+  // BeginMainFrame in the current impl frame.
+  scheduler_->SetRequestHighFramerate(true);
+  EXPECT_ACTIONS("ScheduledActionSendBeginMainFrame");
+  scheduler_->SetRequestHighFramerate(false);
+}
+
+INSTANTIATE_TEST_SUITE_P(, SchedulerTest, Bool(), &SchedulerTest::GetTestName);
 
 }  // namespace
 }  // namespace cc

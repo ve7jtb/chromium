@@ -6,6 +6,7 @@
 #define COMPONENTS_OPTIMIZATION_GUIDE_CORE_MODEL_EXECUTION_CONFIGS_MANIFEST_BUILDER_H_
 
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -21,12 +22,17 @@ inline constexpr char kProofreaderUseCase[] = "proofreader";
 inline constexpr char kSummarizerUseCase[] = "summarizer";
 inline constexpr char kWriterUseCase[] = "writer";
 
+proto::ModelUiMetadata ModelUiMetadata(proto::ModelCategory category,
+                                       const std::string& display_name);
+
 proto::OnDemandComponent OnDemandComponent(const std::string& public_key,
                                            const std::string& target_version);
 
-proto::OnDemandComponent OnDemandComponent(const std::string& public_key,
-                                           const std::string& target_version,
-                                           proto::ModelId model_id);
+proto::OnDemandComponent OnDemandComponent(
+    const std::string& public_key,
+    const std::string& target_version,
+    proto::ModelId model_id,
+    std::optional<proto::ModelUiMetadata> ui_metadata = std::nullopt);
 
 proto::FileReference FileReference(const std::string& asset_id,
                                    const std::string& relative_path);
@@ -64,8 +70,11 @@ proto::PostprocessedModelRecipe PostprocessedModelRecipe(
     const std::string& base_model_id,
     const std::string& postprocessor_model_id);
 
-proto::SolutionRecipe SolutionRecipe(const std::string& model_recipe_id,
-                                     proto::FileReference config_file);
+proto::SolutionRecipe SolutionRecipe(
+    const std::string& model_recipe_id,
+    proto::FileReference config_file,
+    proto::SolutionRecipe::ServingPolicy serving_policy =
+        proto::SolutionRecipe::SERVING_POLICY_UNSPECIFIED);
 
 // Declares a 'use_case' on 'device'.
 struct DeviceUseCase {

@@ -21,6 +21,9 @@ namespace actor {
 
 // Custom predicates used by the Actor service origin gating checker.
 enum class ActorCustomPredicate {
+  // Blocks navigation responses with dangerous MIME types (e.g., JSON, XML,
+  // JavaScript, CSV/TSV).
+  kDangerousMimeType,
   // Blocks navigation requests and page actions when Safe Browsing is disabled
   // in profile prefs.
   kSafeBrowsing,
@@ -29,9 +32,9 @@ enum class ActorCustomPredicate {
   kSafetyList,
 };
 
-class ActorEnterprisePolicyCheckerIOS;
+class EnterprisePolicyChecker;
 
-// iOS implementation of OriginGatingChecker::Delegate
+// iOS implementation of OriginGatingChecker::Delegate.
 class ActorOriginGatingCheckerDelegateIOS
     : public origin_gating::OriginGatingChecker::Delegate {
  public:
@@ -39,11 +42,12 @@ class ActorOriginGatingCheckerDelegateIOS
   // loading.
   using IsHintsComponentLoadedCallback = base::RepeatingCallback<bool()>;
 
-  // Constructs a delegate with optional `policy_checker`, optional
-  // `optimization_guide_decider`, a callback checking whether the Optimization
-  // Hints component is loaded, and callbacks for navigation/user confirmation.
+  // Constructs a delegate with `policy_checker` (failing closed when null or
+  // invalidated), optional `optimization_guide_decider`, a callback checking
+  // whether the Optimization Hints component is loaded, and callbacks for
+  // navigation/user confirmation.
   ActorOriginGatingCheckerDelegateIOS(
-      const ActorEnterprisePolicyCheckerIOS* policy_checker,
+      base::WeakPtr<EnterprisePolicyChecker> policy_checker,
       optimization_guide::OptimizationGuideDecider* optimization_guide_decider,
       IsHintsComponentLoadedCallback is_hints_component_loaded_callback,
       NavigationConfirmationCallback confirm_navigation_callback,
@@ -57,6 +61,11 @@ class ActorOriginGatingCheckerDelegateIOS
 
   // Returns a weak pointer to this delegate.
   base::WeakPtr<ActorOriginGatingCheckerDelegateIOS> GetWeakPtr();
+
+  // Overrides the callback reporting whether the Optimization Hints component
+  // is loaded.
+  void SetIsHintsComponentLoadedCallbackForTesting(
+      IsHintsComponentLoadedCallback callback);
 
   // OriginGatingChecker::Delegate overrides:
   void DoesOriginRequireUserConfirmation(
@@ -89,8 +98,9 @@ class ActorOriginGatingCheckerDelegateIOS
       base::OnceCallback<void(NoVerdictResult)> callback,
       bool permission_granted);
 
-  // Pointer to the policy checker that holds enterprise policy state for Actor.
-  raw_ptr<const ActorEnterprisePolicyCheckerIOS> policy_checker_ = nullptr;
+  // Policy checker evaluating enterprise URL rules for this task. Fails closed
+  // when null or invalidated.
+  base::WeakPtr<EnterprisePolicyChecker> policy_checker_;
 
   // Decider used to check whether a destination URL is on the sensitive-site
   // blocklist (`GLIC_ACTION_PAGE_BLOCK`). May be null when Optimization Guide

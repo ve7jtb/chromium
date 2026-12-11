@@ -3,9 +3,11 @@
 # found in the LICENSE file.
 
 import("//build/buildflag_header.gni")
+import("//mojo/public/tools/bindings/mojom.gni")
 import("//mojo/public/tools/fuzzers/mojolpm.gni")
 import("//services/on_device_model/on_device_model.gni")
 import("//services/webnn/features.gni")
+import("//testing/libfuzzer/fuzzer_test.gni")
 import("//third_party/litert/features.gni")
 import("//third_party/protobuf/proto_library.gni")
 import("//third_party/tflite/features.gni")
@@ -101,9 +103,6 @@ source_set("webnn_service_base") {
 }
 
 component("webnn_service") {
-  _configs = configs
-  configs = []
-  configs = [ "//third_party/tflite:tflite_shim_config" ] + _configs
   defines = [ "IS_WEBNN_SERVICE_IMPL" ]
 
   sources = []
@@ -173,9 +172,9 @@ component("webnn_service") {
     deps += [
       "//third_party/flatbuffers",
       "//third_party/fp16",
-      "//third_party/tflite",
-      "//third_party/tflite:tflite_builtin_op_resolver",
-      "//third_party/tflite:tflite_public_headers",
+      "//third_party/litert:tflite",
+      "//third_party/litert:tflite_builtin_op_resolver",
+      "//third_party/litert:tflite_public_headers",
     ]
 
     if (webnn_use_litert) {
@@ -269,13 +268,20 @@ source_set("webnn_test_support") {
     "//services/webnn/public/mojom",
   ]
 
-  public_deps = [ ":buildflags" ]
+  public_deps = [
+    ":buildflags",
+    "//services/webnn/public/cpp",
+  ]
 
   if (webnn_use_tflite || webnn_use_litert) {
     deps += [ "//services/webnn/public/cpp:in_process_context_provider" ]
   }
 
   if (webnn_use_litert) {
+    sources += [
+      "webnn_dawn_wire_test_helper.cc",
+      "webnn_dawn_wire_test_helper.h",
+    ]
     deps += [
       "//gpu/webgpu:test_support",
       "//third_party/dawn/include/dawn:cpp_headers",
@@ -354,6 +360,7 @@ source_set("tests") {
   if (webnn_use_litert) {
     deps += [
       "//services/webnn/public/cpp:in_process_context_provider",
+      "//third_party/dawn/include/dawn:headers",
       "//third_party/litert:buildflags",
     ]
   }
@@ -506,9 +513,74 @@ if (!is_debug) {
       "GPU.DQTransposeQ",
     ]
 
-    # NPU tests are skipped on Linux.
-    # LINT.IfChange(npu_fuzztests)
-    if (!is_linux) {
+    # On Linux, NPU tests are skipped and GPUIrModel tests exercise ML Drift's
+    # IrModel pipeline alongside the legacy GraphFloat32 GPU tests.
+    # LINT.IfChange(platform_fuzztests)
+    if (is_linux) {
+      fuzztests += [
+        "GPUIrModel.Activation",
+        "GPUIrModel.ArgMinMax",
+        "GPUIrModel.BatchNormalization",
+        "GPUIrModel.Clamp",
+        "GPUIrModel.Concat",
+        "GPUIrModel.Conv2d",
+        "GPUIrModel.CumulativeSum",
+        "GPUIrModel.DequantizeLinear",
+        "GPUIrModel.ElementWiseBinary",
+        "GPUIrModel.Elu",
+        "GPUIrModel.Expand",
+        "GPUIrModel.Gather",
+        "GPUIrModel.GatherElements",
+        "GPUIrModel.GatherND",
+        "GPUIrModel.Gemm",
+        "GPUIrModel.Gru",
+        "GPUIrModel.GruCell",
+        "GPUIrModel.HardSigmoid",
+        "GPUIrModel.InstanceNormalization",
+        "GPUIrModel.LayerNormalization",
+        "GPUIrModel.LeakyRelu",
+        "GPUIrModel.Linear",
+        "GPUIrModel.Lstm",
+        "GPUIrModel.LstmCell",
+        "GPUIrModel.Matmul",
+        "GPUIrModel.Pad",
+        "GPUIrModel.Pool2d",
+        "GPUIrModel.Prelu",
+        "GPUIrModel.QuantizeLinear",
+        "GPUIrModel.Reduce",
+        "GPUIrModel.Resample2d",
+        "GPUIrModel.Reshape",
+        "GPUIrModel.Reverse",
+        "GPUIrModel.ScatterElements",
+        "GPUIrModel.ScatterND",
+        "GPUIrModel.Slice",
+        "GPUIrModel.Softmax",
+        "GPUIrModel.Split",
+        "GPUIrModel.Tile",
+        "GPUIrModel.Transpose",
+        "GPUIrModel.Triangular",
+        "GPUIrModel.Where",
+        "GPUIrModel.DQActivationQ",
+        "GPUIrModel.DQArgMax",
+        "GPUIrModel.DQClampQ",
+        "GPUIrModel.DQConcatQ",
+        "GPUIrModel.DQConv2dQ",
+        "GPUIrModel.DQElementWiseBinaryQ",
+        "GPUIrModel.DQEluQ",
+        "GPUIrModel.DQGatherQ",
+        "GPUIrModel.DQGemmQ",
+        "GPUIrModel.DQLeakyReluQ",
+        "GPUIrModel.DQPadQ",
+        "GPUIrModel.DQPool2dQ",
+        "GPUIrModel.DQReduceQ",
+        "GPUIrModel.DQResample2dQ",
+        "GPUIrModel.DQReshapeQ",
+        "GPUIrModel.DQSliceQ",
+        "GPUIrModel.DQSoftmaxQ",
+        "GPUIrModel.DQSplitQ",
+        "GPUIrModel.DQTransposeQ",
+      ]
+    } else {
       fuzztests += [
         "NPU.Activation",
         "NPU.ArgMinMax",
@@ -574,7 +646,7 @@ if (!is_debug) {
       ]
     }
 
-    # LINT.ThenChange(//services/webnn/webnn_graph_impl_fuzzer.cc:npu_fuzztests)
+    # LINT.ThenChange(//services/webnn/webnn_graph_impl_fuzzer.cc:platform_fuzztests)
 
     deps = [
       ":webnn_service",
@@ -614,6 +686,30 @@ mojolpm_fuzzer_test("webnn_graph_mojolpm_textproto_fuzzer") {
     "//services/webnn/public/mojom:mojom_mojolpm",
     "//third_party/libprotobuf-mutator",
   ]
+}
+
+if (is_linux && enable_mojom_fuzzer) {
+  fuzzer_test("webnn_graph_mojolpm_ir_model_textproto_fuzzer") {
+    sources = [ "webnn_graph_mojolpm_fuzzer.cc" ]
+    defines = [ "WEBNN_FUZZER_USE_IR_MODEL" ]
+
+    # TODO(crbug.com/505034799): Modify fuzzers to support fuzztest.
+    is_fuzztest_compatible = false
+
+    seed_corpus = "webnn_graph_mojolpm_fuzzer_seed_corpus"
+    deps = [
+      ":webnn_graph_mojolpm_textproto_fuzzer_proto",
+      ":webnn_service",
+      ":webnn_test_support",
+      "//base",
+      "//base/test:test_support",
+      "//content/test/fuzzer:mojolpm_fuzzer_support",
+      "//mojo/core/embedder",
+      "//mojo/public/tools/fuzzers:mojolpm",
+      "//services/webnn/public/mojom:mojom_mojolpm",
+      "//third_party/libprotobuf-mutator",
+    ]
+  }
 }
 
 # The ORT EPContext model validator is only compiled on Windows.

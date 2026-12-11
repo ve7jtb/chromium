@@ -105,6 +105,10 @@ BASE_DECLARE_FEATURE(kActorBindCreatedTabToTask);
 // is completed.
 BASE_DECLARE_FEATURE(kGlicActorSkipScreenshot);
 
+// Kill switch for withholding actor observations and context on URLs blocked by
+// enterprise policy. Remove after M163 if no issues are reported.
+BASE_DECLARE_FEATURE(kGlicActorWithholdEnterpriseBlockedObservations);
+
 BASE_DECLARE_FEATURE(kActorRestartObservationDelayControllerOnNavigate);
 
 BASE_DECLARE_FEATURE(kActorLoginObservationStartDelay);
@@ -124,7 +128,9 @@ extern const base::FeatureParam<base::TimeDelta>
     kGlicActorLoadAndExtractContentToolTimeout;
 
 // Enables the get_pointer tool, which tells the model what the user pointed at
-// in a tab, so that it can answer "what is this?". The tool's client, TTC
+// in a tab, so that it can answer "what is this?". If they are not pointing,
+// it tells what they have selected, e.g. on a tablet, where there is no
+// pointer. The tool's client, TTC
 // (chrome/browser/ttc), tracks the pointer, builds the tool's request and
 // marks the spot, so the client reads the params below, not the tool.
 // Design: go/ttc-get-pointer.
@@ -149,13 +155,6 @@ extern const base::FeatureParam<int> kActorGetPointerToolMaxResults;
 // How long get_pointer waits for the page to be captured before it gives up.
 extern const base::FeatureParam<base::TimeDelta>
     kActorGetPointerToolCaptureTimeout;
-// Whether get_pointer answers with the text the user has selected when they
-// are not pointing at anything, e.g. on a tablet, where there is no pointer.
-extern const base::FeatureParam<bool> kActorGetPointerToolUseSelection;
-// Whether the client briefly marks, on the page, where get_pointer took the
-// user to be pointing, so that they can see what the answer is about. Does
-// nothing on Android yet.
-extern const base::FeatureParam<bool> kActorGetPointerToolShowMark;
 // Whether the client listens on-device for deictic words ("this", "that", etc.)
 // and captures where the user pointed when each word was spoken.
 extern const base::FeatureParam<bool> kActorGetPointerToolSpeechCapture;
@@ -188,6 +187,13 @@ extern const base::FeatureParam<std::string>
 // kGlicActorFileUploadToolCredentialedHosts. Enabled by default; disabling it
 // also lets files on any other host be uploaded.
 BASE_DECLARE_FEATURE(kGlicActorFileUploadToolCredentialedHostsOnly);
+
+// Suppresses file choosers opened by a page while an actor task controls its
+// tab, e.g. because the actor clicked an `<input type=file>`, instead of
+// showing the native file picker. The action that opened the chooser fails
+// with `kFilePickerBlocked`. Choosers answered by the file upload tool are not
+// affected.
+BASE_DECLARE_FEATURE(kGlicActorBlockFilePicker);
 
 BASE_DECLARE_FEATURE(kGlicActorTransientTasks);
 extern const base::FeatureParam<bool> kGlicActorTransientTasksForceTransient;
@@ -253,6 +259,9 @@ extern const base::FeatureParam<base::TimeDelta> kActorBundleInterActionDelay;
 BASE_DECLARE_FEATURE(kActorPageToolTimeout);
 extern const base::FeatureParam<base::TimeDelta> kActorPageToolTimeoutParam;
 
+BASE_DECLARE_FEATURE(kActorNavigateToolTimeout);
+extern const base::FeatureParam<base::TimeDelta> kActorNavigateToolTimeoutParam;
+
 BASE_DECLARE_FEATURE(kActorClickDelay);
 extern const base::FeatureParam<base::TimeDelta> kActorClickDelayParam;
 
@@ -263,6 +272,10 @@ extern const base::FeatureParam<base::TimeDelta> kActorTypeToolEnterDelayParam;
 // `kActorOffscreenFrameInterval`.
 BASE_DECLARE_FEATURE(kActorThrottleOffscreenFrameRate);
 BASE_DECLARE_FEATURE_PARAM(base::TimeDelta, kActorOffscreenFrameInterval);
+
+// Enables the chrome://actor-internals/tasks-viewer debug page for inspecting
+// actor tasks. For developers only.
+BASE_DECLARE_FEATURE(kActorTaskViewerDebugUI);
 
 }  // namespace actor
 

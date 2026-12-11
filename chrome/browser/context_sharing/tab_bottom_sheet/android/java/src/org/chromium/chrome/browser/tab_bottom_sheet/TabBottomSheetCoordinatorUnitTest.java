@@ -8,6 +8,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentCaptor.captor;
 import static org.mockito.ArgumentMatchers.any;
@@ -74,6 +75,7 @@ import org.chromium.components.browser_ui.bottomsheet.BottomSheetContent;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetContent.HeightMode;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController.SheetState;
+import org.chromium.components.browser_ui.bottomsheet.BottomSheetController.ShowContentResult;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController.StateChangeReason;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetObserver;
 import org.chromium.components.browser_ui.widget.RoundedCornerOutlineProvider;
@@ -224,15 +226,17 @@ public class TabBottomSheetCoordinatorUnitTest {
      * @return The BottomSheetObserver instance used by the Coordinator.
      */
     private BottomSheetObserver simulateShowSuccessAndGetObserver() {
-        when(mMockBottomSheetController.requestShowContent(any(BottomSheetContent.class), eq(true)))
+        when(mMockBottomSheetController.requestShowContentWithResult(
+                        any(BottomSheetContent.class), eq(true)))
                 .thenAnswer(
                         invocation -> {
                             BottomSheetContent content = invocation.getArgument(0);
                             when(mMockBottomSheetController.getCurrentSheetContent())
                                     .thenReturn(content);
-                            return true;
+                            return ShowContentResult.SHOWN;
                         });
-        mCoordinator.tryToShowBottomSheet(/* animate= */ true, /* startsExpanded= */ true);
+        assertTrue(
+                mCoordinator.tryToShowBottomSheet(/* animate= */ true, /* startsExpanded= */ true));
         when(mMockBottomSheetController.getCurrentSheetContent())
                 .thenReturn(mCoordinator.getSheetContentForTesting());
         verify(mMockBottomSheetController)
@@ -256,23 +260,66 @@ public class TabBottomSheetCoordinatorUnitTest {
     public void testShowBottomSheet_Success_ShowsAndObserves() {
         simulateShowSuccessAndGetObserver();
         verify(mMockBottomSheetController)
-                .requestShowContent(mBottomSheetContentArgumentCaptor.capture(), eq(true));
+                .requestShowContentWithResult(
+                        mBottomSheetContentArgumentCaptor.capture(), eq(true));
+        verify(mMockBottomSheetController, never()).hideContent(any(), anyBoolean(), anyInt());
+        verify(mContext).registerComponentCallbacks(any(ComponentCallbacks.class));
+        verify(mKeyboardDelegate)
+                .addKeyboardVisibilityListener(
+                        any(KeyboardVisibilityDelegate.KeyboardVisibilityListener.class));
+        verify(mMockModalDialogManager).addObserver(any(ModalDialogManagerObserver.class));
         assertNotNull(mBottomSheetContentArgumentCaptor.getValue());
         assertTrue(mCoordinator.isSheetCurrentlyManagedForTesting());
     }
 
+    private void stubMockSheetContent() {
+        doReturn(mMockTabBottomSheetContent)
+                .when(mMockContentProvider)
+                .createContent(
+                        any(View.class),
+                        anyFloat(),
+                        anyFloat(),
+                        anyInt(),
+                        anyInt(),
+                        anyInt(),
+                        any(Runnable.class));
+    }
+
     @Test
-    public void testShowBottomSheet_Fails_Cleanup() {
-        when(mMockBottomSheetController.requestShowContent(any(BottomSheetContent.class), eq(true)))
-                .thenReturn(false);
-        mCoordinator.tryToShowBottomSheet(/* animate= */ true, /* startsExpanded= */ true);
+    public void testShowBottomSheet_Failed_CleansUpWithoutHiding() {
+        stubMockSheetContent();
+        when(mMockBottomSheetController.requestShowContentWithResult(
+                        eq(mMockTabBottomSheetContent), eq(true)))
+                .thenReturn(ShowContentResult.FAILED);
+
+        assertFalse(
+                mCoordinator.tryToShowBottomSheet(/* animate= */ true, /* startsExpanded= */ true));
+
         verify(mMockBottomSheetController)
-                .requestShowContent(mBottomSheetContentArgumentCaptor.capture(), eq(true));
+                .requestShowContentWithResult(eq(mMockTabBottomSheetContent), eq(true));
+        verify(mMockBottomSheetController, never()).hideContent(any(), anyBoolean(), anyInt());
+        verify(mMockBottomSheetController, never()).addObserver(any(BottomSheetObserver.class));
+        verify(mMockTabBottomSheetContent).destroy();
+        assertNull(mCoordinator.getSheetContentForTesting());
+        assertFalse(mCoordinator.isSheetCurrentlyManagedForTesting());
+    }
+
+    @Test
+    public void testShowBottomSheet_Unknown_ThrowsIllegalStateException() {
+        stubMockSheetContent();
+        when(mMockBottomSheetController.requestShowContentWithResult(
+                        eq(mMockTabBottomSheetContent), eq(true)))
+                .thenReturn(ShowContentResult.UNKNOWN);
+
+        assertThrows(
+                IllegalStateException.class,
+                () ->
+                        mCoordinator.tryToShowBottomSheet(
+                                /* animate= */ true, /* startsExpanded= */ true));
+
         verify(mMockBottomSheetController)
-                .hideContent(
-                        eq(mBottomSheetContentArgumentCaptor.getValue()),
-                        eq(false),
-                        eq(StateChangeReason.NONE));
+                .requestShowContentWithResult(eq(mMockTabBottomSheetContent), eq(true));
+        verify(mMockBottomSheetController, never()).hideContent(any(), anyBoolean(), anyInt());
         verify(mMockBottomSheetController, never()).addObserver(any(BottomSheetObserver.class));
         assertFalse(mCoordinator.isSheetCurrentlyManagedForTesting());
     }
@@ -329,8 +376,9 @@ public class TabBottomSheetCoordinatorUnitTest {
                 .thenReturn(
                         new PropertyModel.Builder(TabBottomSheetPeekProperties.ALL_KEYS).build());
         doReturn(peekViewManager).when(mCoBrowseViews).getOrCreatePeekViewManager();
-        when(mMockBottomSheetController.requestShowContent(any(BottomSheetContent.class), eq(true)))
-                .thenReturn(false);
+        when(mMockBottomSheetController.requestShowContentWithResult(
+                        any(BottomSheetContent.class), eq(true)))
+                .thenReturn(ShowContentResult.FAILED);
 
         mCoordinator.tryToShowBottomSheet(/* animate= */ true, /* startsExpanded= */ true);
 
@@ -339,8 +387,9 @@ public class TabBottomSheetCoordinatorUnitTest {
 
     @Test
     public void testDestroy_WhenNotShown_CleansUp() {
-        when(mMockBottomSheetController.requestShowContent(any(BottomSheetContent.class), eq(true)))
-                .thenReturn(false);
+        when(mMockBottomSheetController.requestShowContentWithResult(
+                        any(BottomSheetContent.class), eq(true)))
+                .thenReturn(ShowContentResult.QUEUED);
         mCoordinator.tryToShowBottomSheet(/* animate= */ true, /* startsExpanded= */ true);
         clearInvocations(mMockBottomSheetController);
         mCoordinator.destroy();
@@ -350,28 +399,24 @@ public class TabBottomSheetCoordinatorUnitTest {
     }
 
     @Test
-    public void testShowBottomSheet_Fails_HidesQueuedContentBeforeDestroying() {
-        doReturn(mMockTabBottomSheetContent)
-                .when(mMockContentProvider)
-                .createContent(
-                        any(View.class),
-                        anyFloat(),
-                        anyFloat(),
-                        anyInt(),
-                        anyInt(),
-                        anyInt(),
-                        any(Runnable.class));
-        when(mMockBottomSheetController.requestShowContent(
+    public void testShowBottomSheet_Queued_HidesContentBeforeDestroying() {
+        stubMockSheetContent();
+        when(mMockBottomSheetController.requestShowContentWithResult(
                         eq(mMockTabBottomSheetContent), eq(true)))
-                .thenReturn(false);
+                .thenReturn(ShowContentResult.QUEUED);
 
         assertFalse(
                 mCoordinator.tryToShowBottomSheet(/* animate= */ true, /* startsExpanded= */ true));
 
+        verify(mMockBottomSheetController)
+                .requestShowContentWithResult(eq(mMockTabBottomSheetContent), eq(true));
+        verify(mMockBottomSheetController, never()).addObserver(any(BottomSheetObserver.class));
         InOrder inOrder = inOrder(mMockBottomSheetController, mMockTabBottomSheetContent);
         inOrder.verify(mMockBottomSheetController)
                 .hideContent(eq(mMockTabBottomSheetContent), eq(false), eq(StateChangeReason.NONE));
         inOrder.verify(mMockTabBottomSheetContent).destroy();
+        assertNull(mCoordinator.getSheetContentForTesting());
+        assertFalse(mCoordinator.isSheetCurrentlyManagedForTesting());
     }
 
     @Test
@@ -397,7 +442,8 @@ public class TabBottomSheetCoordinatorUnitTest {
     public void testShowBottomSheet_ContentHasCustomLifecycle() {
         simulateShowSuccessAndGetObserver();
         verify(mMockBottomSheetController)
-                .requestShowContent(mBottomSheetContentArgumentCaptor.capture(), eq(true));
+                .requestShowContentWithResult(
+                        mBottomSheetContentArgumentCaptor.capture(), eq(true));
         TabBottomSheetContent content = mBottomSheetContentArgumentCaptor.getValue();
         assertNotNull(content);
         assertTrue(content.hasCustomLifecycle());
@@ -408,7 +454,8 @@ public class TabBottomSheetCoordinatorUnitTest {
         when(mKeyboardDelegate.isKeyboardObscuring(eq(mView))).thenReturn(false);
         simulateShowSuccessAndGetObserver();
         verify(mMockBottomSheetController)
-                .requestShowContent(mBottomSheetContentArgumentCaptor.capture(), eq(true));
+                .requestShowContentWithResult(
+                        mBottomSheetContentArgumentCaptor.capture(), eq(true));
         TabBottomSheetContent content = mBottomSheetContentArgumentCaptor.getValue();
         assertNotNull(content);
         assertEquals(HeightMode.WRAP_CONTENT, content.getFullHeightRatio(), EPSILON);
@@ -418,7 +465,8 @@ public class TabBottomSheetCoordinatorUnitTest {
     public void testMaxResizeContentHeightRatio_Default() {
         simulateShowSuccessAndGetObserver();
         verify(mMockBottomSheetController)
-                .requestShowContent(mBottomSheetContentArgumentCaptor.capture(), eq(true));
+                .requestShowContentWithResult(
+                        mBottomSheetContentArgumentCaptor.capture(), eq(true));
         TabBottomSheetContent content = mBottomSheetContentArgumentCaptor.getValue();
         assertNotNull(content);
         assertEquals(
@@ -432,7 +480,8 @@ public class TabBottomSheetCoordinatorUnitTest {
     public void testMaxResizeContentHeightRatio_WithCustomFinchParam() {
         simulateShowSuccessAndGetObserver();
         verify(mMockBottomSheetController)
-                .requestShowContent(mBottomSheetContentArgumentCaptor.capture(), eq(true));
+                .requestShowContentWithResult(
+                        mBottomSheetContentArgumentCaptor.capture(), eq(true));
         TabBottomSheetContent content = mBottomSheetContentArgumentCaptor.getValue();
         assertNotNull(content);
         assertEquals(0.85f, content.getMaxResizeContentHeightRatio(), EPSILON);
@@ -443,7 +492,8 @@ public class TabBottomSheetCoordinatorUnitTest {
         when(mKeyboardDelegate.isKeyboardObscuring(eq(mView))).thenReturn(true);
         simulateShowSuccessAndGetObserver();
         verify(mMockBottomSheetController)
-                .requestShowContent(mBottomSheetContentArgumentCaptor.capture(), eq(true));
+                .requestShowContentWithResult(
+                        mBottomSheetContentArgumentCaptor.capture(), eq(true));
         TabBottomSheetContent content = mBottomSheetContentArgumentCaptor.getValue();
         assertNotNull(content);
         assertEquals(HeightMode.WRAP_CONTENT, content.getFullHeightRatio(), EPSILON);
@@ -634,11 +684,19 @@ public class TabBottomSheetCoordinatorUnitTest {
 
     @Test
     public void testTouchEventObserver_OnInterceptTouchEvent() {
+        verifyTouchEventObserverSingleTapCollapses(SheetState.FULL);
+    }
+
+    @Test
+    public void testTouchEventObserver_OnInterceptTouchEvent_HalfState() {
+        verifyTouchEventObserverSingleTapCollapses(SheetState.HALF);
+    }
+
+    private void verifyTouchEventObserverSingleTapCollapses(@SheetState int state) {
         BottomSheetObserver observer = simulateShowSuccessAndGetObserver();
 
-        // State FULL should add observer
-        when(mMockBottomSheetController.getSheetState()).thenReturn(SheetState.FULL);
-        observer.onSheetStateChanged(SheetState.FULL, StateChangeReason.NONE);
+        when(mMockBottomSheetController.getSheetState()).thenReturn(state);
+        observer.onSheetStateChanged(state, StateChangeReason.NONE);
         verify(mMockTouchEventProvider)
                 .addTouchEventObserver(mTouchEventObserverArgumentCaptor.capture());
         TouchEventObserver touchEventObserver = mTouchEventObserverArgumentCaptor.getValue();
@@ -751,15 +809,25 @@ public class TabBottomSheetCoordinatorUnitTest {
 
         MotionEvent upEvent = MotionEvent.obtain(0, 0, MotionEvent.ACTION_UP, 0, 0, 0);
 
-        // Single tap in HALF state should not collapse the sheet.
+        // Single tap in HALF state should collapse the sheet.
         when(mMockBottomSheetController.getSheetState()).thenReturn(SheetState.HALF);
-        assertFalse(listener.onSingleTapUp(upEvent));
-        verify(mMockBottomSheetController, never()).collapseSheet(anyBoolean());
+        assertTrue(listener.onSingleTapUp(upEvent));
+        verify(mMockBottomSheetController).collapseSheet(true);
+        clearInvocations(mMockBottomSheetController);
 
         // Single tap in FULL state should collapse the sheet.
         when(mMockBottomSheetController.getSheetState()).thenReturn(SheetState.FULL);
         assertTrue(listener.onSingleTapUp(upEvent));
         verify(mMockBottomSheetController).collapseSheet(true);
+        clearInvocations(mMockBottomSheetController);
+
+        // Single tap in non-expanded states should not collapse the sheet.
+        for (@SheetState
+        int state : new int[] {SheetState.PEEK, SheetState.SCROLLING, SheetState.HIDDEN}) {
+            when(mMockBottomSheetController.getSheetState()).thenReturn(state);
+            assertFalse(listener.onSingleTapUp(upEvent));
+            verify(mMockBottomSheetController, never()).collapseSheet(anyBoolean());
+        }
     }
 
     @Test
@@ -1564,9 +1632,9 @@ public class TabBottomSheetCoordinatorUnitTest {
         ArgumentCaptor<BottomSheetObserver> observerCaptor =
                 ArgumentCaptor.forClass(BottomSheetObserver.class);
 
-        when(mMockBottomSheetController.requestShowContent(
+        when(mMockBottomSheetController.requestShowContentWithResult(
                         any(BottomSheetContent.class), anyBoolean()))
-                .thenReturn(true);
+                .thenReturn(ShowContentResult.SHOWN);
 
         mCoordinator.tryToShowBottomSheet(/* animate= */ true, /* startsExpanded= */ true);
 
@@ -1596,9 +1664,9 @@ public class TabBottomSheetCoordinatorUnitTest {
         ArgumentCaptor<BottomSheetObserver> observerCaptor =
                 ArgumentCaptor.forClass(BottomSheetObserver.class);
 
-        when(mMockBottomSheetController.requestShowContent(
+        when(mMockBottomSheetController.requestShowContentWithResult(
                         any(BottomSheetContent.class), anyBoolean()))
-                .thenReturn(true);
+                .thenReturn(ShowContentResult.SHOWN);
         mDecorView.layout(0, 0, CONTAINER_WIDTH, 0);
 
         mCoordinator.tryToShowBottomSheet(/* animate= */ true, /* startsExpanded= */ true);
@@ -1660,12 +1728,13 @@ public class TabBottomSheetCoordinatorUnitTest {
                         anyInt(),
                         any(Runnable.class));
         when(mMockBottomSheetController.getContainerBottomMargin()).thenReturn(56);
-        when(mMockBottomSheetController.requestShowContent(any(BottomSheetContent.class), eq(true)))
+        when(mMockBottomSheetController.requestShowContentWithResult(
+                        any(BottomSheetContent.class), eq(true)))
                 .thenAnswer(
                         invocation -> {
                             when(mMockBottomSheetController.getContainerBottomMargin())
                                     .thenReturn(0);
-                            return true;
+                            return ShowContentResult.SHOWN;
                         });
 
         mCoordinator.tryToShowBottomSheet(/* animate= */ true, /* startsExpanded= */ true);
@@ -1694,8 +1763,9 @@ public class TabBottomSheetCoordinatorUnitTest {
                         anyInt(),
                         anyInt(),
                         any(Runnable.class));
-        when(mMockBottomSheetController.requestShowContent(any(BottomSheetContent.class), eq(true)))
-                .thenReturn(true);
+        when(mMockBottomSheetController.requestShowContentWithResult(
+                        any(BottomSheetContent.class), eq(true)))
+                .thenReturn(ShowContentResult.SHOWN);
 
         mCoordinator.tryToShowBottomSheet(/* animate= */ true, /* startsExpanded= */ true);
 

@@ -362,6 +362,9 @@ BASE_FEATURE(kFrameAncestorsHeader, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kUpdateRequestForCorsRedirect, base::FEATURE_ENABLED_BY_DEFAULT);
 
+BASE_FEATURE(kStripAuthorizationOnCrossOriginRedirect,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 BASE_FEATURE(kAvoidCorsURLLoaderRestartOnRedirect,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -397,6 +400,8 @@ BASE_FEATURE(kCSPEmbeddedEnforcementTrustedTypes,
 
 BASE_FEATURE(kCacheSharingForPervasiveResources,
              base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kLazyPervasiveResourcePatterns, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kPervasiveSharedDictionaries, base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -541,5 +546,34 @@ BASE_FEATURE(kEnforceStorageAccessApiRestrictions,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kStageNetToMojoBuffer, base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kMole, base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE_PARAM(base::TimeDelta,
+                   kMoleLockInDuration,
+                   &kMole,
+                   /*name=*/"lock_in_duration",
+                   /*default_value=*/base::Days(60));
+
+BASE_FEATURE_PARAM(int,
+                   kMoleMaxModeratorsPerSite,
+                   &kMole,
+                   /*name=*/"max_moderators_per_site",
+                   /*default_value=*/1);
+
+BASE_FEATURE_PARAM(base::TimeDelta,
+                   kMolePresentationCooldownWindow,
+                   &kMole,
+                   /*name=*/"presentation_cooldown_window",
+                   /*default_value=*/base::Hours(48));
+
+BASE_FEATURE_PARAM(int,
+                   kMoleMaxPresentationsPerSiteWindow,
+                   &kMole,
+                   /*name=*/"max_presentations_per_site_window",
+                   /*default_value=*/2);
+
+BASE_FEATURE(kDevToolsNetworkEventsInBrowser,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 }  // namespace network::features

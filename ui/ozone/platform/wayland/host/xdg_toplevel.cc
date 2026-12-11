@@ -5,6 +5,7 @@
 #include "ui/ozone/platform/wayland/host/xdg_toplevel.h"
 
 #include <xdg-decoration-unstable-v1-client-protocol.h>
+#include <xdg-dialog-v1-client-protocol.h>
 #include <xdg-shell-client-protocol.h>
 #include <xdg-toplevel-icon-v1-client-protocol.h>
 
@@ -12,7 +13,9 @@
 #include <optional>
 
 #include "base/bit_cast.h"
+#include "base/check.h"
 #include "base/logging.h"
+#include "base/not_fatal_until.h"
 #include "base/notimplemented.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
@@ -184,6 +187,11 @@ void XdgToplevel::SetTitle(const std::u16string& title) {
   xdg_toplevel_set_title(xdg_toplevel_.get(), utf8_title.c_str());
 }
 
+void XdgToplevel::SetParent(XdgToplevel& parent) {
+  CHECK(xdg_toplevel_);
+  xdg_toplevel_set_parent(xdg_toplevel_.get(), parent.wl_object());
+}
+
 void XdgToplevel::SetWindowGeometry(const gfx::Rect& bounds) {
   xdg_surface_->SetWindowGeometry(bounds);
 }
@@ -285,16 +293,31 @@ void XdgToplevel::OnConfigureBounds(void* data,
 void XdgToplevel::OnWmCapabilities(void* data,
                                    xdg_toplevel* toplevel,
                                    wl_array* capabilities) {
-  NOTIMPLEMENTED_LOG_ONCE();
+  auto* self = static_cast<XdgToplevel*>(data);
+  CHECK(self, base::NotFatalUntil::M163);
+  WindowManagerCapabilities wm_capabilities{
+      .window_menu = CheckIfWlArrayHasValue(
+          capabilities, XDG_TOPLEVEL_WM_CAPABILITIES_WINDOW_MENU),
+      .maximize = CheckIfWlArrayHasValue(capabilities,
+                                         XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE),
+      .fullscreen = CheckIfWlArrayHasValue(
+          capabilities, XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN),
+      .minimize = CheckIfWlArrayHasValue(capabilities,
+                                         XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE),
+  };
+  if (auto* toplevel_window = self->window()->AsWaylandToplevelWindow()) {
+    toplevel_window->HandleToplevelWmCapabilities(wm_capabilities);
+  }
 }
 
 // static
 void XdgToplevel::OnDecorationConfigure(void* data,
                                         zxdg_toplevel_decoration_v1* decoration,
                                         uint32_t mode) {
-  // The mode chosen by the compositor is ignored. The frame is drawn based
-  // only on the client's frame type (see
-  // WaylandToplevelWindow::ShouldUseNativeFrame()).
+  auto* self = static_cast<XdgToplevel*>(data);
+  CHECK(self, base::NotFatalUntil::M163);
+  self->window()->AsWaylandToplevelWindow()->OnDecorationModeConfigured(
+      mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
 }
 
 void XdgToplevel::SetTopLevelDecorationMode(DecorationMode requested_mode) {
@@ -341,9 +364,23 @@ wl::Object<wl_region> XdgToplevel::CreateAndAddRegion(
 }
 
 void XdgToplevel::SetSystemModal(bool modal) {
-  // TODO(crbug.com/378465003): Linux/Wayland can set a window to be modal via
-  // xdg-dialog-v1 protocol. Consider support for that.
-  // See https://wayland.app/protocols/xdg-dialog-v1
+  CHECK(xdg_toplevel_);
+  if (!modal) {
+    if (xdg_dialog_v1_) {
+      xdg_dialog_v1_unset_modal(xdg_dialog_v1_.get());
+    }
+    return;
+  }
+  if (!xdg_dialog_v1_) {
+    if (!connection()->xdg_wm_dialog()) {
+      return;
+    }
+    xdg_dialog_v1_.reset(xdg_wm_dialog_v1_get_xdg_dialog(
+        connection()->xdg_wm_dialog(), xdg_toplevel_.get()));
+  }
+  if (xdg_dialog_v1_) {
+    xdg_dialog_v1_set_modal(xdg_dialog_v1_.get());
+  }
 }
 
 void XdgToplevel::SetIcon(const gfx::ImageSkia& icon) {

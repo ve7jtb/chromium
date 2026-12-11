@@ -4,7 +4,7 @@
 
 import 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
 
-import {ReadAnythingPresentationState, ToolbarEvent} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
+import {ReadAnythingWebUiOwner, ToolbarEvent} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
 import type {PresentationMenuElement} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
 import {assertEquals, assertFalse, assertNotEquals, assertTrue} from 'chrome-untrusted://webui-test/chai_assert.js';
 import {eventToPromise, microtasksFinished} from 'chrome-untrusted://webui-test/test_util.js';
@@ -21,27 +21,26 @@ suite('PresentationMenuElement', () => {
     visualBrowserProxy = result.visualBrowserProxy;
 
     presentationMenu = document.createElement('presentation-menu');
-    presentationMenu.presentationState =
-        ReadAnythingPresentationState.kInImmersiveOverlay;
+    presentationMenu.webUiOwner = ReadAnythingWebUiOwner.kImmersiveOverlay;
     document.body.appendChild(presentationMenu);
   });
 
-  test('restores saved presentation state', async () => {
-    const sidePanelState = ReadAnythingPresentationState.kInSidePanel;
-    assertNotEquals(sidePanelState, presentationMenu.$.menu.selectedValue);
+  test('restores saved webUiOwner', async () => {
+    const sidePanelOwner = ReadAnythingWebUiOwner.kSidePanel;
+    assertNotEquals(sidePanelOwner, presentationMenu.$.menu.selectedValue);
 
-    presentationMenu.presentationState = sidePanelState;
+    presentationMenu.webUiOwner = sidePanelOwner;
     await microtasksFinished();
 
-    assertEquals(sidePanelState, presentationMenu.$.menu.selectedValue);
+    assertEquals(sidePanelOwner, presentationMenu.$.menu.selectedValue);
   });
 
   test('presentation change closes all menus', async () => {
-    const sidePanelState = ReadAnythingPresentationState.kInSidePanel;
+    const sidePanelOwner = ReadAnythingWebUiOwner.kSidePanel;
     const closeAllMenusPromise =
         eventToPromise(ToolbarEvent.CLOSE_ALL_MENUS, document);
     presentationMenu.$.menu.dispatchEvent(new CustomEvent(
-        ToolbarEvent.PRESENTATION_CHANGE, {detail: {data: sidePanelState}}));
+        ToolbarEvent.PRESENTATION_CHANGE, {detail: {data: sidePanelOwner}}));
     await closeAllMenusPromise;
 
     assertEquals(0, visualBrowserProxy.getCallCount('togglePresentation'));

@@ -48,6 +48,7 @@
 #include "ui/accessibility/ax_mode.h"
 #include "ui/accessibility/ax_node_data.h"
 #include "ui/accessibility/ax_tree_id.h"
+#include "ui/gfx/geometry/transform.h"
 
 namespace blink {
 namespace test {
@@ -3322,6 +3323,46 @@ TEST_F(AccessibilityTest, UnslottedIsInCanvasSubtreeWithoutCanvasTransform) {
   ax_slotted->Detach();
 }
 
+TEST_F(AccessibilityTest, NestedDrawableWithoutCanvasTransform) {
+  ScopedCanvasDrawElementForTest canvas_draw_element_enabled(true);
+  SetBodyInnerHTML(R"HTML(
+    <canvas content=drawable>
+      <div id="outer" drawable>
+        <div id="inner" drawable>inner</div>
+      </div>
+    </canvas>
+  )HTML");
+  GetElementById("outer")->SetCanvasTransform(gfx::Transform());
+  UpdateAllLifecyclePhasesForTest();
+
+  const AXObject* outer = GetAXObjectByElementId("outer");
+  const AXObject* inner = GetAXObjectByElementId("inner");
+  ASSERT_TRUE(outer);
+  ASSERT_TRUE(inner);
+  EXPECT_FALSE(outer->IsInCanvasSubtreeWithoutCanvasTransform());
+  EXPECT_TRUE(inner->IsInCanvasSubtreeWithoutCanvasTransform());
+}
+
+TEST_F(AccessibilityTest, NestedCanvasIsInCanvasSubtreeWithoutCanvasTransform) {
+  ScopedCanvasDrawElementForTest canvas_draw_element_enabled(true);
+  SetBodyInnerHTML(R"HTML(
+    <canvas content=drawable>
+      <canvas id="inner" drawable content=drawable>
+        <div id="child">child</div>
+      </canvas>
+    </canvas>
+  )HTML");
+  GetElementById("inner")->SetCanvasTransform(gfx::Transform());
+  UpdateAllLifecyclePhasesForTest();
+
+  const AXObject* inner = GetAXObjectByElementId("inner");
+  const AXObject* child = GetAXObjectByElementId("child");
+  ASSERT_TRUE(inner);
+  ASSERT_TRUE(child);
+  EXPECT_FALSE(inner->IsInCanvasSubtreeWithoutCanvasTransform());
+  EXPECT_TRUE(child->IsInCanvasSubtreeWithoutCanvasTransform());
+}
+
 TEST_F(AccessibilityTest, DynamicScrollHeightUpdatesScrollMax) {
   SetBodyInnerHTML(R"HTML(
     <div id="container" style="overflow: scroll; width: 200px; height: 50px;">
@@ -4865,6 +4906,49 @@ TEST_F(AccessibilityTest, SerializeDisplayStyleMatchesCSSValue) {
                   ax::mojom::blink::StringAttribute::kDisplay));
   }
   element->SetComputedStyle(original_style);
+}
+
+TEST_F(AccessibilityTest, SerializeCommittedTextLengthOnTextField) {
+  SetBodyInnerHTML(
+      R"HTML(<div id="target" role="textbox" contenteditable></div>)HTML");
+  GetAXObjectCache().UpdateAXForAllDocuments();
+
+  GetAXObjectCache().HandleCommitText(GetElementById("target"), 1);
+  GetAXObjectCache().UpdateAXForAllDocuments();
+
+  ScopedFreezeAXCache freeze(GetAXObjectCache());
+  const AXObject* ax_target = GetAXObjectByElementId("target");
+  ASSERT_NE(nullptr, ax_target);
+  ui::AXNodeData node_data;
+  ax_target->Serialize(&node_data, ui::kAXModeComplete);
+  ASSERT_TRUE(node_data.IsTextField());
+  EXPECT_EQ(1, node_data.GetIntAttribute(
+                   ax::mojom::blink::IntAttribute::kCommittedTextLength));
+}
+
+// The page can change the role of the element that received an IME commit
+// before the commit is serialized. kCommittedTextLength must only be
+// serialized on text fields. https://crbug.com/579983703
+TEST_F(AccessibilityTest, SerializeCommittedTextLengthAfterRoleChange) {
+  SetBodyInnerHTML(
+      R"HTML(<div id="target" role="textbox" contenteditable></div>)HTML");
+  GetAXObjectCache().UpdateAXForAllDocuments();
+
+  Element* target = GetElementById("target");
+  GetAXObjectCache().HandleCommitText(target, 1);
+  target->setAttribute(html_names::kRoleAttr, AtomicString("combobox"));
+  target->setAttribute(html_names::kContenteditableAttr, AtomicString("false"));
+  UpdateAllLifecyclePhasesForTest();
+  GetAXObjectCache().UpdateAXForAllDocuments();
+
+  ScopedFreezeAXCache freeze(GetAXObjectCache());
+  const AXObject* ax_target = GetAXObjectByElementId("target");
+  ASSERT_NE(nullptr, ax_target);
+  ui::AXNodeData node_data;
+  ax_target->Serialize(&node_data, ui::kAXModeComplete);
+  ASSERT_FALSE(node_data.IsTextField());
+  EXPECT_FALSE(node_data.HasIntAttribute(
+      ax::mojom::blink::IntAttribute::kCommittedTextLength));
 }
 
 TEST_F(AccessibilityTest, AriaAttributeLookupsAndElementInternals) {

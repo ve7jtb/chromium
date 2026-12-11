@@ -87,7 +87,6 @@ import org.chromium.chrome.browser.flags.ChromeSwitches;
 import org.chromium.chrome.browser.init.ChromeBrowserInitializer;
 import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.profiles.Profile;
-import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.browser.signin.services.SigninFlowTimestampsLogger.FlowVariant;
 import org.chromium.chrome.browser.signin.services.SigninMetricsUtils.State;
 import org.chromium.chrome.browser.ui.signin.BottomSheetSigninAndHistorySyncConfig;
@@ -196,7 +195,8 @@ public class BottomSheetSigninAndHistorySyncIntegrationTest {
                     // the end of native initialization.
                     ChromeBrowserInitializer.getInstance().handleSynchronousStartup();
                     FirstRunStatus.setFirstRunFlowComplete(true);
-                    mPrefService = UserPrefs.get(ProfileManager.getLastUsedRegularProfile());
+                    mPrefService =
+                            UserPrefs.get(mBaseActivityTestRule.getProfile(/* incognito= */ false));
                 });
         HistorySyncHelper.setInstanceForTesting(mHistorySyncHelperMock);
         // Simulate the real HistorySyncHelper's interaction with SyncService to ensure
@@ -785,6 +785,26 @@ public class BottomSheetSigninAndHistorySyncIntegrationTest {
         ApplicationTestUtils.waitForActivityState(mActivity, Stage.DESTROYED);
         assertNull(mSigninTestRule.getPrimaryAccount());
         assertFalse(SyncTestUtil.isHistorySyncEnabled());
+    }
+
+    @Test
+    @MediumTest
+    @EnableFeatures(SigninFeatures.DISABLE_ADD_ACCOUNT_WHEN_RESTRICTED)
+    public void testWithNoAccount_addAccountDisabled_showsToast() {
+        mSigninTestRule.setAddingAccountsAllowed(false);
+        mBaseActivityTestRule.startOnBlankPage();
+
+        launchActivity(
+                NoAccountSigninMode.BOTTOM_SHEET,
+                WithAccountSigninMode.DEFAULT_ACCOUNT_BOTTOM_SHEET,
+                HistorySyncConfig.OptInMode.NONE);
+
+        // This is a Toast, so need to use RootSpec.anyRoot().
+        waitForView(
+                withText(R.string.signin_cant_add_account_toast_message),
+                ViewElement.rootSpecOption(RootSpec.anyRoot()));
+        ApplicationTestUtils.waitForActivityState(mActivity, Stage.DESTROYED);
+        assertNull(mSigninTestRule.getPrimaryAccount());
     }
 
     @Test

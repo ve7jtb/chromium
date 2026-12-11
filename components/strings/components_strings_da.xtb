@@ -138,7 +138,6 @@ Ellers vil det blive blokeret af dine privatlivsindstillinger. Det giver det ind
 <translation id="1227224963052638717">Ukendt politik.</translation>
 <translation id="1227677022489889280">Angiv årsag til flytning (påkrævet)</translation>
 <translation id="1228893227497259893">Forkert enheds-id</translation>
-<translation id="122989279399348496">Når du er logget ind, kan <ph name="DOMAIN" /> bekræfte <ph name="EMAIL" /> på understøttede websites, så du ikke behøver at tjekke din indbakke</translation>
 <translation id="1230244617745022071"><ph name="SOURCE" /> (automatisk registreret)</translation>
 <translation id="1232569758102978740">Unavngivet</translation>
 <translation id="1234539281285007945"><ph name="FIELD_1" /> skal udfyldes</translation>
@@ -204,7 +203,6 @@ Ellers vil det blive blokeret af dine privatlivsindstillinger. Det giver det ind
           <ph name="LIST_ITEM" />Din internetudbyder
         <ph name="END_LIST" /></translation>
 <translation id="133753543318803399">Udstedende land</translation>
-<translation id="1337692097987160377">Del denne fane</translation>
 <translation id="1339601241726513588">Registreringsdomæne:</translation>
 <translation id="1340482604681802745">Afhentningsadresse</translation>
 <translation id="1343830902827845050">Log ind i Chrome</translation>
@@ -547,7 +545,6 @@ Ellers vil det blive blokeret af dine privatlivsindstillinger. Det giver det ind
 <translation id="1919367280705858090">Få hjælp til en specifik fejlmeddelelse</translation>
 <translation id="1919526244108283799">400 x 600 mm</translation>
 <translation id="192020519938775529">{COUNT,plural, =0{Ingen}=1{1 website}one{# website}other{# websites}}</translation>
-<translation id="192095259937375524">Knappen Del denne fane, aktivér for at dele denne fane ved at dele linket, oprette en QR-kode, caste m.m.</translation>
 <translation id="1924727005275031552">Ny</translation>
 <translation id="1927930548546198515">Chrome registrerer, hvordan du bruger funktionen, f.eks. dine anmodninger og din adfærd, når du accepterer eller ignorerer forslag</translation>
 <translation id="1932098463447129402">Ikke før</translation>
@@ -2914,6 +2911,7 @@ Gå til <ph name="BEGIN_LINK" />betalingsindstillingerne<ph name="END_LINK" /> f
 <translation id="5841007907672481419">Fra <ph name="TYPE_1" /></translation>
 <translation id="5843987376989109187">Dette sprog understøttes ikke endnu.
     <ph name="BEGIN_LINK" />Få flere oplysninger<ph name="END_LINK" /></translation>
+<translation id="5847430652732393677">Din organisation overvåger netværkstrafik</translation>
 <translation id="5848445080378515710">Når du har gennemgået din ordre, skal du logge ind på eller oprette en konto med <ph name="BNPL_ISSUER_NAME" />. Denne konto knyttes automatisk i Google Wallet.</translation>
 <translation id="5848916806551637625">Pix-kontoen knyttes til <ph name="ACCOUNT_EMAIL" />. Gå til <ph name="BEGIN_LINK1" />Chrome-indstillingerne<ph name="END_LINK1" /> for at deaktivere registrering af Pix-kode.</translation>
 <translation id="5851548754964597211">Faneliste</translation>
@@ -3342,6 +3340,7 @@ Gå til <ph name="BEGIN_LINK" />betalingsindstillingerne<ph name="END_LINK" /> f
 <translation id="654687379535971584"><ph name="ORIGIN" />-<ph name="DESTINATION" /></translation>
 <translation id="6547208576736763147">To huller i venstre side</translation>
 <translation id="6550245281449521513">Lås af musen er ikke tilladt</translation>
+<translation id="6550289909915742225">Tilbud og bonusser</translation>
 <translation id="6551737294564628267"><ph name="ATTRIBUTE_NAME" />, nyt</translation>
 <translation id="6552244083450538912">Din aktivitet kan være synlig for: De websites, du besøger, din arbejdsgiver eller skole, din internetudbyder</translation>
 <translation id="6552566579578780089">Betalinger</translation>
@@ -3830,7 +3829,6 @@ Yderligere oplysninger:
 <translation id="7399616692258236448">Lokationsanmodninger blokeres automatisk for alle websites undtagen dem, hvor du har givet tilladelse</translation>
 <translation id="7400418766976504921">Webadresse</translation>
 <translation id="7402375256128852434">Tilføj seneste faner</translation>
-<translation id="7403392780200267761">Del denne fane ved at dele linket, oprette en QR-kode, caste m.m.</translation>
 <translation id="7403591733719184120">Din <ph name="DEVICE_NAME" /> administreres</translation>
 <translation id="7404785524901232736">{NUM_SOURCES,plural, =1{Forslaget er blevet fjernet. Din oprindelige kilde slettes ikke.}one{Forslaget er blevet fjernet. Din oprindelige kilde slettes ikke.}other{Forslaget er blevet fjernet. Dine oprindelige kilder slettes ikke.}}</translation>
 <translation id="7405878640835614059"><ph name="ENROLLMENT_DOMAIN" /> har installeret apps til yderligere funktioner. De pågældende apps har adgang til nogle af dine data.</translation>
@@ -4634,6 +4632,7 @@ Yderligere oplysninger:
 <translation id="8755125092386286553">A4x9</translation>
 <translation id="875657606603537618">indlejret indhold</translation>
 <translation id="8757526089434340176">Der er et tilgængeligt Google Pay-tilbud</translation>
+<translation id="8757610766390556726">Udfyld tilbud og bonusser</translation>
 <translation id="8758529215314160755">Du kan redigere dit navn på din <ph name="BEGIN_LINK" />Google-konto <ph name="END_LINK" /> <ph name="ACCOUNT" /></translation>
 <translation id="8759274551635299824">Kortet er udløbet</translation>
 <translation id="87601671197631245">Dette website benytter en forældet sikkerhedskonfiguration, der muligvis afslører dine oplysninger (f.eks. adgangskoder, meddelelser eller kreditkort), når de sendes til dette website.</translation>
@@ -4784,7 +4783,6 @@ Yderligere oplysninger:
 <translation id="901834265349196618">mail</translation>
 <translation id="90196294733273307">Der blev vist en dialogboks med kreditkortoplysninger</translation>
 <translation id="9020742383383852663">A8</translation>
-<translation id="9021429684248523859"><ph name="SHARE_THIS_PAGE_FOCUSED_FRIENDLY_MATCH_TEXT" />– tryk på Tab-tasten efterfulgt af Enter for at dele denne fane ved at dele linket, oprette en QR-kode, caste m.m.</translation>
 <translation id="902590795160480390">Indlæser PDF-fil</translation>
 <translation id="9026253329950610248">Google Sites</translation>
 <translation id="9027020981272345766">Prøv Chrome Enterprise Core</translation>

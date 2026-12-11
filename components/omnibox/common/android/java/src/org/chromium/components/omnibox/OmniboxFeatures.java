@@ -10,6 +10,7 @@ import android.os.Build;
 import androidx.annotation.ChecksSdkIntAtLeast;
 import androidx.annotation.IntDef;
 
+import org.chromium.base.MutableFlagWithSafeDefault;
 import org.chromium.base.ResettersForTesting;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
@@ -93,7 +94,7 @@ public class OmniboxFeatures {
     public static final CachedFlag sOmniboxSearchPrefetchOnEnterKeyDown =
             newFlag(
                     OmniboxFeatureList.OMNIBOX_SEARCH_PREFETCH_ON_ENTER_KEY_DOWN,
-                    FeatureState.ENABLED_IN_TEST);
+                    FeatureState.ENABLED_IN_PROD);
 
     /**
      * Starts a search prefetch when the soft keyboard signals a touch-down on its Search/Go action
@@ -172,6 +173,9 @@ public class OmniboxFeatures {
             newFlag(
                     OmniboxFeatureList.SUPPRESS_STATUS_ICON_DURING_HTTP_NAVIGATION,
                     FeatureState.ENABLED_IN_PROD);
+
+    public static final CachedFlag sOmniboxSuggestSecureUrls =
+            newFlag(OmniboxFeatureList.OMNIBOX_SUGGEST_SECURE_URLS, FeatureState.ENABLED_IN_PROD);
 
     private static final CachedFlag sOmniboxMultimodalInput =
             newFlag(OmniboxFeatureList.OMNIBOX_MULTIMODAL_INPUT, FeatureState.ENABLED_IN_PROD);
@@ -322,6 +326,27 @@ public class OmniboxFeatures {
                     OmniboxFeatureList.OMNIBOX_STATEFUL_AI_MODE_BUTTON,
                     FeatureState.DISABLED_IN_PROD);
 
+    private static final MutableFlagWithSafeDefault sDynamicAimFulfillment =
+            OmniboxFeatureMap.getInstance()
+                    .mutableFlagWithSafeDefault(
+                            OmniboxFeatureList.DYNAMIC_AIM_FULFILLMENT, /* defaultValue= */ false);
+
+    private static final MutableFlagWithSafeDefault sDynamicAimFulfillmentAndroidOmnibox =
+            OmniboxFeatureMap.getInstance()
+                    .mutableFlagWithSafeDefault(
+                            OmniboxFeatureList.DYNAMIC_AIM_FULFILLMENT_ANDROID_OMNIBOX,
+                            /* defaultValue= */ false);
+
+    /**
+     * Contextual suggestions about the current page in the mobile Omnibox, fulfilled in AI Mode
+     * with the current tab attached.
+     */
+    private static final MutableFlagWithSafeDefault sMobileContextualSuggestions =
+            OmniboxFeatureMap.getInstance()
+                    .mutableFlagWithSafeDefault(
+                            OmniboxFeatureList.MOBILE_CONTEXTUAL_SUGGESTIONS,
+                            /* defaultValue= */ false);
+
     public static final IntCachedFeatureParam sTouchDownTriggerMaxPrefetchesPerSession =
             newIntParam(
                     sTouchDownTriggerForPrefetch,
@@ -440,9 +465,20 @@ public class OmniboxFeatures {
         return sOmniboxAimOpenInNewTab.isEnabled();
     }
 
+    /** Returns whether mobile contextual suggestions are fulfilled in AI Mode in the Omnibox. */
+    public static boolean isMobileContextualSuggestionsEnabled() {
+        return !OmniboxCapabilities.isDesktopPlatform() && sMobileContextualSuggestions.isEnabled();
+    }
+
     /** Returns whether the AI Mode button stays visible in AI Mode and doubles as send button. */
     public static boolean isStatefulAiModeButtonEnabled() {
         return OmniboxCapabilities.isDesktopPlatform() && sOmniboxStatefulAiModeButton.isEnabled();
+    }
+
+    /** Returns whether dynamic AI Mode fulfillment routing is enabled for the Android Omnibox. */
+    public static boolean isDynamicAimFulfillmentEnabled() {
+        return sDynamicAimFulfillment.isEnabled()
+                && sDynamicAimFulfillmentAndroidOmnibox.isEnabled();
     }
 
     private static @Nullable Boolean sDebounceKeyboardVisibilityForTesting;

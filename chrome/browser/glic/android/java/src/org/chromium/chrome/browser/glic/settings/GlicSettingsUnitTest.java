@@ -9,8 +9,10 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -57,6 +59,7 @@ import org.chromium.chrome.browser.glic.GlicUtils;
 import org.chromium.chrome.browser.glic.R;
 import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
 import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
+import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.prefs.LocalStatePrefs;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.settings.SettingsNavigationFactory;
@@ -71,8 +74,6 @@ import org.chromium.components.browser_ui.settings.ChromeSwitchPreference;
 import org.chromium.components.browser_ui.settings.SettingsNavigation;
 import org.chromium.components.browser_ui.settings.search.SettingsIndexData;
 import org.chromium.components.browser_ui.util.CustomTabLauncher;
-import org.chromium.components.prefs.PrefChangeRegistrar;
-import org.chromium.components.prefs.PrefChangeRegistrarJni;
 import org.chromium.components.prefs.PrefService;
 import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.components.user_prefs.UserPrefsJni;
@@ -86,7 +87,6 @@ import org.chromium.ui.base.TestActivity;
 })
 @EnableFeatures({
     ChromeFeatureList.ACTOR_LOGIN_PERMISSIONS_UI,
-    ChromeFeatureList.GLIC_VOICE,
     ChromeFeatureList.GLIC_CAMERA_SETTING
 })
 public class GlicSettingsUnitTest {
@@ -107,23 +107,32 @@ public class GlicSettingsUnitTest {
     @Mock private UserPrefs.Natives mUserPrefsJniMock;
     @Mock private PrefService mPrefServiceMock;
     @Mock private CustomTabLauncher mCustomTabLauncher;
-    @Mock private PrefChangeRegistrar.Natives mPrefChangeRegistrarJniMock;
     @Mock private GlicKeyedService mGlicKeyedServiceMock;
     @Mock private GlicEnabling.Natives mGlicEnablingJniMock;
     @Mock private SettingsIndexData mSearchIndexDataMock;
     @Mock private SettingsNavigation mSettingsNavigation;
 
+    private boolean mBottomBarGlicButtonEnabled = true;
+
     @Before
     public void setUp() {
         mUserActionTester = new UserActionTester();
         UserPrefsJni.setInstanceForTesting(mUserPrefsJniMock);
-        PrefChangeRegistrarJni.setInstanceForTesting(mPrefChangeRegistrarJniMock);
         GlicKeyedServiceFactory.setForTesting(mGlicKeyedServiceMock);
         SettingsNavigationFactory.setInstanceForTesting(mSettingsNavigation);
         GlicEnablingJni.setInstanceForTesting(mGlicEnablingJniMock);
+        GlicEnabling.setVoiceEnabledForTesting(true);
 
         when(mProfileMock.getOriginalProfile()).thenReturn(mProfileMock);
         when(mUserPrefsJniMock.get(mProfileMock)).thenReturn(mPrefServiceMock);
+        // Back the bottom bar GLIC button pref with a field so writes are seen by later reads,
+        // starting from its registered default.
+        doAnswer(inv -> mBottomBarGlicButtonEnabled)
+                .when(mPrefServiceMock)
+                .getBoolean(Pref.BOTTOM_BAR_GLIC_BUTTON_ENABLED);
+        doAnswer(inv -> mBottomBarGlicButtonEnabled = inv.getArgument(1))
+                .when(mPrefServiceMock)
+                .setBoolean(eq(Pref.BOTTOM_BAR_GLIC_BUTTON_ENABLED), anyBoolean());
         when(mGlicEnablingJniMock.shouldShowWebActuationToggle(any())).thenReturn(true);
         when(mGlicEnablingJniMock.shouldShowSettingsPage(any())).thenReturn(true);
         doNothing().when(mCustomTabLauncher).openUrlInCct(any(Context.class), anyString());
@@ -232,6 +241,23 @@ public class GlicSettingsUnitTest {
         ChromeSwitchPreference locationPref =
                 fragment.findPreference(GlicSettings.PERMISSION_LOCATION);
         assertTrue("Location preference should be visible", locationPref.isVisible());
+    }
+
+    @Test
+    public void testCameraHighlightParam() {
+        Bundle args = new Bundle();
+        args.putString(
+                GlicNavigationUtils.EXTRA_HIGHLIGHT_FIELD,
+                GlicNavigationUtils.FIELD_CAMERA_PERMISSION);
+
+        // Verifies launching with highlight parameters does not crash
+        GlicSettings fragment = launchFragment(args);
+
+        // Flush shadow main looper to run the posted scroll/highlight runnables
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
+
+        ChromeSwitchPreference cameraPref = fragment.findPreference(GlicSettings.PERMISSION_CAMERA);
+        assertTrue("Camera preference should be visible", cameraPref.isVisible());
     }
 
     @Test
@@ -403,6 +429,19 @@ public class GlicSettingsUnitTest {
     }
 
     @Test
+    public void testCameraPermissionToggleOnClearsDialogDeclined() {
+        GlicSettings fragment = launchFragment();
+        ChromeSwitchPreference preference = fragment.findPreference(GlicSettings.PERMISSION_CAMERA);
+
+        preference.getOnPreferenceChangeListener().onPreferenceChange(preference, false);
+        verify(mPrefServiceMock, never())
+                .clearPref(GlicPrefNames.GLIC_CAMERA_PERMISSION_DIALOG_DECLINED);
+
+        preference.getOnPreferenceChangeListener().onPreferenceChange(preference, true);
+        verify(mPrefServiceMock).clearPref(GlicPrefNames.GLIC_CAMERA_PERMISSION_DIALOG_DECLINED);
+    }
+
+    @Test
     @DisableFeatures(ChromeFeatureList.GLIC_CAMERA_SETTING)
     public void testCameraPermissionHidden_CameraSettingDisabled() {
         GlicSettings fragment = launchFragment();
@@ -419,8 +458,8 @@ public class GlicSettingsUnitTest {
     }
 
     @Test
-    @DisableFeatures(ChromeFeatureList.GLIC_VOICE)
     public void testMicrophonePermissionHidden_VoiceDisabled() {
+        GlicEnabling.setVoiceEnabledForTesting(false);
         GlicSettings fragment = launchFragment();
         Preference microphonePref = fragment.findPreference(GlicSettings.PERMISSION_MICROPHONE);
         assertFalse(
@@ -428,8 +467,8 @@ public class GlicSettingsUnitTest {
     }
 
     @Test
-    @DisableFeatures(ChromeFeatureList.GLIC_VOICE)
     public void testMicrophonePermissionNotSetUp_VoiceDisabled() {
+        GlicEnabling.setVoiceEnabledForTesting(false);
         // With the pref already enabled, the setup path would request RECORD_AUDIO on load. It
         // must be skipped entirely so the user is not prompted for a hidden toggle.
         when(mPrefServiceMock.getBoolean(GlicPrefNames.GLIC_MICROPHONE_ENABLED)).thenReturn(true);
@@ -449,8 +488,8 @@ public class GlicSettingsUnitTest {
     }
 
     @Test
-    @DisableFeatures(ChromeFeatureList.GLIC_VOICE)
     public void testSearchIndex_MicrophoneToggleHidden_RemovesEntry() {
+        GlicEnabling.setVoiceEnabledForTesting(false);
         GlicSettings.SEARCH_INDEX_DATA_PROVIDER.updateDynamicPreferences(
                 RuntimeEnvironment.getApplication(), mSearchIndexDataMock, mProfileMock);
         verify(mSearchIndexDataMock)
@@ -824,7 +863,7 @@ public class GlicSettingsUnitTest {
     @EnableFeatures(BOTTOM_BAR_WITH_GLIC_TOGGLE)
     @DisableFeatures(ChromeFeatureList.ENABLE_ANDROID_SIDE_PANEL)
     public void testGeminiShortcut_BottomBarOn_GlicButtonOff() {
-        BottomBarConfigUtils.setGlicButtonEnabled(false);
+        BottomBarConfigUtils.setGlicButtonEnabled(mProfileMock, false);
         GlicSettings fragment = launchFragmentWithGlicEnabled();
         assertGeminiShortcut(fragment, R.string.text_off);
     }
@@ -879,7 +918,7 @@ public class GlicSettingsUnitTest {
     @DisableFeatures(ChromeFeatureList.ENABLE_ANDROID_SIDE_PANEL)
     public void testGeminiShortcut_RefreshesOnResume() {
         GlicSettings fragment = launchFragmentWithGlicEnabled();
-        BottomBarConfigUtils.setGlicButtonEnabled(false);
+        BottomBarConfigUtils.setGlicButtonEnabled(mProfileMock, false);
         mActivityScenarioRule.getScenario().moveToState(State.RESUMED);
         assertGeminiShortcut(fragment, R.string.text_off);
     }
@@ -1178,12 +1217,12 @@ public class GlicSettingsUnitTest {
         assertTrue(togglePref.isChecked());
 
         togglePref.performClick();
-        assertFalse(BottomBarConfigUtils.isGlicButtonEnabled());
+        assertFalse(BottomBarConfigUtils.isGlicButtonEnabled(mProfileMock));
         assertEquals(
                 1, mUserActionTester.getActionCount("Glic.Settings.BottomBarGlicButton.Disabled"));
 
         togglePref.performClick();
-        assertTrue(BottomBarConfigUtils.isGlicButtonEnabled());
+        assertTrue(BottomBarConfigUtils.isGlicButtonEnabled(mProfileMock));
         assertEquals(
                 1, mUserActionTester.getActionCount("Glic.Settings.BottomBarGlicButton.Enabled"));
     }
@@ -1209,7 +1248,7 @@ public class GlicSettingsUnitTest {
 
         togglePref.performClick();
         assertFalse(togglePref.isChecked());
-        assertFalse(BottomBarConfigUtils.isGlicButtonEnabled());
+        assertFalse(BottomBarConfigUtils.isGlicButtonEnabled(mProfileMock));
     }
 
     @Test
@@ -1219,7 +1258,7 @@ public class GlicSettingsUnitTest {
                     + "/move_toolbar_settings_to_appearance/false")
     @DisableFeatures(ChromeFeatureList.ENABLE_ANDROID_SIDE_PANEL)
     public void testBottomBarGlicButtonToggle_DisabledByPolicy_DisabledAndUnchecked() {
-        BottomBarConfigUtils.setGlicButtonEnabled(true);
+        BottomBarConfigUtils.setGlicButtonEnabled(mProfileMock, true);
         when(mGlicEnablingJniMock.isDisabledByPolicy(any())).thenReturn(true);
         // Admin-disabled profiles never resolve GLIC as the bottom bar candidate.
         BottomBarActionEligibility.setCachedCandidateExtraActionForTesting(

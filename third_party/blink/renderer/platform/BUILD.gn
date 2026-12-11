@@ -568,6 +568,8 @@ component("platform") {
     "bindings/callback_interface_base.h",
     "bindings/callback_method_retriever.cc",
     "bindings/callback_method_retriever.h",
+    "bindings/callback_script_ancestry.cc",
+    "bindings/callback_script_ancestry.h",
     "bindings/cpp_heap_external_tag.h",
     "bindings/cross_thread_source_location.cc",
     "bindings/cross_thread_source_location.h",
@@ -747,6 +749,7 @@ component("platform") {
     "fonts/font_data_cache.h",
     "fonts/font_data_for_range_set.cc",
     "fonts/font_data_for_range_set.h",
+    "fonts/font_data_lookup.h",
     "fonts/font_description.cc",
     "fonts/font_description.h",
     "fonts/font_face_creation_params.h",
@@ -2017,6 +2020,7 @@ component("platform") {
 
   if (is_android) {
     sources += [
+      "fonts/android/character_fallback_cache_android.h",
       "fonts/android/font_cache_android.cc",
       "fonts/android/font_prewarmer_android.cc",
       "fonts/android/font_prewarmer_android.h",
@@ -2025,7 +2029,7 @@ component("platform") {
       "widget/input/synchronous_compositor_proxy.cc",
       "widget/input/synchronous_compositor_proxy.h",
     ]
-    deps += [ "//third_party/blink/renderer/platform/widget/compositing/android_webview" ]
+    public_deps += [ "//third_party/blink/renderer/platform/widget/compositing/android_webview" ]
   }
 
   if (is_fuchsia) {
@@ -2437,6 +2441,7 @@ source_set("blink_platform_unittests_sources") {
     "mediastream/transferred_media_stream_component_test.cc",
     "mediastream/webrtc_uma_histograms_test.cc",
     "mhtml/mhtml_parser_test.cc",
+    "mhtml/shared_buffer_chunk_reader_test.cc",
     "mojo/big_string_mojom_traits_test.cc",
     "mojo/heap_mojo_associated_receiver_set_test.cc",
     "mojo/heap_mojo_associated_receiver_test.cc",
@@ -2547,6 +2552,7 @@ source_set("blink_platform_unittests_sources") {
     sources += [
       "fonts/android/font_cache_android_test.cc",
       "fonts/android/font_prewarmer_android_test.cc",
+      "widget/input/synchronous_compositor_proxy_unittest.cc",
     ]
   } else if (is_win) {
     sources += [ "text/locale_win_test.cc" ]
@@ -2623,6 +2629,8 @@ source_set("blink_platform_unittests_sources") {
     "//ui/gfx:test_support",
     "//ui/gfx/geometry",
     "//ui/gfx/mojom:test_interfaces_blink",
+    "//ui/native_theme",
+    "//ui/native_theme/features",
     "//url",
     "//url:url_test_support",
     "//url/mojom:test_url_mojom_gurl_blink",

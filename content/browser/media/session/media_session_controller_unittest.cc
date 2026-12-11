@@ -565,6 +565,19 @@ TEST_F(MediaSessionControllerTest, SufficientlyVisibleVideo) {
       controller_->get_player_id_for_testing()));
 }
 
+TEST_F(MediaSessionControllerTest, HardwareSecureVideo) {
+  EXPECT_FALSE(controller_->HasHardwareSecureVideo(
+      controller_->get_player_id_for_testing()));
+
+  controller_->OnHasHardwareSecureVideoChanged(true);
+  EXPECT_TRUE(controller_->HasHardwareSecureVideo(
+      controller_->get_player_id_for_testing()));
+
+  controller_->OnHasHardwareSecureVideoChanged(false);
+  EXPECT_FALSE(controller_->HasHardwareSecureVideo(
+      controller_->get_player_id_for_testing()));
+}
+
 TEST_F(MediaSessionControllerTest, RequestVisibility) {
   media_player_->SetExpectedVisibility(true);
   RequestVisibilityWaiter request_visibility_waiter;
@@ -765,6 +778,16 @@ TEST_F(MediaSessionControllerTest,
   subframe_controller->SetMetadata(
       /*has_audio=*/false, /*has_video=*/true,
       media::MediaContentType::kPersistent);
+  ASSERT_TRUE(subframe_controller->OnPlaybackStarted());
+  EXPECT_FALSE(media_session()->ShouldRouteAction(
+      media_session::mojom::MediaSessionAction::kToggleMicrophone));
+
+  // Even if the cross-origin subframe player has audio (e.g. a one-shot
+  // stream), its MediaSessionService must not be routed while the main frame
+  // player is active in the session.
+  subframe_controller->SetMetadata(
+      /*has_audio=*/true, /*has_video=*/true,
+      media::MediaContentType::kOneShot);
   ASSERT_TRUE(subframe_controller->OnPlaybackStarted());
   EXPECT_FALSE(media_session()->ShouldRouteAction(
       media_session::mojom::MediaSessionAction::kToggleMicrophone));

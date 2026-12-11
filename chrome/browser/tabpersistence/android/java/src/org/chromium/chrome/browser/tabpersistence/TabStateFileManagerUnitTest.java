@@ -31,8 +31,8 @@ import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
-import org.chromium.chrome.browser.crypto.CipherFactory;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.session_crypto.SessionStateCryptor;
 import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tab.TabState;
 import org.chromium.chrome.browser.tab.TabUserAgent;
@@ -45,6 +45,7 @@ import org.chromium.chrome.browser.tabpersistence.TabStateFileManager.RestoreTab
 import org.chromium.chrome.browser.tabpersistence.TabStateFileManager.TabStateMigrationStatus;
 import org.chromium.chrome.browser.tabpersistence.TabStateFileManager.TabStateRestoreMethod;
 import org.chromium.chrome.test.util.ByteBufferTestUtils;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.url.GURL;
 
 import java.io.DataOutputStream;
@@ -54,6 +55,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.file.Files;
 import java.util.Map;
 
 /** Unit tests for {@link TabStateFileManager}. */
@@ -70,59 +72,60 @@ public class TabStateFileManagerUnitTest {
     private static final @TabUserAgent int USER_AGENT = TabUserAgent.MOBILE;
     private static final long TAB_GROUP_ID_TOKEN_HIGH = 0x1234567890L;
     private static final long TAB_GROUP_ID_TOKEN_LOW = 0xABCDEF1234L;
-    private static final Token TAB_GROUP_ID =
-            new Token(TAB_GROUP_ID_TOKEN_HIGH, TAB_GROUP_ID_TOKEN_LOW);
+    private static final TabGroupId TAB_GROUP_ID =
+            TabGroupId.fromRawToken(new Token(TAB_GROUP_ID_TOKEN_HIGH, TAB_GROUP_ID_TOKEN_LOW));
     private static final boolean CONTENT_IS_SENSITIVE = true;
     private static final boolean IS_PINNED = true;
     private static final GURL URL = new GURL(getOriginalNativeNtpUrl());
 
     @Rule public TemporaryFolder temporaryFolder = new TemporaryFolder();
 
-    private CipherFactory mCipherFactory;
+    private SessionStateCryptor mSessionStateCryptor;
 
     @Before
     public void setUp() {
-        mCipherFactory = new CipherFactory();
+        mSessionStateCryptor = new SessionStateCryptor();
     }
 
     @Test
     public void testSaveTabStateWithMemoryMappedContentsState_WithoutTabGroupId()
             throws IOException {
-        Token tabGroupId = null;
+        TabGroupId tabGroupId = null;
         File file = createTestTabStateFile();
         TabState state = createTabStateWithMappedByteBuffer(file, tabGroupId);
-        TabStateFileManager.saveStateInternal(file, state, false, mCipherFactory);
+        TabStateFileManager.saveStateInternal(file, state, false, mSessionStateCryptor);
 
         validateTestTabState(
-                TabStateFileManager.restoreTabStateInternal(file, false, mCipherFactory),
+                TabStateFileManager.restoreTabStateInternal(file, false, mSessionStateCryptor),
                 tabGroupId);
     }
 
     @Test
     public void testSaveTabStateWithMemoryMappedContentsState_WithTabGroupId() throws IOException {
-        Token tabGroupId = new Token(TAB_GROUP_ID_TOKEN_HIGH, TAB_GROUP_ID_TOKEN_LOW);
         File file = createTestTabStateFile();
-        TabState state = createTabStateWithMappedByteBuffer(file, tabGroupId);
-        TabStateFileManager.saveStateInternal(file, state, false, mCipherFactory);
+        TabState state = createTabStateWithMappedByteBuffer(file, TAB_GROUP_ID);
+        TabStateFileManager.saveStateInternal(file, state, false, mSessionStateCryptor);
 
         validateTestTabState(
-                TabStateFileManager.restoreTabStateInternal(file, false, mCipherFactory),
-                tabGroupId);
+                TabStateFileManager.restoreTabStateInternal(file, false, mSessionStateCryptor),
+                TAB_GROUP_ID);
     }
 
     @Test
-    public void testRestoreTabStateInternal_NullCipherFactoryAndUnencrypted() throws IOException {
-        Token tabGroupId = null;
+    public void testRestoreTabStateInternal_NullSessionStateCryptorAndUnencrypted()
+            throws IOException {
+        TabGroupId tabGroupId = null;
         File file = createTestTabStateFile();
         TabState state = createTabStateWithMappedByteBuffer(file, tabGroupId);
-        TabStateFileManager.saveStateInternal(file, state, false, mCipherFactory);
+        TabStateFileManager.saveStateInternal(file, state, false, mSessionStateCryptor);
 
         validateTestTabState(
                 TabStateFileManager.restoreTabStateInternal(file, false, null), tabGroupId);
     }
 
     @Test(expected = AssertionError.class)
-    public void testRestoreTabStateInternal_NullCipherFactoryAndEncrypted() throws IOException {
+    public void testRestoreTabStateInternal_NullSessionStateCryptorAndEncrypted()
+            throws IOException {
         File file = createTestTabStateFile();
         TabStateFileManager.restoreTabStateInternal(file, true, null);
     }
@@ -664,42 +667,100 @@ public class TabStateFileManagerUnitTest {
 
     @Test
     public void testSaveAndRestoreFlatBufferTabState() throws IOException {
-        Token tabGroupId = new Token(TAB_GROUP_ID_TOKEN_HIGH, TAB_GROUP_ID_TOKEN_LOW);
         File file = temporaryFolder.newFile(TabStateFileManager.FLATBUFFER_PREFIX + "tab_1");
         ByteBuffer directBuffer = ByteBuffer.allocateDirect(CONTENTS_STATE_BYTES.length);
         directBuffer.put(CONTENTS_STATE_BYTES);
         directBuffer.rewind();
         WebContentsState contentsState =
                 new WebContentsState(directBuffer, WebContentsState.CONTENTS_STATE_CURRENT_VERSION);
-        TabState state = createTabState(contentsState, tabGroupId);
+        TabState state = createTabState(contentsState, TAB_GROUP_ID);
 
-        TabStateFileManager.saveStateInternal(file, state, /* encrypted= */ false, mCipherFactory);
+        TabStateFileManager.saveStateInternal(
+                file, state, /* encrypted= */ false, mSessionStateCryptor);
 
         TabState restoredState =
                 TabStateFileManager.restoreTabStateInternal(
-                        file, /* isEncrypted= */ false, mCipherFactory);
+                        file, /* isEncrypted= */ false, mSessionStateCryptor);
         Assert.assertNotNull(restoredState);
-        validateTestTabState(restoredState, tabGroupId, contentsState);
+        validateTestTabState(restoredState, TAB_GROUP_ID, contentsState);
     }
 
     @Test
     public void testSaveAndRestoreFlatBufferTabState_Encrypted() throws IOException {
-        Token tabGroupId = new Token(TAB_GROUP_ID_TOKEN_HIGH, TAB_GROUP_ID_TOKEN_LOW);
         File file = temporaryFolder.newFile(TabStateFileManager.FLATBUFFER_PREFIX + "tab_2");
         ByteBuffer directBuffer = ByteBuffer.allocateDirect(CONTENTS_STATE_BYTES.length);
         directBuffer.put(CONTENTS_STATE_BYTES);
         directBuffer.rewind();
         WebContentsState contentsState =
                 new WebContentsState(directBuffer, WebContentsState.CONTENTS_STATE_CURRENT_VERSION);
-        TabState state = createTabState(contentsState, tabGroupId);
+        TabState state = createTabState(contentsState, TAB_GROUP_ID);
 
-        TabStateFileManager.saveStateInternal(file, state, /* encrypted= */ true, mCipherFactory);
+        TabStateFileManager.saveStateInternal(
+                file, state, /* encrypted= */ true, mSessionStateCryptor);
 
         TabState restoredState =
                 TabStateFileManager.restoreTabStateInternal(
-                        file, /* isEncrypted= */ true, mCipherFactory);
+                        file, /* isEncrypted= */ true, mSessionStateCryptor);
         Assert.assertNotNull(restoredState);
-        validateTestTabState(restoredState, tabGroupId, contentsState);
+        validateTestTabState(restoredState, TAB_GROUP_ID, contentsState);
+    }
+
+    @Test
+    public void testSaveAndRestoreFlatBufferTabState_EncryptedTamperedAndWrongKey()
+            throws IOException {
+        File file = temporaryFolder.newFile(TabStateFileManager.FLATBUFFER_PREFIX + "tab_tamper");
+        TabState state = createTabStateWithDefaultContents();
+        TabStateFileManager.saveStateInternal(
+                file, state, /* encrypted= */ true, mSessionStateCryptor);
+
+        assertWrongKeyAndTamperedFailClosed(file);
+    }
+
+    @Test
+    public void testSaveAndRestoreLegacyTabState_EncryptedTamperedAndWrongKey() throws IOException {
+        File file = temporaryFolder.newFile("cryptonito_legacy_tamper");
+        TabState state = createTabStateWithDefaultContents();
+        TabStateFileManager.saveStateInternal(
+                file, state, /* encrypted= */ true, mSessionStateCryptor);
+
+        TabState restored =
+                TabStateFileManager.restoreTabStateInternal(
+                        file, /* isEncrypted= */ true, mSessionStateCryptor);
+        assertNotNull(restored);
+        assertTrue(restored.isIncognito);
+        validateTestTabState(restored, null);
+
+        assertWrongKeyAndTamperedFailClosed(file);
+
+        // Empty legacy encrypted file must record IO_EXCEPTION and return null.
+        File emptyLegacyFile = temporaryFolder.newFile("cryptonito_legacy_empty");
+        HistogramWatcher histograms =
+                HistogramWatcher.newBuilder()
+                        .expectIntRecord(
+                                "Tabs.RestoreTabStateException",
+                                RestoreTabStateException.IO_EXCEPTION)
+                        .build();
+        assertNull(
+                TabStateFileManager.restoreTabStateInternal(
+                        emptyLegacyFile, /* isEncrypted= */ true, mSessionStateCryptor));
+        histograms.assertExpected();
+    }
+
+    private void assertWrongKeyAndTamperedFailClosed(File file) throws IOException {
+        // Wrong key (distinct initialized GCM key) must fail closed.
+        SessionStateCryptor otherSessionStateCryptor = new SessionStateCryptor();
+        otherSessionStateCryptor.ensureGcmKey();
+        assertNull(
+                TabStateFileManager.restoreTabStateInternal(
+                        file, /* isEncrypted= */ true, otherSessionStateCryptor));
+
+        // Flipping a mid-payload byte must fail GCM authentication.
+        byte[] encrypted = Files.readAllBytes(file.toPath());
+        encrypted[encrypted.length / 2] ^= 0x01;
+        Files.write(file.toPath(), encrypted);
+        assertNull(
+                TabStateFileManager.restoreTabStateInternal(
+                        file, /* isEncrypted= */ true, mSessionStateCryptor));
     }
 
     @Test
@@ -724,7 +785,7 @@ public class TabStateFileManagerUnitTest {
         }
     }
 
-    private TabState createTabStateWithMappedByteBuffer(File file, @Nullable Token tabGroupId)
+    private TabState createTabStateWithMappedByteBuffer(File file, @Nullable TabGroupId tabGroupId)
             throws IOException {
         FileInputStream fileInputStream = null;
         try {
@@ -762,7 +823,7 @@ public class TabStateFileManagerUnitTest {
     }
 
     private static TabState createTabState(
-            WebContentsState contentsState, @Nullable Token tabGroupId) {
+            WebContentsState contentsState, @Nullable TabGroupId tabGroupId) {
         TabState state = new TabState();
         state.contentsState = contentsState;
         state.timestampMillis = TIMESTAMP;
@@ -780,14 +841,14 @@ public class TabStateFileManagerUnitTest {
         return state;
     }
 
-    private void validateTestTabState(TabState state, @Nullable Token tabGroupId) {
+    private void validateTestTabState(TabState state, @Nullable TabGroupId tabGroupId) {
         ByteBuffer byteBuffer = ByteBuffer.allocateDirect(CONTENTS_STATE_BYTES.length);
         byteBuffer.put(CONTENTS_STATE_BYTES);
         validateTestTabState(state, tabGroupId, new WebContentsState(byteBuffer, VERSION));
     }
 
     private static void validateTestTabState(
-            TabState state, @Nullable Token tabGroupId, WebContentsState contentsState) {
+            TabState state, @Nullable TabGroupId tabGroupId, WebContentsState contentsState) {
         assertEquals(TIMESTAMP, state.timestampMillis);
         assertEquals(PARENT_ID, state.parentId);
         assertEquals(OPENER_APP_ID, state.openerAppId);
@@ -828,7 +889,7 @@ public class TabStateFileManagerUnitTest {
         saveFlatBufferTabState(/* tabId= */ 4, /* isIncognito= */ true);
         TabState restored =
                 TabStateFileManager.restoreTabState(
-                        temporaryFolder.getRoot(), 4, mCipherFactory, TriState.NOT_SET);
+                        temporaryFolder.getRoot(), 4, mSessionStateCryptor, TriState.NOT_SET);
         assertNotNull(restored);
         assertTrue(restored.isIncognito);
     }
@@ -859,7 +920,7 @@ public class TabStateFileManagerUnitTest {
                         /* isFlatbuffer= */ false),
                 state,
                 /* encrypted= */ false,
-                mCipherFactory);
+                mSessionStateCryptor);
 
         HistogramWatcher histograms =
                 HistogramWatcher.newBuilder()
@@ -871,7 +932,7 @@ public class TabStateFileManagerUnitTest {
 
         TabState restored =
                 TabStateFileManager.restoreTabState(
-                        temporaryFolder.getRoot(), 4, mCipherFactory, TriState.FALSE);
+                        temporaryFolder.getRoot(), 4, mSessionStateCryptor, TriState.FALSE);
         assertNotNull(restored);
         assertFalse(restored.isIncognito);
         assertTrue(restored.shouldMigrate);
@@ -894,7 +955,7 @@ public class TabStateFileManagerUnitTest {
                         /* isFlatbuffer= */ false),
                 state,
                 /* encrypted= */ true,
-                mCipherFactory);
+                mSessionStateCryptor);
         File emptyFlatBufferFile =
                 TabStateFileManager.getTabStateFile(
                         temporaryFolder.getRoot(),
@@ -916,7 +977,7 @@ public class TabStateFileManagerUnitTest {
 
         TabState restored =
                 TabStateFileManager.restoreTabState(
-                        temporaryFolder.getRoot(), 4, mCipherFactory, TriState.TRUE);
+                        temporaryFolder.getRoot(), 4, mSessionStateCryptor, TriState.TRUE);
         assertNotNull(restored);
         assertTrue(restored.isIncognito);
         assertTrue(restored.shouldMigrate);
@@ -939,7 +1000,7 @@ public class TabStateFileManagerUnitTest {
 
         TabState restored =
                 TabStateFileManager.restoreTabState(
-                        temporaryFolder.getRoot(), 4, mCipherFactory, TriState.FALSE);
+                        temporaryFolder.getRoot(), 4, mSessionStateCryptor, TriState.FALSE);
         assertNotNull(restored);
         assertTrue(restored.isIncognito);
         validateTestTabState(restored, TAB_GROUP_ID, contentsState);
@@ -975,7 +1036,7 @@ public class TabStateFileManagerUnitTest {
                         /* isFlatbuffer= */ true),
                 state,
                 /* encrypted= */ isIncognito,
-                mCipherFactory);
+                mSessionStateCryptor);
         return contentsState;
     }
 
@@ -993,7 +1054,7 @@ public class TabStateFileManagerUnitTest {
         @TriState int isIncognitoArg = isIncognito ? TriState.TRUE : TriState.FALSE;
         TabState restored =
                 TabStateFileManager.restoreTabState(
-                        temporaryFolder.getRoot(), 4, mCipherFactory, isIncognitoArg);
+                        temporaryFolder.getRoot(), 4, mSessionStateCryptor, isIncognitoArg);
         assertNotNull(restored);
         assertEquals(isIncognito, restored.isIncognito);
         assertNull(restored.legacyFileToDelete);
@@ -1015,7 +1076,7 @@ public class TabStateFileManagerUnitTest {
 
         TabState restored =
                 TabStateFileManager.restoreTabState(
-                        temporaryFolder.getRoot(), 4, mCipherFactory, isIncognitoArg);
+                        temporaryFolder.getRoot(), 4, mSessionStateCryptor, isIncognitoArg);
         assertNotNull(restored);
         assertFalse(restored.isIncognito);
         validateTestTabState(restored, TAB_GROUP_ID, contentsState);

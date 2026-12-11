@@ -48,6 +48,7 @@
 #include "mojo/public/cpp/bindings/message.h"
 #include "services/on_device_model/public/cpp/capabilities.h"
 #include "services/on_device_model/public/cpp/features.h"
+#include "services/on_device_model/public/cpp/tool_validation.h"
 #include "third_party/blink/public/common/features_generated.h"
 #include "third_party/blink/public/mojom/ai/ai_common.mojom-shared.h"
 #include "third_party/blink/public/mojom/ai/ai_language_model.mojom-shared.h"
@@ -450,6 +451,13 @@ class AILanguageModel::PromptState
     if (mode_ == Mode::kAppendAndGenerate) {
       base::UmaHistogramEnumeration("AI.Session.LanguageModel.ThinkingEffort",
                                     thinking_effort_);
+      // `Context::ReserveSpace()` only evicts enough oldest turns to fit the
+      // incoming prompt, not the thinking budget. Once a long session hovers
+      // near its context limit, `available_context_tokens` can stay small and
+      // clamp thinking down (potentially to 0) on subsequent turns.
+      // TODO(crbug.com/546151578): Consider clamping against
+      // `max_output_tokens_` alone (which includes the output buffer) if
+      // steady-state clamping near overflow proves too aggressive.
       const uint32_t thinking_token_budget = ResolveThinkingBudget(
           thinking_effort_,
           std::min(available_context_tokens, max_output_tokens_), model_client);
@@ -894,6 +902,38 @@ std::optional<std::string_view> AILanguageModel::GetInvalidToolRoleError(
   return std::nullopt;
 }
 
+// static
+std::optional<std::string> AILanguageModel::GetInvalidToolsError(
+    base::span<const blink::mojom::AILanguageModelToolDeclarationPtr> tools) {
+  if (tools.empty()) {
+    return std::nullopt;
+  }
+  if (tools.size() > on_device_model::kMaxToolCount) {
+    return base::StrCat({"Tool count exceeds maximum of ",
+                         base::NumberToString(on_device_model::kMaxToolCount),
+                         "."});
+  }
+  on_device_model::ToolDeclarationValidator validator;
+  for (const auto& tool : tools) {
+    if (!tool) {
+      return "Tool declaration must not be null.";
+    }
+    if (tool->description.empty()) {
+      return "Tool description cannot be empty.";
+    }
+    const std::string* type = tool->input_schema.FindString("type");
+    if (!type || *type != "object") {
+      return "Tool inputSchema 'type' must be 'object'.";
+    }
+    auto result =
+        validator.Add(tool->name, tool->description, tool->input_schema);
+    if (!result.has_value()) {
+      return std::move(result).error();
+    }
+  }
+  return std::nullopt;
+}
+
 AILanguageModel::AILanguageModel(
     AIContextBoundObjectSet& context_bound_object_set,
     on_device_model::mojom::SessionParamsPtr session_params,
@@ -956,6 +996,15 @@ void AILanguageModel::Initialize(
     bool include_thoughts,
     mojo::PendingRemote<blink::mojom::AIManagerCreateLanguageModelClient>
         create_client) {
+  if (GetInvalidToolsError(tools).has_value()) {
+    mojo::Remote<blink::mojom::AIManagerCreateLanguageModelClient>
+        client_remote(std::move(create_client));
+    on_device_ai::SendClientRemoteError(
+        client_remote,
+        blink::mojom::AIManagerCreateClientError::kUnableToCreateSession);
+    return;
+  }
+
   tools_ = std::move(tools);
   thinking_effort_ = thinking_effort;
   include_thoughts_ = include_thoughts;
@@ -1232,6 +1281,7 @@ void AILanguageModel::ForkInternal(
       *context_bound_object_set_, session_params_.Clone(), model_client_,
       std::move(session), logger_);
   clone->context_ = std::make_unique<Context>(*context_);
+  clone->initial_input_ = initial_input_.Clone();
 
   clone->tools_ = mojo::Clone(tools_);
   clone->thinking_effort_ = thinking_effort_;

@@ -7,23 +7,35 @@
 #include <stdint.h>
 
 #include <algorithm>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "base/containers/span.h"
+#include "base/functional/callback_helpers.h"
 #include "base/test/task_environment.h"
+#include "base/test/test_future.h"
+#include "base/time/time.h"
 #include "chrome/browser/ttc/debug/ttc_debug.mojom.h"
 #include "chrome/browser/ttc/debug/ttc_debug_session.h"
 #include "chrome/browser/ttc/debug/ttc_debug_tools_service.h"
+#include "chrome/browser/ttc/debug/ttc_session_audio_recorder.h"
+#include "components/ttc/app/public/debug_sink.h"
 #include "content/public/test/browser_task_environment.h"
+#include "mojo/public/cpp/base/big_buffer.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "mojo/public/cpp/bindings/receiver.h"
 #include "mojo/public/cpp/bindings/remote.h"
+#include "mojo/public/cpp/test_support/test_utils.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace ttc {
 namespace {
+
+using ttc_debug::mojom::AudioSegment;
+using ttc_debug::mojom::AudioStream;
 
 // Records what the handler sends to the page.
 class FakePage : public ttc_debug::mojom::Page {
@@ -31,6 +43,7 @@ class FakePage : public ttc_debug::mojom::Page {
   struct UpdateRecord {
     uint64_t first_event_index = 0;
     size_t new_events = 0;
+    std::vector<ttc_debug::mojom::IssuePtr> changed_issues;
   };
 
   mojo::PendingRemote<ttc_debug::mojom::Page> BindNewPipeAndPassRemote() {
@@ -48,8 +61,10 @@ class FakePage : public ttc_debug::mojom::Page {
   void OnUpdate(
       ttc_debug::mojom::SnapshotPtr snapshot,
       uint64_t first_event_index,
-      std::vector<ttc_debug::mojom::TimelineEventPtr> new_events) override {
-    updates.push_back({first_event_index, new_events.size()});
+      std::vector<ttc_debug::mojom::TimelineEventPtr> new_events,
+      std::vector<ttc_debug::mojom::IssuePtr> changed_issues) override {
+    updates.push_back(
+        {first_event_index, new_events.size(), std::move(changed_issues)});
   }
 
   int session_changes = 0;
@@ -109,6 +124,7 @@ TEST_F(TtcDebugPageHandlerTest, RequestStateWithoutSession) {
   ASSERT_TRUE(state->snapshot);
   EXPECT_FALSE(state->snapshot->has_session);
   EXPECT_TRUE(state->events.empty());
+  EXPECT_TRUE(state->issues.empty());
 }
 
 TEST_F(TtcDebugPageHandlerTest, RequestStateSendsFullState) {
@@ -122,11 +138,18 @@ TEST_F(TtcDebugPageHandlerTest, RequestStateSendsFullState) {
   ASSERT_TRUE(state->snapshot);
   EXPECT_TRUE(state->snapshot->has_session);
   EXPECT_TRUE(state->snapshot->transport_connected);
+  EXPECT_EQ(state->snapshot->last_error, "boom");
+  // The error is also an open issue.
+  EXPECT_EQ(state->snapshot->open_errors, 1);
+  EXPECT_EQ(state->snapshot->open_warnings, 0);
+  EXPECT_EQ(state->snapshot->dropped_items, 0);
   EXPECT_EQ(state->events.size(), session->events().size());
   auto error = std::ranges::find_if(
       state->events, [](const auto& event) { return event->kind == "error"; });
   ASSERT_NE(error, state->events.end());
   EXPECT_EQ((*error)->label, "boom");
+  EXPECT_EQ(state->issues.size(), session->issues().size());
+  EXPECT_FALSE(state->issues.empty());
 }
 
 // The handler passes the session's event index through, so that the page can
@@ -153,19 +176,283 @@ TEST_F(TtcDebugPageHandlerTest, UpdatesCarryTheirFirstEventIndex) {
   EXPECT_EQ(next, session->events().size());
 }
 
+// The handler passes the session's changed issues through, so that the page
+// learns of problems raised after it fetched the state.
+TEST_F(TtcDebugPageHandlerTest, UpdatesCarryChangedIssues) {
+  TtcDebugSession* session = service_.BeginSession(/*journal=*/nullptr);
+  CreateHandler();
+
+  session->OnError("boom");
+  FlushUpdates();
+
+  ASSERT_EQ(session->issues().size(), 1u);
+  auto with_issue = std::ranges::find_if(
+      page_.updates, [](const FakePage::UpdateRecord& update) {
+        return !update.changed_issues.empty();
+      });
+  ASSERT_NE(with_issue, page_.updates.end());
+  ASSERT_EQ(with_issue->changed_issues.size(), 1u);
+  EXPECT_EQ(with_issue->changed_issues[0]->id, session->issues()[0].id);
+  EXPECT_EQ(with_issue->changed_issues[0]->title, "Session error: boom");
+}
+
+TEST_F(TtcDebugPageHandlerTest, NoSessionAnswersEmpty) {
+  CreateHandler();
+
+  base::test::TestFuture<mojo_base::BigBuffer, int32_t> audio;
+  handler_->GetAudio(AudioStream::kInput, AudioSegment::New(0, 1000),
+                     audio.GetCallback());
+  auto [pcm16, sample_rate] = audio.Take();
+  EXPECT_EQ(pcm16.size(), 0u);
+  EXPECT_EQ(sample_rate, TtcSessionAudioRecorder::kInputSampleRate);
+
+  base::test::TestFuture<std::vector<ttc_debug::mojom::AudioSegmentPtr>>
+      segments;
+  handler_->GetAudioSegments(AudioStream::kOutput, segments.GetCallback());
+  EXPECT_TRUE(segments.Take().empty());
+
+  base::test::TestFuture<std::string> json;
+  handler_->ExportSession(json.GetCallback<const std::string&>());
+  EXPECT_EQ(json.Get(), "{}");
+}
+
+// The export is the session's record, as JSON.
+TEST_F(TtcDebugPageHandlerTest, ExportsTheSession) {
+  TtcDebugSession* session = service_.BeginSession(/*journal=*/nullptr);
+  session->OnError("boom");
+  CreateHandler();
+
+  base::test::TestFuture<std::string> json;
+  handler_->ExportSession(json.GetCallback<const std::string&>());
+  EXPECT_NE(json.Get(), "{}");
+  EXPECT_NE(json.Get().find("boom"), std::string::npos);
+}
+
+TEST_F(TtcDebugPageHandlerTest, ServesRecordedAudio) {
+  TtcDebugSession* session = service_.BeginSession(/*journal=*/nullptr);
+  CreateHandler();
+  task_environment_.FastForwardBy(base::Seconds(1));
+  const std::vector<int16_t> pcm(1600, 100);
+  session->OnClientFrame(DebugSink::AudioInput{.pcm = pcm});
+
+  base::test::TestFuture<std::vector<ttc_debug::mojom::AudioSegmentPtr>>
+      segments_future;
+  handler_->GetAudioSegments(AudioStream::kInput,
+                             segments_future.GetCallback());
+  std::vector<ttc_debug::mojom::AudioSegmentPtr> segments =
+      segments_future.Take();
+  ASSERT_EQ(segments.size(), 1u);
+  EXPECT_DOUBLE_EQ(segments[0]->end_ms - segments[0]->start_ms, 100.0);
+
+  base::test::TestFuture<mojo_base::BigBuffer, int32_t> audio;
+  handler_->GetAudio(AudioStream::kInput, segments[0].Clone(),
+                     audio.GetCallback());
+  auto [pcm16, sample_rate] = audio.Take();
+  EXPECT_EQ(pcm16.size(), pcm.size() * sizeof(int16_t));
+  EXPECT_EQ(sample_rate, TtcSessionAudioRecorder::kInputSampleRate);
+
+  base::test::TestFuture<std::string> json;
+  handler_->ExportSession(json.GetCallback<const std::string&>());
+  EXPECT_NE(json.Get(), "{}");
+}
+
+// A range that asks for more than was recorded, or for nothing, is answered
+// with the audio there is.
+TEST_F(TtcDebugPageHandlerTest, GetAudioTrimsTheRange) {
+  TtcDebugSession* session = service_.BeginSession(/*journal=*/nullptr);
+  CreateHandler();
+  task_environment_.FastForwardBy(base::Seconds(1));
+  // 100 ms of audio, recorded from 900 ms to 1000 ms.
+  const std::vector<int16_t> pcm(1600, 100);
+  session->OnClientFrame(DebugSink::AudioInput{.pcm = pcm});
+  const size_t recorded_bytes = pcm.size() * sizeof(int16_t);
+
+  const struct {
+    const char* name;
+    double start_ms;
+    double end_ms;
+    size_t expected_bytes;
+  } cases[] = {
+      {"past the end", 900, 5000, recorded_bytes},
+      {"far past the end", 900, 1e12, recorded_bytes},
+      {"largest finite end", 900, std::numeric_limits<double>::max(),
+       recorded_bytes},
+      {"reversed", 1000, 900, 0},
+      {"empty", 900, 900, 0},
+      {"after the recorded audio", 2000, 3000, 0},
+      {"before the recorded audio", 0, 500, 0},
+  };
+  for (const auto& test_case : cases) {
+    SCOPED_TRACE(test_case.name);
+    base::test::TestFuture<mojo_base::BigBuffer, int32_t> audio;
+    handler_->GetAudio(AudioStream::kInput,
+                       AudioSegment::New(test_case.start_ms, test_case.end_ms),
+                       audio.GetCallback());
+    auto [pcm16, sample_rate] = audio.Take();
+    EXPECT_EQ(pcm16.size(), test_case.expected_bytes);
+    EXPECT_EQ(sample_rate, TtcSessionAudioRecorder::kInputSampleRate);
+  }
+}
+
+// GetAudio() returns the samples recorded on each stream, as bytes, with the
+// stream's sample rate.
+TEST_F(TtcDebugPageHandlerTest, GetAudioReturnsRecordedSamples) {
+  using Stream = TtcSessionAudioRecorder::Stream;
+  TtcDebugSession* session = service_.BeginSession(/*journal=*/nullptr);
+  CreateHandler();
+  task_environment_.FastForwardBy(base::Seconds(1));
+  // 100 ms of each stream.
+  const std::vector<int16_t> sent(1600, 0x0102);
+  const std::vector<int16_t> received(2400, 0x0304);
+  session->OnClientFrame(DebugSink::AudioInput{.pcm = sent});
+  session->OnServerFrame(DebugSink::AudioOutput{.pcm = received});
+
+  const auto expect_audio = [&](AudioStream stream, Stream recorded,
+                                const std::vector<int16_t>& expected) {
+    SCOPED_TRACE(recorded == Stream::kInput ? "input" : "output");
+    const std::vector<TtcSessionAudioRecorder::Placement> segments =
+        session->recorder().SegmentRanges(recorded);
+    ASSERT_EQ(segments.size(), 1u);
+    base::test::TestFuture<mojo_base::BigBuffer, int32_t> audio;
+    handler_->GetAudio(stream,
+                       AudioSegment::New(segments[0].start.InMillisecondsF(),
+                                         segments[0].end.InMillisecondsF()),
+                       audio.GetCallback());
+    auto [pcm16, sample_rate] = audio.Take();
+    EXPECT_EQ(sample_rate, TtcSessionAudioRecorder::SampleRate(recorded));
+    ASSERT_EQ(pcm16.size(), expected.size() * sizeof(int16_t));
+    std::vector<int16_t> samples(expected.size());
+    base::as_writable_byte_span(samples).copy_from(base::span(pcm16));
+    EXPECT_EQ(samples, expected);
+  };
+  expect_audio(AudioStream::kInput, Stream::kInput, sent);
+  expect_audio(AudioStream::kOutput, Stream::kOutput, received);
+}
+
+// The page only asks for times within the session. A time that can't be one is
+// a bad message, which also disconnects the page.
+TEST_F(TtcDebugPageHandlerTest, GetAudioRejectsInvalidTimes) {
+  service_.BeginSession(/*journal=*/nullptr);
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double infinity = std::numeric_limits<double>::infinity();
+  const std::pair<double, double> kInvalidRanges[] = {
+      {nan, 1000},       {0, nan},       {infinity, 1000}, {0, infinity},
+      {-infinity, 1000}, {0, -infinity}, {-1, 1000},       {0, -1},
+  };
+  for (const auto& [start_ms, end_ms] : kInvalidRanges) {
+    SCOPED_TRACE(testing::Message() << start_ms << " to " << end_ms);
+    FakePage page;
+    mojo::Remote<ttc_debug::mojom::PageHandler> remote;
+    TtcDebugPageHandler handler(service_, page.BindNewPipeAndPassRemote(),
+                                remote.BindNewPipeAndPassReceiver());
+    mojo::test::BadMessageObserver bad_message_observer;
+    remote->GetAudio(AudioStream::kInput, AudioSegment::New(start_ms, end_ms),
+                     base::DoNothing());
+    EXPECT_EQ(bad_message_observer.WaitForBadMessage(),
+              "GetAudio() times must be finite and not negative");
+    remote.FlushForTesting();
+    EXPECT_FALSE(remote.is_connected());
+  }
+}
+
 // Every field reaches the page, with the record's names for its states.
 TEST_F(TtcDebugPageHandlerTest, ConvertsEveryField) {
+  TtcDebugSession::Issue issue;
+  issue.id = 4;
+  issue.key = "page_context_blocked";
+  issue.severity = TtcDebugSession::IssueSeverity::kError;
+  issue.category = TtcDebugSession::IssueCategory::kPageContext;
+  issue.title = "Title";
+  issue.detail = "Detail";
+  issue.evidence = {{"key", "value"}};
+  issue.first_ms = 20;
+  issue.last_ms = 21;
+  issue.count = 2;
+  issue.turn_index = 1;
+  issue.tool_call_id = 3;
+  issue.resolved = true;
+  issue.resolved_ms = 22;
+  issue.text_dropped = true;
+  ttc_debug::mojom::IssuePtr problem = TtcDebugPageHandler::ToMojo(issue);
+  EXPECT_EQ(problem->id, 4);
+  EXPECT_EQ(problem->key, "page_context_blocked");
+  EXPECT_EQ(problem->severity, ttc_debug::mojom::IssueSeverity::kError);
+  EXPECT_EQ(problem->category, ttc_debug::mojom::IssueCategory::kPageContext);
+  EXPECT_EQ(problem->title, "Title");
+  EXPECT_EQ(problem->detail, "Detail");
+  ASSERT_EQ(problem->evidence.size(), 1u);
+  EXPECT_EQ(problem->evidence[0]->key, "key");
+  EXPECT_EQ(problem->evidence[0]->value, "value");
+  EXPECT_EQ(problem->first_ms, 20);
+  EXPECT_EQ(problem->last_ms, 21);
+  EXPECT_EQ(problem->count, 2);
+  EXPECT_EQ(problem->turn_index, 1);
+  EXPECT_EQ(problem->tool_call_id, 3);
+  EXPECT_EQ(problem->resolved_ms, 22);
+  EXPECT_TRUE(problem->text_dropped);
+
   TtcDebugSession::Snapshot snapshot;
   snapshot.now_ms = 30;
   snapshot.ended = true;
   snapshot.transport_connected = true;
   snapshot.server_session_id = "srv-1";
+  snapshot.chunks_sent = 1;
+  snapshot.bytes_sent = 2;
+  snapshot.frames_dropped = 3;
+  snapshot.server_frames = 4;
+  snapshot.audio_chunks_received = 5;
+  snapshot.audio_chunks_played = 6;
+  snapshot.speaking = true;
+  snapshot.no_response_suspected = true;
+  snapshot.no_response_detail = "no reply";
+  snapshot.last_error = "boom";
+  snapshot.audio_bytes = 7;
+  snapshot.audio_cap_bytes = 8;
+  snapshot.audio_cap_reached = true;
+  snapshot.open_errors = 9;
+  snapshot.open_warnings = 10;
+  snapshot.dropped_items = 11;
+  snapshot.frequent_events_truncated = true;
+  snapshot.events_truncated = true;
+  snapshot.stages[0].health = TtcDebugSession::Health::kWarning;
+  snapshot.stages[0].detail = "quiet";
+  snapshot.stages[1].health = TtcDebugSession::Health::kOk;
+  snapshot.stages[2].health = TtcDebugSession::Health::kError;
+  snapshot.stages[3].health = TtcDebugSession::Health::kIdle;
   ttc_debug::mojom::SnapshotPtr state = TtcDebugPageHandler::ToMojo(snapshot);
   EXPECT_TRUE(state->has_session);
   EXPECT_EQ(state->now_ms, 30);
   EXPECT_TRUE(state->ended);
   EXPECT_TRUE(state->transport_connected);
   EXPECT_EQ(state->server_session_id, "srv-1");
+  EXPECT_EQ(state->chunks_sent, 1);
+  EXPECT_EQ(state->bytes_sent, 2);
+  EXPECT_EQ(state->frames_dropped, 3);
+  EXPECT_EQ(state->server_frames, 4);
+  EXPECT_EQ(state->audio_chunks_received, 5);
+  EXPECT_EQ(state->audio_chunks_played, 6);
+  EXPECT_TRUE(state->speaking);
+  EXPECT_TRUE(state->no_response_suspected);
+  EXPECT_EQ(state->no_response_detail, "no reply");
+  EXPECT_EQ(state->last_error, "boom");
+  EXPECT_EQ(state->audio_bytes, 7u);
+  EXPECT_EQ(state->audio_cap_bytes, 8u);
+  EXPECT_TRUE(state->audio_cap_reached);
+  EXPECT_EQ(state->open_errors, 9);
+  EXPECT_EQ(state->open_warnings, 10);
+  EXPECT_EQ(state->dropped_items, 11);
+  EXPECT_TRUE(state->frequent_events_truncated);
+  EXPECT_TRUE(state->events_truncated);
+  ASSERT_EQ(state->stages.size(), TtcDebugSession::kStageCount);
+  EXPECT_EQ(state->stages[0]->name, "Mic");
+  EXPECT_EQ(state->stages[0]->health, ttc_debug::mojom::Health::kWarning);
+  EXPECT_EQ(state->stages[0]->detail, "quiet");
+  EXPECT_EQ(state->stages[1]->name, "Encode");
+  EXPECT_EQ(state->stages[1]->health, ttc_debug::mojom::Health::kOk);
+  EXPECT_EQ(state->stages[2]->name, "Send");
+  EXPECT_EQ(state->stages[2]->health, ttc_debug::mojom::Health::kError);
+  EXPECT_EQ(state->stages[3]->name, "Server");
+  EXPECT_EQ(state->stages[3]->health, ttc_debug::mojom::Health::kIdle);
 
   TtcDebugSession::TimelineEvent event;
   event.t_ms = 40;

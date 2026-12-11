@@ -2404,7 +2404,8 @@ TEST_P(PaintPropertyTreeUpdateTest, CanvasSubtreePseudoElementFilter) {
   const auto* properties = before_layout->FirstFragment().PaintProperties();
 
   // Initially, the pseudo-element is inside the content=drawable canvas,
-  // so its filter effect node should have is_in_canvas_subtree set to true.
+  // so its filter effect node should have is_in_drawable_canvas_subtree set to
+  // true.
   const auto* filter_effect = properties->Filter();
   EXPECT_TRUE(filter_effect->IsInDrawableCanvasSubtree());
 
@@ -2412,12 +2413,37 @@ TEST_P(PaintPropertyTreeUpdateTest, CanvasSubtreePseudoElementFilter) {
   GetDocument().body()->appendChild(target);
   UpdateAllLifecyclePhasesForTest();
 
-  // The filter effect node should now have is_in_canvas_subtree set to false.
+  // The filter effect node should now have is_in_drawable_canvas_subtree set to
+  // false.
   before = target->GetPseudoElement(kPseudoIdBefore);
   before_layout = before->GetLayoutObject();
   properties = before_layout->FirstFragment().PaintProperties();
   filter_effect = properties->Filter();
   EXPECT_FALSE(filter_effect->IsInDrawableCanvasSubtree());
+}
+
+TEST_P(PaintPropertyTreeUpdateTest, CanvasSubtreeDisplayNoneSvgFilter) {
+  SetBodyInnerHTML(R"HTML(
+    <canvas id="canvas" content=drawable>
+      <svg id="svg" style="display: none">
+        <filter id="f"><feOffset dx="5"/></filter>
+      </svg>
+      <div id="target" drawable
+           style="width: 10px; height: 10px; filter: url(#f);"></div>
+    </canvas>
+  )HTML");
+  const auto* target = GetLayoutObjectByElementId("target");
+  auto has_filter = [&]() {
+    const auto* filter = target->FirstFragment().PaintProperties()->Filter();
+    return filter && filter->Filter() && !filter->Filter()->IsEmpty();
+  };
+  // TODO(crbug.com/576326795): Support referencing display:none SVG <filter>
+  // elements inside <canvas> (this should be EXPECT_TRUE once supported).
+  EXPECT_FALSE(has_filter());
+
+  GetDocument().body()->appendChild(GetElementById("svg"));
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_FALSE(has_filter());
 }
 
 TEST_P(PaintPropertyTreeUpdateTest, CanvasScriptsDisabled) {
@@ -2659,6 +2685,147 @@ TEST_P(PaintPropertyTreeUpdateTest, SVGTransformAnimationVectorEffectChange) {
   ASSERT_TRUE(rect_transform);
   EXPECT_EQ(gfx::Point3F(50, 50, 0), g_transform->Origin());
   EXPECT_EQ(gfx::Point3F(50, 50, 0), rect_transform->Origin());
+}
+
+TEST_P(PaintPropertyTreeUpdateTest,
+       EffectAddedAboveReferenceFilterUpdatesIsolatedChildFrame) {
+  SetBodyInnerHTML(R"HTML(
+    <svg width="0" height="0">
+      <filter id="f">
+        <feGaussianBlur stdDeviation="5"/>
+      </filter>
+    </svg>
+    <div id="outer">
+      <div id="filtered" style="filter: url(#f);">
+        <div id="isolated" style="contain: layout paint; width: 200px; height: 200px;">
+          <iframe id="child_frame" sandbox width="100" height="100"></iframe>
+        </div>
+      </div>
+    </div>
+  )HTML");
+  SetChildFrameHTML(
+      "<div style='width:50px;height:50px;background:red'></div>");
+  UpdateAllLifecyclePhasesForTest();
+
+  const auto* child_layout_view = ChildDocument().GetLayoutView();
+  ASSERT_TRUE(child_layout_view);
+  const auto& initial_effect =
+      child_layout_view->FirstFragment().LocalBorderBoxProperties().Effect();
+  EXPECT_FLOAT_EQ(initial_effect.Unalias().Opacity(), 1.0f);
+
+  GetElementById("outer")->setAttribute(html_names::kStyleAttr,
+                                        AtomicString("opacity: 0.5;"));
+  UpdateAllLifecyclePhasesForTest();
+
+  const auto* outer_props = PaintPropertiesForElement("outer");
+  ASSERT_TRUE(outer_props);
+  const auto* outer_effect = outer_props->Effect();
+  ASSERT_TRUE(outer_effect);
+  const auto& updated_effect =
+      child_layout_view->FirstFragment().LocalBorderBoxProperties().Effect();
+  EXPECT_EQ(&updated_effect.Unalias(), outer_effect);
+  EXPECT_FLOAT_EQ(updated_effect.Unalias().Opacity(), 0.5f);
+
+  GetElementById("outer")->removeAttribute(html_names::kStyleAttr);
+  UpdateAllLifecyclePhasesForTest();
+
+  EXPECT_FALSE(PaintPropertiesForElement("outer"));
+  const auto& restored_effect =
+      child_layout_view->FirstFragment().LocalBorderBoxProperties().Effect();
+  EXPECT_FLOAT_EQ(restored_effect.Unalias().Opacity(), 1.0f);
+}
+
+TEST_P(PaintPropertyTreeUpdateTest,
+       ReferenceFilterRemovalClearingPaintPropertiesUpdatesIsolatedChildFrame) {
+  SetBodyInnerHTML(R"HTML(
+    <svg width="0" height="0">
+      <filter id="f">
+        <feGaussianBlur stdDeviation="5"/>
+      </filter>
+    </svg>
+    <div id="filtered" style="filter: url(#f);">
+      <div id="mid" style="opacity: 0.5;">
+        <div id="isolated" style="contain: layout paint; width: 200px; height: 200px;">
+          <iframe id="child_frame" sandbox width="100" height="100"></iframe>
+        </div>
+      </div>
+    </div>
+  )HTML");
+  SetChildFrameHTML(
+      "<div style='width:50px;height:50px;background:red'></div>");
+  UpdateAllLifecyclePhasesForTest();
+
+  const auto* child_layout_view = ChildDocument().GetLayoutView();
+  ASSERT_TRUE(child_layout_view);
+  const auto& initial_effect =
+      child_layout_view->FirstFragment().LocalBorderBoxProperties().Effect();
+  EXPECT_FLOAT_EQ(initial_effect.Unalias().Opacity(), 1.0f);
+
+  GetElementById("filtered")->removeAttribute(html_names::kStyleAttr);
+  UpdateAllLifecyclePhasesForTest();
+
+  EXPECT_FALSE(PaintPropertiesForElement("filtered"));
+  const auto* mid_props = PaintPropertiesForElement("mid");
+  ASSERT_TRUE(mid_props);
+  ASSERT_TRUE(mid_props->Effect());
+  const auto& updated_effect =
+      child_layout_view->FirstFragment().LocalBorderBoxProperties().Effect();
+  EXPECT_EQ(&updated_effect.Unalias(), mid_props->Effect());
+  EXPECT_FLOAT_EQ(updated_effect.Unalias().Opacity(), 0.5f);
+}
+
+TEST_P(PaintPropertyTreeUpdateTest,
+       EffectAddedAboveIsolationAndReferenceFilterUpdatesChildFrame) {
+  SetBodyInnerHTML(R"HTML(
+    <svg width="0" height="0">
+      <filter id="f">
+        <feGaussianBlur stdDeviation="5"/>
+      </filter>
+    </svg>
+    <div id="outer">
+      <div id="outer_isolated"
+           style="contain: layout paint; width: 200px; height: 200px;">
+        <div id="filtered" style="filter: url(#f);">
+          <iframe id="child_frame" sandbox width="100" height="100"></iframe>
+        </div>
+      </div>
+    </div>
+  )HTML");
+  SetChildFrameHTML(
+      "<div style='width:50px;height:50px;background:red'></div>");
+  UpdateAllLifecyclePhasesForTest();
+
+  const auto* outer_isolated_props =
+      PaintPropertiesForElement("outer_isolated");
+  ASSERT_TRUE(outer_isolated_props);
+  ASSERT_TRUE(outer_isolated_props->EffectIsolationNode());
+
+  const auto* child_layout_view = ChildDocument().GetLayoutView();
+  ASSERT_TRUE(child_layout_view);
+  const auto& initial_effect =
+      child_layout_view->FirstFragment().LocalBorderBoxProperties().Effect();
+  EXPECT_EQ(&initial_effect, outer_isolated_props->EffectIsolationNode());
+  EXPECT_FLOAT_EQ(initial_effect.Unalias().Opacity(), 1.0f);
+
+  GetElementById("outer")->setAttribute(html_names::kStyleAttr,
+                                        AtomicString("opacity: 0.5;"));
+  UpdateAllLifecyclePhasesForTest();
+
+  const auto* outer_props = PaintPropertiesForElement("outer");
+  ASSERT_TRUE(outer_props);
+  ASSERT_TRUE(outer_props->Effect());
+  const auto& updated_effect =
+      child_layout_view->FirstFragment().LocalBorderBoxProperties().Effect();
+  EXPECT_EQ(&updated_effect.Unalias(), outer_props->Effect());
+  EXPECT_FLOAT_EQ(updated_effect.Unalias().Opacity(), 0.5f);
+
+  GetElementById("outer")->removeAttribute(html_names::kStyleAttr);
+  UpdateAllLifecyclePhasesForTest();
+
+  EXPECT_FALSE(PaintPropertiesForElement("outer"));
+  const auto& restored_effect =
+      child_layout_view->FirstFragment().LocalBorderBoxProperties().Effect();
+  EXPECT_FLOAT_EQ(restored_effect.Unalias().Opacity(), 1.0f);
 }
 
 }  // namespace blink

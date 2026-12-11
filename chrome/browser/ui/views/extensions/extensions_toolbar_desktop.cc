@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "base/containers/span.h"
@@ -31,6 +32,8 @@
 #include "chrome/browser/ui/extensions/extensions_toolbar_view_model.h"
 #include "chrome/browser/ui/extensions/settings_api_bubble_helpers.h"
 #include "chrome/browser/ui/layout_constants.h"
+#include "chrome/browser/ui/side_panel/side_panel_entry_key.h"
+#include "chrome/browser/ui/side_panel/side_panel_prefs.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/toolbar/toolbar_action_hover_card_types.h"
 #include "chrome/browser/ui/toolbar/toolbar_action_view_model.h"
@@ -71,6 +74,7 @@
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/models/image_model.h"
 #include "ui/base/ui_base_features.h"
+#include "ui/views/bubble/bubble_anchor.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/interaction/element_tracker_views.h"
 #include "ui/views/layout/animating_layout_manager.h"
@@ -780,7 +784,40 @@ bool ExtensionsToolbarDesktop::IsFocusOnExtensionAction() const {
 void ExtensionsToolbarDesktop::UpdateHoverCard(
     ToolbarActionView* action_view,
     ToolbarActionHoverCardUpdateType update_type) {
-  action_hover_card_controller_->UpdateHoverCard(action_view, update_type);
+  action_hover_card_controller_->UpdateHoverCard(
+      action_view ? std::make_optional(action_view->view_model()->GetId())
+                  : std::nullopt,
+      update_type);
+}
+
+views::Widget* ExtensionsToolbarDesktop::GetHoverCardParentWidget() {
+  return GetWidget();
+}
+
+content::WebContents* ExtensionsToolbarDesktop::GetHoverCardWebContents() {
+  return GetCurrentWebContents();
+}
+
+ToolbarActionViewModel* ExtensionsToolbarDesktop::GetHoverCardActionViewModel(
+    const ToolbarActionsModel::ActionId& action_id) {
+  return toolbar_view_model_->GetActionModelForId(action_id);
+}
+
+views::BubbleAnchor ExtensionsToolbarDesktop::GetHoverCardAnchor(
+    const ToolbarActionsModel::ActionId& action_id) const {
+  auto it = icons_.find(action_id);
+  return it != icons_.end() ? views::BubbleAnchor(it->second)
+                            : views::BubbleAnchor();
+}
+
+bool ExtensionsToolbarDesktop::IsHoverCardActionFocused(
+    const ToolbarActionsModel::ActionId& action_id) const {
+  auto it = icons_.find(action_id);
+  return it != icons_.end() && it->second->HasFocus();
+}
+
+bool ExtensionsToolbarDesktop::IsExtensionsContainerFocused() const {
+  return GetFocusManager() && Contains(GetFocusManager()->GetFocusedView());
 }
 
 void ExtensionsToolbarDesktop::OnContextMenuShown(
@@ -922,12 +959,9 @@ void ExtensionsToolbarDesktop::OnActionUpdated(
     }
     // Only update hover card if it's currently showing for action, otherwise it
     // would mistakenly show the hover card.
-    if (ToolbarActionView* action_view = GetViewForId(id);
-        action_view &&
-        action_hover_card_controller_->IsHoverCardShowingForAction(
-            action_view)) {
+    if (action_hover_card_controller_->IsHoverCardShowingForAction(id)) {
       action_hover_card_controller_->UpdateHoverCard(
-          action_view, ToolbarActionHoverCardUpdateType::kToolbarActionUpdated);
+          id, ToolbarActionHoverCardUpdateType::kToolbarActionUpdated);
       if (!weak_this) {
         return;
       }
@@ -1437,6 +1471,7 @@ void ExtensionsToolbarDesktop::OnManageSiteAccessPromoClosed(
 void ExtensionsToolbarDesktop::UpdateSidePanelState(bool is_active) {
   close_side_panel_button_->SetVisible(is_active);
   if (is_active) {
+    UpdateCloseSidePanelButtonIcon();
     close_side_panel_button_anchor_highlight_ =
         close_side_panel_button_->AddAnchorHighlight();
   } else {
@@ -1555,8 +1590,12 @@ void ExtensionsToolbarDesktop::OnMouseMoved(const ui::MouseEvent& event) {
 }
 
 void ExtensionsToolbarDesktop::UpdateCloseSidePanelButtonIcon() {
-  const bool is_right_aligned = browser_->GetProfile()->GetPrefs()->GetBoolean(
-      prefs::kSidePanelHorizontalAlignment);
+  std::optional<SidePanelEntryKey> current_key;
+  if (auto* side_panel_ui = SidePanelUI::From(browser_)) {
+    current_key = side_panel_ui->GetCurrentEntryKey();
+  }
+  const bool is_right_aligned = side_panel_prefs::IsSidePanelRightAligned(
+      *browser_->GetProfile(), current_key);
   close_side_panel_button_->SetVectorIcon(
       is_right_aligned                    ? features::IsRoundedIconsEnabled()
                                                 ? kRightPanelCloseFlippableIcon

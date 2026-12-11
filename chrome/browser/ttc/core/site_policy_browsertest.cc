@@ -20,9 +20,11 @@
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/actor_test_util.h"
 #include "chrome/browser/actor/enterprise_policy_checker.h"
+#include "chrome/browser/actor/tools/click_tool_request.h"
 #include "chrome/browser/actor/tools/get_screenshot_tool_request.h"
 #include "chrome/browser/actor/tools/open_url_tool_request.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ttc/core/features.h"
 #include "chrome/browser/ttc/core/session_controller.h"
 #include "chrome/browser/ttc/core/session_controller_impl.h"
 #include "chrome/browser/ttc/core/test_utils.h"
@@ -92,7 +94,18 @@ class TtcSitePolicyBrowserTest : public TtcCoreBrowserTestBase {
   }
 };
 
-IN_PROC_BROWSER_TEST_F(TtcSitePolicyBrowserTest, GetScreenshotDisallowedUrl) {
+class TtcSitePolicyGetScreenshotBrowserTest : public TtcSitePolicyBrowserTest {
+ public:
+  TtcSitePolicyGetScreenshotBrowserTest() {
+    scoped_feature_list_.InitAndEnableFeature(kTtcGetScreenshot);
+  }
+
+ private:
+  base::test::ScopedFeatureList scoped_feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(TtcSitePolicyGetScreenshotBrowserTest,
+                       GetScreenshotDisallowedUrl) {
   ttc_service().StartSession();
   auto* session_controller = ttc_service().session_controller();
   ASSERT_TRUE(session_controller);
@@ -111,7 +124,7 @@ IN_PROC_BROWSER_TEST_F(TtcSitePolicyBrowserTest, GetScreenshotDisallowedUrl) {
                     actor::mojom::ActionResultCode::kActionsBlockedForScheme);
 }
 
-IN_PROC_BROWSER_TEST_F(TtcSitePolicyBrowserTest,
+IN_PROC_BROWSER_TEST_F(TtcSitePolicyGetScreenshotBrowserTest,
                        GetScreenshotBlockedBySafetyList) {
   actor::SetSafetyListsForTesting(actor::SafetyListManager::GetInstance(), R"({
     "navigation_blocked": [
@@ -139,7 +152,7 @@ IN_PROC_BROWSER_TEST_F(TtcSitePolicyBrowserTest,
                     actor::mojom::ActionResultCode::kActionsBlockedForSiteRisk);
 }
 
-IN_PROC_BROWSER_TEST_F(TtcSitePolicyBrowserTest,
+IN_PROC_BROWSER_TEST_F(TtcSitePolicyGetScreenshotBrowserTest,
                        GetScreenshotBlockedByEnterprisePolicy) {
   ttc_service().SetEnterprisePolicyCheckerForTesting(
       std::make_unique<actor::MockPolicyChecker>(
@@ -217,7 +230,7 @@ class TtcSitePolicyNavigationGatingBrowserTest
 // search result, navigates to it rather than being blocked by navigation
 // gating.
 IN_PROC_BROWSER_TEST_F(TtcSitePolicyNavigationGatingBrowserTest,
-                       ClickElementNavigatesToNewOrigin) {
+                       ClickNavigatesToNewOrigin) {
   ttc_service().StartSession();
   auto* session_controller = ttc_service().session_controller();
   ASSERT_TRUE(session_controller);
@@ -240,10 +253,11 @@ IN_PROC_BROWSER_TEST_F(TtcSitePolicyNavigationGatingBrowserTest,
 
   base::test::TestFuture<ToolResponse> future;
   ToolRequest tool_request;
-  tool_request.name = "click_element";
-  tool_request.arguments.Set("node_id", base::DictValue()
-                                            .Set("document_id", document_id)
-                                            .Set("dom_node_id", *link_id));
+  tool_request.name = std::string(actor::ClickToolRequest::kModelFacingName);
+  tool_request.arguments.Set(actor::ClickToolRequest::kDomNodeIdParam,
+                             base::DictValue()
+                                 .Set("document_id", document_id)
+                                 .Set("dom_node_id", *link_id));
 
   content::TestNavigationObserver navigation_observer(new_origin_url);
   navigation_observer.WatchExistingWebContents();
@@ -305,7 +319,8 @@ ToolRequest MakeOpenUrlRequest(const GURL& url) {
 // answers them as `TtcActorTaskDelegate` does.
 class MockTtcActorTaskDelegate : public TtcActorTaskDelegate {
  public:
-  MockTtcActorTaskDelegate() {
+  explicit MockTtcActorTaskDelegate(SessionControllerImpl& session_controller)
+      : TtcActorTaskDelegate(session_controller) {
     ON_CALL(*this, RequestToShowUserConfirmationDialog)
         .WillByDefault([this](actor::TaskId task_id,
                               const url::Origin& navigation_origin,
@@ -337,20 +352,26 @@ class TtcSitePolicySensitiveSiteBrowserTest
                                     "https://foo.com");
   }
 
+  void TearDownOnMainThread() override {
+    mock_delegate_.reset();
+    TtcSitePolicyNavigationGatingBrowserTest::TearDownOnMainThread();
+  }
+
  protected:
   // Starts a session whose actor task uses `mock_delegate_` as its delegate.
   SessionController& StartSessionWithMockDelegate() {
     ttc_service().StartSession();
     auto& session_controller = static_cast<SessionControllerImpl&>(
         CHECK_DEREF(ttc_service().session_controller()));
+    mock_delegate_.emplace(session_controller);
     actor::ActorTask& actor_task =
         CHECK_DEREF(CHECK_DEREF(actor::ActorKeyedService::Get(profile()))
                         .GetTask(session_controller.GetActorTaskId()));
-    actor_task.SetDelegateForTesting(mock_delegate_.GetWeakPtr());
+    actor_task.SetDelegateForTesting(mock_delegate_->GetWeakPtr());
     return session_controller;
   }
 
-  testing::StrictMock<MockTtcActorTaskDelegate> mock_delegate_;
+  std::optional<testing::StrictMock<MockTtcActorTaskDelegate>> mock_delegate_;
 };
 
 // Ensures that `open_url` navigates to a sensitive site, granting the user
@@ -364,7 +385,7 @@ IN_PROC_BROWSER_TEST_F(TtcSitePolicySensitiveSiteBrowserTest,
 
   const GURL sensitive_url =
       embedded_https_test_server().GetURL("foo.com", "/title1.html");
-  EXPECT_CALL(mock_delegate_,
+  EXPECT_CALL(*mock_delegate_,
               RequestToShowUserConfirmationDialog(
                   testing::_, url::Origin::Create(sensitive_url),
                   /*for_blocklisted_origin=*/true, testing::_));
@@ -380,7 +401,7 @@ IN_PROC_BROWSER_TEST_F(TtcSitePolicySensitiveSiteBrowserTest,
 // Ensures that a page action on a sensitive site, which the session started on,
 // runs, granting the user confirmation without asking the user.
 IN_PROC_BROWSER_TEST_F(TtcSitePolicySensitiveSiteBrowserTest,
-                       ClickElementOnSensitiveSite) {
+                       ClickOnSensitiveSite) {
   const GURL sensitive_url = embedded_https_test_server().GetURL(
       "foo.com", "/actor/page_with_clickable_element.html");
   ASSERT_TRUE(content::NavigateToURL(web_contents(), sensitive_url));
@@ -394,17 +415,18 @@ IN_PROC_BROWSER_TEST_F(TtcSitePolicySensitiveSiteBrowserTest,
       optimization_guide::DocumentIdentifierUserData::
           GetOrCreateForCurrentDocument(web_contents()->GetPrimaryMainFrame())
               ->serialized_token();
-  EXPECT_CALL(mock_delegate_,
+  EXPECT_CALL(*mock_delegate_,
               RequestToShowUserConfirmationDialog(
                   testing::_, url::Origin::Create(sensitive_url),
                   /*for_blocklisted_origin=*/true, testing::_));
 
   base::test::TestFuture<ToolResponse> future;
   ToolRequest tool_request;
-  tool_request.name = "click_element";
-  tool_request.arguments.Set("node_id", base::DictValue()
-                                            .Set("document_id", document_id)
-                                            .Set("dom_node_id", *button_id));
+  tool_request.name = std::string(actor::ClickToolRequest::kModelFacingName);
+  tool_request.arguments.Set(actor::ClickToolRequest::kDomNodeIdParam,
+                             base::DictValue()
+                                 .Set("document_id", document_id)
+                                 .Set("dom_node_id", *button_id));
   ProcessToolCall(&session_controller, std::move(tool_request),
                   future.GetCallback());
 

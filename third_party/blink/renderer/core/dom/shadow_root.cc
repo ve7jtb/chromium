@@ -288,16 +288,16 @@ void ShadowRoot::RebuildLayoutTree(WhitespaceAttacher& whitespace_attacher) {
   RebuildChildrenLayoutTrees(whitespace_attacher);
 }
 
-void ShadowRoot::DetachLayoutTree(bool performing_reattach) {
-  ContainerNode::DetachLayoutTree(performing_reattach);
+void ShadowRoot::DetachLayoutTree(DetachReason reason) {
+  DocumentFragment::DetachLayoutTree(reason);
 
   // Shadow host may contain unassigned light dom children that need detaching,
   // or children whose assigned slot did not detach them (for example if the
   // slot's assigned nodes were cleared during an atomic move). Assigned nodes
   // that were already detached by their slot have no LayoutObject (and no
-  // ComputedStyle when !performing_reattach). A display:contents child has no
-  // LayoutObject of its own, so still detach it even when performing_reattach
-  // is true in case its descendants still own LayoutObjects.
+  // ComputedStyle when reason != DetachReason::kReattach). A display:contents
+  // child has no LayoutObject of its own, so still detach it even on reattach
+  // in case its descendants still own LayoutObjects.
   for (Node& child : NodeTraversal::ChildrenOf(host())) {
     if (!child.IsSlotable()) {
       continue;
@@ -308,12 +308,13 @@ void ShadowRoot::DetachLayoutTree(bool performing_reattach) {
     const bool has_display_contents =
         child_element && child_element->HasDisplayContentsStyle();
     if (child.AssignedSlotWithoutRecalc() && !child.GetLayoutObject() &&
-        !has_display_contents && (performing_reattach || !has_computed_style)) {
+        !has_display_contents &&
+        (reason == DetachReason::kReattach || !has_computed_style)) {
       continue;
     }
 
     if (child.GetDocument() == GetDocument()) {
-      child.DetachLayoutTree(performing_reattach);
+      child.DetachLayoutTree(reason);
     }
   }
 }
@@ -347,8 +348,9 @@ Node::InsertionNotificationRequest ShadowRoot::InsertedInto(
 
 void ShadowRoot::RemovedFrom(ContainerNode& insertion_point) {
   if (insertion_point.isConnected()) {
-    if (NeedsSlotAssignmentRecalc())
+    if (NeedsSlotAssignmentRecalc() || HasPendingSlotAssignmentSideEffects()) {
       GetDocument().GetSlotAssignmentEngine().Disconnected(*this);
+    }
     GetDocument().GetStyleEngine().ShadowRootRemovedFromDocument(this);
     if (registered_with_parent_shadow_root_) {
       ShadowRoot* root = host().ContainingShadowRoot();
@@ -560,8 +562,12 @@ bool ShadowRoot::NeedsSlotAssignmentRecalc() const {
   return slot_assignment_ && slot_assignment_->NeedsAssignmentRecalc();
 }
 
+bool ShadowRoot::HasPendingSlotAssignmentSideEffects() const {
+  return slot_assignment_ && slot_assignment_->HasPendingSideEffects();
+}
+
 void ShadowRoot::ChildrenChanged(const ChildrenChange& change) {
-  ContainerNode::ChildrenChanged(change);
+  DocumentFragment::ChildrenChanged(change);
 
   if (change.type ==
       ChildrenChangeType::kFinishedBuildingDocumentFragmentTree) {

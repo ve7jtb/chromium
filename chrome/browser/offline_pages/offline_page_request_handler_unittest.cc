@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -56,6 +57,7 @@
 #include "net/base/network_change_notifier.h"
 #include "net/http/http_request_headers.h"
 #include "services/network/public/cpp/resource_request.h"
+#include "services/network/public/mojom/early_hints.mojom.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
@@ -787,7 +789,8 @@ void OfflinePageRequestHandlerTest::ReadCompleted(
 OfflinePageURLLoaderBuilder::OfflinePageURLLoaderBuilder(
     OfflinePageRequestHandlerTest* test)
     : test_(test) {
-  navigation_ui_data_ = std::make_unique<ChromeNavigationUIData>();
+  navigation_ui_data_ = std::make_unique<ChromeNavigationUIData>(
+      /*navigation_initiator=*/std::nullopt);
 }
 
 OfflinePageURLLoaderBuilder::~OfflinePageURLLoaderBuilder() = default;
@@ -861,7 +864,8 @@ void OfflinePageURLLoaderBuilder::InterceptRequest(
 
   // Reset per-navigation state so sequential LoadPage() calls within a single
   // test do not carry offline navigation data or redirect history across loads.
-  navigation_ui_data_ = std::make_unique<ChromeNavigationUIData>();
+  navigation_ui_data_ = std::make_unique<ChromeNavigationUIData>(
+      /*navigation_initiator=*/std::nullopt);
   redirected_urls_.clear();
   last_request_url_ = GURL();
   base::RunLoop loop;

@@ -35,16 +35,19 @@ import org.chromium.base.TimeUtils;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.feed.FeedFeatures;
+import org.chromium.chrome.browser.magic_stack.HomeModulesUtils;
 import org.chromium.chrome.browser.ntp_customization.theme.NtpCustomizationPromoManager;
 import org.chromium.chrome.browser.ntp_customization.theme.NtpCustomizationPromoManager.SnackBarState;
 import org.chromium.chrome.browser.ntp_customization.theme.NtpThemeStateProvider;
 import org.chromium.chrome.browser.preferences.Pref;
+import org.chromium.chrome.browser.preferences.PrefServiceUtil;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetContent;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetObserver;
+import org.chromium.components.prefs.PrefChangeRegistrar;
 import org.chromium.components.prefs.PrefService;
 import org.chromium.components.search_engines.TemplateUrlService;
 import org.chromium.components.search_engines.TemplateUrlService.TemplateUrlServiceObserver;
@@ -89,11 +92,17 @@ public class NtpCustomizationMediator implements TemplateUrlServiceObserver {
     private final boolean mIsNtpCustomizationSyncEnabled;
     private final Runnable mShowMainBottomSheetRunnable;
     private final @Nullable Profile mProfile;
+    private final PrefService mPrefService;
+    private final PrefChangeRegistrar mPrefChangeRegistrar;
+
     private @Nullable Integer mCurrentBottomSheet;
     private boolean mShouldRecreate;
     private @Nullable TemplateUrlService mTemplateUrlService;
     private boolean mIsDefaultSearchEngineGoogle;
+    private boolean mAreNtpCardsManagedByPolicy;
+    private boolean mAreNtpCardsDisabledByPolicy;
     private static @Nullable PrefService sPrefServiceForTest;
+    private static @Nullable PrefChangeRegistrar sPrefChangeRegistrarForTesting;
 
     public NtpCustomizationMediator(
             Context context,
@@ -122,6 +131,15 @@ public class NtpCustomizationMediator implements TemplateUrlServiceObserver {
         assumeNonNull(profile);
         mProfile = profile.getOriginalProfile();
         maybeRegisterTemplateUrlServiceObserver(mProfile);
+
+        mPrefService = getPrefService();
+        mAreNtpCardsManagedByPolicy = HomeModulesUtils.areCardsManagedByPolicy(mPrefService);
+        mAreNtpCardsDisabledByPolicy = HomeModulesUtils.areCardsDisabledByPolicy(mPrefService);
+        mPrefChangeRegistrar =
+                sPrefChangeRegistrarForTesting != null
+                        ? sPrefChangeRegistrarForTesting
+                        : PrefServiceUtil.createFor(mProfile);
+        mPrefChangeRegistrar.addObserver(Pref.NTP_MODULES_VISIBLE, this::onNtpCardsPolicyChanged);
 
         // For standalone bottom sheets, mContainerPropertyModel of the main bottom sheet is null
         // because they do not need it. In these cases, we skip building the list content of the
@@ -154,15 +172,16 @@ public class NtpCustomizationMediator implements TemplateUrlServiceObserver {
                             configManager.maybeSaveUserSelectedBackgroundTypeToSharedPreference(
                                     mContext);
                             if (context instanceof Activity activity) {
-                                NtpCustomizationPromoManager.maybeUpdateShowThemeTipSnackbarState(
-                                        SnackBarState.PENDING_ON_RECREATE,
-                                        ApplicationStatus.getTaskId(activity));
+                                NtpCustomizationPromoManager.getForProfile(assumeNonNull(mProfile))
+                                        .maybeUpdateShowThemeTipSnackbarState(
+                                                SnackBarState.PENDING_ON_RECREATE,
+                                                ApplicationStatus.getTaskId(activity));
                             }
                             NtpCustomizationUtils.setLastApplyThemeTimestampToSharedPreference(
                                     TimeUtils.currentTimeMillis());
                             NtpThemeStateProvider.getInstance().notifyApplyThemeChanges();
                         } else {
-                            NtpCustomizationPromoManager
+                            NtpCustomizationPromoManager.getForProfile(assumeNonNull(mProfile))
                                     .maybeShowHomepageCustomizationSnackbarOnDismiss(
                                             context, snackbarManager);
                         }
@@ -224,7 +243,7 @@ public class NtpCustomizationMediator implements TemplateUrlServiceObserver {
 
             // Updates the visibility status (on or off) of the feeds section in the main bottom
             // sheet.
-            updateFeedSectionSubtitle(getPrefService().getBoolean(Pref.ARTICLES_LIST_VISIBLE));
+            updateFeedSectionSubtitle(mPrefService.getBoolean(Pref.ARTICLES_LIST_VISIBLE));
 
             boolean isMvtVisible =
                     NtpCustomizationConfigManager.getInstance().getPrefIsMvtToggleOn();
@@ -355,6 +374,7 @@ public class NtpCustomizationMediator implements TemplateUrlServiceObserver {
 
     /** Clears maps */
     void destroy() {
+        mPrefChangeRegistrar.destroy();
         if (mTemplateUrlService != null) {
             mTemplateUrlService.removeObserver(this);
         }
@@ -394,7 +414,7 @@ public class NtpCustomizationMediator implements TemplateUrlServiceObserver {
 
     /** Returns the source id of the feed section subtitle. */
     private int getFeedSectionSubtitleId() {
-        return getPrefService().getBoolean(Pref.ARTICLES_LIST_VISIBLE)
+        return mPrefService.getBoolean(Pref.ARTICLES_LIST_VISIBLE)
                 ? R.string.text_on
                 : R.string.text_off;
     }
@@ -471,11 +491,38 @@ public class NtpCustomizationMediator implements TemplateUrlServiceObserver {
         }
     }
 
+    /**
+     * Closes the bottom sheet when the NTPCardsVisible policy starts or stops managing the cards,
+     * or changes whether it disables them, while the NTP cards bottom sheet has been created, so
+     * that it never shows a stale policy state. The NTP cards bottom sheet is created with the
+     * latest policy state otherwise.
+     */
+    private void onNtpCardsPolicyChanged() {
+        boolean areNtpCardsManagedByPolicy = HomeModulesUtils.areCardsManagedByPolicy(mPrefService);
+        boolean areNtpCardsDisabledByPolicy =
+                HomeModulesUtils.areCardsDisabledByPolicy(mPrefService);
+        if (areNtpCardsManagedByPolicy == mAreNtpCardsManagedByPolicy
+                && areNtpCardsDisabledByPolicy == mAreNtpCardsDisabledByPolicy) {
+            return;
+        }
+
+        mAreNtpCardsManagedByPolicy = areNtpCardsManagedByPolicy;
+        mAreNtpCardsDisabledByPolicy = areNtpCardsDisabledByPolicy;
+        if (mCurrentBottomSheet == null || !mViewFlipperMap.containsKey(NTP_CARDS)) return;
+
+        dismissBottomSheet(/* animate= */ true);
+    }
+
     private void maybeRegisterTemplateUrlServiceObserver(Profile profile) {
         if (mTemplateUrlService != null) return;
 
         mTemplateUrlService = TemplateUrlServiceFactory.getForProfile(profile);
         mTemplateUrlService.addObserver(this);
         mIsDefaultSearchEngineGoogle = mTemplateUrlService.isDefaultSearchEngineGoogle();
+    }
+
+    static void setPrefChangeRegistrarForTesting(PrefChangeRegistrar prefChangeRegistrar) {
+        sPrefChangeRegistrarForTesting = prefChangeRegistrar;
+        ResettersForTesting.register(() -> sPrefChangeRegistrarForTesting = null);
     }
 }

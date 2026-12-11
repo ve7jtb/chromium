@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_NEW_TAB_PAGE_PREFS_NTP_PREF_NAMES_H_
 #define CHROME_BROWSER_NEW_TAB_PAGE_PREFS_NTP_PREF_NAMES_H_
 
+#include "build/build_config.h"
+
 namespace ntp_prefs {
 
 // Tracks whether the user has chosen to hide the shortcuts tiles on the NTP.
@@ -97,6 +99,37 @@ inline constexpr char kNtpWidgetOnboardingImpressionCount[] =
 
 // Tracks whether the user has enabled Focus Mode on the NTP.
 inline constexpr char kNtpFocusModeEnabled[] = "ntp.focus_mode_enabled";
+
+// Tracks whether the user has dismissed the browse widgets card on the NTP.
+inline constexpr char kNtpWidgetPlatformBrowseWidgetsDismissed[] =
+    "ntp.widget_platform_browse_widgets_dismissed";
+
+#if BUILDFLAG(IS_ANDROID)
+// Boolean that is true once the NTP content suggestions surface has been shown,
+// so the first-time user action is only recorded once. Migrated from the
+// Android SharedPreferences key "content_suggestions_shown".
+inline constexpr char kContentSuggestionsShown[] =
+    "suggestions.content_suggestions_shown";
+
+// Boolean that is true once the snackbar shown after the NTP theme tip bottom
+// sheet or theme promo card has been shown. Migrated from the Android
+// SharedPreferences key "Chrome.NtpCustomization.ThemeIsSnackbarShown".
+inline constexpr char kNtpCustomizationThemeSnackbarShown[] =
+    "ntp_customization.theme_snackbar_shown";
+
+// Int64 time in milliseconds since the Unix epoch when the NTP theme tip bottom
+// sheet was shown. Only set once the bottom sheet has been shown. Migrated from
+// the Android SharedPreferences key
+// "Chrome.NtpCustomization.ThemeTipBottomSheetShownTimestampMs".
+inline constexpr char kNtpCustomizationThemeTipBottomSheetShownTimestamp[] =
+    "ntp_customization.theme_tip_bottom_sheet_shown_timestamp";
+
+// Integer storing the position of the AI Mode tile in the NTP Most Visited
+// Tiles: 0 by default, N (> 0) after the user reordered it among custom
+// shortcuts, or -1 if the user removed it. Migrated from the Android
+// SharedPreferences key "Chrome.NtpAurora.AiModeTileIndex".
+inline constexpr char kNtpMvtAiModeTileIndex[] = "ntp.mvt_ai_mode_tile_index";
+#endif  // BUILDFLAG(IS_ANDROID)
 
 }  // namespace ntp_prefs
 

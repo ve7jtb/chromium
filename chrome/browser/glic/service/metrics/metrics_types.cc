@@ -25,8 +25,6 @@ std::string GetDaisyChainSourceString(DaisyChainSource source) {
       return "NewTab";
     case DaisyChainSource::kWebHandoff:
       return "WebHandoff";
-    case DaisyChainSource::kAutoOpenPdf:
-      return "AutoOpenPdf";
     case DaisyChainSource::kLastActiveInstance:
       return "LastActiveInstance";
     case DaisyChainSource::kBookmark:
@@ -169,6 +167,8 @@ std::string GetInvocationSourceString(mojom::InvocationSource source) {
       return "HistoryPageCriticalActionChatLinkout";
     case mojom::InvocationSource::kContextHubRecordReplay:
       return "ContextHubRecordReplay";
+    case mojom::InvocationSource::kActorTaskTabAdded:
+      return "ActorTaskTabAdded";
   }
 }
 

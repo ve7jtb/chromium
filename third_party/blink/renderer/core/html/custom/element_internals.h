@@ -85,7 +85,7 @@ class CORE_EXPORT ElementInternals : public ScriptWrappable,
       const QualifiedName& attribute) const;
 
   // Platform-provided behaviors.
-  const FrozenArray<ElementBehavior>& behaviors() const;
+  const FrozenArray<ElementBehavior>& behaviors();
   // Find a behavior of a specific type in the behaviors list.
   template <typename T>
   T* FindBehavior() const {
@@ -134,6 +134,7 @@ class CORE_EXPORT ElementInternals : public ScriptWrappable,
   bool IsElementInternals() const override;
   bool IsEnumeratable() const override;
   void AppendToFormData(FormData& form_data) override;
+  void WillChangeForm() override;
   void DidChangeForm() override;
   bool HasBadInput() const override;
   bool PatternMismatch() const override;

@@ -376,6 +376,7 @@ test("components_unittests") {
     "//components/system_cpu:unit_tests",
     "//components/system_media_controls:unit_tests",
     "//components/tab_groups:unit_tests",
+    "//components/tabs:unit_tests",
     "//components/test:run_all_unittests",
     "//components/themes:unit_tests",
     "//components/translate/core/browser:unit_tests",
@@ -565,7 +566,6 @@ test("components_unittests") {
       "//components/personal_context/first_run:unit_tests",
       "//components/policy/content:unit_tests",
       "//components/push_messaging:unit_tests",
-      "//components/record_replay/core/browser:unit_tests",
       "//components/reporting/resources:unit_tests",
       "//components/services/paint_preview_compositor:unit_tests",
       "//components/services/storage:tests",
@@ -672,7 +672,6 @@ test("components_unittests") {
       "//components/site_isolation:unit_tests",
       "//components/spellcheck/browser:unit_tests",
       "//components/spellcheck/renderer:unit_tests",
-      "//components/tabs:unit_tests",
       "//components/user_data_importer/content:unit_tests",
       "//components/user_education/webui:unit_tests",
     ]
@@ -784,10 +783,7 @@ test("components_unittests") {
     ]
 
     if (enable_chrome_android_internal) {
-      data_deps += [
-        "//clank/build/bot/filters:components_unittests_filters",
-        "//internal/testing/filters:components_unittests_filters",
-      ]
+      data_deps += [ "//internal/testing/filters:components_unittests_filters" ]
     }
   } else {  #!is_android
     deps += [
@@ -814,6 +810,7 @@ test("components_unittests") {
       # TODO(crbug.com/470475787): Enable this test on Android.
       "//components/soda:unit_tests",
       "//components/storage_monitor:unit_tests",
+      "//components/video_texture_publisher:unit_tests",
       "//components/web_modal:unit_tests",
       "//components/zoom:unit_tests",
     ]
@@ -1071,8 +1068,8 @@ test("components_unittests") {
   }
   fuzztests = [
     "AndroidAppDescriptionToolsFuzzTest.MaintainsSingleActivityInvariant",
-    "Base32ParityTest.EncodeParity",
-    "Base32ParityTest.DecodeParity",
+    "Base32FuzzTest.DecodeDoesNotCrash",
+    "Base32FuzzTest.EncodeAndDecodeRoundTrip",
     "CBORReaderFuzzTest.ReadAndWriteIsIdempotentAndDoesNotCrash",
     "CBORReaderFuzzTest.ReadValidAndTruncatedCBORDoesNotCrash",
     "CBORReaderFuzzTest.ReadValidCBORWithConfigDoesNotCrash",
@@ -1082,6 +1079,7 @@ test("components_unittests") {
     "DeflateFuzzTest.DeflateAndInflateRoundTrip",
     "DeflateFuzzTest.InflateRespectsMaxSize",
     "DeflateFuzzTest.ZlibInteropRoundTrip",
+    "ExperimentOverlayFuzzTest.ConflictFromDictDoesNotCrash",
     "ExperimentOverlayFuzzTest.DecodePayloadDoesNotCrash",
     "ExperimentOverlayFuzzTest.FromDictDoesNotCrash",
     "LocalDomainsStorageMigrationFuzzTest.MigrationAndMutationsMatchLegacyAdapter",
@@ -1302,11 +1300,6 @@ if (use_blink) {
     if (is_mac) {
       data_deps += [ "//content/shell:content_shell" ]
       data += [ "$root_out_dir/Content Shell.app/" ]
-    }
-
-    if (toolkit_views && !is_mac && !is_castos) {
-      # TODO(crbug.com/349781050): Enable test on Mac.
-      deps += [ "//components/constrained_window:browser_tests" ]
     }
 
     if (is_ios) {

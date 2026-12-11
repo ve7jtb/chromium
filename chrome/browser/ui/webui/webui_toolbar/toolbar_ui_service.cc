@@ -98,9 +98,9 @@ void ToolbarUIService::OnFocusRequested(mojom::FocusRequestTarget target) {
   }
 }
 
-void ToolbarUIService::ShowSplitTabsContextMenu() {
+void ToolbarUIService::ShowSplitTabsActionMenu() {
   for (const auto& observer : observers_) {
-    observer->ShowSplitTabsContextMenu();
+    observer->ShowSplitTabsActionMenu();
   }
 }
 
@@ -279,6 +279,14 @@ void ToolbarUIService::OnLhsChipPointerExited(
     toolbar_ui_api::mojom::LhsChipIdentifier identifier) {
   if (delegate_) {
     delegate_->OnLhsChipPointerExited(identifier);
+  }
+}
+
+void ToolbarUIService::OnLhsChipFocusChanged(
+    toolbar_ui_api::mojom::LhsChipIdentifier identifier,
+    bool focused) {
+  if (delegate_) {
+    delegate_->OnLhsChipFocusChanged(identifier, focused);
   }
 }
 

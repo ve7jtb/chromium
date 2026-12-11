@@ -12,6 +12,7 @@
 #include "base/containers/flat_map.h"
 #include "base/files/file_path.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/notreached.h"
 #include "base/sequence_checker.h"
 #include "base/time/time.h"
 #include "base/version.h"
@@ -74,10 +75,12 @@ class PingConfigurator : public update_client::Configurator {
   std::optional<bool> IsMachineExternallyManaged() const override;
   update_client::UpdaterStateProvider GetUpdaterStateProvider() const override;
   scoped_refptr<update_client::CrxCache> GetCrxCache() const override;
+  std::optional<base::FilePath> GetDownloadCacheRoot() const override;
 #if BUILDFLAG(CHROME_FOR_TESTING)
   std::vector<std::string> GetRequiredComponents() const override;
 #endif
   bool IsConnectionMetered() const override;
+  bool IsVisiblePageLoading() const override;
 
  private:
   friend class base::RefCountedThreadSafe<PingConfigurator>;
@@ -243,6 +246,11 @@ scoped_refptr<update_client::CrxCache> PingConfigurator::GetCrxCache() const {
   NOTREACHED();
 }
 
+std::optional<base::FilePath> PingConfigurator::GetDownloadCacheRoot() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return std::nullopt;
+}
+
 #if BUILDFLAG(CHROME_FOR_TESTING)
 std::vector<std::string> PingConfigurator::GetRequiredComponents() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
@@ -251,6 +259,11 @@ std::vector<std::string> PingConfigurator::GetRequiredComponents() const {
 #endif
 
 bool PingConfigurator::IsConnectionMetered() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  NOTREACHED();
+}
+
+bool PingConfigurator::IsVisiblePageLoading() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   NOTREACHED();
 }

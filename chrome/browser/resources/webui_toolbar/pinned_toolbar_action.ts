@@ -26,6 +26,7 @@ const initialState: PinnedToolbarActionState = {
   action: PinnedToolbarAction.kUnspecified,
   highlighted: false,
   enabled: true,
+  reorderable: false,
   activated: false,
   engagedIndicatorStyle: PinnedToolbarActionEngagedIndicatorStyle.kUnderline,
   tooltip: '',
@@ -263,8 +264,6 @@ export class PinnedToolbarActionElement extends PinnedToolbarActionElementBase {
         return ContextMenuType.kPinnedActionTtcToolbar;
       case PinnedToolbarAction.kGlicSmartSelectionToolbar:
         return ContextMenuType.kPinnedActionGlicSmartSelection;
-      case PinnedToolbarAction.kSidePanelShowHistory:
-        return ContextMenuType.kPinnedActionSidePanelShowHistory;
       case PinnedToolbarAction.kShowChromeLabs:
         return ContextMenuType.kPinnedActionShowChromeLabs;
       case PinnedToolbarAction.kSidePanelShowGlic:
@@ -290,7 +289,7 @@ export class PinnedToolbarActionElement extends PinnedToolbarActionElementBase {
   }
 
   override isDraggable() {
-    return this.state.enabled && !this.poppedOut &&
+    return this.state.enabled && this.state.reorderable && !this.poppedOut &&
         this.state.action !== PinnedToolbarAction.kDivider;
   }
 

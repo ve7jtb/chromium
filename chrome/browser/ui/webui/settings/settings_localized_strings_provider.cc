@@ -16,6 +16,7 @@
 #include "base/i18n/number_formatting.h"
 #include "base/json/json_writer.h"
 #include "base/strings/escape.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "build/branding_buildflags.h"
@@ -107,7 +108,6 @@
 #include "components/signin/public/base/signin_switches.h"
 #include "components/strings/grit/components_branded_strings.h"
 #include "components/strings/grit/components_strings.h"
-#include "components/subresource_filter/core/browser/subresource_filter_features.h"
 #include "components/subscription_eligibility/subscription_eligibility_service.h"
 #include "components/supervised_user/core/common/features.h"
 #include "components/sync/base/features.h"
@@ -121,7 +121,6 @@
 #include "content/public/common/content_features.h"
 #include "content/public/common/content_switches.h"
 #include "crypto/crypto_buildflags.h"
-#include "media/base/media_switches.h"
 #include "net/base/url_util.h"
 #include "net/net_buildflags.h"
 #include "services/device/public/cpp/device_features.h"
@@ -393,7 +392,7 @@ void AddAiStrings(content::WebUIDataSource* html_source) {
   static constexpr webui::LocalizedString kLocalizedStrings[] = {
       {"aiPageMainTitle", IDS_SETTINGS_AI_PAGE_MAIN_TITLE},
       {"aiPageMainSublabel1", IDS_SETTINGS_AI_PAGE_MAIN_SUBLABEL_1},
-      {"aiPageMainSublabel2", IDS_SETTINGS_AI_PAGE_MAIN_SUBLABEL_2},
+      {"aiPageMainSublabel2", IDS_SETTINGS_AI_PAGE_MAIN_SUBLABEL_2_DESKTOP},
       {"aiPageMainSublabel3", IDS_SETTINGS_AI_PAGE_MAIN_SUBLABEL_3},
       {"aiPageMainManagedSublabel3",
        IDS_SETTINGS_AI_PAGE_MAIN_MANAGED_SUBLABEL_3},
@@ -441,6 +440,14 @@ void AddAiStrings(content::WebUIDataSource* html_source) {
       {"passwordChangeSettingEncryption",
        IDS_SETTINGS_PASSWORD_CHANGE_ENCRYPTION},
       {"passwordChangeLearnMore", IDS_SETTINGS_PASSWORD_CHANGE_SUBLABEL},
+
+      // Agents settings.
+      {"agentsSettingLabel", IDS_SETTINGS_AGENTS_SETTING_LABEL},
+      {"agentsSettingSublabel", IDS_SETTINGS_AGENTS_SETTING_SUBLABEL},
+      {"agentsAutoApprovePermissionsLabel",
+       IDS_SETTINGS_AGENTS_AUTO_APPROVE_PERMISSIONS_LABEL},
+      {"agentsAutoApprovePermissionsSublabel",
+       IDS_SETTINGS_AGENTS_AUTO_APPROVE_PERMISSIONS_SUBLABEL},
 
       // Skills settings.
       {"skillsGalleryHeader", IDS_SETTINGS_SKILLS_GALLERY_HEADER},
@@ -500,6 +507,8 @@ void AddAiStrings(content::WebUIDataSource* html_source) {
        IDS_SETTINGS_DICTATION_SHORTCUT_EDIT_LABEL},
       {"dictationShortcutClearLabel",
        IDS_SETTINGS_DICTATION_SHORTCUT_CLEAR_LABEL},
+      {"dictationOnDeviceLabel", IDS_SETTINGS_DICTATION_ON_DEVICE_LABEL},
+      {"dictationOnDeviceSublabel", IDS_SETTINGS_DICTATION_ON_DEVICE_SUBLABEL},
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
       {"onDeviceAiEnabledLabel",
        IDS_SETTINGS_SYSTEM_FEATURE_ON_DEVICE_AI_ENABLED_LABEL},
@@ -570,6 +579,12 @@ void AddAiStrings(content::WebUIDataSource* html_source) {
   html_source->AddString("googleSearchAiModeWorkspaceUrl",
                          chrome::kMyActivitySearchServicesAppsUrl);
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
+  html_source->AddString(
+      "dictationOnDeviceSublabelWithLink",
+      l10n_util::GetStringFUTF16(
+          IDS_SETTINGS_DICTATION_ON_DEVICE_SUBLABEL_WITH_LINK,
+          base::ASCIIToUTF16(base::StrCat(
+              {chrome::kChromeUISettingsURL, chrome::kOnDeviceAiSubpage}))));
   html_source->AddString("onDeviceAiLearnMoreUrl",
                          chrome::kOnDeviceAiLearnMoreUrl);
   html_source->AddString(
@@ -977,21 +992,15 @@ void AddGlicWebActuationStrings(content::WebUIDataSource* html_source,
                                     spec.GetWebActuationStringId(entry.key));
   }
 
-  const int sublabel_id =
-      spec.GetWebActuationStringId(glic::WebActuationStringId::kSublabel);
-  if (optional_settings.sublabel_has_aria_placeholders) {
-    html_source->AddString(
-        "webActuationToggleSublabel",
-        l10n_util::GetStringFUTF16(
-            sublabel_id,
-            base::EscapeForHTML(
-                l10n_util::GetStringUTF16(spec.GetWebActuationStringId(
-                    glic::WebActuationStringId::kSublabelLearnMoreAriaLabel))),
-            base::EscapeForHTML(
-                l10n_util::GetStringUTF16(IDS_SETTINGS_OPENS_IN_NEW_TAB))));
-  } else {
-    html_source->AddLocalizedString("webActuationToggleSublabel", sublabel_id);
-  }
+  html_source->AddString(
+      "webActuationToggleSublabel",
+      l10n_util::GetStringFUTF16(
+          spec.GetWebActuationStringId(glic::WebActuationStringId::kSublabel),
+          base::EscapeForHTML(
+              l10n_util::GetStringUTF16(spec.GetWebActuationStringId(
+                  glic::WebActuationStringId::kSublabelLearnMoreAriaLabel))),
+          base::EscapeForHTML(
+              l10n_util::GetStringUTF16(IDS_SETTINGS_OPENS_IN_NEW_TAB))));
   const int consider_2_id =
       (optional_settings.consider_2_country_variant_id.has_value() &&
        glic::GlicEnabling::ShouldUseWebActuationDisclosureCountryVariant())
@@ -1000,29 +1009,19 @@ void AddGlicWebActuationStrings(content::WebUIDataSource* html_source,
                 glic::WebActuationStringId::kConsider2);
   if (optional_settings.consider_2_links.has_value()) {
     const auto& links = *optional_settings.consider_2_links;
-    if (links.aria_labels.has_value()) {
-      html_source->AddString(
-          "webActuationToggleConsider2",
-          l10n_util::GetStringFUTF16(
-              consider_2_id,
-              base::EscapeForHTML(base::UTF8ToUTF16(links.safely_url)),
-              base::EscapeForHTML(
-                  base::UTF8ToUTF16(links.unexpected_results_url)),
-              base::EscapeForHTML(
-                  l10n_util::GetStringUTF16(links.aria_labels->safely_id)),
-              base::EscapeForHTML(l10n_util::GetStringUTF16(
-                  links.aria_labels->unexpected_results_id)),
-              base::EscapeForHTML(
-                  l10n_util::GetStringUTF16(IDS_SETTINGS_OPENS_IN_NEW_TAB))));
-    } else {
-      html_source->AddString(
-          "webActuationToggleConsider2",
-          l10n_util::GetStringFUTF16(
-              consider_2_id,
-              base::EscapeForHTML(base::UTF8ToUTF16(links.safely_url)),
-              base::EscapeForHTML(
-                  base::UTF8ToUTF16(links.unexpected_results_url))));
-    }
+    html_source->AddString(
+        "webActuationToggleConsider2",
+        l10n_util::GetStringFUTF16(
+            consider_2_id,
+            base::EscapeForHTML(base::UTF8ToUTF16(links.safely_url)),
+            base::EscapeForHTML(
+                base::UTF8ToUTF16(links.unexpected_results_url)),
+            base::EscapeForHTML(
+                l10n_util::GetStringUTF16(links.safely_aria_label_id)),
+            base::EscapeForHTML(l10n_util::GetStringUTF16(
+                links.unexpected_results_aria_label_id)),
+            base::EscapeForHTML(
+                l10n_util::GetStringUTF16(IDS_SETTINGS_OPENS_IN_NEW_TAB))));
   } else {
     html_source->AddLocalizedString("webActuationToggleConsider2",
                                     consider_2_id);
@@ -1273,37 +1272,24 @@ void AddGlicStrings(content::WebUIDataSource* html_source, Profile* profile) {
           application_locale)
           .spec();
 
-  if (base::FeatureList::IsEnabled(
-          features::kGlicSparkSettingsAccessibleLabels)) {
-    html_source->AddString(
-        "glicExperimentalTriggeringSublabel",
-        l10n_util::GetStringFUTF16(
-            IDS_SETTINGS_GLIC_EXPERIMENTAL_TRIGGERING_SUB_LABEL_V2,
-            base::UTF8ToUTF16(experimental_triggering_learn_more_url),
-            base::EscapeForHTML(l10n_util::GetStringUTF16(
-                IDS_SETTINGS_GLIC_EXPERIMENTAL_TRIGGERING_SUB_LABEL_LEARN_MORE_LINK_LABEL)),
-            base::EscapeForHTML(
-                l10n_util::GetStringUTF16(IDS_SETTINGS_OPENS_IN_NEW_TAB))));
-    html_source->AddString(
-        "glicExperimentalTriggeringConsider3",
-        l10n_util::GetStringFUTF16(
-            IDS_SETTINGS_GLIC_EXPERIMENTAL_TRIGGERING_CONSIDER_3_V2,
-            base::UTF8ToUTF16(experimental_triggering_safety_url),
-            base::EscapeForHTML(l10n_util::GetStringUTF16(
-                IDS_SETTINGS_GLIC_EXPERIMENTAL_TRIGGERING_CONSIDER_REVIEW_RISKS_LINK_LABEL)),
-            base::EscapeForHTML(
-                l10n_util::GetStringUTF16(IDS_SETTINGS_OPENS_IN_NEW_TAB))));
-  } else {
-    html_source->AddString(
-        "glicExperimentalTriggeringSublabel",
-        l10n_util::GetStringUTF16(
-            IDS_SETTINGS_GLIC_EXPERIMENTAL_TRIGGERING_SUB_LABEL));
-    html_source->AddString(
-        "glicExperimentalTriggeringConsider3",
-        l10n_util::GetStringFUTF16(
-            IDS_SETTINGS_GLIC_EXPERIMENTAL_TRIGGERING_CONSIDER_3,
-            base::UTF8ToUTF16(experimental_triggering_safety_url)));
-  }
+  html_source->AddString(
+      "glicExperimentalTriggeringSublabel",
+      l10n_util::GetStringFUTF16(
+          IDS_SETTINGS_GLIC_EXPERIMENTAL_TRIGGERING_SUB_LABEL_V2,
+          base::UTF8ToUTF16(experimental_triggering_learn_more_url),
+          base::EscapeForHTML(l10n_util::GetStringUTF16(
+              IDS_SETTINGS_GLIC_EXPERIMENTAL_TRIGGERING_SUB_LABEL_LEARN_MORE_LINK_LABEL)),
+          base::EscapeForHTML(
+              l10n_util::GetStringUTF16(IDS_SETTINGS_OPENS_IN_NEW_TAB))));
+  html_source->AddString(
+      "glicExperimentalTriggeringConsider3",
+      l10n_util::GetStringFUTF16(
+          IDS_SETTINGS_GLIC_EXPERIMENTAL_TRIGGERING_CONSIDER_3_V2,
+          base::UTF8ToUTF16(experimental_triggering_safety_url),
+          base::EscapeForHTML(l10n_util::GetStringUTF16(
+              IDS_SETTINGS_GLIC_EXPERIMENTAL_TRIGGERING_CONSIDER_REVIEW_RISKS_LINK_LABEL)),
+          base::EscapeForHTML(
+              l10n_util::GetStringUTF16(IDS_SETTINGS_OPENS_IN_NEW_TAB))));
 
   html_source->AddBoolean(
       "glicExtensionsFeatureEnabled",
@@ -2500,6 +2486,7 @@ void AddPeopleStrings(content::WebUIDataSource* html_source, Profile* profile) {
       {"syncUnavailableForNonGoogleAccount",
        IDS_SYNC_UNAVAILABLE_FOR_NON_GOOGLE_ACCOUNT},
       {"accountPageTitle", IDS_SETTINGS_ACCOUNT_PAGE_TITLE},
+      {"yourAccountInChrome", IDS_SETTINGS_YOUR_ACCOUNT_IN_CHROME},
       {"accountDataTypesHeading", IDS_SETTINGS_ACCOUNT_DATATYPES_HEADING},
 #if BUILDFLAG(IS_CHROMEOS)
       {"accountDataTypesBody", IDS_SETTINGS_ACCOUNT_BODY_CHROMEOS},
@@ -4216,10 +4203,7 @@ void AddSiteSettingsStrings(content::WebUIDataSource* html_source,
        base::FeatureList::IsEnabled(features::kGenericSensorExtraClasses)
            ? IDS_SETTINGS_SITE_SETTINGS_MOTION_AND_LIGHT_SENSORS_BLOCKED_EXCEPTIONS
            : IDS_SETTINGS_SITE_SETTINGS_MOTION_SENSORS_BLOCKED_EXCEPTIONS},
-      {"siteSettingsSensors",
-       base::FeatureList::IsEnabled(features::kGenericSensorExtraClasses)
-           ? IDS_SITE_SETTINGS_TYPE_MOTION_AND_LIGHT_SENSORS
-           : IDS_SITE_SETTINGS_TYPE_MOTION_SENSORS},
+      {"siteSettingsSensors", settings_utils::GetSensorsSiteSettingTitleId()},
       {"siteSettingsSensorsMidSentence",
        base::FeatureList::IsEnabled(features::kGenericSensorExtraClasses)
            ? IDS_SITE_SETTINGS_TYPE_MOTION_AND_LIGHT_SENSORS_MID_SENTENCE
@@ -4227,34 +4211,32 @@ void AddSiteSettingsStrings(content::WebUIDataSource* html_source,
   };
   html_source->AddLocalizedStrings(kSensorsLocalizedStrings);
 
-  html_source->AddBoolean(
-      "enableSafeBrowsingSubresourceFilter",
-      base::FeatureList::IsEnabled(
-          subresource_filter::kSafeBrowsingSubresourceFilter));
+  html_source->AddBoolean("enableSafeBrowsingSubresourceFilter",
+                          settings_utils::IsAdsContentSettingEnabled());
 
   html_source->AddBoolean(
       "enableBlockAutoplayContentSetting",
-      base::FeatureList::IsEnabled(media::kAutoplayDisableSettings));
+      settings_utils::IsBlockAutoplayContentSettingEnabled());
 
   html_source->AddBoolean(
       "enablePaymentHandlerContentSetting",
-      base::FeatureList::IsEnabled(features::kServiceWorkerPaymentApps));
+      settings_utils::IsPaymentHandlerContentSettingEnabled());
 
   html_source->AddBoolean(
       "enableHandTrackingContentSetting",
       settings_utils::IsHandTrackingContentSettingEnabled());
 
-  html_source->AddBoolean("enableFederatedIdentityApiContentSetting",
-                          base::FeatureList::IsEnabled(features::kFedCm));
+  html_source->AddBoolean(
+      "enableFederatedIdentityApiContentSetting",
+      settings_utils::IsFederatedIdentityApiContentSettingEnabled());
 
-  base::CommandLine& cmd = *base::CommandLine::ForCurrentProcess();
   html_source->AddBoolean(
       "enableExperimentalWebPlatformFeatures",
-      cmd.HasSwitch(::switches::kEnableExperimentalWebPlatformFeatures));
+      settings_utils::AreExperimentalWebPlatformFeaturesEnabled());
 
-  html_source->AddBoolean("enableWebBluetoothNewPermissionsBackend",
-                          base::FeatureList::IsEnabled(
-                              features::kWebBluetoothNewPermissionsBackend));
+  html_source->AddBoolean(
+      "enableWebBluetoothNewPermissionsBackend",
+      settings_utils::IsBluetoothDevicesContentSettingEnabled());
 
   html_source->AddBoolean(
       "enablePersistentPermissions",

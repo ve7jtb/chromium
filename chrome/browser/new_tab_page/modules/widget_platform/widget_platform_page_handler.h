@@ -45,6 +45,28 @@ inline constexpr char kWidgetColSpanKey[] = "col_span";
 inline constexpr char kWidgetRowSpanKey[] = "row_span";
 inline constexpr char kWidgetEnabledKey[] = "enabled";
 
+// Returns the set of enabled module IDs in the active preset stored in
+// `ntp_prefs::kNtpWidgetPlatformPresets`, or empty if no preset is active.
+std::set<std::string> GetEnabledWidgetModuleIds(
+    const PrefService* pref_service);
+
+// Updates the `enabled` state of `module_ids` in the active preset stored in
+// `ntp_prefs::kNtpWidgetPlatformPresets`. Re-enabled modules preserve their
+// saved size and are moved to the end of the layout.
+void SetWidgetModulesDisabled(PrefService* pref_service,
+                              const std::vector<std::string>& module_ids,
+                              bool disabled);
+
+// Returns whether Focus Mode is currently enabled. Returns false when
+// `ntp::IsWidgetPlatformEnabled(pref_service)` is false (including when
+// `pref_service` is null).
+bool IsFocusModeEnabled(const PrefService* pref_service);
+
+// Persists `enabled` to `ntp_prefs::kNtpFocusModeEnabled`. No-op when
+// `ntp::IsWidgetPlatformEnabled(pref_service)` is false (including when
+// `pref_service` is null).
+void SetFocusModeEnabled(PrefService* pref_service, bool enabled);
+
 }  // namespace ntp
 
 // Handles Mojo requests for NTP widget platform layout, presets (backed by
@@ -79,8 +101,10 @@ class WidgetPlatformPageHandler
       const std::optional<std::string>& insert_before_module_id) override;
   void SetActiveWidgetPreset(const std::string& preset_id,
                              bool previewing) override;
+  void UpdatePresetDetails() override;
   void SetFocusModeEnabled(bool enabled) override;
   void UpdateFocusModeEnabled() override;
+  void SetBrowseWidgetsDismissed(bool dismissed) override;
 
  private:
   // Pushes the current `WidgetPlatformState` snapshot to `page_` without

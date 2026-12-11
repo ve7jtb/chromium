@@ -5,8 +5,11 @@
 #ifndef EXTENSIONS_BROWSER_API_WEB_REQUEST_WEB_REQUEST_API_H_
 #define EXTENSIONS_BROWSER_API_WEB_REQUEST_WEB_REQUEST_API_H_
 
+#include <stddef.h>
 #include <stdint.h>
 
+#include <array>
+#include <compare>
 #include <list>
 #include <map>
 #include <optional>
@@ -15,21 +18,21 @@
 #include <utility>
 #include <vector>
 
+#include "base/callback_list.h"
+#include "base/containers/circular_deque.h"
 #include "base/containers/unique_ptr_adapters.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
-#include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
+#include "base/unguessable_token.h"
 #include "base/values.h"
 #include "content/public/browser/content_browser_client.h"
 #include "content/public/browser/global_request_id.h"
-#include "content/public/common/child_process_id.h"
 #include "extensions/browser/api/declarative_webrequest/request_stage.h"
-#include "extensions/browser/api/web_request/extension_web_request_event_router.h"
 #include "extensions/browser/api/web_request/web_request_event_router_factory.h"
 #include "extensions/browser/api/web_request/web_request_permissions.h"
 #include "extensions/browser/browser_context_keyed_api_factory.h"
@@ -39,6 +42,7 @@
 #include "extensions/browser/extension_registry_observer.h"
 #include "extensions/buildflags/buildflags.h"
 #include "extensions/common/extension_id.h"
+#include "ipc/constants.mojom-forward.h"
 #include "net/base/auth.h"
 #include "net/base/completion_once_callback.h"
 #include "net/http/http_request_headers.h"
@@ -46,6 +50,7 @@
 #include "services/network/public/mojom/url_loader_factory.mojom.h"
 #include "services/network/public/mojom/websocket.mojom.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
+#include "url/origin.h"
 
 static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
 
@@ -159,6 +164,11 @@ class WebRequestAPI : public BrowserContextKeyedAPI,
 
   class RequestIDGenerator {
    public:
+    // Upper bound on unconsumed saved redirect IDs retained per
+    // (`browser_context`, `render_process_id`) scope. When full, saving a new
+    // entry evicts the oldest entry in that scope only.
+    static constexpr size_t kMaxSavedIDsPerScope = 64;
+
     RequestIDGenerator();
 
     RequestIDGenerator(const RequestIDGenerator&) = delete;
@@ -166,18 +176,45 @@ class WebRequestAPI : public BrowserContextKeyedAPI,
 
     ~RequestIDGenerator();
 
-    // Generates a WebRequest ID. If `SaveID()` was previously called with the
-    // same (`routing_id`, `request_id_from_client`) pair, returns the saved ID
-    // and removes the mapping. Otherwise, generates and returns a new unique
-    // ID.
-    uint64_t Generate(int32_t routing_id, int32_t request_id_from_client);
+    // Generates a new unique WebRequest ID.
+    uint64_t Generate();
 
-    // Maps a WebRequest ID to a (`routing_id`, `request_id_from_client`) pair
-    // when a request is restarted. Callers must subsequently call `Generate()`
-    // with the same pair to reclaim the ID and prevent memory leaks.
-    void SaveID(int32_t routing_id,
+    // Generates a WebRequest ID. If `SaveID()` was previously called with the
+    // same (`browser_context`, `render_process_id`, `frame_routing_id`,
+    // `view_routing_id`, `request_id_from_client`) tuple, removes the saved
+    // mapping and returns the saved ID if either `render_process_id` is null
+    // (a trusted browser-initiated navigation) or `request_url` is valid and
+    // matches the saved redirect URL digest. Otherwise, generates and returns a
+    // new unique ID.
+    uint64_t Generate(const content::BrowserContext* browser_context,
+                      content::ChildProcessId render_process_id,
+                      int32_t frame_routing_id,
+                      int32_t view_routing_id,
+                      int32_t request_id_from_client,
+                      const GURL& request_url);
+
+    // Maps a WebRequest ID (and, for child-process requests, a SHA-256 digest
+    // of `redirect_url`) to a (`browser_context`, `render_process_id`,
+    // `frame_routing_id`, `view_routing_id`, `request_id_from_client`) tuple
+    // when a request is restarted to follow a redirect. Calls with a null
+    // `browser_context`, `request_id_from_client == 0`, or an invalid
+    // `redirect_url` are ignored. Callers should subsequently call `Generate()`
+    // with the same tuple to consume the entry.
+    void SaveID(const content::BrowserContext* browser_context,
+                content::ChildProcessId render_process_id,
+                int32_t frame_routing_id,
+                int32_t view_routing_id,
                 int32_t request_id_from_client,
-                uint64_t request_id);
+                uint64_t request_id,
+                const GURL& redirect_url);
+
+    // Removes all saved redirect IDs associated with `browser_context` or
+    // `browser_context_token` (e.g., when an off-the-record BrowserContext is
+    // shut down).
+    void ClearSavedIDsForBrowserContext(
+        const content::BrowserContext* browser_context);
+    void ClearSavedIDsForBrowserContext(
+        const base::UnguessableToken& browser_context_token);
 
     // Generates a non-zero request ID to forward to the network service for
     // requests originating from child processes. Values are unique for the
@@ -185,9 +222,28 @@ class WebRequestAPI : public BrowserContextKeyedAPI,
     int32_t GenerateNetworkRequestId();
 
    private:
+    // SHA-256 digest (size verified against `crypto::hash::kSha256Size` in the
+    // `.cc` file so this header doesn't depend on `//crypto`).
+    using RedirectUrlHash = std::array<uint8_t, 32>;
+
+    struct ScopeKey {
+      base::UnguessableToken browser_context_token;
+      content::ChildProcessId render_process_id;
+
+      friend auto operator<=>(const ScopeKey&, const ScopeKey&) = default;
+    };
+
+    struct SavedID {
+      int32_t frame_routing_id = IPC::mojom::kRoutingIdNone;
+      int32_t view_routing_id = IPC::mojom::kRoutingIdNone;
+      int32_t request_id_from_client = 0;
+      uint64_t request_id = 0;
+      std::optional<RedirectUrlHash> redirect_url_hash;
+    };
+
     uint64_t id_ = 0;
     int32_t network_request_id_ = 0;
-    std::map<std::pair<int32_t, int32_t>, uint64_t> saved_id_map_;
+    std::map<ScopeKey, base::circular_deque<SavedID>> saved_id_map_;
   };
 
   explicit WebRequestAPI(content::BrowserContext* context);
@@ -217,7 +273,6 @@ class WebRequestAPI : public BrowserContextKeyedAPI,
   // EventRouter::Observer overrides:
   void OnListenerAdded(const EventListenerInfo& details) override;
   void OnListenerRemoved(const EventListenerInfo& details) override;
-  void OnListenerUpdated(const EventListenerInfo& details) override;
 
   // If any WebRequest event listeners are currently active for this
   // BrowserContext, |*factory_request| is swapped out for a new request which
@@ -281,6 +336,10 @@ class WebRequestAPI : public BrowserContextKeyedAPI,
       mojo::PendingRemote<network::mojom::WebTransportHandshakeClient>
           handshake_client,
       content::ContentBrowserClient::WillCreateWebTransportCallback callback);
+
+  RequestIDGenerator* request_id_generator_for_testing() {
+    return &request_id_generator_;
+  }
 
   void ForceProxyForTesting();
 
@@ -348,38 +407,6 @@ class WebRequestAPI : public BrowserContextKeyedAPI,
                            const Extension* extension,
                            UnloadedExtensionReason reason) override;
 
-  // This a proxy API for the tasks that are posted. It is either called
-  // when the task is run and forwards to the corresponding member function
-  // in ExtensionWebRequestEventRouter, or not, if the owning BrowserContext
-  // goes away or the WeakPtr instance bound in the callback is invalidated.
-  // For per-context (parent event named) registrations, `filter`,
-  // `extra_info_spec`, and `web_view_instance_id` narrow the update to a
-  // single registration.
-  void UpdateActiveListener(
-      void* browser_context_id,
-      WebRequestEventRouter::ListenerUpdateType update_type,
-      const ExtensionId& extension_id,
-      const std::string& sub_event_name,
-      content::ChildProcessId render_process_id,
-      int worker_thread_id,
-      int64_t service_worker_version_id,
-      const std::optional<WebRequestEventRouter::RequestFilter>& filter,
-      std::optional<int> extra_info_spec,
-      std::optional<int> web_view_instance_id);
-
-  // This a proxy API for the tasks that are posted. It is either called
-  // when the task is run and forwards to the corresponding member function
-  // in ExtensionWebRequestEventRouter, or not, if the owning BrowserContext
-  // goes away or the WeakPtr instance bound in the callback is invalidated.
-  // For per-context (parent event named) registrations, `filter` and
-  // `extra_info_spec` narrow the removal to a single registration.
-  void RemoveLazyListener(
-      content::BrowserContext* browser_context,
-      const ExtensionId& extension_id,
-      const std::string& sub_event_name,
-      const std::optional<WebRequestEventRouter::RequestFilter>& filter,
-      std::optional<int> extra_info_spec);
-
   // Internal implementation of MaybeProxyURLLoaderFactory that returns a
   // detailed reason, ProxyDecision, to tell why the proxy is used.
   ProxyDecision MaybeProxyURLLoaderFactoryInternal(
@@ -411,6 +438,9 @@ class WebRequestAPI : public BrowserContextKeyedAPI,
   bool IsAvailableToWebViewEmbedderExtensionFrame(
       content::RenderFrameHost* render_frame_host) const;
 
+  void OnOTRBrowserContextShutdown(
+      base::UnguessableToken browser_context_token);
+
   // Counts of active extensions for this BrowserContext that use kWebRequest*
   // or  kDeclarative{Web|Net}Request* permissions.
   int web_request_extension_count_ = 0;
@@ -423,6 +453,8 @@ class WebRequestAPI : public BrowserContextKeyedAPI,
 
   RequestIDGenerator request_id_generator_;
   std::unique_ptr<ProxySet> proxies_;
+  std::map<base::UnguessableToken, base::CallbackListSubscription>
+      otr_shutdown_subscriptions_;
 
   // Stores the last result of |MayHaveProxies()|, so it can be used in
   // |UpdateMayHaveProxies()|.
@@ -430,8 +462,6 @@ class WebRequestAPI : public BrowserContextKeyedAPI,
 
   base::ScopedObservation<ExtensionRegistry, ExtensionRegistryObserver>
       extension_registry_observation_{this};
-
-  base::WeakPtrFactory<WebRequestAPI> weak_factory_{this};
 };
 
 template <>
@@ -463,19 +493,6 @@ class WebRequestInternalFunction : public ExtensionFunction {
   }
 };
 
-class WebRequestInternalAddEventListenerFunction
-    : public WebRequestInternalFunction {
- public:
-  DECLARE_EXTENSION_FUNCTION("webRequestInternal.addEventListener",
-                             WEBREQUESTINTERNAL_ADDEVENTLISTENER)
-
- protected:
-  ~WebRequestInternalAddEventListenerFunction() override = default;
-
-  // ExtensionFunction:
-  ResponseAction Run() override;
-};
-
 class WebRequestInternalEventHandledFunction
     : public WebRequestInternalFunction {
  public:
@@ -486,24 +503,6 @@ class WebRequestInternalEventHandledFunction
   ~WebRequestInternalEventHandledFunction() override = default;
 
  private:
-  // Routes a blocking response to the matching `WebRequestEventRouter` method,
-  // based on the `WebRequestPerContextEventDispatch` feature:
-  // - If disabled, the legacy per-listener sub-event name identifies the
-  //   responding listener; this method routes to `OnEventHandled()`.
-  // - If enabled, the per-context parent event name is used; this method
-  //   routes to `OnEventHandledForTarget()`, carrying the responding
-  //   listener's `extra_info_spec`.
-  // Used both on the success path and to unblock the request when a response
-  // failed validation.
-  void RouteEventResponse(
-      const std::string& event_name,
-      const std::string& sub_event_name,
-      uint64_t request_id,
-      int render_process_id,
-      int web_view_instance_id,
-      int extra_info_spec,
-      std::unique_ptr<WebRequestEventRouter::EventResponse> response);
-
   // ExtensionFunction:
   ResponseAction Run() override;
 };

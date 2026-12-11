@@ -8,6 +8,8 @@ import static android.content.res.Configuration.ORIENTATION_LANDSCAPE;
 
 import static org.chromium.ui.base.DeviceFormFactor.PHONE;
 
+import android.view.View;
+
 import androidx.test.filters.MediumTest;
 
 import org.junit.Before;
@@ -103,7 +105,7 @@ public class TabSwitcherSearchRenderTest {
     @Feature({"RenderTest"})
     @Restriction(PHONE)
     public void testHubSearchBox_Phone() throws IOException {
-        RegularTabSwitcherStation tabSwitcher = mInitialPage.openRegularTabSwitcher();
+        RegularTabSwitcherStation tabSwitcher = mInitialPage.openRegularTabSwitcherWithThumbnails();
 
         mRenderTestRule.render(tabSwitcher.viewHolderElement.value(), "hub_searchbox_phone");
     }
@@ -118,7 +120,7 @@ public class TabSwitcherSearchRenderTest {
         IncognitoTabSwitcherStation tabSwitcher =
                 Journeys.createIncognitoTabsWithWebPages(
                                 mInitialPage, mTestServer.getURLs(urlsToOpen))
-                        .openIncognitoTabSwitcher();
+                        .openIncognitoTabSwitcherWithThumbnails();
 
         mRenderTestRule.render(
                 tabSwitcher.viewHolderElement.value(), "hub_searchbox_phone_incognito");
@@ -132,7 +134,7 @@ public class TabSwitcherSearchRenderTest {
     public void testHubSearchBox_PhoneLandscape() throws IOException {
         ChromeTabbedActivity cta = mCtaTestRule.getActivity();
         ActivityTestUtils.rotateActivityToOrientation(cta, ORIENTATION_LANDSCAPE);
-        RegularTabSwitcherStation tabSwitcher = mInitialPage.openRegularTabSwitcher();
+        RegularTabSwitcherStation tabSwitcher = mInitialPage.openRegularTabSwitcherWithThumbnails();
 
         mRenderTestRule.render(
                 tabSwitcher.viewHolderElement.value(), "hub_searchbox_phone_landscape");
@@ -145,7 +147,7 @@ public class TabSwitcherSearchRenderTest {
     @Restriction(DeviceFormFactor.TABLET_OR_DESKTOP)
     @ParameterAnnotations.UseMethodParameter(NightModeTestUtils.NightModeParams.class)
     public void testHubSearchLoupe_Tablet(boolean nightModeEnabled) throws IOException {
-        RegularTabSwitcherStation tabSwitcher = mInitialPage.openRegularTabSwitcher();
+        RegularTabSwitcherStation tabSwitcher = mInitialPage.openRegularTabSwitcherWithThumbnails();
 
         mRenderTestRule.render(tabSwitcher.viewHolderElement.value(), "hub_searchloupe_tablet");
     }
@@ -165,7 +167,7 @@ public class TabSwitcherSearchRenderTest {
         IncognitoTabSwitcherStation tabSwitcher =
                 Journeys.createIncognitoTabsWithWebPages(
                                 mInitialPage, mTestServer.getURLs(urlsToOpen))
-                        .openIncognitoTabSwitcher();
+                        .openIncognitoTabSwitcherWithThumbnails();
 
         mRenderTestRule.render(
                 tabSwitcher.viewHolderElement.value(), "hub_searchloupe_tablet_incognito");
@@ -355,8 +357,8 @@ public class TabSwitcherSearchRenderTest {
         searchStation.typeInOmnibox("test");
         searchStation.findSuggestion(/* index= */ 0, /* title= */ "   Test", /* text= */ null);
 
-        mRenderTestRule.render(
-                searchStation.getActivity().findViewById(android.R.id.content),
-                "hub_search_typed_tab_group_match_no_urls");
+        View contentView = searchStation.getActivity().findViewById(android.R.id.content);
+        ChromeRenderTestRule.sanitize(contentView);
+        mRenderTestRule.render(contentView, "hub_search_typed_tab_group_match_no_urls");
     }
 }

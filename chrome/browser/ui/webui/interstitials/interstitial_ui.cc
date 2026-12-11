@@ -21,6 +21,7 @@
 #include "chrome/browser/enterprise/connectors/interstitials/enterprise_warn_page.h"
 #include "chrome/browser/enterprise/signin/interstitials/managed_profile_required_controller_client.h"
 #include "chrome/browser/enterprise/signin/interstitials/managed_profile_required_page.h"
+#include "chrome/browser/global_features.h"
 #include "chrome/browser/lookalikes/lookalike_url_blocking_page.h"
 #include "chrome/browser/lookalikes/lookalike_url_controller_client.h"
 #include "chrome/browser/profiles/profile.h"
@@ -31,6 +32,7 @@
 #include "chrome/browser/ssl/insecure_form/insecure_form_controller_client.h"
 #include "chrome/common/buildflags.h"
 #include "chrome/common/url_constants.h"
+#include "components/application_locale_storage/application_locale_storage.h"
 #include "components/captive_portal/core/buildflags.h"
 #include "components/grit/dev_ui_components_resources.h"
 #include "components/lookalikes/core/lookalike_url_util.h"
@@ -50,9 +52,9 @@
 #include "components/security_interstitials/core/ssl_error_ui.h"
 #include "components/security_interstitials/core/unsafe_resource.h"
 #include "components/security_interstitials/core/unsafe_resource_locator.h"
+#include "components/supervised_user/core/browser/custodian.h"
 #include "components/supervised_user/core/browser/supervised_user_error_page.h"  // nogncheck
 #include "components/supervised_user/core/browser/supervised_user_interstitial.h"
-#include "components/supervised_user/core/browser/supervised_user_service.h"
 #include "components/supervised_user/core/browser/supervised_user_utils.h"
 #include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/navigation_entry.h"
@@ -736,7 +738,8 @@ std::string InterstitialHTMLSource::GetSupervisedUserAskParentInterstitialHTML(
   return supervised_user::BuildErrorPageHtmlWithApprovals(
       supervised_user::AllowAccessRequests(allow_access_requests),
       first_custodian, second_custodian,
-      g_browser_process->GetApplicationLocale(), {.reason = reason});
+      g_browser_process->GetFeatures()->application_locale_storage()->GetTag(),
+      {.reason = reason});
 }
 
 #if BUILDFLAG(IS_ANDROID)
@@ -745,6 +748,6 @@ InterstitialHTMLSource::GetSupervisedUserSiteBlockedInterstitialHTML(
     const std::string& path) {
   return supervised_user::BuildErrorPageHtmlWithoutApprovals(
       GURL("https://localhost/" + path),
-      g_browser_process->GetApplicationLocale());
+      g_browser_process->GetFeatures()->application_locale_storage()->GetTag());
 }
 #endif  // BUILDFLAG(IS_ANDROID)

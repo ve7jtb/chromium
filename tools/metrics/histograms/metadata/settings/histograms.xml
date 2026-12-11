@@ -118,18 +118,6 @@ Regular profiles start at bucket 1. Incognito profiles count towards the origina
       summary="Validation using MACs in the Windows Registry."/>
 </variants>
 
-<histogram name="Settings.AdvancedSpellcheck.OnStartup2" enum="BooleanEnabled"
-    expires_after="2024-10-13">
-  <owner>harrisonsean@chromium.org</owner>
-  <owner>chrome-privacy-controls@google.com</owner>
-  <summary>
-    The state of the advanced spellcheck setting, recorded on profile open for
-    regular profiles (not Incognito, Guest, etc.).
-
-    Expired in M109, re-instated in M118.
-  </summary>
-</histogram>
-
 <histogram name="Settings.AiPage.Compose.Interactions"
     enum="SettingsAiPageComposeInteractions" expires_after="2027-02-28">
   <owner>sideyilmaz@chromium.org</owner>
@@ -486,19 +474,6 @@ Regular profiles start at bucket 1. Incognito profiles count towards the origina
   <owner>andzaytsev@google.com</owner>
   <owner>msramek@chromium.org</owner>
   <summary>Resulting state of the safety check Safe Browsing check.</summary>
-</histogram>
-
-<histogram name="Settings.SafetyCheck.UnusedSitePermissionsAllowAgainDays"
-    units="days" expires_after="2025-11-16">
-  <owner>sideyilmaz@chromium.org</owner>
-  <owner>msramek@chromium.org</owner>
-  <summary>
-    The number of days between the revocation of the permissions for an unused
-    site and when the user reverts this revocation through the unused site
-    permissions module of safety check in Chrome settings. Emitted when the user
-    clicks regrants permissions through the permissions review interface in
-    Chrome settings.
-  </summary>
 </histogram>
 
 <histogram name="Settings.SafetyCheck.UnusedSitePermissionsMigrationFail"
@@ -1089,7 +1064,7 @@ Regular profiles start at bucket 1. Incognito profiles count towards the origina
 </histogram>
 
 <histogram name="Settings.SearchEngines.Interactions"
-    enum="SettingsSearchEnginesInteractions" expires_after="2027-04-04">
+    enum="SettingsSearchEnginesInteractions" expires_after="2027-06-06">
   <owner>yoangela@chromium.org</owner>
   <owner>chrome-omnibox-team@google.com</owner>
   <summary>

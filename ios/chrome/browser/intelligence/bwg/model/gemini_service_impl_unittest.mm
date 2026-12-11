@@ -10,6 +10,7 @@
 
 #import "base/functional/bind.h"
 #import "base/functional/callback_helpers.h"
+#import "base/memory/weak_ptr.h"
 #import "base/strings/sys_string_conversions.h"
 #import "base/test/metrics/histogram_tester.h"
 #import "base/test/scoped_feature_list.h"
@@ -27,6 +28,7 @@
 #import "components/sync/test/test_sync_service.h"
 #import "components/sync_preferences/testing_pref_service_syncable.h"
 #import "google_apis/gaia/core_account_id.h"
+#import "ios/chrome/browser/intelligence/actor/public/enterprise_policy_checker.h"
 #import "ios/chrome/browser/intelligence/bwg/metrics/gemini_metrics.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_service_factory.h"
 #import "ios/chrome/browser/intelligence/bwg/utils/gemini_constants.h"
@@ -339,18 +341,12 @@ TEST_F(GeminiServiceImplTest, LogUserConsentState_LogsWhenEligible) {
                                        gemini::FirstRunState::kPending, 1);
 
   // Changing state and checking eligibility again should log the new state.
-  pref_service_->SetInteger(prefs::kIOSBWGPromoImpressionCount, 1);
-  EXPECT_TRUE(gemini_service_->IsProfileEligibleForGemini());
-
-  histogram_tester_.ExpectBucketCount(kGeminiFirstRunStateHistogram,
-                                      gemini::FirstRunState::kStarted, 1);
-
   pref_service_->SetBoolean(prefs::kIOSBwgConsent, true);
   EXPECT_TRUE(gemini_service_->IsProfileEligibleForGemini());
 
   histogram_tester_.ExpectBucketCount(kGeminiFirstRunStateHistogram,
                                       gemini::FirstRunState::kCompleted, 1);
-  histogram_tester_.ExpectTotalCount(kGeminiFirstRunStateHistogram, 3);
+  histogram_tester_.ExpectTotalCount(kGeminiFirstRunStateHistogram, 2);
 }
 
 // Tests that when the user is signed out, the workspace policy check is not
@@ -644,4 +640,20 @@ TEST_F(GeminiServiceImplTest, DoesNotRecordSuggestionsSettingWhenCuesDisabled) {
   histogram_tester.ExpectTotalCount(kGeminiSuggestionsSettingEnabledHistogram,
                                     0);
   service.Shutdown();
+}
+
+// Tests that `GetActuationPolicyChecker()` returns a live policy checker before
+// `Shutdown()` and resets it (invalidating weak pointers) on `Shutdown()`.
+TEST_F(GeminiServiceImplTest, ActuationPolicyCheckerResetsOnShutdown) {
+  actor::EnterprisePolicyChecker* policy_checker =
+      gemini_service_->GetActuationPolicyChecker();
+  ASSERT_NE(nullptr, policy_checker);
+  base::WeakPtr<actor::EnterprisePolicyChecker> weak_checker =
+      policy_checker->GetWeakPtr();
+  ASSERT_TRUE(weak_checker);
+
+  gemini_service_->Shutdown();
+
+  EXPECT_EQ(nullptr, gemini_service_->GetActuationPolicyChecker());
+  EXPECT_FALSE(weak_checker);
 }

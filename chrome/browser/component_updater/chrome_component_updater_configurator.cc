@@ -47,6 +47,12 @@
 #include "content/public/browser/browser_thread.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 
+#if BUILDFLAG(IS_ANDROID)
+#include <atomic>
+
+#include "components/performance_manager/scenario_api/performance_scenarios.h"  // nogncheck
+#endif
+
 #if BUILDFLAG(IS_WIN)
 #include "base/enterprise_util.h"
 #include "chrome/installer/util/google_update_settings.h"
@@ -95,17 +101,17 @@ class ChromeConfigurator : public update_client::Configurator {
   std::optional<bool> IsMachineExternallyManaged() const override;
   update_client::UpdaterStateProvider GetUpdaterStateProvider() const override;
   scoped_refptr<update_client::CrxCache> GetCrxCache() const override;
+  std::optional<base::FilePath> GetDownloadCacheRoot() const override;
 #if BUILDFLAG(CHROME_FOR_TESTING)
   std::vector<std::string> GetRequiredComponents() const override;
 #endif
   bool IsConnectionMetered() const override;
+  bool IsVisiblePageLoading() const override;
 
  private:
   friend class base::RefCountedThreadSafe<ChromeConfigurator>;
 
   ~ChromeConfigurator() override = default;
-
-  std::optional<base::FilePath> GetBackgroundDownloaderCache() const;
 
   SEQUENCE_CHECKER(sequence_checker_);
   ConfiguratorImpl configurator_impl_;
@@ -239,7 +245,7 @@ ChromeConfigurator::GetCrxDownloaderFactory() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!crx_downloader_factory_) {
     crx_downloader_factory_ = update_client::MakeCrxDownloaderFactory(
-        GetNetworkFetcherFactory(), GetBackgroundDownloaderCache());
+        GetNetworkFetcherFactory(), GetDownloadCacheRoot());
   }
   return crx_downloader_factory_;
 }
@@ -317,8 +323,7 @@ scoped_refptr<update_client::CrxCache> ChromeConfigurator::GetCrxCache() const {
   return crx_cache_;
 }
 
-std::optional<base::FilePath> ChromeConfigurator::GetBackgroundDownloaderCache()
-    const {
+std::optional<base::FilePath> ChromeConfigurator::GetDownloadCacheRoot() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   base::FilePath path;
   bool result = base::PathService::Get(chrome::DIR_USER_DATA, &path);
@@ -337,6 +342,25 @@ std::vector<std::string> ChromeConfigurator::GetRequiredComponents() const {
 bool ChromeConfigurator::IsConnectionMetered() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   return configurator_impl_.IsConnectionMetered();
+}
+
+bool ChromeConfigurator::IsVisiblePageLoading() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+#if BUILDFLAG(IS_ANDROID)
+  // `LoadingScenario` stays set while a loaded page is still busy
+  // (`PageNode::LoadingState::kLoadedBusy`), so this can return true for up
+  // to a minute after a page finishes loading.
+  const performance_scenarios::LoadingScenario scenario =
+      performance_scenarios::GetLoadingScenario(
+          performance_scenarios::ScenarioScope::kGlobal)
+          ->load(std::memory_order_relaxed);
+  return scenario ==
+             performance_scenarios::LoadingScenario::kFocusedPageLoading ||
+         scenario ==
+             performance_scenarios::LoadingScenario::kVisiblePageLoading;
+#else
+  return false;
+#endif
 }
 
 }  // namespace

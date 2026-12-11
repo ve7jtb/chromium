@@ -6,6 +6,7 @@
 
 #include <cmath>
 
+#include "base/types/expected.h"
 #include "build/build_config.h"
 #include "gpu/command_buffer/client/shared_image_interface.h"
 #include "gpu/command_buffer/client/webgpu_interface.h"
@@ -49,6 +50,27 @@ namespace blink {
 
 namespace {
 
+// Returns the pixel format that an element should be rasterized with, in order
+// to be copied to a texture with `dawn_texture_format` without unnecessary loss
+// of precision. `dawn_texture_format` must be valid according to
+// IsValidExternalImageDestinationFormat(). No valid format has fewer than 8
+// bits per channel. All valid formats that do not have exactly 8 bits per
+// channel have more bits per channel or are floating-point.
+CanvasPixelFormat GetElementImagePixelFormat(
+    wgpu::TextureFormat dawn_texture_format) {
+  switch (dawn_texture_format) {
+    case wgpu::TextureFormat::R8Unorm:
+    case wgpu::TextureFormat::RG8Unorm:
+    case wgpu::TextureFormat::RGBA8Unorm:
+    case wgpu::TextureFormat::RGBA8UnormSrgb:
+    case wgpu::TextureFormat::BGRA8Unorm:
+    case wgpu::TextureFormat::BGRA8UnormSrgb:
+      return CanvasPixelFormat::kUint8;
+    default:
+      return CanvasPixelFormat::kF16;
+  }
+}
+
 bool IsValidExternalImageDestinationFormat(
     wgpu::TextureFormat dawn_texture_format) {
   switch (dawn_texture_format) {
@@ -75,32 +97,32 @@ bool IsValidExternalImageDestinationFormat(
   }
 }
 
-std::optional<ExternalImageSource> GetExternalSourceFromExternalImage(
+base::expected<ExternalImageSource, ExternalImageError>
+GetExternalSourceFromExternalImage(
     const V8GPUImageCopyExternalImageSource* external_image,
-    const ExternalImageDstInfo& dst_info,
-    ExceptionState& exception_state) {
+    const ExternalImageDstInfo& dst_info) {
   switch (external_image->GetContentType()) {
     case V8GPUImageCopyExternalImageSource::ContentType::kHTMLVideoElement:
       return GetExternalImageSourceFrom(external_image->GetAsHTMLVideoElement(),
-                                        dst_info, exception_state);
+                                        dst_info);
     case V8GPUImageCopyExternalImageSource::ContentType::kVideoFrame:
       return GetExternalImageSourceFrom(external_image->GetAsVideoFrame(),
-                                        dst_info, exception_state);
+                                        dst_info);
     case V8GPUImageCopyExternalImageSource::ContentType::kHTMLCanvasElement:
       return GetExternalImageSourceFrom(
-          external_image->GetAsHTMLCanvasElement(), dst_info, exception_state);
+          external_image->GetAsHTMLCanvasElement(), dst_info);
     case V8GPUImageCopyExternalImageSource::ContentType::kImageBitmap:
       return GetExternalImageSourceFrom(external_image->GetAsImageBitmap(),
-                                        dst_info, exception_state);
+                                        dst_info);
     case V8GPUImageCopyExternalImageSource::ContentType::kImageData:
       return GetExternalImageSourceFrom(external_image->GetAsImageData(),
-                                        dst_info, exception_state);
+                                        dst_info);
     case V8GPUImageCopyExternalImageSource::ContentType::kHTMLImageElement:
       return GetExternalImageSourceFrom(external_image->GetAsHTMLImageElement(),
-                                        dst_info, exception_state);
+                                        dst_info);
     case V8GPUImageCopyExternalImageSource::ContentType::kOffscreenCanvas:
       return GetExternalImageSourceFrom(external_image->GetAsOffscreenCanvas(),
-                                        dst_info, exception_state);
+                                        dst_info);
   }
 }
 
@@ -349,15 +371,12 @@ void GPUQueue::copyExternalImageToTexture(
     return;
   }
 
-  std::optional<ExternalImageSource> source =
+  base::expected<ExternalImageSource, ExternalImageError> source =
       GetExternalSourceFromExternalImage(
-          copyImage->source(), {destination->premultipliedAlpha(), color_space},
-          exception_state);
+          copyImage->source(),
+          {destination->premultipliedAlpha(), color_space});
   if (!source) {
-    if (!exception_state.HadException()) {
-      exception_state.ThrowDOMException(DOMExceptionCode::kOperationError,
-                                        "Could not get the source image");
-    }
+    ThrowExternalImageError(source.error(), exception_state);
     device_->AddConsoleWarning(
         "CopyExternalImageToTexture(): Browser fails extracting valid resource"
         "from external image. This API call will return early.");
@@ -410,12 +429,12 @@ void GPUQueue::copyExternalImageToTexture(
         "({width|height|depthOrArrayLayers} equals to 0).");
   }
 
-  if (source->external_texture_source.valid) {
+  if (source->external_texture_source.has_value()) {
     // Use display size which is based on natural size but considering
     // transformation metadata.
     wgpu::Extent2D video_frame_display_size = {source->width, source->height};
     if (!CopyFromVideoElement(
-            source->external_texture_source, video_frame_display_size,
+            *source->external_texture_source, video_frame_display_size,
             origin_in_external_image, dawn_copy_size, dawn_destination,
             destination->premultipliedAlpha(), color_space,
             copyImage->flipY())) {
@@ -580,11 +599,13 @@ void GPUQueue::DrawElementImageToTextureInternal(
     return;
   }
 
-  // CopyStaticImageBitmapToWGPUTexture() calls PaintImageForCurrentFrame() on
-  // the returned image (which accesses its SharedImage via the raster
-  // interface) in addition to reading it via WebGPU.
+  // Rasterize the element directly into the destination color space, at the
+  // precision of the destination. CopyStaticImageBitmapToWGPUTexture() calls
+  // PaintImageForCurrentFrame() on the returned image (which accesses its
+  // SharedImage via the raster interface) in addition to reading it via WebGPU.
   scoped_refptr<StaticBitmapImage> image = context->GetElementImage(
-      source, sx, sy, swidth, sheight, width, height,
+      source, sx, sy, swidth, sheight, width, height, color_space,
+      GetElementImagePixelFormat(dawn_destination.texture.GetFormat()),
       gpu::SHARED_IMAGE_USAGE_WEBGPU_READ | gpu::SHARED_IMAGE_USAGE_RASTER_READ,
       "drawElementImageToTexture()", exception_state);
   if (!image) {
@@ -619,7 +640,7 @@ bool GPUQueue::CopyFromVideoElement(
     bool dst_premultiplied_alpha,
     PredefinedColorSpace dst_color_space,
     bool flipY) {
-  CHECK(source.valid);
+  CHECK(source.media_video_frame);
 
   // Create External Texture with dst color space. No color space conversion
   // happens during copy step.

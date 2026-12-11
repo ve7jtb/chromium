@@ -73,7 +73,6 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/toolbar_controller_util.h"
 #include "chrome/browser/ui/views/toolbar/webui_test_utils.h"
-#include "chrome/browser/ui/waap/initial_webui_window_metrics_manager.h"
 #include "chrome/browser/ui/waap/waap_utils.h"
 #include "chrome/browser/ui/waap/window_creation.h"
 #include "chrome/common/chrome_constants.h"
@@ -117,6 +116,10 @@
 #include "ui/base/page_transition_types.h"
 #include "ui/base/test/ui_controls.h"
 #include "ui/base/ui_base_features.h"
+
+#if BUILDFLAG(IS_POSIX)
+#include "base/base_switches.h"
+#endif
 
 #if BUILDFLAG(IS_MAC)
 #include "base/apple/scoped_nsautorelease_pool.h"
@@ -536,10 +539,25 @@ void InProcessBrowserTest::SetUp() {
   // here.
   command_line->AppendSwitch(switches::kDisableAutoReload);
 
+#if !EXPENSIVE_TEST_LOGIC_IS_ON() && !defined(OFFICIAL_BUILD) && \
+    (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC))
+  // Skip spawning crashpad_handler processes and initializing Crash Reports
+  // databases in fast non-official test builds. Tests verifying Crashpad
+  // behavior can remove this switch in SetUpCommandLine() or append
+  // --enable-crash-reporter-for-testing.
+  command_line->AppendSwitch(switches::kDisableCrashpadForTesting);
+#endif
+
   // Allow subclasses to change the command line before running any tests.
   SetUpCommandLine(command_line);
   // Add command line arguments that are used by all InProcessBrowserTests.
   SetUpDefaultCommandLine(command_line);
+
+#if BUILDFLAG(IS_POSIX)
+  if (command_line->HasSwitch(switches::kEnableCrashReporterForTesting)) {
+    command_line->RemoveSwitch(switches::kDisableCrashpadForTesting);
+  }
+#endif
 
   // PoissonAllocationSampler's TLS slots need to be set up before
   // MainThreadStackSamplingProfiler, which can allocate TLS slots of its own.
@@ -997,14 +1015,6 @@ BrowserWindowInterface* InProcessBrowserTest::CreateGuestBrowser() {
 
 void InProcessBrowserTest::AddBlankTabAndShow(BrowserWindowInterface* browser,
                                               bool wait_for_activation) {
-  // Fallback for tests that call `CreateBrowserWindow()` directly before
-  // showing the window via `AddBlankTabAndShow()`.
-  if (auto* manager = InitialWebUIWindowMetricsManager::From(browser);
-      manager && manager->GetCreationSourceForTesting() ==
-                     waap::NewWindowCreationSource::kUnknown) {
-    manager->SetWindowCreationInfo(waap::NewWindowCreationSource::kTest,
-                                   base::TimeTicks::Now());
-  }
   content::WebContents* blank_tab = chrome::AddSelectedTabWithURL(
       browser, GURL(url::kAboutBlankURL), ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
   content::TestNavigationObserver observer(blank_tab);

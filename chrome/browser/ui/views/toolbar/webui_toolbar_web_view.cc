@@ -18,6 +18,8 @@
 #include "base/functional/callback_helpers.h"
 #include "base/location.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/metrics/user_metrics.h"
+#include "base/metrics/user_metrics_action.h"
 #include "base/no_destructor.h"
 #include "base/notimplemented.h"
 #include "base/notreached.h"
@@ -138,6 +140,7 @@
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/renderer_host/chrome_render_widget_host_view_mac_delegate_options.h"
 #include "chrome/browser/ui/views/toolbar/webui_toolbar_web_view_util_mac.h"
 #endif  // BUILDFLAG(IS_MAC)
 
@@ -424,9 +427,10 @@ bool ShouldRestoreLocationBarFocusForTarget(
     // report DOM focus after `focusFirst_()` runs.
     case toolbar_ui_api::mojom::FocusRequestTarget::kFirstFocusable:
     case toolbar_ui_api::mojom::FocusRequestTarget::kAppMenu:
-    // The chip is in `<location-bar>`, but isn't the omnibox, so wait for the
-    // renderer to report DOM focus once the chip has it.
+    // The chips are in `<location-bar>`, but aren't the omnibox, so wait for
+    // the renderer to report DOM focus once a chip has it.
     case toolbar_ui_api::mojom::FocusRequestTarget::kPermissionRequestChip:
+    case toolbar_ui_api::mojom::FocusRequestTarget::kPermissionIndicatorChip:
       return false;
   }
   NOTREACHED();
@@ -568,6 +572,13 @@ WebUIToolbarWebView::WebUIToolbarWebView(
   if (web_contents) {
     views::WebContentsSetBackgroundColor::CreateForWebContentsWithColor(
         web_contents, SK_ColorTRANSPARENT);
+#if BUILDFLAG(IS_MAC)
+    ChromeRenderWidgetHostViewMacDelegateOptions mac_delegate_options =
+        ChromeRenderWidgetHostViewMacDelegateOptions::BrowserUIDefaults();
+    mac_delegate_options.refuse_becoming_key_view = true;
+    ChromeRenderWidgetHostViewMacDelegateOptions::Set(web_contents,
+                                                      mac_delegate_options);
+#endif  // BUILDFLAG(IS_MAC)
     WebUIToolbarUIDependencyProviderUserData::CreateForWebContents(web_contents,
                                                                    this);
     scoped_accessibility_mode_ =
@@ -577,8 +588,6 @@ WebUIToolbarWebView::WebUIToolbarWebView(
     // The BrowserWindowInterface is already attached to `web_contents` here
     // (either by `InitialWebUIManager` or `ConfigureToolbarWebContents()`), so
     // the dispatcher can resolve this window's metrics manager.
-    // TODO(crbug.com/548363252): Align `IsWebUIToolbarEnabled()` and
-    // `IsWebUIReloadButtonEnabled()` metrics gating with `ToolbarView`.
     InitialWebUIMetricsDispatcher::GetOrCreateForWebContents(web_contents)
         ->OnCreated();
   }
@@ -649,10 +658,16 @@ void WebUIToolbarWebView::AddedToWidget() {
     SetInitializationState(InitializationState::kPending);
     web_view_->LoadInitialURL(GURL(chrome::kChromeUIWebUIToolbarURL));
     ApplyInitialSurfaceSyncDeadline();
+    // Acquire after attaching to a widget (so unbound prewarmed spares stay
+    // unaffected) and before BrowserView::Show() can deliver pre-commit native
+    // occlusion.
+    MaybeKeepPageVisibleUntilFirstPaint();
   } else if (is_preloaded_ &&
              initialization_state_ == InitializationState::kPending) {
-    // For preloaded path, apply sync deadline when added to the widget.
+    // For preloaded path, apply sync deadline and keep-visible when added to
+    // the widget, before BrowserView::Show() can deliver native occlusion.
     ApplyInitialSurfaceSyncDeadline();
+    MaybeKeepPageVisibleUntilFirstPaint();
   }
 
   // Initialize sub-controls exactly once when the view is first added to a
@@ -905,8 +920,6 @@ void WebUIToolbarWebView::HandleContextMenu(
     case toolbar_ui_api::mojom::ContextMenuType::kPinnedActionTtcToolbar:
     case toolbar_ui_api::mojom::ContextMenuType::
         kPinnedActionGlicSmartSelection:
-    case toolbar_ui_api::mojom::ContextMenuType::
-        kPinnedActionSidePanelShowHistory:
     case toolbar_ui_api::mojom::ContextMenuType::kPinnedActionShowChromeLabs:
     case toolbar_ui_api::mojom::ContextMenuType::kPinnedActionSidePanelShowGlic:
       pinned_toolbar_actions_.HandleContextMenu(menu_type, screen_rect, source);
@@ -929,6 +942,8 @@ void WebUIToolbarWebView::ShowOverflowMenu(
     toolbar_ui_api::mojom::ToolbarUIService::ShowOverflowMenuCallback
         callback) {
   EnsureWidgetActive();
+  base::RecordAction(
+      base::UserMetricsAction("ResponsiveToolbar.OverflowButtonActivated"));
   overflow_button_.ShowOverflowMenu(
       controls, ConvertBoundsFromCssPixelsToScreenCoords(bounds_in_css_pixels),
       source, std::move(callback));
@@ -1362,6 +1377,10 @@ void WebUIToolbarWebView::DidFirstVisuallyNonEmptyPaint() {
   if (base::FeatureList::IsEnabled(blink::features::kInitialWebUISurfaceSync)) {
     SetSurfaceSyncDeadline(std::nullopt);
   }
+  // Blink fires this callback after the first non-empty frame is presented, so
+  // releasing `keep_page_visible_` here lets an occluded window hide the
+  // toolbar renderer immediately without racing presentation.
+  keep_page_visible_.RunAndReset();
 }
 
 void WebUIToolbarWebView::PrimaryMainFrameRenderProcessGone(
@@ -1648,6 +1667,14 @@ void WebUIToolbarWebView::ApplyInitialSurfaceSyncDeadline() {
   }
 }
 
+void WebUIToolbarWebView::MaybeKeepPageVisibleUntilFirstPaint() {
+  if (features::kWebUIReloadButtonKeepVisibleUntilPaint.Get() &&
+      !has_finished_first_non_empty_paint_ && !keep_page_visible_ &&
+      web_view_ && web_view_->web_contents()) {
+    keep_page_visible_ = web_view_->web_contents()->KeepPageVisible();
+  }
+}
+
 void WebUIToolbarWebView::SetDidFirstNonEmptyPaintCallbackForTesting(
     base::OnceClosure callback) {
   if (callback.is_null()) {
@@ -1892,6 +1919,14 @@ void WebUIToolbarWebView::OnLhsChipPointerExited(
     toolbar_ui_api::mojom::LhsChipIdentifier identifier) {
   if (location_bar_) {
     location_bar_->OnLhsChipPointerExited(identifier);
+  }
+}
+
+void WebUIToolbarWebView::OnLhsChipFocusChanged(
+    toolbar_ui_api::mojom::LhsChipIdentifier identifier,
+    bool focused) {
+  if (location_bar_) {
+    location_bar_->OnLhsChipFocusChanged(identifier, focused);
   }
 }
 

@@ -2,6 +2,8 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+import("//device/vr/buildflags/buildflags.gni")
+
 assert(is_win || is_mac || is_linux || is_chromeos)
 
 # Native search backend for desktop chrome://settings.
@@ -11,6 +13,8 @@ source_set("search") {
     "appearance_section.h",
     "people_section.cc",
     "people_section.h",
+    "performance_section.cc",
+    "performance_section.h",
     "privacy_section.cc",
     "privacy_section.h",
     "security_section.cc",
@@ -25,17 +29,34 @@ source_set("search") {
     "settings_section.h",
     "settings_sections.cc",
     "settings_sections.h",
+    "site_settings_section.cc",
+    "site_settings_section.h",
   ]
 
   deps = [
     "//chrome/app:generated_resources",
+    "//chrome/browser/commerce",
+    "//chrome/browser/content_settings:content_settings_factory",
     "//chrome/browser/profiles:profile",
+    "//chrome/browser/signin",
+    "//chrome/browser/sync",
     "//chrome/browser/ui:ui_features",
     "//chrome/browser/ui/tabs/organizer",
     "//chrome/browser/ui/webui/settings",
     "//chrome/common",
+    "//components/commerce/core:shopping_service",
     "//components/metrics",
+    "//components/prefs",
     "//components/search",
+    "//components/signin/core/browser",
+    "//components/signin/public/base",
+    "//components/signin/public/identity_manager",
+    "//components/spellcheck/browser",
+    "//components/strings",
+    "//components/sync/base",
+    "//components/sync/service",
+    "//third_party/blink/public:buildflags",
+    "//third_party/blink/public/common",
     "//ui/base",
   ]
 
@@ -43,13 +64,13 @@ source_set("search") {
     deps += [
       "//chrome/app:branded_strings",
       "//chrome/browser:browser_process",
+      "//chrome/browser/enterprise",
       "//chrome/browser/net",
     ]
   }
 
   if (is_linux) {
     deps += [
-      "//components/prefs",
       "//ui/color:color_provider_key",
       "//ui/ozone",
     ]
@@ -57,8 +78,11 @@ source_set("search") {
 
   public_deps = [
     "//base",
+    "//chrome/browser/performance_manager/public/user_tuning",
     "//chrome/browser/ui/fuzzy_search",
     "//chrome/browser/ui/webui/settings/search/mojom",
+    "//components/content_settings/core/browser",
+    "//components/content_settings/core/common",
     "//mojo/public/cpp/bindings",
   ]
 }
@@ -68,12 +92,14 @@ source_set("unit_tests") {
   sources = [
     "appearance_section_unittest.cc",
     "people_section_unittest.cc",
+    "performance_section_unittest.cc",
     "privacy_section_unittest.cc",
     "security_section_unittest.cc",
     "settings_search_handler_unittest.cc",
     "settings_search_registry_unittest.cc",
     "settings_section_unittest.cc",
     "settings_sections_unittest.cc",
+    "site_settings_section_unittest.cc",
   ]
 
   deps = [
@@ -82,29 +108,56 @@ source_set("unit_tests") {
     "//base/test:test_support",
     "//chrome/app:branded_strings",
     "//chrome/app:generated_resources",
+    "//chrome/browser/commerce",
+    "//chrome/browser/content_settings:content_settings_factory",
     "//chrome/browser/net",
+    "//chrome/browser/performance_manager:test_support",
+    "//chrome/browser/performance_manager/public/user_tuning",
     "//chrome/browser/search_engines",
+    "//chrome/browser/signin",
+    "//chrome/browser/sync",
     "//chrome/browser/ui:ui_features",
     "//chrome/browser/ui/tabs/organizer",
     "//chrome/common",
     "//chrome/test:test_support",
     "//chrome/test/base:testing_browser_process",
+    "//components/commerce/core:shopping_service_test_support",
+    "//components/content_settings/core/browser",
+    "//components/content_settings/core/common",
     "//components/metrics",
+    "//components/permissions",
     "//components/prefs",
     "//components/search",
     "//components/search_engines",
-    "//components/signin/public/base:signin_buildflags",
+    "//components/signin/public/base",
+    "//components/signin/public/identity_manager",
+    "//components/signin/public/identity_manager:test_support",
+    "//components/spellcheck/browser",
+    "//components/strings",
+    "//components/subresource_filter/core/browser",
+    "//components/sync:test_support",
+    "//components/sync/base",
+    "//components/sync_preferences:test_support",
     "//components/universal_optout",
+    "//content/public/common",
     "//content/test:test_support",
+    "//device/vr/buildflags",
+    "//media",
     "//mojo/public/cpp/bindings",
+    "//services/device/public/cpp:device_features",
+    "//services/network/public/cpp",
     "//testing/gmock",
     "//testing/gtest",
+    "//third_party/blink/public:buildflags",
+    "//third_party/blink/public/common",
     "//ui/base",
     "//ui/gfx/range",
+    "//url",
   ]
 
   if (is_chromeos) {
     deps += [
+      "//ash/constants",
       "//chrome/browser/ash/login/users:test_support",
       "//components/user_manager",
     ]
@@ -124,5 +177,9 @@ source_set("unit_tests") {
       "//ui/color:color_provider_key",
       "//ui/ozone",
     ]
+  }
+
+  if (enable_openxr) {
+    deps += [ "//device/vr/public/cpp:features" ]
   }
 }

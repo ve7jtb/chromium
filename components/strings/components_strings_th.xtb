@@ -138,7 +138,6 @@
 <translation id="1227224963052638717">นโยบายที่ไม่รู้จัก</translation>
 <translation id="1227677022489889280">ระบุเหตุผลในการย้าย (ต้องระบุ)</translation>
 <translation id="1228893227497259893">ตัวระบุเอนทิตีไม่ถูกต้อง</translation>
-<translation id="122989279399348496">ขณะที่คุณลงชื่อเข้าใช้ <ph name="DOMAIN" /> จะยืนยัน <ph name="EMAIL" /> ในเว็บไซต์ที่รองรับได้ คุณจึงไม่ต้องเช็คกล่องจดหมาย</translation>
 <translation id="1230244617745022071"><ph name="SOURCE" /> (ตรวจพบอัตโนมัติ)</translation>
 <translation id="1232569758102978740">ไม่ระบุชื่อ</translation>
 <translation id="1234539281285007945">ต้องระบุ<ph name="FIELD_1" /></translation>
@@ -204,7 +203,6 @@
           <ph name="LIST_ITEM" />ผู้ให้บริการอินเทอร์เน็ต
         <ph name="END_LIST" /></translation>
 <translation id="133753543318803399">ประเทศที่ออกเอกสาร</translation>
-<translation id="1337692097987160377">แชร์แท็บนี้</translation>
 <translation id="1339601241726513588">โดเมนการลงทะเบียน:</translation>
 <translation id="1340482604681802745">ที่อยู่ในการรับ</translation>
 <translation id="1343830902827845050">ลงชื่อเข้าใช้ Chrome</translation>
@@ -547,7 +545,6 @@
 <translation id="1919367280705858090">ขอความช่วยเหลือเกี่ยวกับข้อความแสดงข้อผิดพลาดที่เจาะจง</translation>
 <translation id="1919526244108283799">400 x 600 มม.</translation>
 <translation id="192020519938775529">{COUNT,plural, =0{ไม่มี}=1{เว็บไซต์ 1 แห่ง}other{เว็บไซต์ # แห่ง}}</translation>
-<translation id="192095259937375524">ปุ่มแชร์แท็บนี้ เปิดใช้งานเพื่อแชร์แท็บนี้โดยการแชร์ลิงก์ สร้างคิวอาร์โค้ด แคสต์ และอื่นๆ</translation>
 <translation id="1924727005275031552">ใหม่</translation>
 <translation id="1927930548546198515">Chrome จะบันทึกวิธีที่คุณใช้ฟีเจอร์นี้ เช่น คำขอและพฤติกรรมของคุณเมื่อยอมรับหรือเพิกเฉยต่อคำแนะนำ</translation>
 <translation id="1932098463447129402">หลังจาก</translation>
@@ -2913,6 +2910,7 @@
 <translation id="5841007907672481419">จาก <ph name="TYPE_1" /></translation>
 <translation id="5843987376989109187">ยังไม่รองรับภาษานี้
     <ph name="BEGIN_LINK" />ดูข้อมูลเพิ่มเติม<ph name="END_LINK" /></translation>
+<translation id="5847430652732393677">องค์กรของคุณตรวจสอบการจราจรของข้อมูลในเครือข่าย</translation>
 <translation id="5848445080378515710">หลังจากที่ตรวจสอบคำสั่งซื้อแล้ว คุณต้องลงชื่อเข้าใช้หรือสร้างบัญชีกับ <ph name="BNPL_ISSUER_NAME" /> ระบบจะลิงก์บัญชีนี้ใน Google Wallet โดยอัตโนมัติ</translation>
 <translation id="5848916806551637625">ระบบจะลิงก์บัญชี Pix กับ <ph name="ACCOUNT_EMAIL" /> หากต้องการปิดการตรวจหาโค้ด Pix ให้ไปที่<ph name="BEGIN_LINK1" />การตั้งค่า Chrome<ph name="END_LINK1" /></translation>
 <translation id="5851548754964597211">รายการแท็บ</translation>
@@ -3341,6 +3339,7 @@
 <translation id="654687379535971584"><ph name="ORIGIN" /> - <ph name="DESTINATION" /></translation>
 <translation id="6547208576736763147">เจาะรูด้านซ้าย 2 รู</translation>
 <translation id="6550245281449521513">ไม่อนุญาตให้ล็อกเมาส์</translation>
+<translation id="6550289909915742225">ดีลและรางวัล</translation>
 <translation id="6551737294564628267"><ph name="ATTRIBUTE_NAME" /> ใหม่</translation>
 <translation id="6552244083450538912">บุคคลหรือองค์กรต่อไปนี้อาจมองเห็นกิจกรรมของคุณ: เว็บไซต์ที่คุณเข้าชม นายจ้างหรือโรงเรียน ผู้ให้บริการอินเทอร์เน็ต</translation>
 <translation id="6552566579578780089">การชำระเงิน</translation>
@@ -3829,7 +3828,6 @@
 <translation id="7399616692258236448">ระบบจะบล็อกคำขอตำแหน่งจากทุกเว็บไซต์โดยอัตโนมัติ ยกเว้นเว็บไซต์ที่คุณอนุญาต</translation>
 <translation id="7400418766976504921">URL</translation>
 <translation id="7402375256128852434">เพิ่มแท็บล่าสุด</translation>
-<translation id="7403392780200267761">แชร์แท็บนี้โดยการแชร์ลิงก์ สร้างคิวอาร์โค้ด แคสต์ และอื่นๆ</translation>
 <translation id="7403591733719184120"><ph name="DEVICE_NAME" /> ของคุณมีการจัดการ</translation>
 <translation id="7404785524901232736">{NUM_SOURCES,plural, =1{นำคำแนะนำออกแล้ว ระบบจะไม่ลบแหล่งที่มาเดิม}other{นำคำแนะนำออกแล้ว ระบบจะไม่ลบแหล่งที่มาเดิม}}</translation>
 <translation id="7405878640835614059"><ph name="ENROLLMENT_DOMAIN" /> ได้ติดตั้งแอปพลิเคชันสำหรับฟังก์ชันเพิ่มเติม แอปพลิเคชันมีสิทธิ์เข้าถึงข้อมูลบางส่วนของคุณได้</translation>
@@ -4633,6 +4631,7 @@
 <translation id="8755125092386286553">A4x9</translation>
 <translation id="875657606603537618">เนื้อหาที่ฝัง</translation>
 <translation id="8757526089434340176">มีข้อเสนอจาก Google Pay</translation>
+<translation id="8757610766390556726">กรอกข้อมูลดีลและรางวัล</translation>
 <translation id="8758529215314160755">คุณแก้ไขชื่อได้ใน<ph name="BEGIN_LINK" />บัญชี Google<ph name="END_LINK" /> <ph name="ACCOUNT" /></translation>
 <translation id="8759274551635299824">บัตรนี้หมดอายุแล้ว</translation>
 <translation id="87601671197631245">เว็บไซต์นี้ใช้การกำหนดค่าความปลอดภัยที่ล้าสมัย ซึ่งอาจเปิดเผยข้อมูลของคุณ (เช่น รหัสผ่าน ข้อความ หรือบัตรเครดิต) เมื่อมีการส่งไปยังเว็บไซต์นี้</translation>
@@ -4783,7 +4782,6 @@
 <translation id="901834265349196618">อีเมล</translation>
 <translation id="90196294733273307">มีการแสดงกล่องโต้ตอบที่มีรายละเอียดบัตรเครดิต</translation>
 <translation id="9020742383383852663">A8</translation>
-<translation id="9021429684248523859"><ph name="SHARE_THIS_PAGE_FOCUSED_FRIENDLY_MATCH_TEXT" /> กด Tab ตามด้วย Enter เพื่อแชร์แท็บนี้โดยการแชร์ลิงก์ สร้างคิวอาร์โค้ด แคสต์ และอื่นๆ</translation>
 <translation id="902590795160480390">กำลังโหลด PDF</translation>
 <translation id="9026253329950610248">Google Sites</translation>
 <translation id="9027020981272345766">ทดลองใช้ Chrome Enterprise Core</translation>

@@ -76,6 +76,7 @@
 #include "extensions/buildflags/buildflags.h"
 #include "storage/browser/file_system/external_mount_points.h"
 #include "third_party/blink/public/common/features_generated.h"
+#include "third_party/blink/public/common/storage_key/storage_key.h"
 #include "third_party/blink/public/mojom/file_system_access/file_system_access_manager.mojom.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/display/types/display_constants.h"
@@ -117,8 +118,11 @@
 #include "chrome/browser/safe_browsing/safe_browsing_service.h"
 #endif
 
-#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+#if BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS)
 #include "chrome/browser/enterprise/connectors/analysis/content_analysis_delegate.h"
+#endif
+
+#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
 #include "chrome/browser/safe_browsing/download_protection/download_protection_util.h"
 #include "chrome/browser/ui/file_system_access/file_system_access_dangerous_file_dialog.h"
 #include "components/safe_browsing/content/common/file_type_policies/file_type_policies.h"
@@ -589,6 +593,7 @@ std::optional<base::FilePath> NormalizeFilePathForBlocklist(
 }
 
 using BlockType = ChromeFileSystemAccessPermissionContext::BlockType;
+using GitWritePath = ChromeFileSystemAccessPermissionContext::GitWritePath;
 
 // ChromeOS supports multi-user sign-in. `base::DIR_HOME` only returns the
 // profile path for the primary user, the first user to sign in. We want to use
@@ -658,6 +663,13 @@ GenerateBlockPaths(bool should_normalize_file_path) {
                                 BlockType::kBlockAllChildren),
       BlockPath::CreateRelative(base::DIR_HOME, FILE_PATH_LITERAL(".zlogin"),
                                 BlockType::kBlockAllChildren),
+      // Block ~/bin on all platforms: the default ~/.profile on Debian and
+      // Ubuntu and Git Bash on Windows prepend it to PATH, and developers
+      // commonly add it to PATH on macOS as well, so a site with write access
+      // could plant executables that shadow system commands. See
+      // crbug.com/586898853.
+      BlockPath::CreateRelative(base::DIR_HOME, FILE_PATH_LITERAL("bin"),
+                                BlockType::kBlockAllChildren),
       // Vim startup directories and files in the home directory, including the
       // ones read by Git for Windows' bundled Vim and native Windows Vim, see
       // crbug.com/578510310.
@@ -709,6 +721,15 @@ GenerateBlockPaths(bool should_normalize_file_path) {
       // directory, but not whole directories.
       BlockPath::CreateRelative(base::DIR_IE_INTERNET_CACHE,
                                 BlockType::kBlockNestedDirectories),
+      // Block Windows PowerShell 5.1 and PowerShell 7+ per-user profile,
+      // configuration (`powershell.config.json`), and module directories, see
+      // crbug.com/579272659.
+      BlockPath::CreateRelative(chrome::DIR_USER_DOCUMENTS,
+                                FILE_PATH_LITERAL("WindowsPowerShell"),
+                                BlockType::kBlockAllChildren),
+      BlockPath::CreateRelative(chrome::DIR_USER_DOCUMENTS,
+                                FILE_PATH_LITERAL("PowerShell"),
+                                BlockType::kBlockAllChildren),
 #endif
 #if BUILDFLAG(IS_MAC)
       // Similar Mac specific blocks.
@@ -937,61 +958,73 @@ base::FilePath GetBlockedHomeDotPath(
   return base::FilePath();
 }
 
-// Checks if write access (`kSave` or `kProgrammaticWrite`) to `path` should be
-// blocked by a `*/.git` rule rooted at `git_dir`.
+// Returns the `GitWritePath` bucket for a write (`kSave` or
+// `kProgrammaticWrite`) to `path` under the `*/.git` directory `git_dir`.
+// Only allowlisted paths get their own bucket; every other path returns
+// `kOtherBlocked` and stays write-blocked.
 //
 // Creating or overwriting the `.git` entry itself (directory or gitfile
 // pointer) is always blocked, as are configuration, hook, submodule, worktree,
 // `commondir`, and `objects/info` paths that control what Git executes. A
 // narrow allowlist of repository data, ref, and index paths under an existing
 // `.git` directory remains writable so web-based Git clients (e.g.
-// isomorphic-git) continue to work.
-bool ShouldBlockAccessToGitPath(const base::FilePath& git_dir,
-                                const base::FilePath& path,
-                                HandleType handle_type) {
+// isomorphic-git) continue to work. See
+// chrome/browser/file_system_access/blocklist_policy.md for the broader
+// version-control metadata policy.
+GitWritePath ClassifyGitWritePath(const base::FilePath& git_dir,
+                                  const base::FilePath& path,
+                                  HandleType handle_type) {
   base::FilePath relative_path;
   if (!git_dir.AppendRelativePath(path, &relative_path) ||
       relative_path.ReferencesParent()) {
-    return true;
+    return GitWritePath::kOtherBlocked;
   }
 
   const std::vector<base::FilePath::StringType> rel_components =
       relative_path.GetComponents();
   // `FilePath(".").GetComponents()` is empty when `path` is `<repo>/.git/.`.
   if (rel_components.empty()) {
-    return true;
+    return GitWritePath::kOtherBlocked;
   }
 
   for (const auto& component : rel_components) {
     if (component == base::FilePath::kCurrentDirectory ||
         base::FilePath::CompareEqualIgnoreCase(component,
                                                FILE_PATH_LITERAL(".git"))) {
-      return true;
+      return GitWritePath::kOtherBlocked;
     }
   }
 
   // Subtrees under `.git` whose contents hold repository data, refs, or
   // reflogs rather than executable hooks or configuration.
-  static constexpr base::FilePath::StringViewType kAllowedGitDirectories[] = {
-      FILE_PATH_LITERAL("objects"),
-      FILE_PATH_LITERAL("refs"),
-      FILE_PATH_LITERAL("reftable"),
-      FILE_PATH_LITERAL("logs"),
+  struct AllowedGitDirectory {
+    // Directory name directly under `.git`.
+    base::FilePath::StringViewType name;
+    // Histogram bucket recorded for writes targeting this subtree.
+    GitWritePath metric_bucket;
+  };
+  static constexpr AllowedGitDirectory kAllowedGitDirectories[] = {
+      {FILE_PATH_LITERAL("objects"), GitWritePath::kObjects},
+      {FILE_PATH_LITERAL("refs"), GitWritePath::kRefs},
+      {FILE_PATH_LITERAL("reftable"), GitWritePath::kReftable},
+      {FILE_PATH_LITERAL("logs"), GitWritePath::kLogs},
   };
   for (const auto& allowed_dir : kAllowedGitDirectories) {
     if (base::FilePath::CompareEqualIgnoreCase(rel_components[0],
-                                               allowed_dir)) {
+                                               allowed_dir.name)) {
       if (rel_components.size() == 1) {
-        return handle_type != HandleType::kDirectory;
+        return handle_type == HandleType::kDirectory
+                   ? allowed_dir.metric_bucket
+                   : GitWritePath::kOtherBlocked;
       }
       // Block `.git/objects/info` (such as `alternates` and `http-alternates`),
       // which can redirect object lookups outside the repository.
-      if (allowed_dir == FILE_PATH_LITERAL("objects") &&
+      if (allowed_dir.name == FILE_PATH_LITERAL("objects") &&
           base::FilePath::CompareEqualIgnoreCase(rel_components[1],
                                                  FILE_PATH_LITERAL("info"))) {
-        return true;
+        return GitWritePath::kOtherBlocked;
       }
-      return false;
+      return allowed_dir.metric_bucket;
     }
   }
 
@@ -1003,41 +1036,92 @@ bool ShouldBlockAccessToGitPath(const base::FilePath& git_dir,
   // `hooks/*`, `commondir`, `gitdir`, or `objects/info/alternates`, they cannot
   // configure external commands or redirect Git's repository/object lookup.
   if (rel_components.size() == 1 && handle_type == HandleType::kFile) {
-    static constexpr base::FilePath::StringViewType kAllowedGitFiles[] = {
+    struct AllowedGitFile {
+      // Filename directly under `.git`.
+      base::FilePath::StringViewType name;
+      // Histogram bucket recorded for writes targeting this file.
+      GitWritePath metric_bucket;
+    };
+    static constexpr AllowedGitFile kAllowedGitFiles[] = {
         // Staging area updated by `add`, `checkout`, and `reset`.
-        FILE_PATH_LITERAL("index"),
-        FILE_PATH_LITERAL("index.lock"),
+        {FILE_PATH_LITERAL("index"), GitWritePath::kIndex},
+        {FILE_PATH_LITERAL("index.lock"), GitWritePath::kIndex},
         // Compacted ref table (`<oid> <refname>`) updated by `fetch` / `gc`.
-        FILE_PATH_LITERAL("packed-refs"),
-        FILE_PATH_LITERAL("packed-refs.lock"),
-        FILE_PATH_LITERAL("packed-refs.new"),
+        {FILE_PATH_LITERAL("packed-refs"), GitWritePath::kPackedRefs},
+        {FILE_PATH_LITERAL("packed-refs.lock"), GitWritePath::kPackedRefs},
+        {FILE_PATH_LITERAL("packed-refs.new"), GitWritePath::kPackedRefs},
         // Shallow-clone commit boundary OIDs updated by shallow `fetch`.
-        FILE_PATH_LITERAL("shallow"),
-        FILE_PATH_LITERAL("shallow.lock"),
+        {FILE_PATH_LITERAL("shallow"), GitWritePath::kShallow},
+        {FILE_PATH_LITERAL("shallow.lock"), GitWritePath::kShallow},
         // Current branch symref / commit OID and pseudorefs updated by
         // `commit`, `checkout`, `fetch`, `merge`, `cherry-pick`, and `revert`.
-        FILE_PATH_LITERAL("HEAD"),
-        FILE_PATH_LITERAL("HEAD.lock"),
-        FILE_PATH_LITERAL("ORIG_HEAD"),
-        FILE_PATH_LITERAL("ORIG_HEAD.lock"),
-        FILE_PATH_LITERAL("FETCH_HEAD"),
-        FILE_PATH_LITERAL("MERGE_HEAD"),
-        FILE_PATH_LITERAL("CHERRY_PICK_HEAD"),
-        FILE_PATH_LITERAL("REVERT_HEAD"),
+        {FILE_PATH_LITERAL("HEAD"), GitWritePath::kHead},
+        {FILE_PATH_LITERAL("HEAD.lock"), GitWritePath::kHead},
+        {FILE_PATH_LITERAL("ORIG_HEAD"), GitWritePath::kOrigHead},
+        {FILE_PATH_LITERAL("ORIG_HEAD.lock"), GitWritePath::kOrigHead},
+        {FILE_PATH_LITERAL("FETCH_HEAD"), GitWritePath::kFetchHead},
+        {FILE_PATH_LITERAL("MERGE_HEAD"), GitWritePath::kMergeHead},
+        {FILE_PATH_LITERAL("CHERRY_PICK_HEAD"), GitWritePath::kCherryPickHead},
+        {FILE_PATH_LITERAL("REVERT_HEAD"), GitWritePath::kRevertHead},
         // Plain-text commit/merge message and mode state (`no-ff`).
-        FILE_PATH_LITERAL("MERGE_MSG"),
-        FILE_PATH_LITERAL("MERGE_MODE"),
-        FILE_PATH_LITERAL("COMMIT_EDITMSG"),
+        {FILE_PATH_LITERAL("MERGE_MSG"), GitWritePath::kMergeMsg},
+        {FILE_PATH_LITERAL("MERGE_MODE"), GitWritePath::kMergeMode},
+        {FILE_PATH_LITERAL("COMMIT_EDITMSG"), GitWritePath::kCommitEditmsg},
     };
     for (const auto& allowed_file : kAllowedGitFiles) {
       if (base::FilePath::CompareEqualIgnoreCase(rel_components[0],
-                                                 allowed_file)) {
-        return false;
+                                                 allowed_file.name)) {
+        return allowed_file.metric_bucket;
       }
     }
   }
 
-  return true;
+  return GitWritePath::kOtherBlocked;
+}
+
+// Returns whether writes classified as `git_write_path` should be blocked.
+bool ShouldBlockGitWritePath(GitWritePath git_write_path) {
+  switch (git_write_path) {
+    case GitWritePath::kObjects:
+    case GitWritePath::kRefs:
+    case GitWritePath::kReftable:
+    case GitWritePath::kLogs:
+    case GitWritePath::kIndex:
+    case GitWritePath::kPackedRefs:
+    case GitWritePath::kShallow:
+    case GitWritePath::kHead:
+    case GitWritePath::kOrigHead:
+    case GitWritePath::kFetchHead:
+    case GitWritePath::kMergeHead:
+    case GitWritePath::kCherryPickHead:
+    case GitWritePath::kRevertHead:
+    case GitWritePath::kMergeMsg:
+    case GitWritePath::kMergeMode:
+    case GitWritePath::kCommitEditmsg:
+      return false;
+    case GitWritePath::kOtherBlocked:
+      return true;
+  }
+  NOTREACHED();
+}
+
+// Checks if write access (`kSave` or `kProgrammaticWrite`) to `path` should be
+// blocked by a `*/.git` rule rooted at `git_dir`, and updates
+// `recorded_git_write_path` so the caller can emit UMA once per write check.
+// Keeps the first (normalized) bucket for allowlisted paths while preferring a
+// blocking bucket if a subsequent pre-symlink check rejects the path.
+bool ShouldBlockAccessToGitPath(
+    const base::FilePath& git_dir,
+    const base::FilePath& path,
+    HandleType handle_type,
+    std::optional<GitWritePath>& recorded_git_write_path) {
+  const GitWritePath git_write_path =
+      ClassifyGitWritePath(git_dir, path, handle_type);
+  const bool should_block = ShouldBlockGitWritePath(git_write_path);
+  if (should_block || !recorded_git_write_path.has_value()) {
+    recorded_git_write_path = git_write_path;
+  }
+  return should_block;
 }
 
 template <typename Callback>
@@ -1141,6 +1225,7 @@ bool ShouldBlockAccessToPath(
   base::FilePath nearest_ancestor;
   std::vector<base::FilePath::StringType> nearest_ancestor_components;
   BlockType nearest_ancestor_block_type = BlockType::kDontBlockChildren;
+  std::optional<GitWritePath> recorded_git_write_path;
   auto should_block_with_rule = [&](const base::FilePath& block_path,
                                     BlockType block_type) -> bool {
     if (block_type == BlockType::kBlockWrite &&
@@ -1152,7 +1237,8 @@ bool ShouldBlockAccessToPath(
     if (block_type == BlockType::kBlockWrite &&
         base::FilePath::CompareEqualIgnoreCase(block_path.BaseName().value(),
                                                FILE_PATH_LITERAL(".git"))) {
-      return ShouldBlockAccessToGitPath(block_path, path, handle_type);
+      return ShouldBlockAccessToGitPath(block_path, path, handle_type,
+                                        recorded_git_write_path);
     }
 
     std::vector<base::FilePath::StringType> block_components =
@@ -1236,34 +1322,39 @@ bool ShouldBlockAccessToPath(
   // using case-insensitive comparison and constructs a `current_path` from the
   // root up to the end of the matched subrange (e.g., `/foo/bar/.git/hooks`).
   // This path is then evaluated against the regular block rules.
-  if (ForEachSuffixRuleMatch(block_path_rules.suffix_block_path_rules_,
-                             path_components, should_block_with_rule)) {
-    return true;
+  const bool blocked_by_suffix =
+      ForEachSuffixRuleMatch(block_path_rules.suffix_block_path_rules_,
+                             path_components, should_block_with_rule) ||
+      (check_raw_path &&
+       ForEachSuffixRuleMatch(
+           block_path_rules.suffix_block_path_rules_, raw_path.GetComponents(),
+           [&](const base::FilePath& current_path, BlockType block_type) {
+             if (block_type == BlockType::kBlockWrite &&
+                 access_trigger != AccessTrigger::kSave &&
+                 access_trigger != AccessTrigger::kProgrammaticWrite) {
+               return false;
+             }
+             if (block_type == BlockType::kBlockWrite &&
+                 base::FilePath::CompareEqualIgnoreCase(
+                     current_path.BaseName().value(),
+                     FILE_PATH_LITERAL(".git"))) {
+               return ShouldBlockAccessToGitPath(current_path, raw_path,
+                                                 handle_type,
+                                                 recorded_git_write_path);
+             }
+             return block_type == BlockType::kBlockAllChildren ||
+                    block_type == BlockType::kBlockWrite ||
+                    (block_type == BlockType::kBlockNestedDirectories &&
+                     (handle_type != HandleType::kFile ||
+                      current_path == raw_path)) ||
+                    (block_type == BlockType::kDontBlockChildren &&
+                     current_path == raw_path);
+           }));
+  if (recorded_git_write_path.has_value()) {
+    base::UmaHistogramEnumeration("Storage.FileSystemAccess.GitWritePath",
+                                  *recorded_git_write_path);
   }
-  if (check_raw_path &&
-      ForEachSuffixRuleMatch(
-          block_path_rules.suffix_block_path_rules_, raw_path.GetComponents(),
-          [&](const base::FilePath& current_path, BlockType block_type) {
-            if (block_type == BlockType::kBlockWrite &&
-                access_trigger != AccessTrigger::kSave &&
-                access_trigger != AccessTrigger::kProgrammaticWrite) {
-              return false;
-            }
-            if (block_type == BlockType::kBlockWrite &&
-                base::FilePath::CompareEqualIgnoreCase(
-                    current_path.BaseName().value(),
-                    FILE_PATH_LITERAL(".git"))) {
-              return ShouldBlockAccessToGitPath(current_path, raw_path,
-                                                handle_type);
-            }
-            return block_type == BlockType::kBlockAllChildren ||
-                   block_type == BlockType::kBlockWrite ||
-                   (block_type == BlockType::kBlockNestedDirectories &&
-                    (handle_type != HandleType::kFile ||
-                     current_path == raw_path)) ||
-                   (block_type == BlockType::kDontBlockChildren &&
-                    current_path == raw_path);
-          })) {
+  if (blocked_by_suffix) {
     return true;
   }
 
@@ -1526,6 +1617,24 @@ class ChromeFileSystemAccessPermissionContext::PermissionGrantImpl
       content::GlobalRenderFrameHostId frame_id,
       UserActivationState user_activation_state,
       base::OnceCallback<void(PermissionRequestOutcome)> callback) override {
+    RequestPermissionImpl(frame_id, user_activation_state,
+                          /*accepted_by_devtools=*/false, std::move(callback));
+  }
+
+  void RequestPermissionForPickerAcceptedByDevTools(
+      content::GlobalRenderFrameHostId frame_id,
+      base::OnceCallback<void(PermissionRequestOutcome)> callback) override {
+    RequestPermissionImpl(frame_id, UserActivationState::kNotRequired,
+                          /*accepted_by_devtools=*/true, std::move(callback));
+  }
+
+  // If `accepted_by_devtools` is true, the request takes the same path as if
+  // the user had accepted the prompt, instead of showing it.
+  void RequestPermissionImpl(
+      content::GlobalRenderFrameHostId frame_id,
+      UserActivationState user_activation_state,
+      bool accepted_by_devtools,
+      base::OnceCallback<void(PermissionRequestOutcome)> callback) {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     scoped_refptr<PermissionGrantImpl> self(this);
 
@@ -1678,6 +1787,21 @@ class ChromeFileSystemAccessPermissionContext::PermissionGrantImpl
 
       RunCallbackAndRecordPermissionRequestOutcome(
           std::move(callback), PermissionRequestOutcome::kRequestAborted);
+      return;
+    }
+
+    // The request directly follows a directory picker that was answered by a
+    // DevTools client. There is no user to answer the prompt, so take the same
+    // path as if the user had accepted it. This is done where the prompt would
+    // be shown, so that a request that does not get this far ends as usual.
+    //
+    // This is the prompt for the picked entry, also for a request that would
+    // be upgraded to the restore prompt below. Accepting that one restores
+    // every earlier permission of the origin and makes them persistent, which
+    // is more than the DevTools client accepted.
+    if (accepted_by_devtools) {
+      // May destroy `this`.
+      OnPermissionRequestResult(std::move(callback), PermissionAction::GRANTED);
       return;
     }
 

@@ -55,6 +55,8 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/gfx/geometry/point.h"
+#include "ui/gfx/geometry/point_conversions.h"
+#include "ui/gfx/geometry/point_f.h"
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_ANDROID)
@@ -167,6 +169,10 @@ SessionControllerImpl::SessionControllerImpl(
       pointer_snapshot_cache_ = std::make_unique<PointerSnapshotCache>(
           *pointer_tracker_, service.enterprise_policy_checker(),
           PointerSnapshotCacheConfigFromFeatureParams());
+      // Unretained is safe: `this` owns the cache.
+      pointer_snapshot_cache_->SetCaptureStartedCallback(base::BindRepeating(
+          &SessionControllerImpl::OnPointerSnapshotCaptureStarted,
+          base::Unretained(this)));
     }
   }
   voice_focused_contents_tracker_observation_.Observe(
@@ -373,6 +379,7 @@ void SessionControllerImpl::OnError(ErrorCode error) {
 }
 
 void SessionControllerImpl::OnModelTurnStarted() {
+  tool_controller_.OnModelTurnStarted();
   for (SessionController::Observer& observer : observers_) {
     observer.OnModelTurnStarted();
   }
@@ -411,9 +418,6 @@ void SessionControllerImpl::OnModelAudioEnvelopeReady(
     const AudioEnvelope& envelope) {
   for (SessionController::Observer& observer : observers_) {
     observer.OnModelAudioEnvelopeReady(envelope);
-  }
-  if (speaker_volume_warning_detector_) {
-    speaker_volume_warning_detector_->OnModelAudioEnvelopeReady();
   }
 }
 
@@ -467,6 +471,10 @@ void SessionControllerImpl::OnSpeakerChanged(Speaker speaker) {
     // words that interrupted the model.
     if (pointer_snapshot_cache_) {
       pointer_snapshot_cache_->OnTurnEnded();
+    }
+    // The words that the user spoke are counted for the same turn.
+    if (speech_monitor_) {
+      speech_monitor_->OnTurnEnded();
     }
   } else if (speaker_ == Speaker::kUser && !awaiting_model_turn_) {
     user_turn_start_ = base::TimeTicks::Now();
@@ -535,9 +543,20 @@ void SessionControllerImpl::SendTextInput(const std::string& text) {
 
 void SessionControllerImpl::OnVoiceFocusedContentsChanged(
     content::WebContents* web_contents) {
-  if (!page_context_monitor_ && !web_contents) {
-    return;
+  if (page_context_monitor_ || web_contents) {
+    UpdateVoiceFocusedContents(web_contents);
   }
+  // Even if there are no contents before and after: the first report still
+  // tells observers the window.
+  if (session_lifecycle_ != SessionLifecycle::kFinished) {
+    for (SessionController::Observer& observer : observers_) {
+      observer.OnVoiceFocusChanged();
+    }
+  }
+}
+
+void SessionControllerImpl::UpdateVoiceFocusedContents(
+    content::WebContents* web_contents) {
   page_context_monitor_.reset();
   if (web_contents) {
     page_context_monitor_ = std::make_unique<TtcPageContextMonitor>(
@@ -561,16 +580,29 @@ void SessionControllerImpl::OnVoiceFocusedContentsChanged(
   conversation_->OnPageContextInvalidated();
 }
 
+void SessionControllerImpl::OnPointerSnapshotCaptureStarted(
+    const gfx::PointF& point) {
+  // The user is shown the spot when they say the word, not when the model
+  // calls get_pointer, which can be seconds later.
+  // TODO(crbug.com/594454478): Measure how often a word is reported that no
+  // get_pointer call then answers with.
+  const gfx::Point rounded_point = gfx::ToRoundedPoint(point);
+  NotifyPointerLocationsReported(base::span_from_ref(rounded_point));
+}
+
 void SessionControllerImpl::SetSpeechSourceFactoryForTesting(
     SpeechSourceFactory factory) {
   speech_source_factory_for_testing_ = std::move(factory);
 }
 
 void SessionControllerImpl::MaybeStartSpeechMonitor() {
+  // A session goes live once, so it makes one monitor.
+  CHECK(!speech_monitor_);
   if (!pointer_snapshot_cache_ || !g_browser_process) {
     return;
   }
   const std::string& locale = g_browser_process->GetApplicationLocale();
+  // `SessionSpeechMonitor` requires a language that the detector supports.
   if (!DeicticWordDetector::IsLanguageSupported(locale)) {
     return;
   }
@@ -594,7 +626,6 @@ void SessionControllerImpl::MaybeStartSpeechMonitor() {
                           base::Unretained(pointer_snapshot_cache_.get())),
       base::BindRepeating(&PointerSnapshotCache::OnWordRetracted,
                           base::Unretained(pointer_snapshot_cache_.get())));
-  speech_monitor_->Start();
 }
 
 content::WebContents* SessionControllerImpl::GetVoiceFocusedWebContents() {
@@ -612,9 +643,8 @@ void SessionControllerImpl::EnsureActorTaskCreated() {
   actor_task_holder_.EnsureTaskCreated();
 }
 
-void SessionControllerImpl::OnPageContextFetched(
-    content::Page& page,
-    const PageContextResult& result) {
+void SessionControllerImpl::OnPageContextFetched(content::Page& page,
+                                                 PageContextResult result) {
   // `page` is guaranteed to be the primary page of
   // `GetVoiceFocusedWebContents()` because:
   //
@@ -658,12 +688,11 @@ void SessionControllerImpl::OnPageContextFetched(
         base::UTF16ToUTF8(contents->GetTitle()), page.GetContentsMimeType())));
     return;
   }
-  const optimization_guide::proto::AnnotatedPageContent& apc =
-      result->annotated_page_content->data;
-  conversation_->SendContextUpdate(SharedPageContext(
-      TabContextInfo(GURL(apc.main_frame_data().url()),
-                     apc.main_frame_data().title(), page.GetContentsMimeType()),
-      apc));
+  TabContextInfo tab_info(GURL(result->main_frame_data().url()),
+                          result->main_frame_data().title(),
+                          page.GetContentsMimeType());
+  conversation_->SendContextUpdate(
+      SharedPageContext(std::move(tab_info), std::move(*result)));
 }
 
 void SessionControllerImpl::OnInactivityTimeout() {

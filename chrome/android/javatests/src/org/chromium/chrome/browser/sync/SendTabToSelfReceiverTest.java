@@ -13,11 +13,14 @@ import static androidx.test.espresso.matcher.ViewMatchers.isDisplayed;
 import static androidx.test.espresso.matcher.ViewMatchers.withId;
 import static androidx.test.espresso.matcher.ViewMatchers.withText;
 
+import static org.hamcrest.CoreMatchers.allOf;
+
 import static org.chromium.chrome.browser.layouts.LayoutTestUtils.waitForBrowsingLayout;
 
 import android.content.pm.ActivityInfo;
 import android.content.pm.ResolveInfo;
 
+import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.filters.LargeTest;
 
 import org.junit.Assert;
@@ -36,8 +39,10 @@ import org.chromium.base.test.util.DoNotBatch;
 import org.chromium.base.test.util.Feature;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
+import org.chromium.base.test.util.Restriction;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.ChromeTabbedActivity;
+import org.chromium.chrome.browser.back_press.BackPressManager;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider.ControlsPosition;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.flags.ChromeSwitches;
@@ -60,10 +65,12 @@ import org.chromium.chrome.browser.tasks.tab_management.TabUiTestHelper;
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.chrome.test.transit.ChromeTransitTestRules;
 import org.chromium.chrome.test.transit.FreshCtaTransitTestRule;
+import org.chromium.chrome.test.transit.hub.TabSwitcherStation;
 import org.chromium.chrome.test.util.ChromeRenderTestRule;
 import org.chromium.chrome.test.util.browser.sync.SyncTestUtil;
 import org.chromium.components.browser_ui.notifications.BaseNotificationManagerProxyFactory;
 import org.chromium.components.browser_ui.notifications.MockNotificationManagerProxy;
+import org.chromium.components.browser_ui.widget.gesture.BackPressHandler;
 import org.chromium.components.messages.DismissReason;
 import org.chromium.components.messages.ManagedMessageDispatcher;
 import org.chromium.components.messages.MessageDispatcherProvider;
@@ -79,7 +86,6 @@ import java.util.concurrent.TimeUnit;
 @RunWith(ChromeJUnit4ClassRunner.class)
 @CommandLineFlags.Add({ChromeSwitches.DISABLE_FIRST_RUN_EXPERIENCE})
 @DoNotBatch(reason = "Manages sign-in state, which is global.")
-@DisableIf.Device(DeviceFormFactor.DESKTOP) // https://crbug.com/563033707
 public class SendTabToSelfReceiverTest {
     @Rule(order = 0)
     public final SyncTestRule mSyncTestRule = new SyncTestRule();
@@ -140,6 +146,7 @@ public class SendTabToSelfReceiverTest {
     @Test
     @LargeTest
     @Feature({"Sync"})
+    @DisableIf.Device(DeviceFormFactor.DESKTOP) // https://crbug.com/595246595
     public void testSendTabToSelfAutoOpenMultipleTabs() {
         long now = getCurrentTimeSinceWindowsEpochMicros();
         ThreadUtils.runOnUiThreadBlocking(
@@ -351,13 +358,14 @@ public class SendTabToSelfReceiverTest {
                 ThreadUtils.runOnUiThreadBlocking(() -> bgTab.getUrl().getSpec()));
 
         // Open the Tab Switcher
-        TabUiTestHelper.enterTabSwitcher(mCtaTestRule.getActivity());
+        TabSwitcherStation tabSwitcher =
+                TabUiTestHelper.enterTabSwitcher(mCtaTestRule.getActivity());
 
         // Verify the tab card label is displayed and compare golden screenshot
         onView(withText("From Example Phone")).check(matches(isDisplayed()));
-        mRenderTestRule.render(
-                mCtaTestRule.getActivity().findViewById(R.id.tab_list_recycler_view),
-                "stts_tab_card_label");
+        RecyclerView recyclerView = tabSwitcher.recyclerViewElement.value();
+        TabUiTestHelper.waitForThumbnailToFetch(recyclerView, 0);
+        mRenderTestRule.render(recyclerView, "stts_tab_card_label");
     }
 
     @Test
@@ -870,9 +878,10 @@ public class SendTabToSelfReceiverTest {
                 0, ThreadUtils.runOnUiThreadBlocking(() -> tabModel.index()).intValue());
 
         // Verify that the initial multi-tab message banner is displayed.
-        onView(withId(R.id.message_primary_button)).check(matches(isDisplayed()));
-        onView(withText("2 links received")).check(matches(isDisplayed()));
-        onView(withText("Open")).check(matches(isDisplayed()));
+        onView(allOf(withId(R.id.message_title), withText("2 links received")))
+                .check(matches(isDisplayed()));
+        onView(allOf(withId(R.id.message_primary_button), withText("Open")))
+                .check(matches(isDisplayed()));
 
         // Click on the message banner primary button ("Open").
         onView(withId(R.id.message_primary_button)).perform(click());
@@ -882,8 +891,17 @@ public class SendTabToSelfReceiverTest {
                 2, ThreadUtils.runOnUiThreadBlocking(() -> tabModel.index()).intValue());
 
         // Verify that the secondary message banner offering to open in the native app is displayed.
-        onView(withId(R.id.message_primary_button)).check(matches(isDisplayed()));
-        onView(withText("From Example Phone 2")).check(matches(isDisplayed()));
+        ChromeTabbedActivity activity = mCtaTestRule.getActivity();
+        CharSequence appLabel =
+                activity.getPackageManager().getApplicationLabel(activity.getApplicationInfo());
+        String expectedSecondaryTitle =
+                activity.getString(R.string.external_navigation_continue_to_title, appLabel);
+        onView(allOf(withId(R.id.message_title), withText(expectedSecondaryTitle)))
+                .check(matches(isDisplayed()));
+        onView(allOf(withId(R.id.message_description), withText("From Example Phone 2")))
+                .check(matches(isDisplayed()));
+        onView(allOf(withId(R.id.message_primary_button), withText("Open")))
+                .check(matches(isDisplayed()));
     }
 
     @Test
@@ -893,7 +911,7 @@ public class SendTabToSelfReceiverTest {
     // On desktop Android, back gestures follow desktop conventions (see
     // ChromeFeatureList.BACK_GESTURE_REFLECTS_DESKTOP_BEHAVIOR) and do not switch or close tabs
     // when history is exhausted.
-    @DisableIf.Device(DeviceFormFactor.DESKTOP)
+    @Restriction(DeviceFormFactor.PHONE_OR_TABLET)
     public void
             testSendTabToSelfMessageBannerClick_BackGestureSwitchesToPreviousTabWithoutClosing() {
         long now = getCurrentTimeSinceWindowsEpochMicros();
@@ -953,7 +971,7 @@ public class SendTabToSelfReceiverTest {
     @LargeTest
     @Feature({"Sync"})
     @EnableFeatures({ChromeFeatureList.SEND_TAB_TO_SELF_SWITCH_TO_PARENT_ON_BACK})
-    @DisableIf.Device(DeviceFormFactor.DESKTOP)
+    @Restriction(DeviceFormFactor.PHONE_OR_TABLET)
     public void testSendTabToSelfTabGridOpen_BackGestureFollowsStandardBehavior() {
         long now = getCurrentTimeSinceWindowsEpochMicros();
         injectSendTabToSelfEntity(
@@ -1007,7 +1025,7 @@ public class SendTabToSelfReceiverTest {
     @LargeTest
     @Feature({"Sync"})
     @EnableFeatures({ChromeFeatureList.SEND_TAB_TO_SELF_SWITCH_TO_PARENT_ON_BACK})
-    @DisableIf.Device(DeviceFormFactor.DESKTOP)
+    @Restriction(DeviceFormFactor.PHONE_OR_TABLET)
     public void
             testSendTabToSelfMessageBannerClick_AlreadyOnTab_BackGestureFollowsStandardBehavior() {
         long now = getCurrentTimeSinceWindowsEpochMicros();
@@ -1045,5 +1063,66 @@ public class SendTabToSelfReceiverTest {
 
         TabUiTestHelper.verifyTabModelTabCount(mCtaTestRule.getActivity(), 1, 0);
         CriteriaHelper.pollUiThread(() -> tabModel.index() == 0);
+    }
+
+    @Test
+    @LargeTest
+    @Feature({"Sync"})
+    @EnableFeatures({
+        ChromeFeatureList.SEND_TAB_TO_SELF_SWITCH_TO_PARENT_ON_BACK,
+        ChromeFeatureList.BACK_GESTURE_REFLECTS_DESKTOP_BEHAVIOR
+    })
+    @Restriction(DeviceFormFactor.DESKTOP)
+    public void testSendTabToSelfMessageBannerClick_DesktopBackGestureDoesNotCloseOrSwitchTab() {
+        long now = getCurrentTimeSinceWindowsEpochMicros();
+        injectSendTabToSelfEntity(
+                "stts_test_guid", "https://www.example1.com", "Example 1", "Example Phone", now);
+        SyncTestUtil.triggerSyncAndWaitForCompletion();
+
+        // Verify that the tab is opened in the background (total 2 tabs).
+        ChromeTabbedActivity activity = mCtaTestRule.getActivity();
+        TabUiTestHelper.verifyTabModelTabCount(activity, 2, 0);
+
+        TabModel tabModel = activity.getTabModelSelector().getModel(false);
+        // Verify index is initially 0 (initial tab).
+        Assert.assertEquals(
+                0, ThreadUtils.runOnUiThreadBlocking(() -> tabModel.index()).intValue());
+
+        // Verify that the message banner is displayed.
+        onView(withId(R.id.message_primary_button)).check(matches(isDisplayed()));
+        onView(withText("Open")).check(matches(isDisplayed()));
+
+        // Click on the message banner primary button ("Open").
+        onView(withId(R.id.message_primary_button)).perform(click());
+
+        // Verify that the received tab (index 1) is selected.
+        Assert.assertEquals(
+                1, ThreadUtils.runOnUiThreadBlocking(() -> tabModel.index()).intValue());
+
+        // On desktop Android, neither SendTabToSelfBackPressHandler nor
+        // MinimizeAppAndCloseTabBackPressHandler is registered, and BackPressManager does not
+        // intercept back presses when history is exhausted. Dispatch directly through
+        // BackPressManager rather than Espresso.pressBack() so Android system back does not
+        // background or finish the test activity.
+        BackPressManager backPressManager = activity.getBackPressManagerForTesting();
+        Assert.assertNull(activity.getSendTabToSelfBackPressHandler());
+        Assert.assertFalse(backPressManager.has(BackPressHandler.Type.SEND_TAB_TO_SELF));
+        Assert.assertFalse(backPressManager.has(BackPressHandler.Type.MINIMIZE_APP_AND_CLOSE_TAB));
+        Assert.assertFalse(
+                "BackPressManager should not intercept back on desktop when history is exhausted",
+                ThreadUtils.runOnUiThreadBlocking(
+                        () -> backPressManager.getCallback().isEnabled()));
+
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> backPressManager.getCallback().handleOnBackPressed());
+
+        // Verify that no handler consumed the back press and the received tab remains open and
+        // selected.
+        Assert.assertEquals(-1, backPressManager.getLastCalledHandlerForTesting());
+        Assert.assertEquals(
+                1, ThreadUtils.runOnUiThreadBlocking(() -> tabModel.index()).intValue());
+        TabUiTestHelper.verifyTabModelTabCount(activity, 2, 0);
+        Assert.assertFalse(
+                "Chrome activity should remain active after back gesture", activity.isFinishing());
     }
 }

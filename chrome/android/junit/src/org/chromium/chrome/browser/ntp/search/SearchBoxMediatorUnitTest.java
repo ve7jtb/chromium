@@ -49,6 +49,7 @@ import org.chromium.base.Callback;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
+import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.base.test.util.UserActionTester;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.composeplate.ComposeplateUtils;
@@ -84,6 +85,8 @@ import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.ui.test.util.MockitoHelper;
 import org.chromium.url.GURL;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Supplier;
 
 /** Unit tests for {@link SearchBoxMediator}. */
@@ -181,6 +184,25 @@ public class SearchBoxMediatorUnitTest {
         when(mTracker.shouldTriggerHelpUi(
                         FeatureConstants.NTP_FUSEBOX_ANIMATION_FEATURE, INLINE_PROMO_PROPERTIES))
                 .thenReturn(shouldTrigger);
+    }
+
+    private static HistogramWatcher createHintAnimationEventWatcher(
+            boolean expectShown, boolean expectPlusButtonClicked) {
+        HistogramWatcher.Builder builder = HistogramWatcher.newBuilder();
+        if (expectShown) {
+            builder.expectIntRecord(
+                    SearchBoxMediator.HINT_ANIMATION_EVENT_HISTOGRAM,
+                    SearchBoxMediator.HintAnimationEvent.SHOWN);
+        }
+        if (expectPlusButtonClicked) {
+            builder.expectIntRecord(
+                    SearchBoxMediator.HINT_ANIMATION_EVENT_HISTOGRAM,
+                    SearchBoxMediator.HintAnimationEvent.PLUS_BUTTON_CLICKED);
+        }
+        if (!expectShown && !expectPlusButtonClicked) {
+            builder.expectNoRecords(SearchBoxMediator.HINT_ANIMATION_EVENT_HISTOGRAM);
+        }
+        return builder.build();
     }
 
     @Test
@@ -1004,5 +1026,148 @@ public class SearchBoxMediatorUnitTest {
 
         assertFalse(mMediator.isHintAnimatorActiveForTesting());
         assertEquals(NEW_HINT, mPropertyModel.get(SearchBoxProperties.SEARCH_BOX_HINT_TEXT));
+    }
+
+    @Test
+    @EnableFeatures(ENABLE_NTP_PLUS_BUTTON)
+    public void testHintAnimationEvent_shownWithoutClick_recordsShownOnly() {
+        stubInitializedTracker(true);
+        HistogramWatcher watcher =
+                createHintAnimationEventWatcher(
+                        /* expectShown= */ true, /* expectPlusButtonClicked= */ false);
+
+        mMediator.maybeStartHintAnimation();
+        ShadowLooper.runUiThreadTasksIncludingDelayedTasks();
+
+        watcher.assertExpected();
+    }
+
+    @Test
+    @EnableFeatures(ENABLE_NTP_PLUS_BUTTON)
+    public void testHintAnimationEvent_onPlusButtonClick_recordsShownAndPlusButtonClickedOnce() {
+        stubInitializedTracker(true);
+        HistogramWatcher watcher =
+                createHintAnimationEventWatcher(
+                        /* expectShown= */ true, /* expectPlusButtonClicked= */ true);
+        OnClickListener listener =
+                mPropertyModel.get(SearchBoxProperties.PLUS_BUTTON_CLICK_CALLBACK);
+
+        mMediator.maybeStartHintAnimation();
+        ShadowLooper.runUiThreadTasksIncludingDelayedTasks();
+        // Only the first plus button click should be recorded.
+        listener.onClick(mView);
+        listener.onClick(mView);
+
+        watcher.assertExpected();
+    }
+
+    @Test
+    @EnableFeatures(ENABLE_NTP_PLUS_BUTTON)
+    public void testHintAnimationEvent_cancelledDuringStartDelay_recordsNothing() {
+        stubInitializedTracker(true);
+        HistogramWatcher watcher =
+                createHintAnimationEventWatcher(
+                        /* expectShown= */ false, /* expectPlusButtonClicked= */ false);
+
+        mMediator.maybeStartHintAnimation();
+        mMediator.onDestroy();
+        ShadowLooper.runUiThreadTasksIncludingDelayedTasks();
+
+        watcher.assertExpected();
+    }
+
+    @Test
+    @EnableFeatures(ENABLE_NTP_PLUS_BUTTON)
+    public void testHintAnimationEvent_notShown_recordsNothing() {
+        HistogramWatcher watcher =
+                createHintAnimationEventWatcher(
+                        /* expectShown= */ false, /* expectPlusButtonClicked= */ false);
+        OnClickListener listener =
+                mPropertyModel.get(SearchBoxProperties.PLUS_BUTTON_CLICK_CALLBACK);
+
+        // SearchBoxMediator#maybeStartHintAnimation() is not called.
+        listener.onClick(mView);
+
+        watcher.assertExpected();
+    }
+
+    @Test
+    @EnableFeatures(ENABLE_NTP_PLUS_BUTTON)
+    public void testHintAnimationEvent_clickedBeforeShown_recordsShownOnly() {
+        stubInitializedTracker(true);
+        HistogramWatcher watcher =
+                createHintAnimationEventWatcher(
+                        /* expectShown= */ true, /* expectPlusButtonClicked= */ false);
+        OnClickListener listener =
+                mPropertyModel.get(SearchBoxProperties.PLUS_BUTTON_CLICK_CALLBACK);
+
+        listener.onClick(mView);
+        mMediator.maybeStartHintAnimation();
+        ShadowLooper.runUiThreadTasksIncludingDelayedTasks();
+
+        watcher.assertExpected();
+    }
+
+    @Test
+    @EnableFeatures(ENABLE_NTP_PLUS_BUTTON)
+    public void testHintAnimationEvent_searchBoxFadedOut_recordsNothing() {
+        stubInitializedTracker(true);
+        mPropertyModel.set(SearchBoxProperties.ALPHA, 0f);
+        HistogramWatcher watcher =
+                createHintAnimationEventWatcher(
+                        /* expectShown= */ false, /* expectPlusButtonClicked= */ false);
+
+        mMediator.maybeStartHintAnimation();
+        ShadowLooper.runUiThreadTasksIncludingDelayedTasks();
+
+        watcher.assertExpected();
+    }
+
+    @Test
+    @EnableFeatures(ENABLE_NTP_PLUS_BUTTON)
+    public void testHintAnimation_hintTextUnchangedByDefault() {
+        stubInitializedTracker(true);
+        List<String> observedHints = new ArrayList<>();
+        mPropertyModel.addObserver(
+                (source, propertyKey) -> {
+                    if (propertyKey == SearchBoxProperties.SEARCH_BOX_HINT_TEXT) {
+                        observedHints.add(
+                                mPropertyModel.get(SearchBoxProperties.SEARCH_BOX_HINT_TEXT));
+                    }
+                });
+
+        mMediator.maybeStartHintAnimation();
+        ShadowLooper.runUiThreadTasksIncludingDelayedTasks();
+
+        assertTrue(observedHints.isEmpty());
+        assertRestingUIState();
+    }
+
+    @Test
+    @EnableFeatures({
+        ENABLE_NTP_PLUS_BUTTON,
+        ChromeFeatureList.IPH_NTP_FUSEBOX_ANIMATION + ":x_animate_hint_text/true"
+    })
+    public void testHintAnimation_cyclesHintTextWhenParamEnabled() {
+        stubInitializedTracker(true);
+        List<String> observedHints = new ArrayList<>();
+        mPropertyModel.addObserver(
+                (source, propertyKey) -> {
+                    if (propertyKey == SearchBoxProperties.SEARCH_BOX_HINT_TEXT) {
+                        observedHints.add(
+                                mPropertyModel.get(SearchBoxProperties.SEARCH_BOX_HINT_TEXT));
+                    }
+                });
+
+        mMediator.maybeStartHintAnimation();
+        ShadowLooper.runUiThreadTasksIncludingDelayedTasks();
+
+        assertEquals(
+                List.of(
+                        mContext.getString(R.string.ntp_search_box_hint_make_a_plan),
+                        mContext.getString(R.string.ntp_search_box_hint_ask_about_tab),
+                        DEFAULT_HINT),
+                observedHints);
+        assertRestingUIState();
     }
 }

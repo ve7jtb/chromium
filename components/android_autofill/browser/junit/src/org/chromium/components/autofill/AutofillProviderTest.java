@@ -48,11 +48,14 @@ import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.Robolectric;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 
 import org.chromium.autofill.mojom.SubmissionSource;
 import org.chromium.base.ContextUtils;
 import org.chromium.base.test.BaseRobolectricTestRunner;
+import org.chromium.base.test.RobolectricUtil;
 import org.chromium.base.test.util.Features;
 import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.content.browser.RenderCoordinatesImpl;
@@ -72,6 +75,9 @@ import java.util.Collections;
     AndroidAutofillFeatures.ANDROID_AUTOFILL_IMPROVED_VISIBILITY_DETECTION_NAME,
     AndroidAutofillFeatures.ANDROID_AUTOFILL_SUPPRESS_OFFSCREEN_DATALIST_NAME,
     AndroidAutofillFeatures.ANDROID_AUTOFILL_REFETCH_MANAGER_IF_DISABLED_NAME,
+})
+@Features.DisableFeatures({
+    AndroidAutofillFeatures.ANDROID_AUTOFILL_FETCH_SERVICE_INFO_ASYNC_NAME,
 })
 public class AutofillProviderTest {
     private static final float EXPECTED_DIP_SCALE = 2;
@@ -1215,6 +1221,50 @@ public class AutofillProviderTest {
 
     @Test
     public void testStartAutofillSessionRefetchesDisabledAutofillManager() {
+        when(mAutofillManager.getAutofillServiceComponentName())
+                .thenReturn(new ComponentName("com.google.android.gms", "AutofillService"));
+        mAutofillProvider.switchToContext(new WeakReference<>(mContextWrapper));
+        Mockito.clearInvocations(mAutofillManager);
+        AutofillManager newAutofillManager =
+                moveToActivityWithAutofillManager(/* isEnabled= */ true);
+        HistogramWatcher providerWatcher =
+                HistogramWatcher.newBuilder()
+                        .expectNoRecords(AutofillProviderUMA.UMA_AUTOFILL_PROVIDER)
+                        .build();
+
+        startSessionOnSingleField();
+
+        verify(newAutofillManager).notifyViewEntered(any(View.class), anyInt(), any(Rect.class));
+        verify(mAutofillManager, never())
+                .notifyViewEntered(any(View.class), anyInt(), any(Rect.class));
+        // An AutofillManager has only one AutofillCallback, which may be the app's.
+        verify(newAutofillManager, never()).registerCallback(any());
+        verify(newAutofillManager, never()).getAutofillServiceComponentName();
+        verify(mAutofillManager).unregisterCallback(any());
+        assertFalse(mAutofillProvider.isAutofillDisabled());
+        assertEquals(
+                "com.google.android.gms",
+                mAutofillProvider.getAutofillManagerWrapper().getPackageName());
+        assertTrue(mAutofillProvider.getAutofillManagerWrapper().isAwGCurrentAutofillService());
+        providerWatcher.assertExpected();
+
+        // Verify AutofillProviderUMA kept the provider package from the initial wrapper.
+        HistogramWatcher sessionWatcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        AutofillProviderUMA.UMA_AUTOFILL_AUTOFILL_SESSION,
+                        AutofillProviderUMA.NO_SUGGESTION_FORM_AUTOFILLED_AWG);
+        simulateOnProvideAutofillStructure();
+        SparseArray<AutofillValue> values = new SparseArray<>();
+        values.put(FormData.toFieldVirtualId(123, (short) 0), AutofillValue.forText("alice"));
+        mAutofillProvider.autofill(values);
+        mAutofillProvider.onFormSubmitted(SubmissionSource.FORM_SUBMISSION);
+        sessionWatcher.assertExpected();
+    }
+
+    @Test
+    public void testRefetchQueriesServiceInfoWhenInitialManagerWasNull() {
+        when(mContext.getSystemService(AUTOFILL_SERVICE_NAME)).thenReturn(null);
+        mAutofillProvider.switchToContext(new WeakReference<>(mContextWrapper));
         AutofillManager newAutofillManager =
                 moveToActivityWithAutofillManager(/* isEnabled= */ true);
         when(newAutofillManager.getAutofillServiceComponentName())
@@ -1226,20 +1276,14 @@ public class AutofillProviderTest {
 
         startSessionOnSingleField();
 
-        verify(newAutofillManager).notifyViewEntered(any(View.class), anyInt(), any(Rect.class));
-        verify(mAutofillManager, never())
-                .notifyViewEntered(any(View.class), anyInt(), any(Rect.class));
-        // An AutofillManager has only one AutofillCallback, which may be the app's.
-        verify(newAutofillManager, never()).registerCallback(any());
-        verify(mAutofillManager).unregisterCallback(any());
-        assertFalse(mAutofillProvider.isAutofillDisabled());
+        verify(newAutofillManager).getAutofillServiceComponentName();
         assertEquals(
                 "com.google.android.gms",
                 mAutofillProvider.getAutofillManagerWrapper().getPackageName());
         assertTrue(mAutofillProvider.getAutofillManagerWrapper().isAwGCurrentAutofillService());
         providerWatcher.assertExpected();
 
-        // Verify AutofillProviderUMA also picked up the updated provider package.
+        // Verify AutofillProviderUMA also picked up the newly fetched provider package.
         HistogramWatcher sessionWatcher =
                 HistogramWatcher.newSingleRecordWatcher(
                         AutofillProviderUMA.UMA_AUTOFILL_AUTOFILL_SESSION,
@@ -1414,15 +1458,17 @@ public class AutofillProviderTest {
 
     @Test
     public void testStartAutofillSessionRefetchesAutofillManagerAfterActivityChange() {
-        AutofillManager oldAutofillManager = createWrapperForNewActivity();
+        mInitialActivity = Robolectric.buildActivity(Activity.class).get();
+        AutofillManager oldAutofillManager = setActivityWithAutofillManager(mInitialActivity);
+        when(oldAutofillManager.getAutofillServiceComponentName())
+                .thenReturn(new ComponentName("com.google.android.gms", "AutofillService"));
+        mAutofillProvider.switchToContext(new WeakReference<>(mContextWrapper));
         AutofillManager newAutofillManager =
                 setActivityWithAutofillManager(Robolectric.buildActivity(Activity.class).get());
-        when(newAutofillManager.getAutofillServiceComponentName())
-                .thenReturn(new ComponentName("com.google.android.gms", "AutofillService"));
         HistogramWatcher providerWatcher =
-                HistogramWatcher.newSingleRecordWatcher(
-                        AutofillProviderUMA.UMA_AUTOFILL_PROVIDER,
-                        AutofillProviderUMA.Provider.AWG);
+                HistogramWatcher.newBuilder()
+                        .expectNoRecords(AutofillProviderUMA.UMA_AUTOFILL_PROVIDER)
+                        .build();
 
         startSessionOnSingleField();
 
@@ -1431,6 +1477,7 @@ public class AutofillProviderTest {
                 .notifyViewEntered(any(View.class), anyInt(), any(Rect.class));
         // An AutofillManager has only one AutofillCallback, which may be the app's.
         verify(newAutofillManager, never()).registerCallback(any());
+        verify(newAutofillManager, never()).getAutofillServiceComponentName();
         verify(oldAutofillManager).unregisterCallback(any());
         assertTrue(mAutofillProvider.getAutofillManagerWrapper().isAwGCurrentAutofillService());
         providerWatcher.assertExpected();
@@ -1644,6 +1691,17 @@ public class AutofillProviderTest {
         return newAutofillManager;
     }
 
+    /**
+     * Makes the application context return a mock {@link AutofillManager}, which is the one that
+     * the asynchronous lookup of the autofill service queries.
+     */
+    private AutofillManager mockApplicationAutofillManager() {
+        AutofillManager autofillManager = Mockito.mock(AutofillManager.class);
+        Shadows.shadowOf(RuntimeEnvironment.getApplication())
+                .setSystemService(AUTOFILL_SERVICE_NAME, autofillManager);
+        return autofillManager;
+    }
+
     private void startSessionOnSingleField() {
         FormFieldDataBuilder fieldBuilder = new FormFieldDataBuilder();
         FormData formData =
@@ -1848,6 +1906,174 @@ public class AutofillProviderTest {
                 /* hasServerPrediction= */ false);
 
         assertEquals(FormData.toFieldVirtualId(123, (short) 0), mFocusVirtualId);
+    }
+
+    @Test
+    @Features.EnableFeatures({
+        AndroidAutofillFeatures.ANDROID_AUTOFILL_FETCH_SERVICE_INFO_ASYNC_NAME
+    })
+    public void testFetchServiceInfoAsync_updatesWrapperAndUmaOnBackgroundCompletion() {
+        AutofillManager appAutofillManager = mockApplicationAutofillManager();
+        // Constructor must not block the UI thread on getAutofillServiceComponentName().
+        verify(mAutofillManager, never()).getAutofillServiceComponentName();
+        assertEquals("", mAutofillProvider.getAutofillManagerWrapper().getPackageName());
+        assertFalse(mAutofillProvider.getAutofillManagerWrapper().isAwGCurrentAutofillService());
+
+        when(appAutofillManager.getAutofillServiceComponentName())
+                .thenReturn(new ComponentName("com.google.android.gms", "AutofillService"));
+        HistogramWatcher providerWatcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        AutofillProviderUMA.UMA_AUTOFILL_PROVIDER,
+                        AutofillProviderUMA.Provider.AWG);
+
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        // The lookup queries the application's AutofillManager, not the wrapper's one.
+        verify(appAutofillManager).getAutofillServiceComponentName();
+        verify(mAutofillManager, never()).getAutofillServiceComponentName();
+        assertEquals(
+                "com.google.android.gms",
+                mAutofillProvider.getAutofillManagerWrapper().getPackageName());
+        assertTrue(mAutofillProvider.getAutofillManagerWrapper().isAwGCurrentAutofillService());
+        providerWatcher.assertExpected();
+
+        // AutofillProviderUMA should also receive the updated provider.
+        HistogramWatcher sessionWatcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        AutofillProviderUMA.UMA_AUTOFILL_AUTOFILL_SESSION,
+                        AutofillProviderUMA.NO_SUGGESTION_FORM_AUTOFILLED_AWG);
+        startSessionOnSingleField();
+        simulateOnProvideAutofillStructure();
+        SparseArray<AutofillValue> values = new SparseArray<>();
+        values.put(FormData.toFieldVirtualId(123, (short) 0), AutofillValue.forText("alice"));
+        mAutofillProvider.autofill(values);
+        mAutofillProvider.onFormSubmitted(SubmissionSource.FORM_SUBMISSION);
+        sessionWatcher.assertExpected();
+    }
+
+    @Test
+    @Features.EnableFeatures({
+        AndroidAutofillFeatures.ANDROID_AUTOFILL_FETCH_SERVICE_INFO_ASYNC_NAME
+    })
+    public void testFetchServiceInfoAsync_skipsIpcWhenDestroyedBeforeBackgroundTask() {
+        AutofillManager appAutofillManager = mockApplicationAutofillManager();
+        when(appAutofillManager.getAutofillServiceComponentName())
+                .thenReturn(new ComponentName("com.google.android.gms", "AutofillService"));
+        HistogramWatcher providerWatcher =
+                HistogramWatcher.newBuilder()
+                        .expectNoRecords(AutofillProviderUMA.UMA_AUTOFILL_PROVIDER)
+                        .build();
+
+        mAutofillProvider.destroy();
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        verify(appAutofillManager, never()).getAutofillServiceComponentName();
+        assertEquals("", mAutofillProvider.getAutofillManagerWrapper().getPackageName());
+        assertFalse(mAutofillProvider.getAutofillManagerWrapper().isAwGCurrentAutofillService());
+        providerWatcher.assertExpected();
+    }
+
+    @Test
+    @Features.EnableFeatures({
+        AndroidAutofillFeatures.ANDROID_AUTOFILL_FETCH_SERVICE_INFO_ASYNC_NAME
+    })
+    public void testFetchServiceInfoAsync_ignoresResultWhenDestroyedBeforeUiCallback() {
+        AutofillManager appAutofillManager = mockApplicationAutofillManager();
+        when(appAutofillManager.getAutofillServiceComponentName())
+                .thenReturn(new ComponentName("com.google.android.gms", "AutofillService"));
+        HistogramWatcher providerWatcher =
+                HistogramWatcher.newBuilder()
+                        .expectNoRecords(AutofillProviderUMA.UMA_AUTOFILL_PROVIDER)
+                        .build();
+
+        // Run only the background IPC task; UI callback stays queued on the main looper.
+        RobolectricUtil.runOneBackgroundTask();
+        verify(appAutofillManager).getAutofillServiceComponentName();
+
+        mAutofillProvider.destroy();
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        assertEquals("", mAutofillProvider.getAutofillManagerWrapper().getPackageName());
+        assertFalse(mAutofillProvider.getAutofillManagerWrapper().isAwGCurrentAutofillService());
+        providerWatcher.assertExpected();
+    }
+
+    @Test
+    @Features.EnableFeatures({
+        AndroidAutofillFeatures.ANDROID_AUTOFILL_FETCH_SERVICE_INFO_ASYNC_NAME
+    })
+    public void testFetchServiceInfoAsync_appliesResultAcrossInFlightRefetch() {
+        AutofillManager appAutofillManager = mockApplicationAutofillManager();
+        when(appAutofillManager.getAutofillServiceComponentName())
+                .thenReturn(new ComponentName("com.google.android.gms", "AutofillService"));
+        AutofillManager newAutofillManager =
+                moveToActivityWithAutofillManager(/* isEnabled= */ true);
+        HistogramWatcher providerWatcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        AutofillProviderUMA.UMA_AUTOFILL_PROVIDER,
+                        AutofillProviderUMA.Provider.AWG);
+
+        // Trigger refetch while the constructor's async lookup is still pending.
+        startSessionOnSingleField();
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        verify(appAutofillManager).getAutofillServiceComponentName();
+        verify(mAutofillManager, never()).getAutofillServiceComponentName();
+        verify(newAutofillManager, never()).getAutofillServiceComponentName();
+        assertEquals(
+                "com.google.android.gms",
+                mAutofillProvider.getAutofillManagerWrapper().getPackageName());
+        assertTrue(mAutofillProvider.getAutofillManagerWrapper().isAwGCurrentAutofillService());
+        providerWatcher.assertExpected();
+    }
+
+    @Test
+    @Features.EnableFeatures({
+        AndroidAutofillFeatures.ANDROID_AUTOFILL_FETCH_SERVICE_INFO_ASYNC_NAME
+    })
+    public void testFetchServiceInfoAsync_updatesActiveSessionUmaWhenCompletedMidSession() {
+        AutofillManager appAutofillManager = mockApplicationAutofillManager();
+        when(appAutofillManager.getAutofillServiceComponentName())
+                .thenReturn(new ComponentName("com.google.android.gms", "AutofillService"));
+
+        // Start a session, show suggestions, and autofill before the background lookup completes.
+        startSessionOnSingleField();
+        simulateOnProvideAutofillStructure();
+        mAutofillProvider.getAutofillManagerWrapper().notifyInputUiChange();
+        SparseArray<AutofillValue> values = new SparseArray<>();
+        values.put(FormData.toFieldVirtualId(123, (short) 0), AutofillValue.forText("alice"));
+        mAutofillProvider.autofill(values);
+
+        // Complete the async lookup before form submission.
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        HistogramWatcher awgWatcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        AutofillProviderUMA.UMA_AUTOFILL_AWG_SUGGESTION_AVAILABILITY,
+                        AutofillProviderUMA.AWG_HAS_SUGGESTION_AUTOFILLED);
+        mAutofillProvider.onFormSubmitted(SubmissionSource.FORM_SUBMISSION);
+        awgWatcher.assertExpected();
+    }
+
+    @Test
+    @Features.EnableFeatures({
+        AndroidAutofillFeatures.ANDROID_AUTOFILL_FETCH_SERVICE_INFO_ASYNC_NAME
+    })
+    public void testFetchServiceInfoAsync_recordsExceptionOnBackgroundFailure() {
+        AutofillManager appAutofillManager = mockApplicationAutofillManager();
+        when(appAutofillManager.getAutofillServiceComponentName())
+                .thenThrow(new RuntimeException("timeout"));
+        HistogramWatcher errorWatcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        AutofillProviderUMA.UMA_AUTOFILL_MANAGER_ERROR,
+                        AutofillProviderUMA.AutofillManagerMethod
+                                .GET_AUTOFILL_SERVICE_COMPONENT_NAME);
+
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        errorWatcher.assertExpected();
+        assertEquals("", mAutofillProvider.getAutofillManagerWrapper().getPackageName());
+        assertFalse(mAutofillProvider.getAutofillManagerWrapper().isAwGCurrentAutofillService());
     }
 
     FormData setupPrefillRequest(int sessionId) {

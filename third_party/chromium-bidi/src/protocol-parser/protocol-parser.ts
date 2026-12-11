@@ -625,13 +625,21 @@ export namespace GoogBrowsingContext {
 export namespace GoogSession {
   // keep-sorted start block=yes
 
-  export function parseSetAclRequest(
+  export function parseRequestAccessRequest(
     params: unknown,
-  ): Protocol.GoogSession.SetAclParameters {
+  ): Protocol.GoogSession.RequestAccessParameters {
     return parseObject(
       params,
-      WebDriverBidiGoog.GoogSession.SetAclParametersSchema,
-    );
+      WebDriverBidiGoog.GoogSession.RequestAccessParametersSchema,
+    ) as Protocol.GoogSession.RequestAccessParameters;
+  }
+  export function parseRevokeAccessRequest(
+    params: unknown,
+  ): Protocol.GoogSession.RevokeAccessParameters {
+    return parseObject(
+      params,
+      WebDriverBidiGoog.GoogSession.RevokeAccessParametersSchema,
+    ) as Protocol.GoogSession.RevokeAccessParameters;
   }
   // keep-sorted end
 }

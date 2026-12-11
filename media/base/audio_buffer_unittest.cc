@@ -10,6 +10,7 @@
 #include <array>
 #include <limits>
 #include <memory>
+#include <type_traits>
 
 #include "base/bits.h"
 #include "base/compiler_specific.h"
@@ -49,13 +50,23 @@ class TestExternalMemory : public media::AudioBuffer::ExternalMemory {
  public:
   explicit TestExternalMemory(std::vector<uint8_t> contents)
       : contents_(std::move(contents)) {
-    span_ =
-        UNSAFE_TODO(base::span<uint8_t>(contents_.data(), contents_.size()));
+    span_ = base::span(contents_);
   }
+
+  ~TestExternalMemory() override { span_ = {}; }
 
  private:
   std::vector<uint8_t> contents_;
 };
+
+static_assert(!std::is_copy_constructible_v<AudioBuffer::ExternalMemory>);
+static_assert(!std::is_copy_assignable_v<AudioBuffer::ExternalMemory>);
+static_assert(!std::is_move_constructible_v<AudioBuffer::ExternalMemory>);
+static_assert(!std::is_move_assignable_v<AudioBuffer::ExternalMemory>);
+static_assert(!std::is_copy_constructible_v<
+              AudioBufferMemoryPool::ExternalMemoryFromPool>);
+static_assert(std::is_move_constructible_v<
+              AudioBufferMemoryPool::ExternalMemoryFromPool>);
 
 static std::vector<float*> WrapChannelsAsVector(AudioBus* bus) {
   std::vector<float*> channels(bus->channels());
@@ -549,7 +560,7 @@ TEST(AudioBufferTest, ReadBitstream) {
       data_size, start_time);
   EXPECT_TRUE(buffer->IsBitstreamFormat());
 
-  std::unique_ptr<AudioBus> bus = AudioBus::Create(channels, frames);
+  std::unique_ptr<AudioBus> bus = AudioBus::CreateBitstream(channels, frames);
   buffer->ReadFrames(frames, 0, 0, bus.get());
 
   EXPECT_TRUE(bus->is_bitstream_format());
@@ -572,7 +583,7 @@ TEST(AudioBufferTest, ReadBitstreamIECDts) {
       data_size, start_time);
   EXPECT_TRUE(buffer->IsBitstreamFormat());
 
-  std::unique_ptr<AudioBus> bus = AudioBus::Create(channels, frames);
+  std::unique_ptr<AudioBus> bus = AudioBus::CreateBitstream(channels, frames);
   buffer->ReadFrames(frames, 0, 0, bus.get());
 
   EXPECT_TRUE(bus->is_bitstream_format());
@@ -593,7 +604,7 @@ TEST(AudioBufferTest, ReadBitstreamDtse) {
       data_size, start_time);
   EXPECT_TRUE(buffer->IsBitstreamFormat());
 
-  std::unique_ptr<AudioBus> bus = AudioBus::Create(channels, frames);
+  std::unique_ptr<AudioBus> bus = AudioBus::CreateBitstream(channels, frames);
   buffer->ReadFrames(frames, 0, 0, bus.get());
 
   EXPECT_TRUE(bus->is_bitstream_format());
@@ -1395,6 +1406,12 @@ TEST(AudioBufferDeathTest, IncompatibleAccessors) {
   EXPECT_CHECK_DEATH(empty->planar_data());
   EXPECT_CHECK_DEATH(empty->planar_channel(0));
   EXPECT_CHECK_DEATH(empty->bitstream_data());
+
+  // Reading PCM into a bitstream bus or bitstream into a PCM bus must crash.
+  auto pcm_bus = AudioBus::Create(kChannels, kFrames);
+  auto bitstream_bus = AudioBus::CreateBitstream(kChannels, kFrames);
+  EXPECT_CHECK_DEATH(planar->ReadFrames(kFrames, 0, 0, bitstream_bus.get()));
+  EXPECT_CHECK_DEATH(bitstream->ReadFrames(kFrames, 0, 0, pcm_bus.get()));
 }
 
 // Makes sure `CreateFromExternalMemory()` rejects buffers that are not aligned

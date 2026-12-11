@@ -25,12 +25,16 @@
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/ui_features.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/contents_separator.h"
+#include "chrome/browser/ui/views/frame/contents_web_view.h"
 #include "chrome/browser/ui/views/frame/custom_floating_corner.h"
+#include "chrome/browser/ui/views/frame/multi_contents_background_view.h"
 #include "chrome/browser/ui/views/frame/multi_contents_drop_target_view.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view_delegate.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view_drop_target_controller.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view_mini_toolbar.h"
+#include "chrome/browser/ui/views/interaction/browser_elements_views.h"
 #include "chrome/browser/ui/views/tabs/dragging/tab_drag_controller.h"
 #include "chrome/browser/ui/views/test/split_view_browser_test_mixin.h"
 #include "chrome/common/pref_names.h"
@@ -47,7 +51,6 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents_observer.h"
-#include "content/public/common/url_constants.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "testing/gmock/include/gmock/gmock.h"
@@ -59,6 +62,7 @@
 #include "ui/base/dragdrop/os_exchange_data_provider.h"
 #include "ui/base/interaction/element_tracker.h"
 #include "ui/base/page_transition_types.h"
+#include "ui/compositor/layer.h"
 #include "ui/compositor/layer_tree_owner.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/views/controls/label.h"
@@ -264,32 +268,64 @@ IN_PROC_BROWSER_TEST_F(MultiContentsViewBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(MultiContentsViewBrowserTest,
-                       HandleDropTargetViewLinkDrop_BlockJavascriptUrl) {
+                       HandleDropTargetViewLinkDrop_RejectsDisallowedDrops) {
+  ui::OSExchangeData javascript_data;
+  javascript_data.SetURL(GURL("javascript:alert(1)"), u"javascript");
+  ui::OSExchangeData filename_data;
+  filename_data.SetFilename(
+      base::FilePath(FILE_PATH_LITERAL("/tmp/test.html")));
+
+  const gfx::PointF point = {10, 10};
+  for (const ui::OSExchangeData* data : {&javascript_data, &filename_data}) {
+    ui::DropTargetEvent event(*data, point, point,
+                              ui::DragDropTypes::DRAG_LINK);
+    EXPECT_FALSE(drop_target_view()->CanDrop(*data));
+
+    drop_target_view()->Show(
+        MultiContentsDropTargetView::DropSide::START,
+        MultiContentsDropTargetView::DropTargetState::kFull,
+        MultiContentsDropTargetView::DragType::kLink);
+    auto drop_cb = drop_target_view()->GetDropCallback(event);
+    ui::mojom::DragOperation output_drag_op = ui::mojom::DragOperation::kNone;
+    std::move(drop_cb).Run(event, output_drag_op,
+                           /*drag_image_layer_owner=*/nullptr);
+
+    EXPECT_EQ(ui::mojom::DragOperation::kNone, output_drag_op);
+    EXPECT_FALSE(multi_contents_view()->IsInSplitView());
+    EXPECT_EQ(1, browser()->GetTabStripModel()->count());
+  }
+}
+
+IN_PROC_BROWSER_TEST_F(
+    MultiContentsViewBrowserTest,
+    HandleDropTargetViewLinkDrop_IncognitoSingletonRedirectDoesNotSplit) {
+  BrowserWindowInterface* incognito = CreateIncognitoBrowser();
+  MultiContentsView* incognito_mcv =
+      BrowserView::GetBrowserViewForBrowser(incognito)->multi_contents_view();
+  MultiContentsDropTargetView* incognito_drop_target =
+      BrowserElementsViews::From(incognito)
+          ->GetViewAs<MultiContentsDropTargetView>(
+              MultiContentsDropTargetView::kMultiContentsDropTargetElementId);
+  ASSERT_TRUE(incognito_drop_target);
+
   ui::OSExchangeData data;
-  const GURL kDropUrl("javascript:alert(1)");
-  data.SetURL(kDropUrl, u"javascript");
+  data.SetURL(GURL(chrome::kChromeUISettingsURL), u"Settings");
   gfx::PointF point = {10, 10};
   ui::DropTargetEvent event(data, point, point, ui::DragDropTypes::DRAG_LINK);
 
-  drop_target_view()->Show(MultiContentsDropTargetView::DropSide::START,
-                           MultiContentsDropTargetView::DropTargetState::kFull,
-                           MultiContentsDropTargetView::DragType::kLink);
-  auto drop_cb = drop_target_view()->GetDropCallback(event);
-  EXPECT_FALSE(multi_contents_view()->IsInSplitView());
+  for (auto side : {MultiContentsDropTargetView::DropSide::START,
+                    MultiContentsDropTargetView::DropSide::END}) {
+    incognito_drop_target->Show(
+        side, MultiContentsDropTargetView::DropTargetState::kFull,
+        MultiContentsDropTargetView::DragType::kLink);
+    auto drop_cb = incognito_drop_target->GetDropCallback(event);
+    ui::mojom::DragOperation output_drag_op = ui::mojom::DragOperation::kNone;
+    std::move(drop_cb).Run(event, output_drag_op, nullptr);
 
-  ui::mojom::DragOperation output_drag_op = ui::mojom::DragOperation::kNone;
-  std::move(drop_cb).Run(event, output_drag_op,
-                         /*drag_image_layer_owner=*/nullptr);
-
-  EXPECT_TRUE(multi_contents_view()->IsInSplitView());
-
-  // After the drop, a new tab should be created in the split view.
-  // The original tab is at index 0, the new tab from the drop is at index 1.
-  ASSERT_EQ(2, browser()->GetTabStripModel()->count());
-  EXPECT_EQ(GURL(content::kBlockedURL),
-            browser()->GetTabStripModel()->GetWebContentsAt(0)->GetURL());
-  EXPECT_EQ(GURL(url::kAboutBlankURL),
-            browser()->GetTabStripModel()->GetWebContentsAt(1)->GetURL());
+    EXPECT_EQ(ui::mojom::DragOperation::kNone, output_drag_op);
+    EXPECT_FALSE(incognito_mcv->IsInSplitView());
+    EXPECT_EQ(1, incognito->GetTabStripModel()->count());
+  }
 }
 
 IN_PROC_BROWSER_TEST_F(MultiContentsViewBrowserTest,
@@ -1060,4 +1096,34 @@ IN_PROC_BROWSER_TEST_F(MultiContentsViewBrowserTest,
   ASSERT_EQ(browser()->tab_strip_model()->GetActiveTab(), nullptr);
   multi_contents_view()->delegate_for_testing()->ResizeWebContents(
       0.5, /*done_resizing=*/true);
+}
+
+// Background layers beneath the rounded web contents must not reach the
+// anti-aliased contents edge, or they bleed through as a light halo at
+// rounded corners.
+IN_PROC_BROWSER_TEST_F(MultiContentsViewBrowserTest,
+                       BackgroundLayersAvoidRoundedContentsEdge) {
+  const gfx::RoundedCornersF radii(0, 0, 12, 12);
+  multi_contents_view()->SetBackgroundRadii(radii);
+  EXPECT_EQ(multi_contents_view()->GetBackgroundRadii(), radii);
+
+  for (const ui::Layer* layer :
+       {multi_contents_view()->background_view_for_testing()->layer(),
+        multi_contents_view()->GetActiveContentsView()->layer()}) {
+    const gfx::RoundedCornersF& layer_radii = layer->rounded_corner_radii();
+    EXPECT_EQ(layer_radii.upper_left(), 0);
+    EXPECT_EQ(layer_radii.upper_right(), 0);
+    EXPECT_GT(layer_radii.lower_right(), radii.lower_right());
+    EXPECT_GT(layer_radii.lower_left(), radii.lower_left());
+  }
+
+  // In RTL, the leading/trailing radii map to physical layer corners.
+  base::i18n::ScopedRTLForTesting scoped_rtl(true);
+  multi_contents_view()->SetBackgroundRadii(gfx::RoundedCornersF(0, 0, 12, 0));
+  for (const ui::Layer* layer :
+       {multi_contents_view()->background_view_for_testing()->layer(),
+        multi_contents_view()->GetActiveContentsView()->layer()}) {
+    EXPECT_EQ(layer->rounded_corner_radii().lower_right(), 0);
+    EXPECT_GT(layer->rounded_corner_radii().lower_left(), 12);
+  }
 }

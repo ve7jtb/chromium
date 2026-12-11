@@ -86,6 +86,7 @@ std::unique_ptr<RenderViewContextMenuBase>
 ChromeWebContentsViewDelegateViews::BuildMenu(
     content::RenderFrameHost& render_frame_host,
     const content::ContextMenuParams& params) {
+  content::WebContentsGuard guard(*web_contents_);
   std::unique_ptr<RenderViewContextMenuBase> menu =
       RenderViewContextMenuViews::Create(render_frame_host, params,
                                          is_paste_enabled_,
@@ -107,9 +108,6 @@ void ChromeWebContentsViewDelegateViews::ShowMenu(
 void ChromeWebContentsViewDelegateViews::ShowContextMenu(
     content::RenderFrameHost& render_frame_host,
     const content::ContextMenuParams& params) {
-  // Prevents callbacks and re-entrancy from destroying the contents (and
-  // therefore this object) underneath the call.
-  content::WebContentsGuard guard(*web_contents_);
   BuildMenuAsync(render_frame_host, params,
                  base::BindOnce(&ChromeWebContentsViewDelegateViews::ShowMenu,
                                 weak_ptr_factory_.GetWeakPtr()));

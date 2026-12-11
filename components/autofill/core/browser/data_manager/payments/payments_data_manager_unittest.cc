@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -31,6 +32,7 @@
 #include "base/test/test_future.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
+#include "base/values.h"
 #include "components/autofill/core/browser/data_manager/payments/payments_data_manager_test_api.h"
 #include "components/autofill/core/browser/data_manager/payments/payments_data_manager_test_base.h"
 #include "components/autofill/core/browser/data_manager/personal_data_manager_test_util.h"
@@ -49,10 +51,12 @@
 #include "components/autofill/core/browser/suggestions/payments/payments_suggestion_generator_util.h"
 #include "components/autofill/core/browser/suggestions/suggestion.h"
 #include "components/autofill/core/browser/test_utils/autofill_test_util.h"
+#include "components/autofill/core/browser/test_utils/autofill_testing_pref_service.h"
 #include "components/autofill/core/browser/ui/autofill_image_fetcher_base.h"
 #include "components/autofill/core/browser/ui/mock_autofill_image_fetcher.h"
 #include "components/autofill/core/common/autofill_clock.h"
 #include "components/autofill/core/common/autofill_constants.h"
+#include "components/autofill/core/common/autofill_features.h"
 #include "components/autofill/core/common/autofill_payments_features.h"
 #include "components/autofill/core/common/autofill_prefs.h"
 #include "components/autofill/core/common/autofill_switches.h"
@@ -82,6 +86,7 @@ namespace autofill {
 namespace {
 
 using ::testing::ElementsAre;
+using ::testing::IsEmpty;
 using ::testing::Pointee;
 using ::testing::Property;
 using ::testing::UnorderedElementsAre;
@@ -330,6 +335,20 @@ class PaymentsDataManagerServerTest : public PaymentsDataManagerHelper,
     }
   }
   void TearDown() override { TearDownTest(); }
+
+  // Sets the `AutofillSettings` policy to block the `blocked_type` category on
+  // `https://[*.]example.com`.
+  void SetAutofillTypeBlockedForExampleCom(std::string_view blocked_type) {
+    base::ListValue blocked_types;
+    blocked_types.Append(blocked_type);
+    base::DictValue entry;
+    entry.Set("url_pattern", "https://[*.]example.com");
+    entry.Set("blocked_types", std::move(blocked_types));
+    base::ListValue blocked_list;
+    blocked_list.Append(std::move(entry));
+    static_cast<test::AutofillTestingPrefService*>(prefs_.get())
+        ->SetManagedPref(prefs::kAutofillTypesBlocked, std::move(blocked_list));
+  }
 
  private:
   base::test::ScopedFeatureList scoped_feature_list_;
@@ -1158,17 +1177,17 @@ TEST_P(PaymentsDataManagerServerTest, GetActiveAutofillPromoCodeOffers) {
       /*origin=*/GURL("http://www.example.com"), /*is_expired=*/false,
       /*offer_id=*/"no_promo_code");
   AddOfferDataForTest(AutofillOfferData(
-      no_promo_code.GetOfferId(), no_promo_code.GetExpiry(),
-      no_promo_code.GetMerchantOrigins(), no_promo_code.GetOfferDetailsUrl(),
-      no_promo_code.GetDisplayStrings(), /*promo_code=*/"",
-      no_promo_code.GetOfferShortTitle(), no_promo_code.GetIssueTime(),
+      no_promo_code.offer_id(), no_promo_code.expiry(),
+      no_promo_code.merchant_origins(), no_promo_code.offer_details_url(),
+      no_promo_code.display_strings(), /*promo_code=*/"",
+      no_promo_code.offer_short_title(), no_promo_code.issue_time(),
       no_promo_code.issuer_name()));
 
   std::vector<const AutofillOfferData*> offers =
       payments_data_manager().GetActiveAutofillPromoCodeOffers();
   ASSERT_EQ(offers.size(), 2U);
-  EXPECT_EQ(offers[0]->GetOfferId(), "active1");
-  EXPECT_EQ(offers[1]->GetOfferId(), "active2");
+  EXPECT_EQ(offers[0]->offer_id(), "active1");
+  EXPECT_EQ(offers[1]->offer_id(), "active2");
 }
 
 // Tests that GetActiveAutofillPromoCodeOffers does not return any offers if
@@ -1201,11 +1220,14 @@ TEST_P(PaymentsDataManagerServerTest,
 }
 
 // Tests that GetActiveAutofillPromoCodeOffers does not return any offers if
-// `IsAutofillPaymentMethodsEnabled()` returns `false`.
+// `IsAutofillPaymentMethodsEnabled()` returns `false` and
+// `kAutofillEnableOffersAndLoyaltyCardsSettings` is disabled.
 TEST_P(PaymentsDataManagerServerTest,
        GetActiveAutofillPromoCodeOffers_AutofillCreditCardDisabled) {
-  base::test::ScopedFeatureList scoped_feature_list(
-      features::kAutofillEnableWalletDirectOffers);
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {features::kAutofillEnableWalletDirectOffers},
+      {features::kAutofillEnableOffersAndLoyaltyCardsSettings});
 
   AddOfferDataForTest(test::GetPromoCodeOfferData());
   ASSERT_EQ(payments_data_manager().GetActiveAutofillPromoCodeOffers().size(),
@@ -1237,11 +1259,10 @@ TEST_P(PaymentsDataManagerServerTest,
   std::vector<const AutofillOfferData*> offers =
       payments_data_manager().GetAutofillOffersForSettings();
   ASSERT_EQ(offers.size(), 2U);
-  EXPECT_THAT(
-      offers,
-      UnorderedElementsAre(
-          Pointee(Property(&AutofillOfferData::GetOfferId, "active")),
-          Pointee(Property(&AutofillOfferData::GetOfferId, "expired"))));
+  EXPECT_THAT(offers,
+              UnorderedElementsAre(
+                  Pointee(Property(&AutofillOfferData::offer_id, "active")),
+                  Pointee(Property(&AutofillOfferData::offer_id, "expired"))));
 }
 
 // Tests that `GetAutofillOffersForSettings()` returns the stored offers even if
@@ -1295,9 +1316,13 @@ TEST_P(PaymentsDataManagerServerTest, GetAutofillOffers_WalletImportDisabled) {
 }
 
 // Tests that GetAutofillOffers does not return any offers if
-// `IsAutofillPaymentMethodsEnabled()` returns `false`.
+// `IsAutofillPaymentMethodsEnabled()` returns `false` and
+// `kAutofillEnableOffersAndLoyaltyCardsSettings` is disabled.
 TEST_P(PaymentsDataManagerServerTest,
        GetAutofillOffers_AutofillCreditCardDisabled) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(
+      features::kAutofillEnableOffersAndLoyaltyCardsSettings);
   // Add two offers.
   AddOfferDataForTest(test::GetPromoCodeOfferData(
       GURL("http://www.example1.com"), /*is_expired=*/false, "111"));
@@ -1339,11 +1364,14 @@ TEST_P(PaymentsDataManagerServerTest,
 }
 
 // Tests that GetActiveAutofillPromoCodeOffersForOrigin does not return any
-// promo code offers if `IsAutofillPaymentMethodsEnabled()` returns `false`.
+// promo code offers if `IsAutofillPaymentMethodsEnabled()` returns `false` and
+// `kAutofillEnableOffersAndLoyaltyCardsSettings` is disabled.
 TEST_P(PaymentsDataManagerServerTest,
        GetActiveAutofillPromoCodeOffersForOrigin_AutofillCreditCardDisabled) {
-  base::test::ScopedFeatureList scoped_feature_list(
-      features::kAutofillEnableWalletDirectOffers);
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {features::kAutofillEnableWalletDirectOffers},
+      {features::kAutofillEnableOffersAndLoyaltyCardsSettings});
 
   // Add an active promo code offer.
   AddOfferDataForTest(test::GetPromoCodeOfferData(
@@ -1356,6 +1384,154 @@ TEST_P(PaymentsDataManagerServerTest,
                   .GetActiveAutofillPromoCodeOffersForOrigin(
                       GURL("http://www.example.com"))
                   .empty());
+}
+
+// Tests that `GetActiveAutofillPromoCodeOffersForOrigin()` returns promo code
+// offers if payment methods are off but offers and loyalty cards are on, when
+// `kAutofillEnableOffersAndLoyaltyCardsSettings` is enabled.
+TEST_P(PaymentsDataManagerServerTest,
+       GetActiveAutofillPromoCodeOffersForOrigin_OffersAndLoyaltyCardsOn) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {features::kAutofillEnableWalletDirectOffers,
+       features::kAutofillEnableOffersAndLoyaltyCardsSettings},
+      {});
+  AddOfferDataForTest(test::GetPromoCodeOfferData(
+      /*origin=*/GURL("http://www.example.com")));
+
+  prefs::SetAutofillPaymentMethodsEnabled(prefs_.get(), false);
+
+  EXPECT_EQ(payments_data_manager()
+                .GetActiveAutofillPromoCodeOffersForOrigin(
+                    GURL("http://www.example.com"))
+                .size(),
+            1U);
+}
+
+// Tests that `GetActiveAutofillPromoCodeOffersForOrigin()` does not return any
+// promo code offers if offers and loyalty cards are off, when
+// `kAutofillEnableOffersAndLoyaltyCardsSettings` is enabled.
+TEST_P(PaymentsDataManagerServerTest,
+       GetActiveAutofillPromoCodeOffersForOrigin_OffersAndLoyaltyCardsOff) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {features::kAutofillEnableWalletDirectOffers,
+       features::kAutofillEnableOffersAndLoyaltyCardsSettings},
+      {});
+  AddOfferDataForTest(test::GetPromoCodeOfferData(
+      /*origin=*/GURL("http://www.example.com")));
+
+  prefs_->SetBoolean(prefs::kAutofillOffersAndLoyaltyCardsEnabled, false);
+
+  EXPECT_THAT(payments_data_manager().GetActiveAutofillPromoCodeOffersForOrigin(
+                  GURL("http://www.example.com")),
+              IsEmpty());
+}
+
+// Tests that `GetActiveAutofillPromoCodeOffersForOrigin()` does not return any
+// promo code offers if `AutofillCreditCardEnabled` is set to false by policy,
+// even when `kAutofillEnableOffersAndLoyaltyCardsSettings` is enabled.
+TEST_P(PaymentsDataManagerServerTest,
+       GetActiveAutofillPromoCodeOffersForOrigin_CreditCardDisabledByPolicy) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {features::kAutofillEnableWalletDirectOffers,
+       features::kAutofillEnableOffersAndLoyaltyCardsSettings},
+      {});
+  AddOfferDataForTest(test::GetPromoCodeOfferData(
+      /*origin=*/GURL("http://www.example.com")));
+
+  static_cast<test::AutofillTestingPrefService*>(prefs_.get())
+      ->SetManagedPref(prefs::kAutofillCreditCardEnabled, base::Value(false));
+
+  EXPECT_THAT(payments_data_manager().GetActiveAutofillPromoCodeOffersForOrigin(
+                  GURL("http://www.example.com")),
+              IsEmpty());
+}
+
+// Tests that `GetActiveAutofillPromoCodeOffersForOrigin()` applies
+// site-specific `AutofillSettings` rules for the `deals_and_rewards` category:
+// offers are blocked for matching origins only.
+TEST_P(PaymentsDataManagerServerTest,
+       GetActiveAutofillPromoCodeOffersForOrigin_BlockedBySitePolicy) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {features::kAutofillEnableWalletDirectOffers,
+       features::kAutofillEnableAutofillSettingsEnterprisePolicy,
+       features::kAutofillEnableOffersAndLoyaltyCardsSettings},
+      {});
+  AddOfferDataForTest(test::GetPromoCodeOfferData(
+      GURL("https://www.example.com"), /*is_expired=*/false, "1"));
+  AddOfferDataForTest(test::GetPromoCodeOfferData(GURL("https://www.other.com"),
+                                                  /*is_expired=*/false, "2"));
+
+  SetAutofillTypeBlockedForExampleCom("deals_and_rewards");
+
+  EXPECT_THAT(payments_data_manager().GetActiveAutofillPromoCodeOffersForOrigin(
+                  GURL("https://www.example.com")),
+              IsEmpty());
+  EXPECT_EQ(payments_data_manager()
+                .GetActiveAutofillPromoCodeOffersForOrigin(
+                    GURL("https://www.other.com"))
+                .size(),
+            1U);
+}
+
+// Like `GetActiveAutofillPromoCodeOffersForOrigin_BlockedBySitePolicy`, but
+// with `kAutofillEnableOffersAndLoyaltyCardsSettings` disabled, where the
+// `payments` category applies.
+TEST_P(PaymentsDataManagerServerTest,
+       GetActiveAutofillPromoCodeOffersForOrigin_BlockedBySitePolicy_FlagOff) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {features::kAutofillEnableWalletDirectOffers,
+       features::kAutofillEnableAutofillSettingsEnterprisePolicy},
+      {features::kAutofillEnableOffersAndLoyaltyCardsSettings});
+  AddOfferDataForTest(test::GetPromoCodeOfferData(
+      GURL("https://www.example.com"), /*is_expired=*/false, "1"));
+  AddOfferDataForTest(test::GetPromoCodeOfferData(GURL("https://www.other.com"),
+                                                  /*is_expired=*/false, "2"));
+
+  SetAutofillTypeBlockedForExampleCom("payments");
+
+  EXPECT_THAT(payments_data_manager().GetActiveAutofillPromoCodeOffersForOrigin(
+                  GURL("https://www.example.com")),
+              IsEmpty());
+  EXPECT_EQ(payments_data_manager()
+                .GetActiveAutofillPromoCodeOffersForOrigin(
+                    GURL("https://www.other.com"))
+                .size(),
+            1U);
+}
+
+// Tests that observers are notified when the offers and loyalty cards pref
+// changes, since `GetAutofillOffers()` depends on it.
+TEST_P(PaymentsDataManagerServerTest,
+       OffersAndLoyaltyCardsPrefChange_NotifiesObservers) {
+  MockPaymentsDataManagerObserver observer;
+  base::ScopedObservation<PaymentsDataManager, PaymentsDataManager::Observer>
+      observation{&observer};
+  observation.Observe(&payments_data_manager());
+
+  EXPECT_CALL(observer, OnPaymentsDataChanged);
+  prefs_->SetBoolean(prefs::kAutofillOffersAndLoyaltyCardsEnabled, false);
+  testing::Mock::VerifyAndClearExpectations(&observer);
+
+  EXPECT_CALL(observer, OnPaymentsDataChanged);
+  prefs_->SetBoolean(prefs::kAutofillOffersAndLoyaltyCardsEnabled, true);
+}
+
+// Tests that observers are notified when the `AutofillSettings` policy changes,
+// since it can block payments data and offers.
+TEST_P(PaymentsDataManagerServerTest,
+       AutofillTypesBlockedChange_NotifiesObservers) {
+  MockPaymentsDataManagerObserver observer;
+  base::ScopedObservation<PaymentsDataManager, PaymentsDataManager::Observer>
+      observation{&observer};
+  observation.Observe(&payments_data_manager());
+
+  EXPECT_CALL(observer, OnPaymentsDataChanged);
+  SetAutofillTypeBlockedForExampleCom("payments");
 }
 
 // Tests that GetActiveAutofillPromoCodeOffersForOrigin does not return any
@@ -1430,8 +1606,8 @@ TEST_P(PaymentsDataManagerServerTest,
       payments_data_manager().GetActiveAutofillPromoCodeOffersForOrigin(
           GURL("http://www.example.com"));
   ASSERT_EQ(offers.size(), 2U);
-  EXPECT_EQ(offers[0]->GetOfferId(), "333");
-  EXPECT_EQ(offers[1]->GetOfferId(), "555");
+  EXPECT_EQ(offers[0]->offer_id(), "333");
+  EXPECT_EQ(offers[1]->offer_id(), "555");
 }
 
 // Tests that GetActiveAutofillPromoCodeOffersForOrigin does not return any
@@ -3255,6 +3431,30 @@ TEST_F(PaymentsDataManagerTest, ProcessCardArtUrlChanges) {
 
   test_api(payments_data_manager()).AddServerCreditCard(card);
   wait_for_fetch_images_for_url();
+}
+
+// Verifies that `ProcessCardArtUrlChanges()` deduplicates card art URLs shared
+// across multiple server credit cards before requesting fetches.
+TEST_F(PaymentsDataManagerTest, ProcessCardArtUrlChanges_DeduplicatesUrls) {
+  MockAutofillImageFetcher mock_image_fetcher;
+  test_api(payments_data_manager()).SetImageFetcher(&mock_image_fetcher);
+
+  const GURL shared_url("https://www.example.com/shared_art");
+  CreditCard card1 = test::GetMaskedServerCardVisa();
+  card1.set_server_id("card_server_id_1");
+  card1.set_card_art_url(shared_url);
+  CreditCard card2 = test::GetMaskedServerCardAmex();
+  card2.set_server_id("card_server_id_2");
+  card2.set_card_art_url(shared_url);
+
+  GetServerDataTable()->SetServerCreditCards({card1, card2});
+
+  EXPECT_CALL(mock_image_fetcher,
+              FetchCreditCardArtImagesForURLs(testing::ElementsAre(shared_url),
+                                              testing::_));
+  payments_data_manager().Refresh();
+  WaitForOnPaymentsDataChanged();
+  test_api(payments_data_manager()).SetImageFetcher(nullptr);
 }
 
 // Params:

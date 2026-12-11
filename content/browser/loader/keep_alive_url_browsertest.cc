@@ -4,6 +4,7 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 #include <tuple>
 #include <vector>
 
@@ -17,6 +18,7 @@
 #include "base/test/allow_check_is_test_for_testing.h"
 #include "base/test/bind.h"
 #include "base/test/mock_callback.h"
+#include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "build/build_config.h"
@@ -28,15 +30,19 @@
 #include "content/browser/storage_partition_impl.h"
 #include "content/browser/web_contents/web_contents_impl.h"
 #include "content/public/browser/browser_context.h"
+#include "content/public/browser/browsing_data_filter_builder.h"
+#include "content/public/browser/browsing_data_remover.h"
 #include "content/public/browser/network_service_util.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/test/back_forward_cache_util.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
+#include "content/public/test/browsing_data_remover_test_util.h"
 #include "content/public/test/content_browser_test.h"
 #include "content/public/test/content_browser_test_utils.h"
 #include "content/public/test/keep_alive_url_loader_utils.h"
+#include "content/public/test/test_navigation_observer.h"
 #include "content/public/test/test_utils.h"
 #include "content/public/test/url_loader_interceptor.h"
 #include "content/shell/browser/shell.h"
@@ -46,10 +52,13 @@
 #include "net/http/http_status_code.h"
 #include "net/test/embedded_test_server/controllable_http_response.h"
 #include "net/test/embedded_test_server/expectation_handler.h"
+#include "net/test/embedded_test_server/http_request.h"
+#include "net/test/embedded_test_server/http_response.h"
 #include "net/test/embedded_test_server/request_handler_util.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/features.h"
+#include "url/gurl.h"
 #include "url/origin.h"
 #include "url/url_util.h"
 
@@ -1328,7 +1337,7 @@ IN_PROC_BROWSER_TEST_P(KeepAliveFetchRetryBrowserTest,
   base::RunLoop run_loop;
   static_cast<StoragePartitionImpl*>(
       web_contents()->GetBrowserContext()->GetDefaultStoragePartition())
-      ->ClearData(StoragePartition::REMOVE_KEEPALIVE_LOADS_ATTEMPTING_RETRY,
+      ->ClearData(StoragePartition::REMOVE_DATA_MASK_KEEPALIVE_LOADS,
                   blink::StorageKey(), base::Time(), base::Time::Max(),
                   run_loop.QuitClosure());
   run_loop.Run();
@@ -1519,6 +1528,476 @@ IN_PROC_BROWSER_TEST_P(KeepAliveURLBrowserTest,
                             "Bearer SECRET_TOKEN")));
   request_handlers[1]->Send(k200TextResponse);
   request_handlers[1]->Done();
+}
+
+class KeepAliveLinkAuditPingBrowserTest : public FetchKeepAliveCommonTestBase {
+ protected:
+  static constexpr char kPingToHeader[] = "Ping-To";
+
+  void SetUp() override {
+    SetUseHttps();
+    FetchKeepAliveCommonTestBase::SetUp();
+  }
+
+  const FeaturesType& GetEnabledFeatures() override {
+    static const FeaturesType enabled_features =
+        GetDefaultEnabledBackForwardCacheFeaturesForTesting(
+            {{blink::features::kKeepAliveInBrowserMigration, {}}});
+    return enabled_features;
+  }
+};
+
+// Verifies that Ping-From is preserved across a same-origin 307 redirect from a
+// blob URL document, stripped on a subsequent cross-origin 307 redirect, and
+// remains stripped if redirected back to the initiating origin.
+IN_PROC_BROWSER_TEST_F(KeepAliveLinkAuditPingBrowserTest,
+                       BlobUrlRedirectStripsPingFromCrossOrigin) {
+  const char hop1_target[] = "/hop1";
+  const char hop2_target[] = "/hop2";
+  const char hop3_target[] = "/hop3";
+  auto request_handlers = RegisterRequestHandlers(
+      {kKeepAliveEndpoint, hop1_target, hop2_target, hop3_target});
+  ASSERT_TRUE(server()->Start());
+
+  const GURL initial_ping_url =
+      server()->GetURL(kPrimaryHost, kKeepAliveEndpoint);
+  const GURL hop1_url = server()->GetURL(kPrimaryHost, hop1_target);
+  const GURL hop2_url = server()->GetURL(kSecondaryHost, hop2_target);
+  const GURL hop3_url = server()->GetURL(kPrimaryHost, hop3_target);
+  const GURL dest_url = server()->GetURL(kPrimaryHost, "/title2.html");
+
+  ASSERT_TRUE(NavigateToURL(web_contents(),
+                            server()->GetURL(kPrimaryHost, "/title1.html")));
+  TestNavigationObserver blob_nav_observer(web_contents());
+  ASSERT_TRUE(ExecJs(web_contents(), JsReplace(R"(
+    const html = '<!doctype html><a id="link" href="' + $1 +
+                 '" ping="' + $2 + '">link</a>';
+    const blob = new Blob([html], {type: 'text/html'});
+    location.href = URL.createObjectURL(blob);
+  )",
+                                               dest_url, initial_ping_url)));
+  blob_nav_observer.Wait();
+  ASSERT_TRUE(
+      ExecJs(web_contents(), "document.getElementById('link').click();"));
+
+  // Initial same-origin ping preserves Ping-From (blob:https://a.test/...).
+  request_handlers[0]->WaitForRequest();
+  EXPECT_EQ(request_handlers[0]->http_request()->method_string, "POST");
+  EXPECT_THAT(request_handlers[0]->http_request()->headers,
+              Contains(Pair(kPingToHeader, dest_url.spec())));
+  auto it = request_handlers[0]->http_request()->headers.find(
+      net::HttpRequestHeaders::kPingFrom);
+  ASSERT_NE(it, request_handlers[0]->http_request()->headers.end());
+  EXPECT_THAT(it->second, testing::StartsWith("blob:https://a.test"));
+  const std::string expected_ping_from = it->second;
+  request_handlers[0]->Send(
+      base::StringPrintf(k307Response, hop1_url.spec().c_str()));
+  request_handlers[0]->Done();
+
+  // Hop 1 (same-origin): Ping-From is still preserved.
+  request_handlers[1]->WaitForRequest();
+  EXPECT_THAT(
+      request_handlers[1]->http_request()->headers,
+      Contains(Pair(net::HttpRequestHeaders::kPingFrom, expected_ping_from)));
+  request_handlers[1]->Send(
+      base::StringPrintf(k307Response, hop2_url.spec().c_str()));
+  request_handlers[1]->Done();
+
+  // Hop 2 (cross-origin): Ping-From is stripped while POST and Ping-To remain.
+  request_handlers[2]->WaitForRequest();
+  EXPECT_EQ(request_handlers[2]->http_request()->method_string, "POST");
+  EXPECT_THAT(request_handlers[2]->http_request()->headers,
+              Contains(Pair(kPingToHeader, dest_url.spec())));
+  EXPECT_THAT(
+      request_handlers[2]->http_request()->headers,
+      Not(Contains(Pair(net::HttpRequestHeaders::kPingFrom, testing::_))));
+  request_handlers[2]->Send(
+      base::StringPrintf(k307Response, hop3_url.spec().c_str()));
+  request_handlers[2]->Done();
+  loaders_observer().WaitForTotalOnReceiveRedirectProcessed(3);
+
+  // Hop 3 (bounce back to initiating origin): Ping-From remains stripped.
+  request_handlers[3]->WaitForRequest();
+  EXPECT_EQ(request_handlers[3]->http_request()->method_string, "POST");
+  EXPECT_THAT(request_handlers[3]->http_request()->headers,
+              Contains(Pair(kPingToHeader, dest_url.spec())));
+  EXPECT_THAT(
+      request_handlers[3]->http_request()->headers,
+      Not(Contains(Pair(net::HttpRequestHeaders::kPingFrom, testing::_))));
+  request_handlers[3]->Send(k200TextResponse);
+  request_handlers[3]->Done();
+}
+
+// Verifies that Ping-From is stripped on a cross-origin 307 redirect when a
+// Service Worker intercepts the ping and passes it through via
+// fetch(event.request).
+IN_PROC_BROWSER_TEST_F(KeepAliveLinkAuditPingBrowserTest,
+                       ServiceWorkerPassThroughCrossOrigin307StripsPingFrom) {
+  server()->RegisterRequestHandler(base::BindRepeating(
+      [](const net::test_server::HttpRequest& request)
+          -> std::unique_ptr<net::test_server::HttpResponse> {
+        if (request.relative_url != "/sw.js") {
+          return nullptr;
+        }
+        auto response = std::make_unique<net::test_server::BasicHttpResponse>();
+        response->set_code(net::HTTP_OK);
+        response->set_content_type("application/javascript");
+        response->set_content(R"(
+          let interceptedCount = 0;
+          self.addEventListener('activate', e => e.waitUntil(clients.claim()));
+          self.addEventListener('fetch', e => {
+            if (new URL(e.request.url).pathname === '/beacon') {
+              interceptedCount++;
+              e.respondWith(fetch(e.request));
+            }
+          });
+          self.addEventListener('message', e => {
+            e.ports[0].postMessage(interceptedCount);
+          });
+        )");
+        return response;
+      }));
+
+  const char redirect_target[] = "/ping-redirected";
+  auto request_handlers =
+      RegisterRequestHandlers({kKeepAliveEndpoint, redirect_target});
+  ASSERT_TRUE(server()->Start());
+
+  const GURL title1_url = server()->GetURL(kPrimaryHost, "/title1.html");
+  ASSERT_TRUE(NavigateToURL(web_contents(), title1_url));
+  ASSERT_EQ(true, EvalJs(web_contents(), R"(
+    (async () => {
+      await navigator.serviceWorker.register('/sw.js');
+      await navigator.serviceWorker.ready;
+      return true;
+    })();
+  )"));
+  ASSERT_TRUE(NavigateToURL(web_contents(), title1_url));
+  ASSERT_EQ(true,
+            EvalJs(web_contents(), "!!navigator.serviceWorker.controller"));
+
+  const GURL initial_ping_url =
+      server()->GetURL(kPrimaryHost, kKeepAliveEndpoint);
+  const GURL cross_origin_target =
+      server()->GetURL(kSecondaryHost, redirect_target);
+  const GURL dest_url = server()->GetURL(kPrimaryHost, "/title2.html");
+
+  TestNavigationObserver dest_nav_observer(web_contents());
+  ASSERT_TRUE(ExecJs(web_contents(), JsReplace(R"(
+    const a = document.createElement('a');
+    a.id = 'link';
+    a.href = $1;
+    a.ping = $2;
+    a.textContent = 'link';
+    document.body.appendChild(a);
+    a.click();
+  )",
+                                               dest_url, initial_ping_url)));
+
+  request_handlers[0]->WaitForRequest();
+  EXPECT_EQ(request_handlers[0]->http_request()->method_string, "POST");
+  EXPECT_THAT(request_handlers[0]->http_request()->headers,
+              Contains(Pair(kPingToHeader, dest_url.spec())));
+  EXPECT_THAT(
+      request_handlers[0]->http_request()->headers,
+      Contains(Pair(net::HttpRequestHeaders::kPingFrom, title1_url.spec())));
+
+  request_handlers[0]->Send(
+      base::StringPrintf(k307Response, cross_origin_target.spec().c_str()));
+  request_handlers[0]->Done();
+
+  request_handlers[1]->WaitForRequest();
+  EXPECT_EQ(request_handlers[1]->http_request()->method_string, "POST");
+  EXPECT_THAT(request_handlers[1]->http_request()->headers,
+              Contains(Pair(kPingToHeader, dest_url.spec())));
+  EXPECT_THAT(
+      request_handlers[1]->http_request()->headers,
+      Not(Contains(Pair(net::HttpRequestHeaders::kPingFrom, testing::_))));
+  request_handlers[1]->Send(k200TextResponse);
+  request_handlers[1]->Done();
+
+  dest_nav_observer.Wait();
+  EXPECT_EQ(1, EvalJs(web_contents(), R"(
+    new Promise(resolve => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = e => resolve(e.data);
+      navigator.serviceWorker.controller.postMessage(
+          'getCount', [channel.port2]);
+    });
+  )"));
+}
+
+class KeepAliveURLClearBrowsingDataBrowserTest
+    : public FetchKeepAliveCommonTestBase {
+ protected:
+  const FeaturesType& GetEnabledFeatures() override {
+    static const FeaturesType enabled_features =
+        GetDefaultEnabledBackForwardCacheFeaturesForTesting(
+            {{blink::features::kKeepAliveInBrowserMigration, {}}});
+    return enabled_features;
+  }
+
+  void RemoveBrowsingDataAndWait(
+      uint64_t remove_mask,
+      std::unique_ptr<BrowsingDataFilterBuilder> filter_builder = nullptr) {
+    BrowsingDataRemover* remover =
+        web_contents()->GetBrowserContext()->GetBrowsingDataRemover();
+    BrowsingDataRemoverCompletionObserver completion_observer(remover);
+    if (filter_builder) {
+      remover->RemoveWithFilterAndReply(
+          base::Time(), base::Time::Max(), remove_mask,
+          BrowsingDataRemover::ORIGIN_TYPE_UNPROTECTED_WEB,
+          std::move(filter_builder), &completion_observer);
+    } else {
+      remover->RemoveAndReply(base::Time(), base::Time::Max(), remove_mask,
+                              BrowsingDataRemover::ORIGIN_TYPE_UNPROTECTED_WEB,
+                              &completion_observer);
+    }
+    completion_observer.BlockUntilCompletion();
+  }
+};
+
+// Regression test for b/567003865: an in-flight keepalive request that survives
+// tab/document unload must be aborted when clearing cookies so a delayed server
+// response with a Set-Cookie header cannot persist cookies after clearing.
+IN_PROC_BROWSER_TEST_F(
+    KeepAliveURLClearBrowsingDataBrowserTest,
+    ClearCookiesAbortsInFlightKeepAliveAndPreventsSetCookie) {
+  SetUseHttps();
+  auto request_handler =
+      std::move(RegisterRequestHandlers({kKeepAliveEndpoint})[0]);
+  ASSERT_TRUE(server()->Start());
+
+  const GURL page_url = server()->GetURL(kPrimaryHost, "/title1.html");
+  ASSERT_TRUE(NavigateToURL(web_contents(), page_url));
+  RenderFrameHostImplWrapper rfh_1(current_frame_host());
+  DisableBackForwardCache(web_contents());
+
+  // Start a stalled keepalive fetch.
+  ASSERT_TRUE(ExecJs(web_contents(),
+                     JsReplace("fetch($1, {keepalive: true}).catch(() => {});",
+                               kKeepAliveEndpoint),
+                     content::EXECUTE_SCRIPT_NO_RESOLVE_PROMISES));
+  request_handler->WaitForRequest();
+  ASSERT_EQ(loader_service()->NumLoadersForTesting(), 1u);
+
+  // Navigate away so the initiator document is unloaded while the keepalive
+  // request remains in flight and transitions to `disconnected_loaders_`.
+  ASSERT_TRUE(NavigateToURL(web_contents(), GetCrossOriginPageURL()));
+  ASSERT_TRUE(rfh_1.WaitUntilRenderFrameDeleted());
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return loader_service()->NumDisconnectedLoadersForTesting() == 1u;
+  }));
+  ASSERT_EQ(loader_service()->NumLoadersForTesting(), 1u);
+
+  // Clear cookies via BrowsingDataRemover (All time).
+  RemoveBrowsingDataAndWait(BrowsingDataRemover::DATA_TYPE_COOKIES);
+
+  // The in-flight keepalive loader must be aborted.
+  EXPECT_EQ(loader_service()->NumLoadersForTesting(), 0u);
+  EXPECT_EQ(loader_service()->NumDisconnectedLoadersForTesting(), 0u);
+
+  // Release the delayed response with a Set-Cookie header.
+  request_handler->Send(
+      "HTTP/1.1 200 OK\r\n"
+      "Set-Cookie: session=attacker_uuid; Path=/; Max-Age=3600\r\n"
+      "Content-Length: 0\r\n"
+      "\r\n");
+  request_handler->Done();
+
+  // Revisit the origin and verify the cookie was not stored.
+  ASSERT_TRUE(NavigateToURL(web_contents(), page_url));
+  EXPECT_EQ("", GetCookies(web_contents()->GetBrowserContext(), page_url));
+  EXPECT_EQ("", EvalJs(web_contents(), "document.cookie"));
+}
+
+// Verifies that clearing HTTP cache via BrowsingDataRemover also aborts
+// in-flight keepalive requests.
+IN_PROC_BROWSER_TEST_F(KeepAliveURLClearBrowsingDataBrowserTest,
+                       ClearCacheAbortsInFlightKeepAlive) {
+  SetUseHttps();
+  auto request_handler =
+      std::move(RegisterRequestHandlers({kKeepAliveEndpoint})[0]);
+  ASSERT_TRUE(server()->Start());
+
+  const GURL page_url = server()->GetURL(kPrimaryHost, "/title1.html");
+  ASSERT_TRUE(NavigateToURL(web_contents(), page_url));
+  RenderFrameHostImplWrapper rfh_1(current_frame_host());
+  DisableBackForwardCache(web_contents());
+
+  ASSERT_TRUE(ExecJs(web_contents(),
+                     JsReplace("fetch($1, {keepalive: true}).catch(() => {});",
+                               kKeepAliveEndpoint),
+                     content::EXECUTE_SCRIPT_NO_RESOLVE_PROMISES));
+  request_handler->WaitForRequest();
+  ASSERT_EQ(loader_service()->NumLoadersForTesting(), 1u);
+
+  ASSERT_TRUE(NavigateToURL(web_contents(), GetCrossOriginPageURL()));
+  ASSERT_TRUE(rfh_1.WaitUntilRenderFrameDeleted());
+  ASSERT_EQ(loader_service()->NumLoadersForTesting(), 1u);
+
+  RemoveBrowsingDataAndWait(BrowsingDataRemover::DATA_TYPE_CACHE);
+
+  EXPECT_EQ(loader_service()->NumLoadersForTesting(), 0u);
+  request_handler->Send(
+      "HTTP/1.1 200 OK\r\n"
+      "Set-Cookie: session=attacker_uuid; Path=/; Max-Age=3600\r\n"
+      "Content-Length: 0\r\n"
+      "\r\n");
+  request_handler->Done();
+
+  ASSERT_TRUE(NavigateToURL(web_contents(), page_url));
+  EXPECT_EQ("", GetCookies(web_contents()->GetBrowserContext(), page_url));
+}
+
+// Verifies that origin-filtered browsing data clearing only aborts keepalive
+// requests matching the filter and leaves unrelated origins' requests intact.
+IN_PROC_BROWSER_TEST_F(
+    KeepAliveURLClearBrowsingDataBrowserTest,
+    ClearCookiesWithOriginFilterOnlyAbortsMatchingKeepAlive) {
+  SetUseHttps();
+  auto request_handlers =
+      RegisterRequestHandlers({"/beacon-primary", "/beacon-secondary"});
+  ASSERT_TRUE(server()->Start());
+
+  const GURL primary_url = server()->GetURL(kPrimaryHost, "/title1.html");
+  const GURL secondary_url = server()->GetURL(kSecondaryHost, "/title1.html");
+
+  // Start a stalled keepalive fetch on kPrimaryHost in the main shell.
+  ASSERT_TRUE(NavigateToURL(web_contents(), primary_url));
+  RenderFrameHostImplWrapper primary_rfh(current_frame_host());
+  DisableBackForwardCache(web_contents());
+  ASSERT_TRUE(ExecJs(web_contents(),
+                     "fetch('/beacon-primary', {keepalive: true})"
+                     ".catch(() => {});",
+                     content::EXECUTE_SCRIPT_NO_RESOLVE_PROMISES));
+  request_handlers[0]->WaitForRequest();
+
+  // Navigate to kSecondaryHost so kPrimaryHost unloads, then start a stalled
+  // keepalive fetch on kSecondaryHost.
+  ASSERT_TRUE(NavigateToURL(web_contents(), secondary_url));
+  ASSERT_TRUE(primary_rfh.WaitUntilRenderFrameDeleted());
+  ASSERT_TRUE(ExecJs(web_contents(),
+                     "window.secondaryFetch = "
+                     "fetch('/beacon-secondary', {keepalive: true})"
+                     ".then(r => r.text());",
+                     content::EXECUTE_SCRIPT_NO_RESOLVE_PROMISES));
+  request_handlers[1]->WaitForRequest();
+  ASSERT_EQ(loader_service()->NumLoadersForTesting(), 2u);
+
+  // Clear cookies only for kPrimaryHost.
+  auto filter_builder = BrowsingDataFilterBuilder::Create(
+      BrowsingDataFilterBuilder::Mode::kDelete);
+  filter_builder->AddRegisterableDomain(kPrimaryHost);
+  RemoveBrowsingDataAndWait(BrowsingDataRemover::DATA_TYPE_COOKIES,
+                            std::move(filter_builder));
+
+  // Only kPrimaryHost's loader should have been aborted.
+  EXPECT_EQ(loader_service()->NumLoadersForTesting(), 1u);
+
+  // Release both delayed responses with Set-Cookie headers.
+  request_handlers[0]->Send(
+      "HTTP/1.1 200 OK\r\n"
+      "Set-Cookie: primary_cookie=1; Path=/; Max-Age=3600\r\n"
+      "Content-Length: 0\r\n"
+      "\r\n");
+  request_handlers[0]->Done();
+
+  request_handlers[1]->Send(
+      "HTTP/1.1 200 OK\r\n"
+      "Set-Cookie: secondary_cookie=1; Path=/; Max-Age=3600\r\n"
+      "Content-Length: 6\r\n"
+      "\r\n"
+      "Acked!");
+  request_handlers[1]->Done();
+
+  // kSecondaryHost's keepalive request should complete and store its cookie,
+  // while kPrimaryHost's cookie must not be stored.
+  EXPECT_EQ("Acked!", EvalJs(web_contents(), "window.secondaryFetch"));
+  EXPECT_EQ("secondary_cookie=1",
+            GetCookies(web_contents()->GetBrowserContext(), secondary_url));
+  EXPECT_EQ("", GetCookies(web_contents()->GetBrowserContext(), primary_url));
+}
+
+// Verifies that an in-flight keepalive request belonging to a page stored in
+// BackForwardCache is also aborted when clearing cookies.
+IN_PROC_BROWSER_TEST_F(KeepAliveURLClearBrowsingDataBrowserTest,
+                       ClearCookiesAbortsKeepAliveFromBFCachedPage) {
+  SetUseHttps();
+  auto request_handler =
+      std::move(RegisterRequestHandlers({kKeepAliveEndpoint})[0]);
+  ASSERT_TRUE(server()->Start());
+
+  const GURL page_url = server()->GetURL(kPrimaryHost, "/title1.html");
+  ASSERT_TRUE(NavigateToURL(web_contents(), page_url));
+  RenderFrameHostImplWrapper rfh_1(current_frame_host());
+
+  ASSERT_TRUE(ExecJs(web_contents(),
+                     JsReplace("fetch($1, {keepalive: true}).catch(() => {});",
+                               kKeepAliveEndpoint),
+                     content::EXECUTE_SCRIPT_NO_RESOLVE_PROMISES));
+  request_handler->WaitForRequest();
+  ASSERT_EQ(loader_service()->NumLoadersForTesting(), 1u);
+
+  // Navigate away so `rfh_1` enters BackForwardCache (its loader stays in
+  // `loader_receivers_` rather than `disconnected_loaders_`).
+  ASSERT_TRUE(NavigateToURL(web_contents(), GetCrossOriginPageURL()));
+  ASSERT_TRUE(rfh_1->IsInBackForwardCache());
+  ASSERT_EQ(loader_service()->NumLoadersForTesting(), 1u);
+
+  // Clear cookies (which does not evict non-no-store BFCache entries).
+  RemoveBrowsingDataAndWait(BrowsingDataRemover::DATA_TYPE_COOKIES);
+
+  // The keepalive loader must still be aborted.
+  EXPECT_EQ(loader_service()->NumLoadersForTesting(), 0u);
+
+  request_handler->Send(
+      "HTTP/1.1 200 OK\r\n"
+      "Set-Cookie: session=bfcache_secret; Path=/; Max-Age=3600\r\n"
+      "Content-Length: 0\r\n"
+      "\r\n");
+  request_handler->Done();
+
+  EXPECT_EQ("", GetCookies(web_contents()->GetBrowserContext(), page_url));
+}
+
+// Verifies that a keepalive response carrying Clear-Site-Data headers for
+// cookies and cache does not abort itself.
+IN_PROC_BROWSER_TEST_F(KeepAliveURLClearBrowsingDataBrowserTest,
+                       ClearSiteDataOnKeepAliveResponseDoesNotAbortRequest) {
+  SetUseHttps();
+  auto request_handler =
+      std::move(RegisterRequestHandlers({kKeepAliveEndpoint})[0]);
+  ASSERT_TRUE(server()->Start());
+
+  const GURL page_url = server()->GetURL(kPrimaryHost, "/title1.html");
+  ASSERT_TRUE(SetCookie(web_contents()->GetBrowserContext(), page_url,
+                        "existing=1; Path=/"));
+  ASSERT_EQ("existing=1",
+            GetCookies(web_contents()->GetBrowserContext(), page_url));
+
+  ASSERT_TRUE(NavigateToURL(web_contents(), page_url));
+  ASSERT_TRUE(ExecJs(web_contents(),
+                     JsReplace("window.fetchPromise = "
+                               "fetch($1, {keepalive: true})"
+                               ".then(r => r.text());",
+                               kKeepAliveEndpoint),
+                     content::EXECUTE_SCRIPT_NO_RESOLVE_PROMISES));
+  request_handler->WaitForRequest();
+
+  request_handler->Send(
+      "HTTP/1.1 200 OK\r\n"
+      "Clear-Site-Data: \"cookies\", \"cache\"\r\n"
+      "Content-Type: text/plain\r\n"
+      "Content-Length: 6\r\n"
+      "\r\n"
+      "Acked!");
+  request_handler->Done();
+
+  // The keepalive request itself should succeed, while pre-existing cookies
+  // are cleared by the Clear-Site-Data header.
+  EXPECT_EQ("Acked!", EvalJs(web_contents(), "window.fetchPromise"));
+  EXPECT_EQ("", GetCookies(web_contents()->GetBrowserContext(), page_url));
 }
 
 }  // namespace content

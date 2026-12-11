@@ -59,7 +59,6 @@
 #include "components/omnibox/common/input_state.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/sessions/core/session_id.h"
-#include "components/tabs/public/tab_handle_factory.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/url_deduplication/url_deduplication_helper.h"
 #include "content/public/browser/navigation_controller.h"
@@ -284,7 +283,15 @@ ContextualTasksComposeboxHandler::ContextualTasksComposeboxHandler(
 }
 
 ContextualTasksComposeboxHandler::~ContextualTasksComposeboxHandler() {
+  ResetFileDialog();
   web_ui_interface_->SetComposeboxHandler(nullptr);
+}
+
+void ContextualTasksComposeboxHandler::ResetFileDialog() {
+  if (file_dialog_) {
+    scoped_refptr<ui::SelectFileDialog> dialog = std::move(file_dialog_);
+    dialog->ListenerDestroyed();
+  }
 }
 
 void ContextualTasksComposeboxHandler::MarkContextUploadFinished(
@@ -457,6 +464,17 @@ void ContextualTasksComposeboxHandler::CreateAndSendQueryMessage(
 #endif
   std::optional<base::Uuid> task_id = web_ui_interface_->GetTaskId();
 
+  // Drop any delayed tabs that closed or do not belong to `profile_` before
+  // checking `IsAnyContextUploading()` or taking the early-return path below.
+  std::erase_if(delayed_tabs_, [this](const auto& pair) {
+    tabs::TabInterface* const tab = GetTabForProfile(pair.second);
+    if (!tab || !tab->GetContents()) {
+      pending_delayed_tab_ids_.erase(pair.second);
+      return true;
+    }
+    return false;
+  });
+
   bool is_only_visual_selection =
       has_visual_selection && !IsAnyContextUploading() && session_handle &&
       session_handle->GetUploadedContextTokens().empty();
@@ -510,6 +528,7 @@ void ContextualTasksComposeboxHandler::CreateAndSendQueryMessage(
 
   std::vector<contextual_tasks::QueryContextualizer::TabId>
       tabs_to_force_contextualize;
+  tabs_to_force_contextualize.reserve(delayed_tabs_.size());
   for (const auto& [token, tab_id] : delayed_tabs_) {
     tabs_to_force_contextualize.push_back(tab_id);
   }
@@ -609,6 +628,11 @@ std::vector<int32_t> ContextualTasksComposeboxHandler::GetSelectedTabIds()
   std::vector<int32_t> tab_ids =
       ContextualSearchboxHandler::GetSelectedTabIds();
   for (const auto& [token, tab_id] : delayed_tabs_) {
+    tabs::TabInterface* const tab =
+        contextual_tasks::GetTabForProfile(tab_id, profile_);
+    if (!tab || !tab->GetContents()) {
+      continue;
+    }
     tab_ids.push_back(tab_id);
   }
   return tab_ids;
@@ -896,19 +920,12 @@ void ContextualTasksComposeboxHandler::CacheSubmittedTabsFromSessionHandle() {
          file_info.mime_type == lens::MimeType::kAnnotatedPageContent) &&
         (file_info.tab_url.has_value() || file_info.tab_title.has_value())) {
       searchbox::mojom::TabInfoPtr tab_info = searchbox::mojom::TabInfo::New();
-      int32_t tab_id = 0;
+      int32_t tab_id = tabs::TabHandle::NullValue;
       if (file_info.tab_session_id.has_value()) {
-        tab_id =
-            tabs::SessionMappedTabHandleFactory::GetInstance()
-                .GetHandleForSessionId(file_info.tab_session_id.value().id());
-        // In case the tab is not mapped.
-        if (tab_id == tabs::TabHandle::NullValue &&
-            SessionID::IsValidValue(file_info.tab_session_id.value().id())) {
-          tab_id = file_info.tab_session_id.value().id();
-        }
+        tab_id = contextual_tasks::ResolveRestoredTabIdForProfile(
+            file_info.tab_session_id.value().id(), profile_);
       }
-      tab_info->tab_id =
-          SessionID::IsValidValue(tab_id) ? tab_id : tabs::TabHandle::NullValue;
+      tab_info->tab_id = tab_id;
       tab_info->title = file_info.tab_title.value_or("");
       tab_info->url = file_info.tab_url.value_or(GURL());
 
@@ -919,7 +936,7 @@ void ContextualTasksComposeboxHandler::CacheSubmittedTabsFromSessionHandle() {
             existing->tab_id != tabs::TabHandle::NullValue) {
           return existing->tab_id == tab_info->tab_id;
         }
-        return existing->url == tab_info->url;
+        return !tab_info->url.is_empty() && existing->url == tab_info->url;
       });
       submitted_tabs.push_back(std::move(tab_info));
     }
@@ -1007,12 +1024,17 @@ void ContextualTasksComposeboxHandler::ContinueCreateAndSendQueryMessage(
 }
 
 void ContextualTasksComposeboxHandler::HandleFileUpload(bool is_image) {
+  if (file_dialog_) {
+    return;
+  }
+
   content::WebContents* web_contents = web_ui_interface_->GetWebUIWebContents();
   gfx::NativeWindow parent_window = web_contents->GetTopLevelNativeWindow();
 
+  file_dialog_ = ui::SelectFileDialog::Create(
+      this, std::make_unique<ChromeSelectFilePolicy>(web_contents));
   if (!file_dialog_) {
-    file_dialog_ = ui::SelectFileDialog::Create(
-        this, std::make_unique<ChromeSelectFilePolicy>(web_contents));
+    return;
   }
 
   ui::SelectFileDialog::FileTypeInfo file_types;
@@ -1025,13 +1047,13 @@ void ContextualTasksComposeboxHandler::HandleFileUpload(bool is_image) {
   }
   file_types.include_all_files = true;
 
-  const GURL upload_destination(lens::features::GetLensComposeboxEndpointUrl());
+  upload_destination_ = GURL(lens::features::GetLensComposeboxEndpointUrl());
   file_dialog_->SelectFile(ui::SelectFileDialog::SELECT_OPEN_MULTI_FILE,
                            /*title=*/std::u16string(),
                            /*default_path=*/base::FilePath(), &file_types,
                            /*file_type_index=*/0,
                            /*default_extension=*/base::FilePath::StringType(),
-                           parent_window, &upload_destination);
+                           parent_window, &upload_destination_);
 }
 
 void ContextualTasksComposeboxHandler::FileSelected(
@@ -1085,7 +1107,7 @@ void ContextualTasksComposeboxHandler::MultiFilesSelected(
         base::BindOnce(&ContextualTasksComposeboxHandler::OnFileRead,
                        weak_factory_.GetWeakPtr()));
   }
-  file_dialog_.reset();
+  ResetFileDialog();
 }
 
 void ContextualTasksComposeboxHandler::AddFileContextFromBytes(
@@ -1180,7 +1202,7 @@ void ContextualTasksComposeboxHandler::AddFileContext(
 }
 
 void ContextualTasksComposeboxHandler::FileSelectionCanceled() {
-  file_dialog_.reset();
+  ResetFileDialog();
 }
 
 void ContextualTasksComposeboxHandler::AddTabContext(
@@ -1196,16 +1218,16 @@ void ContextualTasksComposeboxHandler::AddTabContext(
     return;
   }
 
-  if (!contextual_search::ContextualSearchService::IsContextSharingEnabled(
+  if (!profile_ ||
+      !contextual_search::ContextualSearchService::IsContextSharingEnabled(
           profile_->GetPrefs())) {
     std::move(callback).Run(base::unexpected(
         contextual_search::ContextUploadErrorType::kBrowserProcessingError));
     return;
   }
 
-  const tabs::TabHandle handle = tabs::TabHandle(tab_id);
-  tabs::TabInterface* const tab = handle.Get();
-  if (!tab || tab->GetProfile() != profile_) {
+  tabs::TabInterface* const tab = GetTabForProfile(tab_id);
+  if (!tab || !tab->GetContents()) {
     std::move(callback).Run(base::unexpected(
         contextual_search::ContextUploadErrorType::kBrowserProcessingError));
     return;
@@ -1232,10 +1254,11 @@ void ContextualTasksComposeboxHandler::AddTabContext(
     return;
   }
 
-  // The tab was explicitly added by the user. Hence remove the URL from the
-  // blocklist.
-  web_ui_interface_->GetAutoSuggestionManager()->OnTabContextAdded(
-      tab->GetContents()->GetLastCommittedURL(), tab->IsActivated());
+  if (!lens::TabContextualizationController::From(tab)) {
+    std::move(callback).Run(base::unexpected(
+        contextual_search::ContextUploadErrorType::kBrowserProcessingError));
+    return;
+  }
 
   auto* contextual_session_handle = GetContextualSessionHandle();
   if (!contextual_session_handle) {
@@ -1243,6 +1266,11 @@ void ContextualTasksComposeboxHandler::AddTabContext(
         contextual_search::ContextUploadErrorType::kBrowserProcessingError));
     return;
   }
+
+  // The tab was explicitly added by the user. Hence remove the URL from the
+  // blocklist.
+  web_ui_interface_->GetAutoSuggestionManager()->OnTabContextAdded(
+      tab->GetContents()->GetLastCommittedURL(), tab->IsActivated());
 
   // Associate the tab with the task as soon as it is attached as context.
   auto task_id = web_ui_interface_->GetTaskId();
@@ -1334,15 +1362,40 @@ void ContextualTasksComposeboxHandler::HandleLensButtonClick() {
       }
     }
     controller->SetThumbnailCreatedCallback(base::BindRepeating(
-        &ContextualTasksComposeboxHandler::OnLensThumbnailCreated,
-        weak_factory_.GetWeakPtr()));
+        &ContextualTasksComposeboxHandler::OnLensThumbnailCreatedForController,
+        weak_factory_.GetWeakPtr(), controller->GetWeakPtr()));
     controller->OpenLensOverlay(
         lens::LensOverlayInvocationSource::kContextualTasksComposebox);
   }
 }
 
+void ContextualTasksComposeboxHandler::OnLensThumbnailCreatedForController(
+    base::WeakPtr<LensSearchController> source_controller,
+    const std::string& thumbnail_data) {
+  if (!source_controller ||
+      source_controller.get() != GetLensSearchController()) {
+    return;
+  }
+  OnLensThumbnailCreated(thumbnail_data);
+}
+
 void ContextualTasksComposeboxHandler::OnLensThumbnailCreated(
     const std::string& thumbnail_data) {
+  // Lens will handle the creation of the interaction request needed for this
+  // context. Add the visual selection to the composebox UI. The overlay token
+  // is needed to ensure that the visual selection is associated with the
+  // correct viewport upload. Check Lens state before modifying any existing
+  // visual selection, as the active tab or overlay may have changed before this
+  // callback ran.
+  auto* controller = GetLensSearchController();
+  auto* query_router = controller ? controller->query_router() : nullptr;
+  std::optional<base::UnguessableToken> overlay_token =
+      query_router ? query_router->overlay_tab_context_file_token()
+                   : std::nullopt;
+  if (!overlay_token.has_value()) {
+    return;
+  }
+
   searchbox::mojom::SelectedFileInfoPtr file_info =
       searchbox::mojom::SelectedFileInfo::New();
   file_info->file_name = "Visual Selection";
@@ -1357,21 +1410,10 @@ void ContextualTasksComposeboxHandler::OnLensThumbnailCreated(
         contextual_search::ContextUploadStatus::kUploadReplaced, std::nullopt);
   }
 
-  // Lens will handle the creation of the interaction request needed for this
-  // context. Add the visual selection to the composebox UI. The overlay token
-  // is needed to ensure that the visual selection is associated with the
-  // correct viewport upload.
-  auto* controller = GetLensSearchController();
-  CHECK(controller);
-  CHECK(controller->query_router());
-  CHECK(
-      controller->query_router()->overlay_tab_context_file_token().has_value());
-  base::UnguessableToken overlay_token =
-      controller->query_router()->overlay_tab_context_file_token().value();
   AddFileContextFromBrowser(
       std::move(file_info),
       base::BindOnce(&ContextualTasksComposeboxHandler::OnVisualSelectionAdded,
-                     weak_factory_.GetWeakPtr(), overlay_token));
+                     weak_factory_.GetWeakPtr(), *overlay_token));
 }
 
 // Only runs for non-delayed context. DeleteContext here runs
@@ -1566,12 +1608,17 @@ ContextualTasksComposeboxHandler::GetLensSearchController() const {
     return nullptr;
   }
 
-  if (auto* controller = LensSearchController::FromTabWebContents(
-          TabListInterface::From(browser)->GetActiveTab()->GetContents());
-      controller) {
-    return controller;
+  auto* tab_list = TabListInterface::From(browser);
+  if (!tab_list) {
+    return nullptr;
   }
-  return nullptr;
+
+  auto* active_tab = tab_list->GetActiveTab();
+  if (!active_tab) {
+    return nullptr;
+  }
+
+  return LensSearchController::From(active_tab);
 }
 
 std::optional<base::UnguessableToken>
@@ -1646,7 +1693,11 @@ bool ContextualTasksComposeboxHandler::ShouldForceAllowTabSuggestion(
   if (!browser) {
     return false;
   }
-  auto* active_tab = TabListInterface::From(browser)->GetActiveTab();
+  auto* tab_list = TabListInterface::From(browser);
+  if (!tab_list) {
+    return false;
+  }
+  auto* active_tab = tab_list->GetActiveTab();
   if (!active_tab) {
     return false;
   }

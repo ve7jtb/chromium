@@ -357,11 +357,6 @@ BASE_FEATURE(kDCompTripleBufferVideoSwapChain,
 BASE_FEATURE(kDirectCompositionSoftwareOverlays,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
-// Adjust the letterbox video size and position to the center of the screen so
-// that DWM power optimization can be turned on.
-BASE_FEATURE(kDirectCompositionLetterboxVideoOptimization,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
 // Remove the topmost desktop plane for Media Foundation full screen
 // letterboxing. This is a kill switch for the desktop plane removal
 // optimization for Media Foundation Renderer, which should be enabled by
@@ -420,8 +415,10 @@ BASE_FEATURE(kSkipVulkanBlocklist,
 // native implementation if --use-vulkan flag is not used. Otherwise
 // --use-vulkan will be followed.
 // Note Android WebView uses kWebViewDrawFunctorUsesVulkan instead of this.
+// TODO(crbug.com/40194695): Enable on arm64 Fuchsia once QEMU switches off
+// headless SwiftShader.
 BASE_FEATURE(kVulkan,
-#if BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_ANDROID) || (BUILDFLAG(IS_FUCHSIA) && defined(ARCH_CPU_X86_64))
              base::FEATURE_ENABLED_BY_DEFAULT
 #else
              base::FEATURE_DISABLED_BY_DEFAULT

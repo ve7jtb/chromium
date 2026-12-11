@@ -172,9 +172,6 @@ extra_kv = { allow_unsafe = true }
 [crate.base64.extra_kv]
 allow_unsafe = true
 
-[crate.better_any]
-extra_kv = { allow_unsafe = true }
-
 [crate.bincode]
 group = 'test'
 extra_kv = { allow_unsafe = true }
@@ -698,6 +695,9 @@ extra_kv = { allow_unsafe = true }
 [crate.log.extra_kv]
 allow_unsafe = true
 
+[crate.lz4_flex]
+extra_kv = { allow_unsafe = false }
+
 [crate.mach2]
 extra_kv = { allow_unsafe = false }
 
@@ -1060,7 +1060,8 @@ extra_kv = { allow_unsafe = false }
 
 [crate.timezone_provider]
 extra_input_roots = ["**/*.data"]
-extra_kv = { allow_unsafe = true }
+remove_vendored_files = ["src/data/iana_normalizer.rs.data"]
+extra_kv = { allow_unsafe = true, extra_deps = ["//third_party/rust/icu4x_data:temporal"] }
 
 [crate.tinystr.extra_kv]
 allow_unsafe = true

@@ -55,6 +55,7 @@
 #include "chrome/browser/search/search.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/signin/signin_ui_util.h"
+#include "chrome/browser/ssl/stateful_ssl_host_state_delegate_factory.h"
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/browser/translate/chrome_translate_client.h"
 #include "chrome/browser/ui/hats/hats_service.h"
@@ -69,6 +70,7 @@
 #include "chrome/browser/ui/webauthn/authenticator_request_window.h"
 #include "chrome/common/channel_info.h"
 #include "chrome/grit/generated_resources.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/autofill/content/browser/content_autofill_client.h"
 #include "components/autofill/content/browser/renderer_data_validation.h"
 #include "components/autofill/content/browser/renderer_forms_from_browser_form.h"
@@ -129,6 +131,7 @@
 #include "components/prefs/pref_service.h"
 #include "components/profile_metrics/browser_profile_type.h"
 #include "components/safe_browsing/buildflags.h"
+#include "components/security_interstitials/content/stateful_ssl_host_state_delegate.h"
 #include "components/sessions/content/content_record_password_state.h"
 #include "components/signin/public/base/signin_metrics.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
@@ -261,6 +264,45 @@ namespace {
 constexpr char kPasswordBreachEntryTrigger[] = "PASSWORD_ENTRY";
 #endif
 
+// Returns true if `origin` is cryptographic and its host either had a TLS
+// certificate error allow exception granted or honored in this session, or
+// currently has an active certificate allow exception in `storage_partition`.
+bool HasCertErrorForOrigin(StatefulSSLHostStateDelegate& ssl_delegate,
+                           content::StoragePartition* storage_partition,
+                           const url::Origin& origin) {
+  return GURL::SchemeIsCryptographic(origin.scheme()) &&
+         (ssl_delegate.HadCertAllowExceptionInSession(origin.host(),
+                                                      storage_partition) ||
+          ssl_delegate.HasCertAllowException(origin.host(), storage_partition));
+}
+
+// Returns true if either the primary main frame's origin or the target `origin`
+// is cryptographic and is associated with a TLS certificate error allow
+// exception (active, or granted/honored earlier in this session). This covers
+// documents such as same-origin `blob:` or `about:blank` that inherit an HTTPS
+// origin without carrying the original `NavigationEntry`'s
+// `SSLStatus::cert_status`, as well as subframes and same-session popups whose
+// host had a certificate error exception.
+bool HasHostCertErrorState(content::WebContents& web_contents,
+                           Profile& profile,
+                           const url::Origin& origin) {
+  if (!base::FeatureList::IsEnabled(
+          password_manager::features::kPasswordBlockCertErrorExceptions)) {
+    return false;
+  }
+  StatefulSSLHostStateDelegate* ssl_delegate =
+      StatefulSSLHostStateDelegateFactory::GetForProfile(&profile);
+  if (!ssl_delegate) {
+    return false;
+  }
+  content::RenderFrameHost* main_frame = web_contents.GetPrimaryMainFrame();
+  content::StoragePartition* storage_partition =
+      main_frame->GetStoragePartition();
+  return HasCertErrorForOrigin(*ssl_delegate, storage_partition,
+                               main_frame->GetLastCommittedOrigin()) ||
+         HasCertErrorForOrigin(*ssl_delegate, storage_partition, origin);
+}
+
 // Returns true if the last committed primary main-frame page ran active
 // content that makes it unsafe to release credentials: content loaded with
 // certificate errors, or mixed content allowed by a user site setting.
@@ -346,6 +388,14 @@ void ChromePasswordManagerClient::BindPasswordGenerationDriver(
   if (!tab_helper) {
     return;
   }
+  // The `PasswordGenerationDriver` handlers that use a driver `CHECK` that
+  // `rfh` has a `ContentPasswordManagerDriver`. Drop the binding if the factory
+  // refuses to create one (e.g. PDF renderer processes or unsupported fenced
+  // frames).
+  if (!password_manager::ContentPasswordManagerDriver::GetForRenderFrameHost(
+          rfh)) {
+    return;
+  }
   tab_helper->password_generation_driver_receivers_.Bind(rfh,
                                                          std::move(receiver));
 }
@@ -391,7 +441,9 @@ bool ChromePasswordManagerClient::IsFillingEnabled(
     return false;
   }
 
-  const bool ssl_errors = net::IsCertStatusError(GetMainFrameCertStatus());
+  const bool ssl_errors =
+      net::IsCertStatusError(GetMainFrameCertStatus()) ||
+      HasHostCertErrorState(*web_contents(), *profile, origin);
   // Evaluated before `IsPasswordManagementEnabledForCurrentPage()`, which must
   // stay last in the `return` expressions below due to its Safe Browsing
   // delayed-warning observer side effect.
@@ -1661,7 +1713,8 @@ void ChromePasswordManagerClient::AutomaticGenerationAvailable(
       password_manager::ContentPasswordManagerDriver::GetForRenderFrameHost(
           &rfh);
   // This method is called over Mojo via a RenderFrameHostReceiverSet; the
-  // current target frame must be live.
+  // current target frame must be live and have a driver (verified in
+  // `BindPasswordGenerationDriver()`).
   CHECK(driver);
   // This guards against possibility that generation was available on page load
   // but later became unavailable due to inability to save passwords.
@@ -1758,7 +1811,8 @@ void ChromePasswordManagerClient::PresaveGeneratedPassword(
 #endif  // !BUILDFLAG(IS_ANDROID)
 
   // This method is called over Mojo via a RenderFrameHostReceiverSet; the
-  // current target frame must be live.
+  // current target frame must be live and have a driver (verified in
+  // `BindPasswordGenerationDriver()`).
   CHECK(driver);
   password_manager_.OnPresaveGeneratedPassword(
       driver,
@@ -1782,7 +1836,8 @@ void ChromePasswordManagerClient::PasswordNoLongerGenerated(
       password_manager::ContentPasswordManagerDriver::GetForRenderFrameHost(
           &rfh);
   // This method is called over Mojo via a RenderFrameHostReceiverSet; the
-  // current target frame must be live.
+  // current target frame must be live and have a driver (verified in
+  // `BindPasswordGenerationDriver()`).
   CHECK(driver);
   password_manager_.OnPasswordNoLongerGenerated(
       driver,
@@ -1821,7 +1876,8 @@ void ChromePasswordManagerClient::ShowPasswordEditingPopup(
       password_manager::ContentPasswordManagerDriver::GetForRenderFrameHost(
           &rfh);
   // This method is called over Mojo via a RenderFrameHostReceiverSet; the
-  // current target frame must be live.
+  // current target frame must be live and have a driver (verified in
+  // `BindPasswordGenerationDriver()`).
   CHECK(driver);
 
   gfx::RectF element_bounds_in_screen_space =
@@ -1967,7 +2023,7 @@ ChromePasswordManagerClient::GetUndoPasswordChangeController() {
   return &undo_password_change_controller_;
 }
 
-bool ChromePasswordManagerClient::IsActorTaskActive() {
+bool ChromePasswordManagerClient::IsActorTaskActive() const {
   actor::ActorKeyedService* actor_service =
       actor::ActorKeyedService::Get(GetProfile());
   if (!actor_service) {
@@ -1976,6 +2032,14 @@ bool ChromePasswordManagerClient::IsActorTaskActive() {
 
   return actor_service->GetActingActorTaskForWebContents(web_contents()) !=
          nullptr;
+}
+
+bool ChromePasswordManagerClient::HasActorTaskOnTab() const {
+  actor::ActorKeyedService* actor_service =
+      actor::ActorKeyedService::Get(GetProfile());
+  return actor_service && actor_service->GetActiveTasksCount() > 0 &&
+         actor_service->GetTaskFromActorSurface(
+             actor::ActorSurfaceHandle::From(web_contents())) != nullptr;
 }
 
 ChromePasswordManagerClient::ChromePasswordManagerClient(

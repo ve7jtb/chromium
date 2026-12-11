@@ -1082,10 +1082,8 @@ class GeminiContainerMediatorTabHelperObserver
   [self.containerHandler
       setAssistantContainerGrabberHidden:!containerUIState.hasGrabber
                                 animated:YES];
-  // TODO(crbug.com/591851941): Switching to Live, starting a new chat or
-  // cancelling a response clears `actuating` while the task still runs, which
-  // shows the input plate again.
   ios::provider::SetShouldShowInputPlate(containerUIState.InputPlateVisible());
+  ios::provider::SetShouldShowHeader(containerUIState.HeaderVisible());
 }
 
 #pragma mark - GeminiContainerMutator

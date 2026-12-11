@@ -38,6 +38,7 @@ achuith@chromium.org
 tby@chromium.org
 jimmyxgong@chromium.org
 junis@google.com
+bzielinski@google.com
 # ash_growth
 wutao@chromium.com
 # assistant
@@ -190,9 +191,6 @@ dfried@chromium.org
 nigeltao@chromium.org
 # fingerprint
 hcyang@google.com
-# fingerprinting_protection
-rizvis@google.com
-thesalsa@google.com
 # gcm
 peter@chromium.org
 rushans@google.com
@@ -278,6 +276,7 @@ crisrael@google.com
 dclasson@google.com
 hansberry@chromium.org
 # net
+aymanm@google.com
 csharrison@chromium.org
 dschinazi@chromium.org
 nidhijaju@chromium.org
@@ -410,6 +409,7 @@ leimy@chromium.org
 andreaxg@google.com
 basiaz@google.com
 iwells@google.com
+christianjaime@google.com
 # renderer4
 schenney@chromium.org
 # renderer
@@ -543,4 +543,6 @@ alcooper@chromium.org
 # Custom: not in any subdirectory
 lyf@chromium.org
 pwnall@chromium.org
+rizvis@google.com
+thesalsa@google.com
 victorvianna@google.com

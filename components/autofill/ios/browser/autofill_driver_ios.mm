@@ -200,6 +200,7 @@ AutofillDriverIOS::AutofillDriverIOS(
     base::PassKey<AutofillDriverIOSFactory> pass_key)
     : web_state_(web_state),
       web_frame_id_(web_frame ? web_frame->GetFrameId() : ""),
+      is_main_frame_(web_frame && web_frame->IsMainFrame()),
       bridge_(bridge),
       client_(*client),
       manager_(std::make_unique<BrowserAutofillManager>(this)),
@@ -247,6 +248,10 @@ std::optional<LocalFrameToken> AutofillDriverIOS::Resolve(FrameToken query) {
 
 AutofillDriverIOS* AutofillDriverIOS::GetParent() {
   return parent_.get();
+}
+
+bool AutofillDriverIOS::IsMain() const {
+  return is_main_frame_;
 }
 
 bool AutofillDriverIOS::IsActive() const {
@@ -334,13 +339,9 @@ void AutofillDriverIOS::ApplyFieldAction(
     mojom::ActionPersistence action_persistence,
     const FieldGlobalId& field_id,
     const std::u16string& value) {
-  bool handled = false;
-  auto callback = [&handled](AutofillDriver& driver,
-                             mojom::FieldActionType action_type,
-                             mojom::ActionPersistence action_persistence,
-                             FieldRendererId field,
-                             const std::u16string& value) {
-    handled = true;
+  auto callback = [](AutofillDriver& driver, mojom::FieldActionType action_type,
+                     mojom::ActionPersistence action_persistence,
+                     FieldRendererId field, const std::u16string& value) {
     // For now, only support filling.
     switch (action_persistence) {
       case mojom::ActionPersistence::kFill: {
@@ -357,22 +358,6 @@ void AutofillDriverIOS::ApplyFieldAction(
   };
   router_->ApplyFieldAction(callback, action_type, action_persistence, field_id,
                             value);
-  // If the frame was not registered in `FormForest` (e.g. for standalone
-  // contenteditable elements without standard HTML forms), find the matching
-  // driver and apply the action directly.
-  if (!handled &&
-      action_type == mojom::FieldActionType::kReplaceSelectionForAtMemory &&
-      base::FeatureList::IsEnabled(kAutofillSupportContentEditableIos)) {
-    if (field_id.frame_token == GetFrameToken()) {
-      callback(*this, action_type, action_persistence, field_id.renderer_id,
-               value);
-    } else if (AutofillDriverIOS* driver =
-                   AutofillDriverIOS::FromWebStateAndLocalFrameToken(
-                       web_state_, field_id.frame_token)) {
-      callback(*driver, action_type, action_persistence, field_id.renderer_id,
-               value);
-    }
-  }
 }
 
 void AutofillDriverIOS::ExtractFormWithField(
@@ -408,10 +393,11 @@ void AutofillDriverIOS::ExtractFormWithField(
             },
             field_renderer_id, std::move(renderer_form_handler));
 
+        // Use the batcher so `completion_handler` doesn't outlive `source`
+        // while the fetch is in flight.
         auto& source = static_cast<AutofillDriverIOS&>(request_target);
-        [source.bridge_ fetchFormsFiltered:std::nullopt
-                                   inFrame:source.web_frame()
-                         completionHandler:std::move(completion_handler)];
+        source.document_scan_batcher_.PushRequestAndRun(
+            std::move(completion_handler));
       },
       field_id, WithNewVersion(std::move(final_handler)));
 }
@@ -552,7 +538,8 @@ void AutofillDriverIOS::ExtractLabeledTextNodeValue(
 
 void AutofillDriverIOS::LoadCustomFormControlScript(
     const std::string& script,
-    base::OnceCallback<void(bool success)> callback) {
+    base::OnceCallback<void(mojom::CustomFormControlOperationResult)>
+        callback) {
   NOTIMPLEMENTED();
 }
 
@@ -690,16 +677,33 @@ void AutofillDriverIOS::FormSubmitted(
     manager.OnFormSubmitted(WithNewVersion(updated_form ? *updated_form : form),
                             submission_source,
                             /*pass_key=*/{});
-    if (UseXhrFix()) {
-      // Clear the last interacted form on the child frames to not trigger
-      // XHR again in case there were some interactions with forms in these
-      // frames prior to submission. This is to avoid spamming submits.
-      for (const auto& remote_token : form.child_frames()) {
-        if (std::optional<LocalFrameToken> local_token =
-                driver.Resolve(remote_token.token)) {
-          if (AutofillDriverIOS* child_driver =
-                  FromWebStateAndLocalFrameToken(webstate_ptr, *local_token)) {
-            child_driver->ClearLastInteractedForm();
+    if (UseXhrFix() && !form.child_frames().empty()) {
+      if (base::FeatureList::IsEnabled(
+              kAutofillClearLastInteractedFormInAllFramesIos)) {
+        // Clear the last interacted form of every frame that has a field in
+        // the submitted form, so that none of these frames submits the form
+        // again, covering frames nested deeper than the child frames of the
+        // root form.
+        const auto frames_in_form = base::MakeFlatSet<LocalFrameToken>(
+            form.fields(), /*comp=*/{}, &FormFieldData::host_frame);
+        for (LocalFrameToken frame_token : frames_in_form) {
+          if (AutofillDriverIOS* frame_driver =
+                  FromWebStateAndLocalFrameToken(webstate_ptr, frame_token)) {
+            frame_driver->ClearLastInteractedForm();
+          }
+        }
+      } else {
+        // Clear the last interacted form on the child frames to not trigger
+        // XHR again in case there were some interactions with forms in these
+        // frames prior to submission. This is to avoid spamming submits.
+        for (const auto& remote_token : form.child_frames()) {
+          if (std::optional<LocalFrameToken> local_token =
+                  driver.Resolve(remote_token.token)) {
+            if (AutofillDriverIOS* child_driver =
+                    FromWebStateAndLocalFrameToken(webstate_ptr,
+                                                   *local_token)) {
+              child_driver->ClearLastInteractedForm();
+            }
           }
         }
       }

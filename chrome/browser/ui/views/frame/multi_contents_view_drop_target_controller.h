@@ -17,6 +17,7 @@
 #include "components/prefs/pref_change_registrar.h"
 #include "ui/base/interaction/element_identifier.h"
 #include "ui/views/view.h"
+#include "url/gurl.h"
 
 namespace content {
 struct DropData;
@@ -54,8 +55,9 @@ class MultiContentsViewDropTargetController final
    public:
     virtual ~DropDelegate() = default;
 
-    // Handles links that are dropped on the view.
-    virtual void HandleLinkDrop(MultiContentsDropTargetView::DropSide side,
+    // Handles links that are dropped on the view. Returns whether a new split
+    // view was created.
+    virtual bool HandleLinkDrop(MultiContentsDropTargetView::DropSide side,
                                 const ui::DropTargetEvent& event) = 0;
 
     // Handles tabs that are dropped on the view.
@@ -93,6 +95,10 @@ class MultiContentsViewDropTargetController final
   void OnWebContentsDragExit();
   void OnWebContentsDragEnded();
 
+  // Cancels any pending drop target timers and immediately hides the drop
+  // target view.
+  void ResetDropTarget();
+
   // MultiContentsDropTargetView::DragDelegate:
   bool GetDropFormats(int* formats,
                       std::set<ui::ClipboardFormatType>* format_types) override;
@@ -109,6 +115,10 @@ class MultiContentsViewDropTargetController final
       TabStripModel* tab_strip_model,
       const TabStripModelChange& change,
       const TabStripSelectionChange& selection) override;
+
+  // Returns the first droppable URL from `data`, or std::nullopt if no
+  // valid, allowed URL is present.
+  static std::optional<GURL> GetDroppableUrl(const ui::OSExchangeData& data);
 
   bool IsDropTimerRunningForTesting();
 

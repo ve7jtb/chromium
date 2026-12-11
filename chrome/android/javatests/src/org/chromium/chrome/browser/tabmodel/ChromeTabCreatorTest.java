@@ -44,6 +44,7 @@ import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
 import org.chromium.chrome.browser.tab.InterceptNavigationDelegateClientImpl;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabCreationState;
+import org.chromium.chrome.browser.tab.TabDestroyStatus;
 import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tab.TabSelectionType;
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
@@ -53,7 +54,6 @@ import org.chromium.chrome.test.transit.Journeys;
 import org.chromium.chrome.test.transit.page.WebPageStation;
 import org.chromium.chrome.test.util.ChromeTabUtils;
 import org.chromium.content_public.browser.LoadUrlParams;
-import org.chromium.content_public.browser.WebContents;
 import org.chromium.net.test.EmbeddedTestServer;
 import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.url.GURL;
@@ -661,11 +661,6 @@ public class ChromeTabCreatorTest {
                     }
 
                     @Override
-                    public WebContents getWebContents() {
-                        return null;
-                    }
-
-                    @Override
                     public ComponentName getComponentName() {
                         return null;
                     }
@@ -689,7 +684,9 @@ public class ChromeTabCreatorTest {
                     public void detachFromOriginalModel() {}
 
                     @Override
-                    public void destroy() {}
+                    public @TabDestroyStatus int destroy() {
+                        return TabDestroyStatus.NO_SHUTDOWN;
+                    }
                 };
 
         ThreadUtils.runOnUiThreadBlocking(

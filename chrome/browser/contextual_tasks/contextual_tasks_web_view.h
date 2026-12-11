@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_CONTEXTUAL_TASKS_CONTEXTUAL_TASKS_WEB_VIEW_H_
 #define CHROME_BROWSER_CONTEXTUAL_TASKS_CONTEXTUAL_TASKS_WEB_VIEW_H_
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -19,8 +20,10 @@
 #include "content/public/browser/media_stream_request.h"
 #include "content/public/browser/web_contents_delegate.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "third_party/blink/public/mojom/window_features/window_features.mojom-forward.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/base/mojom/window_open_disposition.mojom-forward.h"
 #include "ui/views/controls/webview/web_contents_delegate_views.h"
 #include "ui/views/view.h"
 
@@ -36,11 +39,8 @@ class WebContents;
 struct OpenURLParams;
 }  // namespace content
 
-namespace input {
-struct NativeWebKeyboardEvent;
-}  // namespace input
-
 class BrowserWindowInterface;
+class GURL;
 class InfoBarContainerView;
 class Profile;
 
@@ -67,6 +67,9 @@ class ContextualTasksWebView
   METADATA_HEADER(ContextualTasksWebView, views::View)
 
  public:
+  // Height of the top toolbar pane in DIPs.
+  static constexpr int kToolbarHeight = 46;
+
   // Configures a transparent base background and the theme-appropriate
   // preferred color scheme on `wc` for hosting in the Contextual Tasks side
   // panel, allowing the side panel's solid background to show through before
@@ -116,6 +119,7 @@ class ContextualTasksWebView
 
   // views::View:
   void AddedToWidget() override;
+  void RemovedFromWidget() override;
   void OnThemeChanged() override;
 
   // content::WebContentsDelegate:
@@ -128,12 +132,18 @@ class ContextualTasksWebView
       const content::OpenURLParams& params,
       base::OnceCallback<void(content::NavigationHandle&)>
           navigation_handle_callback) override;
+  content::WebContents* AddNewContents(
+      content::WebContents* source,
+      std::unique_ptr<content::WebContents> new_contents,
+      const GURL& target_url,
+      ui::mojom::WindowOpenDisposition disposition,
+      const blink::mojom::WindowFeatures& window_features,
+      bool user_gesture,
+      bool* was_blocked) override;
   void RunFileChooser(content::RenderFrameHost* render_frame_host,
                       scoped_refptr<content::FileSelectListener> listener,
                       const blink::mojom::FileChooserParams& params) override;
   std::optional<gfx::Rect> GetWindowBoundsInScreen() override;
-  bool HandleKeyboardEvent(content::WebContents* source,
-                           const input::NativeWebKeyboardEvent& event) override;
   void ContentsZoomChange(bool zoom_in) override;
   bool TakeFocus(content::WebContents* source, bool reverse) override;
 
@@ -209,6 +219,10 @@ class ContextualTasksWebView
   // `is_ghost_loader_visible_` and `is_error_page_visible_`.
   void UpdateScrimVisibility();
 
+  // Updates the ghost loader and toolbar AI state for a pending navigation or
+  // redirect to `url`.
+  void UpdateGhostLoaderForPendingNavigation(const GURL& url);
+
   // Consumes and returns whether `source_rfh` has a valid transient user
   // activation or a recent unconsumed browser-verified user interaction (when
   // Blink already consumed the transient activation before sending `OpenURL()`,
@@ -218,6 +232,11 @@ class ContextualTasksWebView
   // Returns whether a permission request chip or activity indicator chip is
   // currently visible in the side panel toolbar.
   bool IsPermissionChipVisible() const;
+
+  // Returns whether `web_contents` is visible in a widget-attached, active
+  // side panel and allowed to request media capture or Web Speech microphone
+  // access. Returns false if unattached or `web_contents` is `nullptr`.
+  bool IsMediaAccessAllowed(content::WebContents* web_contents) const;
 
   // The browser window interface associated with this view.
   raw_ptr<BrowserWindowInterface> browser_window_ = nullptr;

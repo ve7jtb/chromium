@@ -8,8 +8,10 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "base/base64.h"
 #include "base/command_line.h"
@@ -24,6 +26,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/test/bind.h"
+#include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_future.h"
@@ -31,7 +34,6 @@
 #include "base/threading/platform_thread.h"
 #include "build/build_config.h"
 #include "components/os_crypt/async/browser/test_utils.h"
-#include "components/webrtc/features.h"
 #include "mojo/public/cpp/system/functions.h"
 #include "net/base/features.h"
 #include "net/base/ip_address.h"
@@ -73,6 +75,7 @@
 #include "services/network/public/cpp/network_switches.h"
 #include "services/network/public/mojom/cookie_encryption_provider.mojom.h"
 #include "services/network/public/mojom/cookie_manager.mojom.h"
+#include "services/network/public/mojom/devtools_observer.mojom.h"
 #include "services/network/public/mojom/host_resolver.mojom.h"
 #include "services/network/public/mojom/net_log.mojom.h"
 #include "services/network/public/mojom/network_annotation_monitor.mojom.h"
@@ -180,74 +183,43 @@ TEST_F(NetworkServiceTest, DestroyingServiceDestroysContext) {
   run_loop.Run();
 }
 
-class NetworkServiceBoostIOThreadTest : public testing::Test {
- public:
-  void InitializeService(bool enable_feature) {
-    std::vector<base::test::FeatureRef> enabled_features;
-    std::vector<base::test::FeatureRef> disabled_features;
-    (enable_feature ? enabled_features : disabled_features)
-        .push_back(webrtc::features::kWebRTCBoostMediaIOThreads);
-    // The feature list must be initialized before TaskEnvironment starts
-    // ThreadPool threads that may query it.
-    scoped_feature_list_.InitWithFeatures(enabled_features, disabled_features);
-    task_environment_.emplace(base::test::TaskEnvironment::MainThreadType::IO);
-    // A non-null registry makes the service consider itself out-of-process,
-    // which is required for the boost to engage.
-    service_ = std::make_unique<NetworkService>(
-        std::make_unique<service_manager::BinderRegistry>(),
-        network_service_.BindNewPipeAndPassReceiver(),
-        /*delay_initialization_until_set_client=*/true);
-    service_->Initialize(mojom::NetworkServiceParams::New(),
-                         /*mock_network_change_notifier=*/true);
-  }
+// The network service should hold a thread type lease on the thread it runs
+// on while there are active peer-to-peer connections.
+TEST_F(NetworkServiceTest, BoostsIOThreadWithActiveP2PConnections) {
+  // Destroy the default in-process service before creating an out-of-process
+  // one, since NetworkService enforces a single instance per process.
+  DestroyService();
 
-  NetworkService* service() { return service_.get(); }
-
- private:
   // Constructing an out-of-process NetworkService installs a global Mojo
   // default process error handler; save and restore the previous handler so it
   // does not leak across tests in the same batch.
-  mojo::ScopedDefaultProcessErrorHandlerForTesting error_handler_{
+  mojo::ScopedDefaultProcessErrorHandlerForTesting error_handler{
       base::DoNothing()};
-  base::test::ScopedFeatureList scoped_feature_list_;
-  std::optional<base::test::TaskEnvironment> task_environment_;
-  mojo::Remote<mojom::NetworkService> network_service_;
-  std::unique_ptr<NetworkService> service_;
-};
+  mojo::Remote<mojom::NetworkService> network_service;
+  // A non-null registry makes the service consider itself out-of-process,
+  // which is required for the boost to engage.
+  auto service = std::make_unique<NetworkService>(
+      std::make_unique<service_manager::BinderRegistry>(),
+      network_service.BindNewPipeAndPassReceiver(),
+      /*delay_initialization_until_set_client=*/true);
+  service->Initialize(mojom::NetworkServiceParams::New(),
+                      /*mock_network_change_notifier=*/true);
 
-// The network service should hold a thread type lease on the thread it runs
-// on while there are active peer-to-peer connections, when
-// webrtc::features::kWebRTCBoostMediaIOThreads is enabled.
-TEST_F(NetworkServiceBoostIOThreadTest,
-       BoostsIOThreadWithActiveP2PConnections) {
-  InitializeService(/*enable_feature=*/true);
   EXPECT_FALSE(base::PlatformThread::CurrentThreadHasLeases());
 
-  service()->OnPeerToPeerConnectionsCountChange(1);
+  service->OnPeerToPeerConnectionsCountChange(1);
   EXPECT_TRUE(base::PlatformThread::CurrentThreadHasLeases());
   EXPECT_EQ(base::PlatformThread::GetCurrentThreadType(),
             base::ThreadType::kAudioProcessing);
 
   // The lease persists across non-zero count changes.
-  service()->OnPeerToPeerConnectionsCountChange(2);
+  service->OnPeerToPeerConnectionsCountChange(2);
   EXPECT_TRUE(base::PlatformThread::CurrentThreadHasLeases());
 
-  service()->OnPeerToPeerConnectionsCountChange(0);
+  service->OnPeerToPeerConnectionsCountChange(0);
   EXPECT_FALSE(base::PlatformThread::CurrentThreadHasLeases());
   EXPECT_EQ(base::PlatformThread::GetCurrentThreadType(),
             base::ThreadType::kDefault);
-}
-
-TEST_F(NetworkServiceBoostIOThreadTest, DoesNotBoostIOThreadWhenFeatureIsOff) {
-  InitializeService(/*enable_feature=*/false);
-
-  service()->OnPeerToPeerConnectionsCountChange(1);
-  EXPECT_FALSE(base::PlatformThread::CurrentThreadHasLeases());
-  EXPECT_EQ(base::PlatformThread::GetCurrentThreadType(),
-            base::ThreadType::kDefault);
-
-  service()->OnPeerToPeerConnectionsCountChange(0);
-  EXPECT_FALSE(base::PlatformThread::CurrentThreadHasLeases());
 }
 
 #if BUILDFLAG(IS_ANDROID)
@@ -1322,6 +1294,123 @@ static bool GetGlobalAllowSizeRandomizationForProxy() {
   return net::ClientSocketPoolManager::allow_size_randomization_for_proxy();
 }
 
+class TestDevToolsResponseRecordSink
+    : public mojom::DevToolsResponseRecordSink {
+ public:
+  struct ReceivedRecord {
+    RendererProcessId process_id;
+    std::string devtools_request_id;
+    GURL url;
+    mojom::DevToolsResponseRecordPtr record;
+  };
+
+  mojo::PendingRemote<mojom::DevToolsResponseRecordSink> Bind() {
+    return receiver_.BindNewPipeAndPassRemote();
+  }
+
+  void Reset() { receiver_.reset(); }
+
+  void OnResponseRecord(RendererProcessId process_id,
+                        const std::string& devtools_request_id,
+                        const GURL& url,
+                        mojom::DevToolsResponseRecordPtr record) override {
+    received_records_.push_back(
+        {process_id, devtools_request_id, url, std::move(record)});
+  }
+
+  void Flush() { receiver_.FlushForTesting(); }
+
+  const std::vector<ReceivedRecord>& received_records() const {
+    return received_records_;
+  }
+
+ private:
+  mojo::Receiver<mojom::DevToolsResponseRecordSink> receiver_{this};
+  std::vector<ReceivedRecord> received_records_;
+};
+
+TEST_F(NetworkServiceTest, SetDevToolsResponseRecordsEnabled) {
+  const RendererProcessId kRendererId(7);
+  const OriginatingProcessId kRenderer =
+      OriginatingProcessId::renderer(RendererProcessId(7));
+  const OriginatingProcessId kOtherRenderer =
+      OriginatingProcessId::renderer(RendererProcessId(8));
+
+  EXPECT_FALSE(service()->DevToolsResponseRecordsEnabled(kRenderer));
+  EXPECT_FALSE(service()->DevToolsResponseRecordsEnabled(
+      OriginatingProcessId::browser()));
+
+  // Without a sink, records stay disabled even if the process id is enabled.
+  service()->SetDevToolsResponseRecordsEnabled(kRendererId, true);
+  EXPECT_FALSE(service()->DevToolsResponseRecordsEnabled(kRenderer));
+
+  TestDevToolsResponseRecordSink sink;
+  service()->SetDevToolsResponseRecordSink(sink.Bind());
+  EXPECT_TRUE(service()->DevToolsResponseRecordsEnabled(kRenderer));
+  EXPECT_FALSE(service()->DevToolsResponseRecordsEnabled(kOtherRenderer));
+  EXPECT_FALSE(service()->DevToolsResponseRecordsEnabled(
+      OriginatingProcessId::browser()));
+
+  const GURL kUrl("https://example.test/resource");
+  auto record = mojom::DevToolsResponseRecord::New();
+  record->remote_endpoint = net::IPEndPoint(net::IPAddress(1, 2, 3, 4), 8443);
+  record->alpn_negotiated_protocol = "h2";
+  record->was_fetched_via_spdy = true;
+  record->http_version = net::HttpVersion(2, 0);
+  record->alternate_protocol_usage =
+      net::AlternateProtocolUsage::ALTERNATE_PROTOCOL_USAGE_MAIN_JOB_WON_RACE;
+  record->connection_reused = true;
+  record->connection_id = 99;
+
+  EXPECT_TRUE(service()->SendDevToolsResponseRecord(kRenderer, "req-1", kUrl,
+                                                    std::move(record)));
+  EXPECT_FALSE(service()->SendDevToolsResponseRecord(
+      kOtherRenderer, "req-2", kUrl, mojom::DevToolsResponseRecord::New()));
+  sink.Flush();
+
+  ASSERT_EQ(1u, sink.received_records().size());
+  const auto& received = sink.received_records()[0];
+  EXPECT_EQ(kRendererId, received.process_id);
+  EXPECT_EQ("req-1", received.devtools_request_id);
+  EXPECT_EQ(kUrl, received.url);
+  ASSERT_TRUE(received.record);
+  EXPECT_EQ(net::IPEndPoint(net::IPAddress(1, 2, 3, 4), 8443),
+            received.record->remote_endpoint);
+  EXPECT_EQ("h2", received.record->alpn_negotiated_protocol);
+  EXPECT_TRUE(received.record->was_fetched_via_spdy);
+  EXPECT_EQ(net::HttpVersion(2, 0), received.record->http_version);
+  EXPECT_EQ(
+      net::AlternateProtocolUsage::ALTERNATE_PROTOCOL_USAGE_MAIN_JOB_WON_RACE,
+      received.record->alternate_protocol_usage);
+  EXPECT_TRUE(received.record->connection_reused);
+  EXPECT_EQ(99u, received.record->connection_id);
+
+  // Replacing a bound sink sends subsequent records only to the new sink.
+  TestDevToolsResponseRecordSink replacement_sink;
+  service()->SetDevToolsResponseRecordSink(replacement_sink.Bind());
+  EXPECT_TRUE(service()->DevToolsResponseRecordsEnabled(kRenderer));
+  EXPECT_TRUE(service()->SendDevToolsResponseRecord(
+      kRenderer, "req-3", kUrl, mojom::DevToolsResponseRecord::New()));
+  replacement_sink.Flush();
+  EXPECT_EQ(1u, sink.received_records().size());
+  ASSERT_EQ(1u, replacement_sink.received_records().size());
+  EXPECT_EQ("req-3",
+            replacement_sink.received_records()[0].devtools_request_id);
+
+  // Disconnecting the sink resets the remote and disables records.
+  replacement_sink.Reset();
+  EXPECT_TRUE(base::test::RunUntil(
+      [&] { return !service()->DevToolsResponseRecordsEnabled(kRenderer); }));
+
+  // Re-binding a sink re-enables records while the process ID is enabled.
+  TestDevToolsResponseRecordSink rebound_sink;
+  service()->SetDevToolsResponseRecordSink(rebound_sink.Bind());
+  EXPECT_TRUE(service()->DevToolsResponseRecordsEnabled(kRenderer));
+
+  service()->SetDevToolsResponseRecordsEnabled(kRendererId, false);
+  EXPECT_FALSE(service()->DevToolsResponseRecordsEnabled(kRenderer));
+}
+
 // Tests that NetworkService::SetMaxConnectionsPerProxyChain() (1) modifies
 // globals in net::ClientSocketPoolManager (2) saturates out of bound values.
 TEST_F(NetworkServiceTest, SetMaxConnectionsPerProxyChain) {
@@ -1793,7 +1882,8 @@ TEST_F(NetworkServiceTestWithService, SetNetworkConditions) {
     network_conditions.back()->conditions = mojom::NetworkConditions::New();
     network_conditions.back()->conditions->offline = true;
     context()->SetNetworkConditions(profile_id, client_id,
-                                    std::move(network_conditions));
+                                    std::move(network_conditions),
+                                    /*block_p2p=*/false);
   }
 
   ResourceRequest request;
@@ -1818,7 +1908,8 @@ TEST_F(NetworkServiceTestWithService, SetNetworkConditions) {
     network_conditions.back()->conditions = mojom::NetworkConditions::New();
     network_conditions.back()->conditions->offline = false;
     context()->SetNetworkConditions(profile_id, client_id,
-                                    std::move(network_conditions));
+                                    std::move(network_conditions),
+                                    /*block_p2p=*/false);
   }
   StartLoadingURL(request, OriginatingProcessId::browser());
   client()->RunUntilComplete();
@@ -1830,7 +1921,8 @@ TEST_F(NetworkServiceTestWithService, SetNetworkConditions) {
     network_conditions.back()->conditions = mojom::NetworkConditions::New();
     network_conditions.back()->conditions->offline = true;
     context()->SetNetworkConditions(profile_id, client_id,
-                                    std::move(network_conditions));
+                                    std::move(network_conditions),
+                                    /*block_p2p=*/false);
   }
 
   request.throttling_profile_id = profile_id;
@@ -1846,7 +1938,8 @@ TEST_F(NetworkServiceTestWithService, SetNetworkConditions) {
     network_conditions.back()->conditions->offline = false;
     network_conditions.back()->conditions->latency = base::Milliseconds(100);
     context()->SetNetworkConditions(profile_id, client_id,
-                                    std::move(network_conditions));
+                                    std::move(network_conditions),
+                                    /*block_p2p=*/false);
   }
   request.enable_load_timing = true;
   StartLoadingURL(request, OriginatingProcessId::browser());
@@ -1861,7 +1954,8 @@ TEST_F(NetworkServiceTestWithService, SetNetworkConditions) {
             base::Milliseconds(100));
   EXPECT_GE(load_timing.receive_headers_end, load_timing.receive_headers_start);
 
-  context()->SetNetworkConditions(profile_id, client_id, {});
+  context()->SetNetworkConditions(profile_id, client_id, {},
+                                  /*block_p2p=*/false);
   StartLoadingURL(request, OriginatingProcessId::browser());
   client()->RunUntilComplete();
   EXPECT_EQ(net::OK, client()->completion_status().error_code);
@@ -1883,7 +1977,8 @@ TEST_F(NetworkServiceTestWithService,
     network_conditions.back()->conditions = mojom::NetworkConditions::New();
     network_conditions.back()->conditions->offline = true;
     context()->SetNetworkConditions(offline_profile_id, client_id,
-                                    std::move(network_conditions));
+                                    std::move(network_conditions),
+                                    /*block_p2p=*/false);
   }
 
   ResourceRequest request;
@@ -1929,7 +2024,8 @@ TEST_F(NetworkServiceTestWithService,
   request.throttling_profile_id = offline_profile_id;
   EXPECT_EQ(net::OK, load(online_profile_id));
 
-  context()->SetNetworkConditions(offline_profile_id, client_id, {});
+  context()->SetNetworkConditions(offline_profile_id, client_id, {},
+                                  /*block_p2p=*/false);
 }
 
 // Integration test confirming that the SetTrustTokenKeyCommitments IPC is wired

@@ -69,9 +69,9 @@ enum class GlicAutoOpenResult {
   kPreventedFromVerticalTabs = 2,
   kPreventedFromExistingSidePanelOpen = 3,
   kFailedUnknown = 4,
-  kPreventedFromWindowTooNarrow = 5,
+  kObsoletePreventedFromWindowTooNarrow = 5,
   kPreventedFromButtonNotVisible = 6,
-  kPreventedFromPdfPageCountBelowThreshold = 7,
+  kObsoletePreventedFromPdfPageCountBelowThreshold = 7,
   kPreventedFromCooldown = 8,
   kMaxValue = kPreventedFromCooldown,
 };
@@ -100,7 +100,8 @@ enum class ZeroStateSuggestionsInteraction {
   kTypedPrompt = 2,
   kOtherPrompt = 3,
   kClosedWithoutInteraction = 4,
-  kMaxValue = kClosedWithoutInteraction,
+  kClosedBeforeSuggestionsLoaded = 5,
+  kMaxValue = kClosedBeforeSuggestionsLoaded,
 };
 // LINT.ThenChange(/tools/metrics/histograms/metadata/contextual_cueing/enums.xml:ZeroStateSuggestionsInteraction)
 

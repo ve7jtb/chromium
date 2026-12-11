@@ -786,10 +786,11 @@ bool DesignerExample::GrabHandles::IsGrabHandle(View* view) {
   return std::ranges::find(grab_handles_, view) != grab_handles_.end();
 }
 
-DesignerExample::DesignerExample() : ExampleBase("Designer") {}
+DesignerExample::DesignerExample() = default;
 
 DesignerExample::~DesignerExample() {
   if (tracker_.view()) {
+    inspector_->SetObserver(nullptr);
     inspector_->ClearModel();
   }
 }

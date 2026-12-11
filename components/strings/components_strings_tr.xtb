@@ -138,7 +138,6 @@ Aksi halde bu işlem gizlilik ayarlarınız tarafından engellenecek. Buna izin 
 <translation id="1227224963052638717">Bilinmeyen politika.</translation>
 <translation id="1227677022489889280">Taşıma nedenini belirtin (zorunlu)</translation>
 <translation id="1228893227497259893">Yanlış varlık tanımlayıcı</translation>
-<translation id="122989279399348496">Oturumunuz açıkken <ph name="DOMAIN" />, desteklenen sitelerde <ph name="EMAIL" /> işlemini onaylayabilir. Böylece gelen kutunuzu kontrol etmeniz gerekmez.</translation>
 <translation id="1230244617745022071"><ph name="SOURCE" /> (autootomatik algılandı)</translation>
 <translation id="1232569758102978740">Adsız</translation>
 <translation id="1234539281285007945"><ph name="FIELD_1" /> zorunludur</translation>
@@ -204,7 +203,6 @@ Aksi halde bu işlem gizlilik ayarlarınız tarafından engellenecek. Buna izin 
           <ph name="LIST_ITEM" />İnternet servis sağlayıcınız
         <ph name="END_LIST" /></translation>
 <translation id="133753543318803399">Verildiği ülke</translation>
-<translation id="1337692097987160377">Bu sekmeyi paylaş</translation>
 <translation id="1339601241726513588">Kayıt alan adı:</translation>
 <translation id="1340482604681802745">Alınacağı adres</translation>
 <translation id="1343830902827845050">Chrome'da oturum açın</translation>
@@ -547,7 +545,6 @@ Aksi halde bu işlem gizlilik ayarlarınız tarafından engellenecek. Buna izin 
 <translation id="1919367280705858090">Belirli bir hata mesajıyla ilgili yardım alma</translation>
 <translation id="1919526244108283799">400 x 600 mm</translation>
 <translation id="192020519938775529">{COUNT,plural, =0{Yok}=1{1 site}other{# site}}</translation>
-<translation id="192095259937375524">Bu sekmeyi paylaş düğmesi. Bağlantıyı paylaşarak, QR kodu oluşturarak, yayınlayarak ve başka seçenekleri kullanarak bu sekmeyi paylaşmak için etkinleştirin</translation>
 <translation id="1924727005275031552">Yeni</translation>
 <translation id="1927930548546198515">Chrome, özelliği nasıl kullandığınızı (ör. istekleriniz ve davranışı kabul ettiğiniz veya yoksaydığınızdaki davranışınız) günlüğe kaydeder.</translation>
 <translation id="1932098463447129402">Şundan Önce Değil:</translation>
@@ -2914,6 +2911,7 @@ Sonra ödeme seçeneklerini gizlemek için <ph name="BEGIN_LINK" />ödeme ayarla
 <translation id="5841007907672481419"><ph name="TYPE_1" /> sitesinden</translation>
 <translation id="5843987376989109187">Bu dil henüz desteklenmiyor.
     <ph name="BEGIN_LINK" />Daha fazla bilgi<ph name="END_LINK" /></translation>
+<translation id="5847430652732393677">Kuruluşunuz ağ trafiğini izliyor</translation>
 <translation id="5848445080378515710">Siparişinizi inceledikten sonra bir <ph name="BNPL_ISSUER_NAME" /> hesabında oturum açmanız veya hesap oluşturmanız gerekir. Bu hesap, Google Cüzdan'a otomatik olarak bağlanacaktır.</translation>
 <translation id="5848916806551637625">Pix hesabı <ph name="ACCOUNT_EMAIL" /> hesabına bağlanacak. Pix kodu algılamayı devre dışı bırakmak için <ph name="BEGIN_LINK1" />Chrome Ayarları<ph name="END_LINK1" />'na gidin.</translation>
 <translation id="5851548754964597211">Sekme listesi</translation>
@@ -3342,6 +3340,7 @@ Sonra ödeme seçeneklerini gizlemek için <ph name="BEGIN_LINK" />ödeme ayarla
 <translation id="654687379535971584"><ph name="ORIGIN" />-<ph name="DESTINATION" /></translation>
 <translation id="6547208576736763147">Solda ikili delik</translation>
 <translation id="6550245281449521513">Fare kilidine izin verilmiyor</translation>
+<translation id="6550289909915742225">Fırsatlar ve ödüller</translation>
 <translation id="6551737294564628267"><ph name="ATTRIBUTE_NAME" />, yeni</translation>
 <translation id="6552244083450538912">Etkinliğiniz ziyaret ettiğiniz web siteleri, işvereniniz veya okulunuz ve internet servis sağlayıcınız tarafından görülebilir</translation>
 <translation id="6552566579578780089">Ödemeler</translation>
@@ -3830,7 +3829,6 @@ Ek ayrıntılar:
 <translation id="7399616692258236448">Konum istekleri, izin verdikleriniz dışındaki tüm siteler için otomatik olarak engellenir</translation>
 <translation id="7400418766976504921">URL</translation>
 <translation id="7402375256128852434">Son sekmeleri ekle</translation>
-<translation id="7403392780200267761">Bağlantıyı paylaşarak, QR kodu oluşturarak, yayınlayarak ve başka seçenekleri kullanarak bu sekmeyi paylaşın</translation>
 <translation id="7403591733719184120"><ph name="DEVICE_NAME" /> adlı cihazınız yönetilmektedir</translation>
 <translation id="7404785524901232736">{NUM_SOURCES,plural, =1{Öneri kaldırıldı. Orijinal kaynağınız silinmez.}other{Öneri kaldırıldı. Orijinal kaynaklarınız silinmez.}}</translation>
 <translation id="7405878640835614059"><ph name="ENROLLMENT_DOMAIN" /> diğer işlevler için uygulamalar yüklemiş. Söz konusu uygulamaların bazı verilerinize erişimi bulunuyor.</translation>
@@ -4634,6 +4632,7 @@ Ek ayrıntılar:
 <translation id="8755125092386286553">A4x9</translation>
 <translation id="875657606603537618">yerleştirilmiş içerik</translation>
 <translation id="8757526089434340176">Google Pay teklifi mevcut</translation>
+<translation id="8757610766390556726">Fırsatları ve ödülleri doldur</translation>
 <translation id="8758529215314160755">Adınızı <ph name="BEGIN_LINK" />Google Hesabınızda<ph name="END_LINK" /> (<ph name="ACCOUNT" />) düzenleyebilirsiniz.</translation>
 <translation id="8759274551635299824">Bu kartın kullanım süresi doldu</translation>
 <translation id="87601671197631245">Bu site, eski bir güvenlik yapılandırması kullanıyor. Bu siteye gönderildiğinde bilgileriniz (ör. şifreler, mesajlar veya kredi kartları) gösterilebilir.</translation>
@@ -4784,7 +4783,6 @@ Ek ayrıntılar:
 <translation id="901834265349196618">e-posta</translation>
 <translation id="90196294733273307">Kredi kartı bilgilerinin yer aldığı iletişim kutusu gösterildi</translation>
 <translation id="9020742383383852663">A8</translation>
-<translation id="9021429684248523859"><ph name="SHARE_THIS_PAGE_FOCUSED_FRIENDLY_MATCH_TEXT" />, bağlantıyı paylaşarak, QR kodu oluşturarak, yayınlayarak ve başka seçenekleri kullanarak bu sekmeyi paylaşmak için sekmeye, ardından Enter'a basın</translation>
 <translation id="902590795160480390">PDF yükleniyor</translation>
 <translation id="9026253329950610248">Google Sites</translation>
 <translation id="9027020981272345766">Chrome Enterprise Core'u deneyin</translation>

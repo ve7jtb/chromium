@@ -198,7 +198,7 @@ class BookmarkModel : public BookmarkUndoProvider,
 
   // Removes the last child under `parent`. This is identical to invoking
   // `Remove()` for the actual child, i.e.
-  // `Remove(parent->children()[parent->children().size() - 1].get())`. The
+  // `Remove(parent->children().back())`. The
   // only difference is that `RemoveLastChild()` is guaranteed to require
   // constant time, for advanced cases where performance is a concern (to be
   // more accurate, it exhibits logarithmic runtime complexity with respect to
@@ -209,9 +209,11 @@ class BookmarkModel : public BookmarkUndoProvider,
                        const base::Location& location);
 
   // Removes all the non-permanent bookmark nodes that are editable by the user.
-  // Observers are only notified when all nodes have been removed. There is no
-  // notification for individual node removals. `location` is used for logging
-  // purposes and investigations.
+  // Observers are notified once via `BookmarkAllUserNodesRemoved()` when all
+  // nodes have been removed (there are no notifications for individual node
+  // removals), followed by `BookmarkPermanentNodeVisibilityChanged()` for any
+  // permanent folders whose visibility changed as a result. `location` is used
+  // for logging purposes and investigations.
   void RemoveAllUserBookmarks(const base::Location& location);
 
   // Moves `node` to `new_parent` and inserts it at the given `index`.
@@ -493,6 +495,9 @@ class BookmarkModel : public BookmarkUndoProvider,
   // Adds the `node` at `parent` in the specified `index` and notifies its
   // observers. `added_by_user` is true when a new bookmark was added by the
   // user and false when a node is added by sync or duplicated.
+  // When `parent` is `root_`, this does not call
+  // `RefreshPermanentFolderVisibility()`; callers adding permanent folders
+  // directly under `root_` must call it after adding all of them.
   BookmarkNode* AddNode(BookmarkNode* parent,
                         size_t index,
                         std::unique_ptr<BookmarkNode> node,

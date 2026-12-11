@@ -31,7 +31,7 @@ class SessionJournal;
 enum class SpeakerVolumeWarning {
   // The system muted the output.
   kMuted,
-  // The output volume is below `kTtcSpeakerVolumeMinPercent`.
+  // The output volume is at or below `kTtcSpeakerVolumeMinPercent`.
   kLow,
 };
 
@@ -61,6 +61,13 @@ class SessionController {
     virtual void OnMicMutedChanged(bool muted) {}
     // The party currently speaking changed.
     virtual void OnSpeakerChanged(Speaker speaker) {}
+    // The voice-focused tab changed, maybe to one in another window: the
+    // session follows the window the user is in, see
+    // `SessionViewDelegate::GetBrowserWindowInterface()`. First sent
+    // asynchronously after the session starts, and not once it's finished.
+    // TODO(b/594443768): Also send when only the window changes, e.g. on
+    // Android from one window without contents to another.
+    virtual void OnVoiceFocusChanged() {}
     // Microphone capture started or stopped.
     virtual void OnMicCaptureChanged(bool capturing) {}
     // The OS or hardware muted or unmuted the microphone. Capture keeps
@@ -73,9 +80,12 @@ class SessionController {
     // after that. Low volume is reported at most once per session, when the
     // model speaks.
     virtual void OnSpeakerVolumeWarning(SpeakerVolumeWarning warning) {}
-    // The get_pointer tool told the model that the user is pointing at
-    // `points`, in DIPs relative to the top left of the voice-focused
-    // contents.
+    // The user is taken to be pointing at `points`, in DIPs relative to the
+    // top left of the voice-focused contents. Reported when the get_pointer
+    // tool tells the model so. With speech capture, a point that comes from a
+    // word such as "this" is reported when the word is heard instead, whether
+    // or not the tool later answers with it. A report adds to those before
+    // it: a view that marks the points keeps the marks that it is showing.
     virtual void OnPointerLocationsReported(
         base::span<const gfx::Point> points) {}
     // The active tab transitioned to a restricted page that TTC cannot read or
@@ -118,10 +128,11 @@ class SessionController {
   // Sets the server-assigned session ID for this session.
   virtual void SetSessionId(const std::string& session_id) = 0;
 
-  // Runs the tools in `tool_calls` in order, calling each call's callback with
-  // its result (or an error). Once a call fails, the later ones aren't run and
-  // are answered with errors. The whole batch is rejected with errors if an
-  // earlier batch hasn't finished yet. `tool_calls` must not be empty.
+  // Queues the tools in `tool_calls` to run one at a time, in order, calling
+  // each call's callback with its result (or an error). Once a call fails,
+  // remaining queued and subsequent calls from the same model turn are
+  // cancelled with `kActionsCancelled` without being run. `tool_calls` must
+  // not be empty.
   virtual void ProcessToolCallBatch(
       std::vector<PendingToolCall> tool_calls) = 0;
 
@@ -145,7 +156,8 @@ class SessionController {
   virtual void OnSystemMicMuteChanged(bool muted, bool at_stream_start) = 0;
 
   // Called by `Conversation` to notify about model turn lifecycle and
-  // transcripts.
+  // transcripts. `OnModelTurnStarted()` also starts a new model turn for queued
+  // tool execution.
   virtual void OnModelTurnStarted() = 0;
   virtual void OnModelTurnComplete() = 0;
   virtual void OnModelInterrupted() = 0;

@@ -138,7 +138,6 @@ Lokhu uma kungenjalo kuzovinjelwa izilungiselelo zakho zobumfihlo. Lokhu kuzovum
 <translation id="1227224963052638717">Inqubomgomo engaziwa.</translation>
 <translation id="1227677022489889280">Nikeza isizathu sokuhamba (kuyadingeka)</translation>
 <translation id="1228893227497259893">Isikhombi esingalungile sebhizinisi</translation>
-<translation id="122989279399348496">Ngenkathi ungene ngemvume, i-<ph name="DOMAIN" /> ingaqinisekisa i-<ph name="EMAIL" /> kumasayithi asekelwayo ukuze ungadingi ukuhlola ibhokisi lakho lokungenayo</translation>
 <translation id="1230244617745022071"><ph name="SOURCE" /> (kuthole ngokuzenzakalela)</translation>
 <translation id="1232569758102978740">Okungenasihloko</translation>
 <translation id="1234539281285007945">I-<ph name="FIELD_1" /> iyadingeka</translation>
@@ -204,7 +203,6 @@ Lokhu uma kungenjalo kuzovinjelwa izilungiselelo zakho zobumfihlo. Lokhu kuzovum
           <ph name="LIST_ITEM" />Umhlinzeki wesevisi yakho ye-inthanethi
         <ph name="END_LIST" /></translation>
 <translation id="133753543318803399">Izwe elikhiphayo</translation>
-<translation id="1337692097987160377">Yabelana ngale thebhu</translation>
 <translation id="1339601241726513588">Isizinda sokubhalisa:</translation>
 <translation id="1340482604681802745">Ikheli lokuthathwa</translation>
 <translation id="1343830902827845050">Ngena ngemvume kuChrome</translation>
@@ -547,7 +545,6 @@ Lokhu uma kungenjalo kuzovinjelwa izilungiselelo zakho zobumfihlo. Lokhu kuzovum
 <translation id="1919367280705858090">Thola usizo ngomlayezo wephutha othize</translation>
 <translation id="1919526244108283799">U-400 x 600 mm</translation>
 <translation id="192020519938775529">{COUNT,plural, =0{Lutho}=1{1 isayithi}one{# amasayithi}other{# amasayithi}}</translation>
-<translation id="192095259937375524">Yabelana ngale nkinobho yethebhu, yenza kusebenze ukuze wabelane ngale thebhu ngokwabelana ngelinki, ukusungula ikhodi ye-QR, ukusakaza, nokuningi</translation>
 <translation id="1924727005275031552">Kusha</translation>
 <translation id="1927930548546198515">IChrome irekhoda indlela osebenzisa ngayo isakhi, njengezicelo zakho nokuziphatha kwakho uma wamukela noma uziba iziphakamiso</translation>
 <translation id="1932098463447129402">Hhayi ngaphambili</translation>
@@ -2911,6 +2908,7 @@ Ukuze ufihle okungakhethwa kukho kokukhokha kamuva, iya <ph name="BEGIN_LINK" />
 <translation id="5841007907672481419">Kusukela ku-<ph name="TYPE_1" /></translation>
 <translation id="5843987376989109187">Ulimi alukakasekelwa okwamanje.
     <ph name="BEGIN_LINK" />Funda kabanzi<ph name="END_LINK" /></translation>
+<translation id="5847430652732393677">Inhlangano yakho iqapha ithrafikhi yenethiwekhi</translation>
 <translation id="5848445080378515710">Ngemva kokubuyekeza i-oda lakho, kufanele ungene ngemvume noma uvule i-akhawunti ye-<ph name="BNPL_ISSUER_NAME" />. Le akhawunti izolinkwa ngokuzenzekelayo kuGoogle Wallet.</translation>
 <translation id="5848916806551637625">I-akhawunti yePix izolinkwa ku-<ph name="ACCOUNT_EMAIL" />. Ukuze uvale ukutholwa kwekhodi yePix, iya kokuthi <ph name="BEGIN_LINK1" />Amasethingi eChrome<ph name="END_LINK1" />.</translation>
 <translation id="5851548754964597211">Uhlu lwethebhu</translation>
@@ -3339,6 +3337,7 @@ Ukuze ufihle okungakhethwa kukho kokukhokha kamuva, iya <ph name="BEGIN_LINK" />
 <translation id="654687379535971584"><ph name="ORIGIN" />, <ph name="DESTINATION" /></translation>
 <translation id="6547208576736763147">Ukushay okubili kwesokunxele</translation>
 <translation id="6550245281449521513">Ukukhiya imouse akuvunyelwe</translation>
+<translation id="6550289909915742225">Imititilizo nemiklomelo</translation>
 <translation id="6551737294564628267"><ph name="ATTRIBUTE_NAME" />, okusha</translation>
 <translation id="6552244083450538912">Umsebenzi wakho ungase ubonakale: kumawebhusayithi owavakashelayo, umqashi wakho noma isikole, umhlinzeki wakho wesevisi ye-inthanethi</translation>
 <translation id="6552566579578780089">Izinkokhelo</translation>
@@ -3826,7 +3825,6 @@ Imininingwane engeziwe:
 <translation id="7399616692258236448">Izicelo zendawo zivinjelwa ngokuzenzakalela kuwo wonke amasayithi ngaphandle kwalawo ovavumelayo</translation>
 <translation id="7400418766976504921">I-URL</translation>
 <translation id="7402375256128852434">Yengeza amathebhu akamuva</translation>
-<translation id="7403392780200267761">Yabelana ngale thebhu ngokwabelana ngelinki, ukudala ikhodi ye-QR, ukusakaza, nokuningi</translation>
 <translation id="7403591733719184120">I-<ph name="DEVICE_NAME" /> yakho iphethwe</translation>
 <translation id="7404785524901232736">{NUM_SOURCES,plural, =1{Isiphakamiso sisusiwe. Umthombo wakho wasekuqaleni ngeke usulwe.}one{Isiphakamiso sisusiwe. Imithombo yakho yasekuqaleni ngeke isulwe.}other{Isiphakamiso sisusiwe. Imithombo yakho yasekuqaleni ngeke isulwe.}}</translation>
 <translation id="7405878640835614059">I-<ph name="ENROLLMENT_DOMAIN" /> ifake ama-app emisebenzi engeziwe. Izandiso zinokufinyelela kwenye idatha yakho.</translation>
@@ -4629,6 +4627,7 @@ Imininingwane engeziwe:
 <translation id="8755125092386286553">I-A4x9</translation>
 <translation id="875657606603537618">okuqukethwe okushumekiwe</translation>
 <translation id="8757526089434340176">Okunikezwayo kwe-Google Pay kuyatholakala</translation>
+<translation id="8757610766390556726">Gcwalisa imititilizo nemiklomelo</translation>
 <translation id="8758529215314160755">Ungahlela igama lakho <ph name="BEGIN_LINK" />kuGoogle Account<ph name="END_LINK" /> <ph name="ACCOUNT" /> yakho</translation>
 <translation id="8759274551635299824">Leli khadi liphelelwe isikhathi</translation>
 <translation id="87601671197631245">Le sayithi isebenzisa ukulungiselelwa kokuvikeleka okuphelelwe isikhathi, okugaveza ulwazi lwakho (ngokwesibonelo, amaphasiwedi, imilayezo, noma amakhadi wesikweletu) uma kuthunyelwe kuleli sayithi.</translation>
@@ -4779,7 +4778,6 @@ Imininingwane engeziwe:
 <translation id="901834265349196618">i-imeyili</translation>
 <translation id="90196294733273307">Ibhokisi elinemininingwane yekhadi lesikweletu liye laboniswa</translation>
 <translation id="9020742383383852663">A8</translation>
-<translation id="9021429684248523859"><ph name="SHARE_THIS_PAGE_FOCUSED_FRIENDLY_MATCH_TEXT" />, Cindezela u-tab bese u-Enter ukuze wabelane ngale thebhu ngokwabelana ngesixhumanisi, ukudala ikhodi ye-QR, ukusakaza, nokuningi</translation>
 <translation id="902590795160480390">Ukulayisha i-PDF</translation>
 <translation id="9026253329950610248">Google Sites</translation>
 <translation id="9027020981272345766">Zama iChrome Enterprise Core</translation>

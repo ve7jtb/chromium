@@ -75,6 +75,7 @@ import org.chromium.chrome.browser.ui.side_ui.SideUiObserver;
 import org.chromium.chrome.browser.ui.side_ui.SideUiStateProvider;
 import org.chromium.chrome.browser.ui.theme.BrandedColorScheme;
 import org.chromium.chrome.browser.ui.vertical_tabs.VerticalTabUtils;
+import org.chromium.components.embedder_support.util.UrlConstants;
 import org.chromium.components.embedder_support.util.UrlUtilities;
 import org.chromium.components.metrics.OmniboxEventProtosIntDef.PageClassification;
 import org.chromium.components.omnibox.AutocompleteInput;
@@ -296,7 +297,7 @@ class AutocompleteMediator
         mLifecycleDispatcher.register(this);
         Activity activity = windowAndroid.getActivity().get();
         mActivityWindowFocused =
-                isXiaomiDevice() || (activity != null && activity.hasWindowFocus());
+                hasUnreliableTopResumedSignal() || (activity != null && activity.hasWindowFocus());
         mDeferredIMEWindowInsetApplicationCallback = deferredIMEWindowInsetApplicationCallback;
         mUiOverrides = uiOverrides;
         mUiOverrides
@@ -1609,7 +1610,8 @@ class AutocompleteMediator
                     eventTime,
                     openInNewTab,
                     openInNewWindow,
-                    openInBackground);
+                    openInBackground,
+                    text);
         }
     }
 
@@ -1628,6 +1630,30 @@ class AutocompleteMediator
     private static boolean canLoadPastedMatchWithoutReview(AutocompleteMatch match) {
         GURL url = match.getUrl();
         return url.isValid() && UrlUtilities.isHttpOrHttps(url);
+    }
+
+    /**
+     * Returns whether the user typed an explicit http:// URL and is opening the URL as typed. This
+     * matches AutocompleteInput::typed_url_had_http_scheme() as used by OmniboxEditModel on
+     * Desktop.
+     *
+     * <p>The URL scheme alone is not enough. The omnibox does not add https:// to input without a
+     * scheme, so typing "example.com" also gives an http:// URL_WHAT_YOU_TYPED match.
+     *
+     * @param match The match being opened.
+     * @param url The URL of the match.
+     * @param inputText The text that the user typed or pasted.
+     */
+    private static boolean isTypedExplicitHttpUrl(
+            AutocompleteMatch match, GURL url, String inputText) {
+        return match.getType() == OmniboxSuggestionType.URL_WHAT_YOU_TYPED
+                && UrlConstants.HTTP_SCHEME.equals(url.getScheme())
+                && inputText.regionMatches(
+                        /* ignoreCase= */ true,
+                        /* toffset= */ 0,
+                        UrlConstants.HTTP_URL_PREFIX,
+                        /* ooffset= */ 0,
+                        UrlConstants.HTTP_URL_PREFIX.length());
     }
 
     /**
@@ -1657,7 +1683,8 @@ class AutocompleteMediator
                 inputStart,
                 openInNewTab,
                 openInNewWindow,
-                openInBackground);
+                openInBackground,
+                urlText);
     }
 
     /**
@@ -1751,6 +1778,8 @@ class AutocompleteMediator
      * @param openInNewWindow Whether the URL will be loaded in a new window. If {@code true}, the
      *     URL will be loaded in a new window. If {@code false}, The URL will be loaded in the
      *     current window.
+     *     <p>The current {@link AutocompleteInput} text is used as the text that produced {@code
+     *     suggestion}.
      */
     @VisibleForTesting
     /* package */ void loadUrlForOmniboxMatch(
@@ -1762,6 +1791,33 @@ class AutocompleteMediator
             boolean openInNewWindow,
             boolean openInBackground) {
         if (!isInInputSession()) return;
+        loadUrlForOmniboxMatch(
+                matchIndex,
+                suggestion,
+                url,
+                inputStart,
+                openInNewTab,
+                openInNewWindow,
+                openInBackground,
+                assumeNonNull(mAutocompleteInput).getTextForAutocomplete());
+    }
+
+    /**
+     * Same as above, with the text that produced {@code suggestion}. Use it when that text may not
+     * be the current {@link AutocompleteInput} text, e.g. for pasted text.
+     *
+     * @param inputText The text that the user typed or pasted.
+     */
+    private void loadUrlForOmniboxMatch(
+            int matchIndex,
+            AutocompleteMatch suggestion,
+            GURL url,
+            long inputStart,
+            boolean openInNewTab,
+            boolean openInNewWindow,
+            boolean openInBackground,
+            String inputText) {
+        if (!isInInputSession()) return;
 
         try (TraceEvent e = TraceEvent.scoped("AutocompleteMediator.loadUrlFromOmniboxMatch")) {
             OmniboxMetrics.recordFocusToOpenTime(
@@ -1769,6 +1825,10 @@ class AutocompleteMediator
                             - assumeNonNull(mAutocompleteInput).getUrlFocusTime());
 
             mOmniboxFocusResultedInNavigation = true;
+
+            // Check the match URL before updateSuggestionUrlIfNeeded() rewrites it.
+            final boolean urlTypedWithHttpScheme =
+                    isTypedExplicitHttpUrl(suggestion, url, inputText);
 
             url = updateSuggestionUrlIfNeeded(suggestion, url);
 
@@ -1803,7 +1863,8 @@ class AutocompleteMediator
                                 openInNewTab,
                                 openInNewWindow,
                                 openInBackground,
-                                finalTransition);
+                                finalTransition,
+                                urlTypedWithHttpScheme);
                     };
 
             adjustGurlForRequestType(url, onUrlReady);
@@ -1864,7 +1925,8 @@ class AutocompleteMediator
             boolean openInNewTab,
             boolean openInNewWindow,
             boolean openInBackground,
-            int transition) {
+            int transition,
+            boolean urlTypedWithHttpScheme) {
         try (TraceEvent e =
                 TraceEvent.scoped("AutocompleteMediator.finishLoadUrlForOmniboxMatch")) {
             if (suggestion.isExtensionMatch()) {
@@ -1920,6 +1982,7 @@ class AutocompleteMediator
                             .setIsRecentlyClosedTab(
                                     suggestion.getType()
                                             == OmniboxSuggestionType.RECENTLY_CLOSED_TAB)
+                            .setUrlTypedWithHttpScheme(urlTypedWithHttpScheme)
                             .build());
 
             mHandler.post(this::finishInteraction);
@@ -2397,7 +2460,7 @@ class AutocompleteMediator
 
     @Override
     public void onTopResumedActivityChanged(boolean isTopResumedActivity) {
-        if (isXiaomiDevice()) return;
+        if (hasUnreliableTopResumedSignal()) return;
 
         mActivityWindowFocused = isTopResumedActivity;
         boolean showSuggestionsContainer = isTopResumedActivity;
@@ -2455,12 +2518,14 @@ class AutocompleteMediator
     }
 
     /**
-     * Returns whether the current device is manufactured by Xiaomi, where {@link
-     * Activity#onTopResumedActivityChanged(boolean)} is unreliable and can prevent the Omnibox
-     * suggestions list from showing up (https://crbug.com/553658291).
+     * Returns whether the current device is known to have unreliable {@link
+     * Activity#onTopResumedActivityChanged(boolean)} signaling (Xiaomi and vivo devices), which can
+     * prevent the Omnibox suggestions list from showing up (https://crbug.com/553658291,
+     * https://crbug.com/590200905).
      */
-    private static boolean isXiaomiDevice() {
-        return "xiaomi".equalsIgnoreCase(Build.MANUFACTURER);
+    private static boolean hasUnreliableTopResumedSignal() {
+        return "xiaomi".equalsIgnoreCase(Build.MANUFACTURER)
+                || "vivo".equalsIgnoreCase(Build.MANUFACTURER);
     }
 
     private boolean hasAttachments() {

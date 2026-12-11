@@ -12,6 +12,7 @@
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
+#include "base/unguessable_token.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "mojo/public/cpp/bindings/receiver.h"
@@ -109,6 +110,12 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) CorsURLLoader
   // Starts processing the request. This is expected to be called right after
   // the constructor.
   void Start();
+
+  bool keepalive() const { return request_.keepalive; }
+  const std::optional<base::UnguessableToken>& keepalive_token() const {
+    return request_.keepalive_token;
+  }
+  base::WeakPtr<CorsURLLoader> GetWeakPtr();
 
   // mojom::URLLoader overrides:
   void FollowRedirect(
@@ -287,6 +294,14 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) CorsURLLoader
   // Holds the URL of a redirect if it's currently deferred, waiting for
   // forwarding_client_ to call FollowRedirect.
   std::unique_ptr<GURL> deferred_redirect_url_;
+
+  // True when `Authorization` should be stripped on the currently deferred
+  // redirect. Computed in `OnReceiveRedirect()` from `last_response_url_`
+  // rather than `request_.url` or `redirect_info_` in `FollowRedirect()`,
+  // because `kManual` redirects return early without updating `redirect_info_`
+  // (leaving `request_.url` empty after the first hop) and may censor
+  // `deferred_redirect_url_`.
+  bool should_strip_authorization_on_redirect_ = false;
 
   // Corresponds to the Fetch spec, https://fetch.spec.whatwg.org/.
   bool fetch_cors_flag_ = false;

@@ -8,6 +8,7 @@
 #include <memory>
 #include <utility>
 
+#include "base/auto_reset.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/notimplemented.h"
@@ -67,6 +68,8 @@ constexpr int kLargeSpaceBetweenSeparatorRight = 8;
 constexpr int kLargeSpaceBetweenSeparatorLeft = 2;
 #endif  // !BUILDFLAG(IS_MAC)
 using WidthState = glic::TabStripGlicActorTaskIcon::WidthState;
+
+bool g_disable_hover_lock_for_testing = false;
 }  // namespace
 
 TabStripActionContainer::TabStripActionContainer(
@@ -139,6 +142,11 @@ TabStripActionContainer::~TabStripActionContainer() {
   }
 }
 
+// static
+base::AutoReset<bool> TabStripActionContainer::DisableHoverLockForTesting() {
+  return base::AutoReset<bool>(&g_disable_hover_lock_for_testing, true);
+}
+
 void TabStripActionContainer::AddedToWidget() {
   views::View::AddedToWidget();
   if (glic_split_button_controller_) {
@@ -189,6 +197,22 @@ void TabStripActionContainer::SetGlicShowState(bool show) {
     UpdateGlicButtonVisibility();
   }
   UpdateSeparatorVisibility();
+}
+
+bool TabStripActionContainer::CanPlayGlicWayfindingCue() const {
+  return glic_button_ != nullptr;
+}
+
+void TabStripActionContainer::SetHoldingGlicWayfindingOpenLook(bool hold) {
+  if (glic_button_) {
+    glic_button_->SetHoldingWayfindingOpenLook(hold);
+  }
+}
+
+void TabStripActionContainer::PlayGlicWayfindingCue() {
+  if (glic_button_) {
+    glic_button_->PlayWayfindingCue();
+  }
 }
 
 void TabStripActionContainer::SetGlicPanelIsOpen(bool open) {
@@ -342,7 +366,8 @@ void TabStripActionContainer::UpdateButtonBorders(
 }
 
 void TabStripActionContainer::ShowTabStripNudge(TabStripNudgeButton* button) {
-  if (locked_expansion_view_->IsMouseHovered()) {
+  if (!g_disable_hover_lock_for_testing &&
+      locked_expansion_view_->IsMouseHovered()) {
     SetLockedExpansionMode(LockedExpansionMode::kWillShow, button);
   }
   if (locked_expansion_mode_ == LockedExpansionMode::kNone) {
@@ -351,7 +376,8 @@ void TabStripActionContainer::ShowTabStripNudge(TabStripNudgeButton* button) {
 }
 
 void TabStripActionContainer::HideTabStripNudge(TabStripNudgeButton* button) {
-  if (locked_expansion_view_->IsMouseHovered()) {
+  if (!g_disable_hover_lock_for_testing &&
+      locked_expansion_view_->IsMouseHovered()) {
     SetLockedExpansionMode(LockedExpansionMode::kWillHide, button);
   }
   if (locked_expansion_mode_ == LockedExpansionMode::kNone) {
@@ -471,9 +497,8 @@ TabStripActionContainer::CreateGlicSecondaryButton() {
 
 void TabStripActionContainer::OnGlicSecondaryButtonClicked() {
   if (base::FeatureList::IsEnabled(features::kGlicActivityHub)) {
-    if (glic_split_button_controller_ && glic_secondary_button_) {
-      glic_secondary_button_->ToggleActivityBubble(
-          *glic_split_button_controller_);
+    if (glic_split_button_controller_) {
+      glic_split_button_controller_->OnSecondaryButtonClicked();
     }
     return;
   }

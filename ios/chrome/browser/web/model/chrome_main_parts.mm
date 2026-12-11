@@ -303,11 +303,6 @@ void IOSChromeMainParts::PostCreateThreads() {
 void IOSChromeMainParts::PreMainMessageLoopRun() {
   application_context_->PreMainMessageLoopRun();
 
-  // Retrieve first run information for future use.
-  base::ThreadPool::PostTask(
-      FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
-      base::BindOnce(&FirstRun::LoadSentinelInfo));
-
   // ContentSettingsPattern need to be initialized before creating the
   // ProfileIOS.
   ContentSettingsPattern::SetNonWildcardDomainNonPortSchemes({});
@@ -388,6 +383,16 @@ void IOSChromeMainParts::PreMainMessageLoopRun() {
 }
 
 void IOSChromeMainParts::PostMainMessageLoopRun() {
+#if !BUILDFLAG(USE_BLINK)
+  // IOSTracingController is a NoDestructor singleton (Blink builds use the
+  // content layer for Perfetto tracing instead). Shut down its stack sampling
+  // profiler here while ThreadPool is still alive, before WebMainLoop tears
+  // down ThreadPool, so TracingProfileBuilder can clean up its trace writer.
+  if (IOSTracingController::HasInstance()) {
+    IOSTracingController::GetInstance().Shutdown();
+  }
+#endif
+
   TranslateServiceIOS::Shutdown();
 
   segmentation_platform::UkmDatabaseClientHolder::GetClientInstance(nullptr)

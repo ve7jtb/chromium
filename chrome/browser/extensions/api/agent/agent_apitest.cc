@@ -1,0 +1,1154 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
+
+#include "base/files/file_path.h"
+#include "base/strings/stringprintf.h"
+#include "base/test/scoped_feature_list.h"
+#include "base/test/with_feature_override.h"
+#include "base/time/time.h"
+#include "base/values.h"
+#include "chrome/browser/agents/agent.h"
+#include "chrome/browser/agents/agent_permissions_manager.h"
+#include "chrome/browser/agents/agent_service.h"
+#include "chrome/browser/agents/agent_service_factory.h"
+#include "chrome/browser/extensions/extension_apitest.h"
+#include "chrome/browser/extensions/extension_tab_util.h"
+#include "chrome/common/chrome_features.h"
+#include "chrome/common/extensions/api/tabs.h"
+#include "components/tabs/public/tab_interface.h"
+#include "components/version_info/channel.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/test/browser_test.h"
+#include "extensions/common/extension.h"
+#include "extensions/common/extension_features.h"
+#include "extensions/common/extension_id.h"
+#include "extensions/common/features/feature_channel.h"
+#include "extensions/common/install_warning.h"
+#include "extensions/test/extension_test_message_listener.h"
+#include "extensions/test/test_extension_dir.h"
+#include "testing/gmock/include/gmock/gmock.h"
+#include "testing/gtest/include/gtest/gtest.h"
+#include "url/gurl.h"
+#include "url/origin.h"
+
+namespace extensions {
+
+namespace {
+
+using ::agents::Agent;
+using ::agents::AgentPermissionsManager;
+using ::agents::AgentService;
+using ::agents::AgentServiceFactory;
+using ::testing::AllOf;
+using ::testing::ElementsAre;
+using ::testing::Field;
+using ::testing::IsEmpty;
+
+auto EqualsConversation(std::string id,
+                        std::u16string title,
+                        std::u16string subtitle,
+                        Agent::Conversation::Status status,
+                        int64_t last_activity_time_ms) {
+  return AllOf(
+      Field(&Agent::Conversation::id, std::move(id)),
+      Field(&Agent::Conversation::title, std::move(title)),
+      Field(&Agent::Conversation::subtitle, std::move(subtitle)),
+      Field(&Agent::Conversation::status, status),
+      Field(&Agent::Conversation::last_activity_time,
+            base::Time::FromMillisecondsSinceUnixEpoch(last_activity_time_ms)));
+}
+
+auto EqualsShortcut(std::string id, std::u16string title) {
+  return AllOf(Field(&Agent::Shortcut::id, std::move(id)),
+               Field(&Agent::Shortcut::title, std::move(title)));
+}
+
+}  // namespace
+
+// Runs each test with `extensions_features::kApiAgent` enabled and disabled,
+// on the stable channel to verify `kApiAgent` gates availability across
+// channels.
+class AgentAvailabilityApiTest : public base::test::WithFeatureOverride,
+                                 public ExtensionApiTest {
+ public:
+  AgentAvailabilityApiTest()
+      : base::test::WithFeatureOverride(extensions_features::kApiAgent) {}
+
+ private:
+  ScopedCurrentChannel current_channel_{version_info::Channel::STABLE};
+};
+
+// Tests that `chrome.agent` is available only to extensions declaring the
+// `agent` manifest key when `kApiAgent` is enabled.
+IN_PROC_BROWSER_TEST_P(AgentAvailabilityApiTest, NamespaceAvailability) {
+  TestExtensionDir test_dir;
+  test_dir.WriteManifest(R"({
+    "name": "Agent test",
+    "manifest_version": 3,
+    "version": "0.1",
+    "background": {"service_worker": "background.js"},
+    "agent": {}
+  })");
+  test_dir.WriteFile(FILE_PATH_LITERAL("background.js"), "");
+  const Extension* extension = LoadExtension(
+      test_dir.UnpackedPath(), {.ignore_manifest_warnings = true});
+  ASSERT_TRUE(extension);
+
+  if (IsParamFeatureEnabled()) {
+    EXPECT_THAT(extension->install_warnings(), IsEmpty());
+  } else {
+    EXPECT_THAT(
+        extension->install_warnings(),
+        ElementsAre(Field(&InstallWarning::message,
+                          "'agent' requires the 'ApiAgent' feature flag to be "
+                          "enabled.")));
+  }
+
+  base::Value result = ExecuteScriptInBackgroundPage(
+      extension->id(), "chrome.test.sendScriptResult(typeof chrome.agent);");
+  EXPECT_EQ(IsParamFeatureEnabled() ? "object" : "undefined", result);
+
+  if (IsParamFeatureEnabled()) {
+    TestExtensionDir non_agent_dir;
+    non_agent_dir.WriteManifest(R"({
+      "name": "Non-agent test",
+      "manifest_version": 3,
+      "version": "0.1",
+      "background": {"service_worker": "background.js"}
+    })");
+    non_agent_dir.WriteFile(FILE_PATH_LITERAL("background.js"), "");
+    const Extension* non_agent = LoadExtension(non_agent_dir.UnpackedPath());
+    ASSERT_TRUE(non_agent);
+    EXPECT_EQ("undefined",
+              ExecuteScriptInBackgroundPage(
+                  non_agent->id(),
+                  "chrome.test.sendScriptResult(typeof chrome.agent);"));
+  }
+}
+
+INSTANTIATE_FEATURE_OVERRIDE_TEST_SUITE(AgentAvailabilityApiTest);
+
+// Runs `chrome.agent` function tests with both `features::kAgents` and
+// `extensions_features::kApiAgent` enabled on the stable channel.
+class AgentApiTest : public ExtensionApiTest {
+ public:
+  AgentApiTest() {
+    feature_list_.InitWithFeatures(
+        {features::kAgents, extensions_features::kApiAgent}, {});
+  }
+
+ protected:
+  // Loads an MV3 extension with the `agent` key and a service worker.
+  const Extension* LoadAgentExtension() {
+    test_dir_.WriteManifest(R"({
+      "name": "Agent test",
+      "manifest_version": 3,
+      "version": "0.1",
+      "background": {"service_worker": "background.js"},
+      "agent": {}
+    })");
+    test_dir_.WriteFile(FILE_PATH_LITERAL("background.js"), "");
+    return LoadExtension(test_dir_.UnpackedPath());
+  }
+
+  // Calls `chrome.agent.<function>(<args_js>)` and returns `"ok"` on resolution
+  // or the error message on rejection or synchronous throw.
+  base::Value CallAgentFunction(const ExtensionId& extension_id,
+                                const std::string& function,
+                                const std::string& args_js) {
+    return ExecuteScriptInBackgroundPage(
+        extension_id, base::StringPrintf(
+                          R"(
+              (async () => {
+                try {
+                  await chrome.agent.%s(%s);
+                  chrome.test.sendScriptResult('ok');
+                } catch (error) {
+                  chrome.test.sendScriptResult(error.message);
+                }
+              })();
+            )",
+                          function.c_str(), args_js.c_str()));
+  }
+
+ private:
+  ScopedCurrentChannel current_channel_{version_info::Channel::STABLE};
+  base::test::ScopedFeatureList feature_list_;
+  TestExtensionDir test_dir_;
+};
+
+// Tests that `chrome.agent.setConversations()` stores and sanitizes the passed
+// conversations and that a subsequent call replaces the previous list.
+IN_PROC_BROWSER_TEST_F(AgentApiTest, SetConversations) {
+  using Status = Agent::Conversation::Status;
+
+  const Extension* extension = LoadAgentExtension();
+  ASSERT_TRUE(extension);
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setConversations", R"([
+    {
+      id: 'draft',
+      title: 'Draft\n  reply',
+      subtitle: 'Waiting for approval',
+      status: 'needs_human_input',
+      lastActivityTime: 1700000000000
+    },
+    {
+      id: 'sync',
+      title: 'Background sync',
+      status: 'ongoing',
+      lastActivityTime: 1700000001000
+    },
+    {
+      id: 'broken',
+      title: 'Broken \u202etask',
+      subtitle: 'Timed out',
+      status: 'failed',
+      lastActivityTime: 1700000002000
+    }
+  ])"));
+
+  AgentService* service = AgentServiceFactory::GetForProfile(profile());
+  ASSERT_NE(nullptr, service);
+  const Agent* agent = service->GetAgent(extension->id());
+  ASSERT_NE(nullptr, agent);
+  EXPECT_THAT(
+      agent->conversations,
+      ElementsAre(
+          EqualsConversation("draft", u"Draft reply", u"Waiting for approval",
+                             Status::kNeedsHumanInput, 1700000000000),
+          EqualsConversation("sync", u"Background sync", u"", Status::kOngoing,
+                             1700000001000),
+          EqualsConversation("broken", u"Broken \u202etask\u202c", u"Timed out",
+                             Status::kFailed, 1700000002000)));
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setConversations", R"([
+    {
+      id: 'summary',
+      title: 'Summary ready',
+      status: 'finished',
+      lastActivityTime: 1700000003000
+    }
+  ])"));
+
+  agent = service->GetAgent(extension->id());
+  ASSERT_NE(nullptr, agent);
+  EXPECT_THAT(agent->conversations, ElementsAre(EqualsConversation(
+                                        "summary", u"Summary ready", u"",
+                                        Status::kFinished, 1700000003000)));
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setConversations", "[]"));
+  agent = service->GetAgent(extension->id());
+  ASSERT_NE(nullptr, agent);
+  EXPECT_THAT(agent->conversations, IsEmpty());
+}
+
+// Tests that invalid input rejects with an error and leaves the stored
+// conversations unchanged.
+IN_PROC_BROWSER_TEST_F(AgentApiTest, SetConversationsRejectsInvalidInput) {
+  const Extension* extension = LoadAgentExtension();
+  ASSERT_TRUE(extension);
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setConversations", R"([
+    {
+      id: 'existing',
+      title: 'Existing',
+      status: 'ongoing',
+      lastActivityTime: 1700000000000
+    }
+  ])"));
+
+  AgentService* service = AgentServiceFactory::GetForProfile(profile());
+  ASSERT_NE(nullptr, service);
+  ASSERT_NE(nullptr, service->GetAgent(extension->id()));
+
+  const struct {
+    const char* name;
+    const char* args_js;
+    const char* expected_error;
+  } kCases[] = {
+      {"too many conversations",
+       R"(Array.from({length: 101}, (_, i) => ({
+            id: `${i}`,
+            title: `Item ${i}`,
+            status: 'ongoing',
+            lastActivityTime: 1700000000000
+          })))",
+       "Too many conversations: maximum is 100."},
+      {"empty ID",
+       "[{id: '', title: 'Ok', status: 'ongoing', "
+       "lastActivityTime: 1700000000000}]",
+       "ID must not be empty."},
+      {"over-limit ID",
+       "[{id: 'a'.repeat(257), title: 'Ok', status: 'ongoing', "
+       "lastActivityTime: 1700000000000}]",
+       "ID is limited to 256 characters."},
+      {"duplicate ID",
+       R"([
+            {
+              id: 'same',
+              title: 'One',
+              status: 'ongoing',
+              lastActivityTime: 1700000000000
+            },
+            {
+              id: 'same',
+              title: 'Two',
+              status: 'ongoing',
+              lastActivityTime: 1700000000000
+            }
+          ])",
+       "Duplicate ID: same."},
+      {"over-limit title",
+       "[{id: 'a', title: 'a'.repeat(257), status: 'ongoing', "
+       "lastActivityTime: 1700000000000}]",
+       "Title is limited to 256 characters."},
+      {"over-limit subtitle",
+       "[{id: 'a', title: 'Ok', subtitle: 'a'.repeat(257), status: 'ongoing', "
+       "lastActivityTime: 1700000000000}]",
+       "Subtitle is limited to 256 characters."},
+      {"empty title",
+       "[{id: 'a', title: '', status: 'ongoing', "
+       "lastActivityTime: 1700000000000}]",
+       "Title must not be empty."},
+      {"whitespace-only title",
+       R"([{id: 'a', title: '  \n\t ', status: 'ongoing', )"
+       "lastActivityTime: 1700000000000}]",
+       "Title must not be empty."},
+      {"control character in title",
+       R"([{id: 'a', title: 'Bad\u0007title', status: 'ongoing', )"
+       "lastActivityTime: 1700000000000}]",
+       "Title must not contain control characters."},
+      {"control character in subtitle",
+       R"([{id: 'a', title: 'Ok', subtitle: 'Bad\u0007subtitle', )"
+       "status: 'ongoing', lastActivityTime: 1700000000000}]",
+       "Subtitle must not contain control characters."},
+      {"negative last activity time",
+       "[{id: 'a', title: 'Ok', status: 'ongoing', lastActivityTime: -1}]",
+       "lastActivityTime must be between 0 and 8640000000000000 "
+       "milliseconds."},
+      {"last activity time above max",
+       "[{id: 'a', title: 'Ok', status: 'ongoing', "
+       "lastActivityTime: 8.64e15 + 1}]",
+       "lastActivityTime must be between 0 and 8640000000000000 "
+       "milliseconds."},
+  };
+
+  for (const auto& test_case : kCases) {
+    SCOPED_TRACE(test_case.name);
+    EXPECT_EQ(test_case.expected_error,
+              CallAgentFunction(extension->id(), "setConversations",
+                                test_case.args_js));
+    const Agent* agent = service->GetAgent(extension->id());
+    ASSERT_NE(nullptr, agent);
+    EXPECT_THAT(agent->conversations,
+                ElementsAre(Field(&Agent::Conversation::title, u"Existing")));
+  }
+}
+
+// Tests that `chrome.agent.updateConversation()` updates and sanitizes the
+// specified fields of an existing conversation while preserving omitted fields
+// and sibling conversations.
+IN_PROC_BROWSER_TEST_F(AgentApiTest, UpdateConversation) {
+  using Status = Agent::Conversation::Status;
+
+  const Extension* extension = LoadAgentExtension();
+  ASSERT_TRUE(extension);
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setConversations", R"([
+    {
+      id: 'first',
+      title: 'Original',
+      subtitle: 'Details',
+      status: 'needs_human_input',
+      lastActivityTime: 1000
+    },
+    {
+      id: 'second',
+      title: 'Other',
+      status: 'finished',
+      lastActivityTime: 2000
+    }
+  ])"));
+
+  AgentService* service = AgentServiceFactory::GetForProfile(profile());
+  ASSERT_NE(nullptr, service);
+
+  // Update title with whitespace collapsing.
+  EXPECT_EQ("ok",
+            CallAgentFunction(extension->id(), "updateConversation",
+                              R"('first', {title: "  Updated\t\ntitle  "})"));
+  const Agent* agent = service->GetAgent(extension->id());
+  ASSERT_NE(nullptr, agent);
+  EXPECT_THAT(
+      agent->conversations,
+      ElementsAre(EqualsConversation("first", u"Updated title", u"Details",
+                                     Status::kNeedsHumanInput, 1000),
+                  EqualsConversation("second", u"Other", u"", Status::kFinished,
+                                     2000)));
+
+  // Update subtitle, then clear it to empty.
+  EXPECT_EQ("ok",
+            CallAgentFunction(extension->id(), "updateConversation",
+                              R"('first', {subtitle: "  New\n  subtitle  "})"));
+  EXPECT_THAT(
+      agent->conversations,
+      ElementsAre(EqualsConversation("first", u"Updated title", u"New subtitle",
+                                     Status::kNeedsHumanInput, 1000),
+                  EqualsConversation("second", u"Other", u"", Status::kFinished,
+                                     2000)));
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "updateConversation",
+                                    "'first', {subtitle: ''}"));
+  EXPECT_THAT(agent->conversations,
+              ElementsAre(EqualsConversation("first", u"Updated title", u"",
+                                             Status::kNeedsHumanInput, 1000),
+                          EqualsConversation("second", u"Other", u"",
+                                             Status::kFinished, 2000)));
+
+  // Update status and lastActivityTime.
+  EXPECT_EQ("ok", CallAgentFunction(
+                      extension->id(), "updateConversation",
+                      "'first', {status: 'ongoing', lastActivityTime: 3000}"));
+  EXPECT_THAT(agent->conversations,
+              ElementsAre(EqualsConversation("first", u"Updated title", u"",
+                                             Status::kOngoing, 3000),
+                          EqualsConversation("second", u"Other", u"",
+                                             Status::kFinished, 2000)));
+
+  // Empty update is a no-op.
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "updateConversation",
+                                    "'first', {}"));
+  EXPECT_THAT(agent->conversations,
+              ElementsAre(EqualsConversation("first", u"Updated title", u"",
+                                             Status::kOngoing, 3000),
+                          EqualsConversation("second", u"Other", u"",
+                                             Status::kFinished, 2000)));
+}
+
+// Tests that invalid input or an unknown conversation ID rejects with an error
+// and leaves the stored conversations unchanged.
+IN_PROC_BROWSER_TEST_F(AgentApiTest, UpdateConversationRejectsInvalidInput) {
+  using Status = Agent::Conversation::Status;
+
+  const Extension* extension = LoadAgentExtension();
+  ASSERT_TRUE(extension);
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setConversations", R"([
+    {
+      id: 'existing',
+      title: 'Existing',
+      subtitle: 'Sub',
+      status: 'ongoing',
+      lastActivityTime: 1000
+    }
+  ])"));
+
+  AgentService* service = AgentServiceFactory::GetForProfile(profile());
+  ASSERT_NE(nullptr, service);
+  ASSERT_NE(nullptr, service->GetAgent(extension->id()));
+
+  const struct {
+    const char* name;
+    const char* args_js;
+    const char* expected_error;
+  } kCases[] = {
+      {"empty ID", "'', {title: 'Updated'}", "ID must not be empty."},
+      {"over-limit ID", "'a'.repeat(257), {title: 'Updated'}",
+       "ID is limited to 256 characters."},
+      {"empty title", "'existing', {title: ''}", "Title must not be empty."},
+      {"whitespace-only title", "'existing', {title: '   \\t\\n  '}",
+       "Title must not be empty."},
+      {"over-limit title", "'existing', {title: 'a'.repeat(257)}",
+       "Title is limited to 256 characters."},
+      {"control char in title", R"('existing', {title: "Bad\u0007title"})",
+       "Title must not contain control characters."},
+      {"over-limit subtitle", "'existing', {subtitle: 'a'.repeat(257)}",
+       "Subtitle is limited to 256 characters."},
+      {"control char in subtitle",
+       R"('existing', {subtitle: "Bad\u0007subtitle"})",
+       "Subtitle must not contain control characters."},
+      {"negative lastActivityTime", "'existing', {lastActivityTime: -1}",
+       "lastActivityTime must be between 0 and 8640000000000000 "
+       "milliseconds."},
+      {"lastActivityTime above max",
+       "'existing', {lastActivityTime: 8.64e15 + 1}",
+       "lastActivityTime must be between 0 and 8640000000000000 "
+       "milliseconds."},
+      {"mixed valid and invalid fields",
+       "'existing', {title: 'Changed', lastActivityTime: -1}",
+       "lastActivityTime must be between 0 and 8640000000000000 "
+       "milliseconds."},
+      {"unknown conversation ID", "'missing', {title: 'Updated'}",
+       "Conversation not found: missing."},
+  };
+
+  for (const auto& test_case : kCases) {
+    SCOPED_TRACE(test_case.name);
+    EXPECT_EQ(test_case.expected_error,
+              CallAgentFunction(extension->id(), "updateConversation",
+                                test_case.args_js));
+    const Agent* agent = service->GetAgent(extension->id());
+    ASSERT_NE(nullptr, agent);
+    EXPECT_THAT(agent->conversations,
+                ElementsAre(EqualsConversation("existing", u"Existing", u"Sub",
+                                               Status::kOngoing, 1000)));
+  }
+
+  // Non-finite numbers are rejected by the extension bindings layer.
+  for (const char* non_finite : {"NaN", "Infinity"}) {
+    SCOPED_TRACE(non_finite);
+    base::Value result = CallAgentFunction(
+        extension->id(), "updateConversation",
+        base::StringPrintf("'existing', {lastActivityTime: %s}", non_finite));
+    ASSERT_TRUE(result.is_string());
+    EXPECT_THAT(result.GetString(),
+                testing::HasSubstr("Value must not be NaN or Infinity."));
+    const Agent* agent = service->GetAgent(extension->id());
+    ASSERT_NE(nullptr, agent);
+    EXPECT_THAT(agent->conversations,
+                ElementsAre(EqualsConversation("existing", u"Existing", u"Sub",
+                                               Status::kOngoing, 1000)));
+  }
+}
+
+// Tests that `chrome.agent.setShortcuts()` stores the passed shortcuts and that
+// a subsequent call replaces the previous list.
+IN_PROC_BROWSER_TEST_F(AgentApiTest, SetShortcuts) {
+  const Extension* extension = LoadAgentExtension();
+  ASSERT_TRUE(extension);
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setShortcuts", R"([
+    {id: 'new', title: 'New chat'},
+    {id: 'summarize', title: 'Summarize page'}
+  ])"));
+
+  AgentService* service = AgentServiceFactory::GetForProfile(profile());
+  ASSERT_NE(nullptr, service);
+  const Agent* agent = service->GetAgent(extension->id());
+  ASSERT_NE(nullptr, agent);
+  EXPECT_THAT(agent->shortcuts,
+              ElementsAre(EqualsShortcut("new", u"New chat"),
+                          EqualsShortcut("summarize", u"Summarize page")));
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setShortcuts", R"([
+    {id: 'explain', title: 'Explain selection'}
+  ])"));
+
+  agent = service->GetAgent(extension->id());
+  ASSERT_NE(nullptr, agent);
+  EXPECT_THAT(agent->shortcuts,
+              ElementsAre(EqualsShortcut("explain", u"Explain selection")));
+}
+
+// Tests that invalid input rejects with an error and leaves the stored
+// shortcuts unchanged.
+IN_PROC_BROWSER_TEST_F(AgentApiTest, SetShortcutsRejectsInvalidInput) {
+  const Extension* extension = LoadAgentExtension();
+  ASSERT_TRUE(extension);
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setShortcuts", R"([
+    {id: 'existing', title: 'Existing'}
+  ])"));
+
+  AgentService* service = AgentServiceFactory::GetForProfile(profile());
+  ASSERT_NE(nullptr, service);
+  ASSERT_NE(nullptr, service->GetAgent(extension->id()));
+
+  const struct {
+    const char* name;
+    const char* args_js;
+    const char* expected_error;
+  } kCases[] = {
+      {"too many shortcuts",
+       "Array.from({length: 11}, (_, i) => ({id: `${i}`, title: `Item ${i}`}))",
+       "Too many shortcuts: maximum is 10."},
+      {"empty ID", "[{id: '', title: 'Ok'}]", "ID must not be empty."},
+      {"over-limit ID", "[{id: 'a'.repeat(257), title: 'Ok'}]",
+       "ID is limited to 256 characters."},
+      {"duplicate ID",
+       "[{id: 'same', title: 'One'}, {id: 'same', title: 'Two'}]",
+       "Duplicate ID: same."},
+      {"over-limit title", "[{id: 'a', title: 'a'.repeat(257)}]",
+       "Title is limited to 256 characters."},
+      {"empty title", "[{id: 'a', title: ''}]", "Title must not be empty."},
+  };
+
+  for (const auto& test_case : kCases) {
+    SCOPED_TRACE(test_case.name);
+    EXPECT_EQ(
+        test_case.expected_error,
+        CallAgentFunction(extension->id(), "setShortcuts", test_case.args_js));
+    const Agent* agent = service->GetAgent(extension->id());
+    ASSERT_NE(nullptr, agent);
+    EXPECT_THAT(agent->shortcuts,
+                ElementsAre(Field(&Agent::Shortcut::title, u"Existing")));
+  }
+}
+
+// Tests that flyout actions are dispatched to the agent's extension as
+// `chrome.agent.onFlyoutAction` events that carry a user gesture, and that
+// other agents never receive them.
+IN_PROC_BROWSER_TEST_F(AgentApiTest, OnFlyoutAction) {
+  using FlyoutAction = AgentService::FlyoutAction;
+
+  const Extension* extension = LoadAgentExtension();
+  ASSERT_TRUE(extension);
+  ASSERT_EQ("ok", ExecuteScriptInBackgroundPage(extension->id(), R"(
+    chrome.agent.onFlyoutAction.addListener(action => {
+      chrome.test.assertTrue(chrome.test.isProcessingUserGesture());
+      chrome.test.sendMessage(JSON.stringify(action));
+    });
+    chrome.test.sendScriptResult('ok');
+  )"));
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setConversations", R"([
+    {id: 'c1', title: 'Conversation', status: 'ongoing', lastActivityTime: 0}
+  ])"));
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setShortcuts", R"([
+    {id: 's1', title: 'Shortcut'}
+  ])"));
+
+  // A second agent that records every action it hears about.
+  TestExtensionDir other_dir;
+  other_dir.WriteManifest(R"({
+    "name": "Other agent",
+    "manifest_version": 3,
+    "version": "0.1",
+    "background": {"service_worker": "background.js"},
+    "agent": {}
+  })");
+  other_dir.WriteFile(FILE_PATH_LITERAL("background.js"), "");
+  const Extension* other = LoadExtension(other_dir.UnpackedPath());
+  ASSERT_TRUE(other);
+  ASSERT_NE(extension->id(), other->id());
+  ASSERT_EQ("ok", ExecuteScriptInBackgroundPage(other->id(), R"(
+    self.heardActions = [];
+    chrome.agent.onFlyoutAction.addListener(action => {
+      self.heardActions.push(action);
+      chrome.test.sendMessage('other: ' + JSON.stringify(action));
+    });
+    chrome.test.sendScriptResult('ok');
+  )"));
+
+  AgentService* service = AgentServiceFactory::GetForProfile(profile());
+  ASSERT_NE(nullptr, service);
+  const struct {
+    FlyoutAction action;
+    const char* expected_json;
+  } kCases[] = {
+      {{.type = FlyoutAction::Type::kNewConversation},
+       R"({"type":"new_conversation"})"},
+      {{.type = FlyoutAction::Type::kChatAboutTab, .tab_id = 7},
+       R"({"tabId":7,"type":"chat_about_tab"})"},
+      {{.type = FlyoutAction::Type::kOpenConversation, .id = "c1"},
+       R"({"id":"c1","type":"open_conversation"})"},
+      {{.type = FlyoutAction::Type::kOpenShortcut, .id = "s1"},
+       R"({"id":"s1","type":"open_shortcut"})"},
+  };
+  for (const auto& test_case : kCases) {
+    SCOPED_TRACE(test_case.expected_json);
+    ExtensionTestMessageListener listener(test_case.expected_json);
+    ASSERT_TRUE(service->NotifyFlyoutAction(extension->id(), test_case.action));
+    EXPECT_TRUE(listener.WaitUntilSatisfied());
+  }
+
+  // The other agent's listener works, but it only ever heard its own action.
+  ExtensionTestMessageListener other_listener(
+      R"(other: {"type":"new_conversation"})");
+  ASSERT_TRUE(service->NotifyFlyoutAction(
+      other->id(), {.type = FlyoutAction::Type::kNewConversation}));
+  EXPECT_TRUE(other_listener.WaitUntilSatisfied());
+  EXPECT_EQ(
+      R"([{"type":"new_conversation"}])",
+      ExecuteScriptInBackgroundPage(other->id(),
+                                    "chrome.test.sendScriptResult("
+                                    "JSON.stringify(self.heardActions));"));
+}
+
+// Tests that `chrome.agent.startTask()`, `setTaskPermissions()`, and
+// `stopTask()` manage task lifecycle and permissions on a conversation.
+IN_PROC_BROWSER_TEST_F(AgentApiTest, StartSetAndStopTask) {
+  const Extension* extension = LoadAgentExtension();
+  ASSERT_TRUE(extension);
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setConversations", R"([
+    {id: 'c1', title: 'First', status: 'ongoing', lastActivityTime: 1000},
+    {id: 'c2', title: 'Second', status: 'ongoing', lastActivityTime: 2000}
+  ])"));
+
+  content::WebContents* tab1_contents = GetActiveWebContents();
+  ASSERT_NE(nullptr, tab1_contents);
+  const int tab1_id = ExtensionTabUtil::GetTabId(tab1_contents);
+  tabs::TabInterface* tab1 =
+      tabs::TabInterface::MaybeGetFromContents(tab1_contents);
+  ASSERT_NE(nullptr, tab1);
+  const tabs::TabHandle tab1_handle = tab1->GetHandle();
+
+  content::RenderFrameHost* tab2_rfh =
+      NavigateToURLInNewTab(GURL("about:blank"));
+  ASSERT_NE(nullptr, tab2_rfh);
+  content::WebContents* tab2_contents =
+      content::WebContents::FromRenderFrameHost(tab2_rfh);
+  ASSERT_NE(nullptr, tab2_contents);
+  const int tab2_id = ExtensionTabUtil::GetTabId(tab2_contents);
+  tabs::TabInterface* tab2 =
+      tabs::TabInterface::MaybeGetFromContents(tab2_contents);
+  ASSERT_NE(nullptr, tab2);
+  const tabs::TabHandle tab2_handle = tab2->GetHandle();
+  ASSERT_NE(tab1_handle, tab2_handle);
+
+  AgentService* service = AgentServiceFactory::GetForProfile(profile());
+  ASSERT_NE(nullptr, service);
+  service->SetAutoApprovePermissions(true);
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "startTask",
+                                    base::StringPrintf(
+                                        R"('c1', {
+                            title: '  Book\n  flight  ',
+                            description: 'Compare \u202eprices',
+                            permissions: {
+                              allowedReadTabs: [%d, %d],
+                              allowedWriteTabs: [%d],
+                              allowedOrigins: [
+                                'https://example.com',
+                                'https://example.com/',
+                                'http://localhost:8080'
+                              ]
+                            }
+                          })",
+                                        tab1_id, tab1_id, tab2_id)));
+
+  const Agent* agent = service->GetAgent(extension->id());
+  ASSERT_NE(nullptr, agent);
+  ASSERT_EQ(2u, agent->conversations.size());
+  ASSERT_TRUE(agent->conversations[0].active_task.has_value());
+  EXPECT_EQ(u"Book flight", agent->conversations[0].active_task->title);
+  EXPECT_EQ(u"Compare \u202eprices\u202c",
+            agent->conversations[0].active_task->description);
+  EXPECT_THAT(
+      agent->conversations[0].active_task->permissions.allowed_read_tabs,
+      ElementsAre(tab1_handle));
+  EXPECT_THAT(
+      agent->conversations[0].active_task->permissions.allowed_write_tabs,
+      ElementsAre(tab2_handle));
+  EXPECT_THAT(agent->conversations[0].active_task->permissions.allowed_origins,
+              testing::UnorderedElementsAre(
+                  url::Origin::Create(GURL("https://example.com")),
+                  url::Origin::Create(GURL("http://localhost:8080"))));
+  EXPECT_EQ(std::nullopt, agent->conversations[1].active_task);
+
+  // Replacing permissions updates them (omitted lists default to empty) while
+  // preserving title and description.
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setTaskPermissions",
+                                    base::StringPrintf(R"('c1', {
+                          allowedReadTabs: [%d],
+                          allowedOrigins: ['https://chromium.org']
+                        })",
+                                                       tab2_id)));
+  ASSERT_TRUE(agent->conversations[0].active_task.has_value());
+  EXPECT_EQ(u"Book flight", agent->conversations[0].active_task->title);
+  EXPECT_EQ(u"Compare \u202eprices\u202c",
+            agent->conversations[0].active_task->description);
+  EXPECT_THAT(
+      agent->conversations[0].active_task->permissions.allowed_read_tabs,
+      ElementsAre(tab2_handle));
+  EXPECT_THAT(
+      agent->conversations[0].active_task->permissions.allowed_write_tabs,
+      IsEmpty());
+  EXPECT_THAT(agent->conversations[0].active_task->permissions.allowed_origins,
+              ElementsAre(url::Origin::Create(GURL("https://chromium.org"))));
+
+  // Empty permissions object clears all permissions.
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setTaskPermissions",
+                                    "'c1', {}"));
+  ASSERT_TRUE(agent->conversations[0].active_task.has_value());
+  EXPECT_EQ(Agent::Conversation::Permissions{},
+            agent->conversations[0].active_task->permissions);
+
+  // Stopping the task clears `active_task`, and a new task can be started
+  // without optional fields.
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "stopTask", "'c1'"));
+  EXPECT_EQ(std::nullopt, agent->conversations[0].active_task);
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "startTask",
+                                    "'c1', {title: 'Quick check'}"));
+  ASSERT_TRUE(agent->conversations[0].active_task.has_value());
+  EXPECT_EQ(u"Quick check", agent->conversations[0].active_task->title);
+  EXPECT_EQ(u"", agent->conversations[0].active_task->description);
+  EXPECT_EQ(Agent::Conversation::Permissions{},
+            agent->conversations[0].active_task->permissions);
+}
+
+// Tests that `chrome.agent.startTask()` rejects invalid input, unknown
+// conversations, and starting a second task while one is active.
+IN_PROC_BROWSER_TEST_F(AgentApiTest, StartTaskRejectsInvalidInput) {
+  const Extension* extension = LoadAgentExtension();
+  ASSERT_TRUE(extension);
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setConversations", R"([
+    {id: 'existing', title: 'Existing', status: 'ongoing', lastActivityTime: 0}
+  ])"));
+
+  AgentService* service = AgentServiceFactory::GetForProfile(profile());
+  ASSERT_NE(nullptr, service);
+  service->SetAutoApprovePermissions(true);
+  ASSERT_NE(nullptr, service->GetAgent(extension->id()));
+
+  const struct {
+    const char* name;
+    const char* args_js;
+    const char* expected_error;
+  } kCases[] = {
+      {"empty conversation ID", "'', {title: 'Ok'}", "ID must not be empty."},
+      {"over-limit conversation ID", "'a'.repeat(257), {title: 'Ok'}",
+       "ID is limited to 256 characters."},
+      {"empty title", "'existing', {title: ''}", "Title must not be empty."},
+      {"whitespace-only title", R"('existing', {title: '  \t\n  '})",
+       "Title must not be empty."},
+      {"over-limit title", "'existing', {title: 'a'.repeat(257)}",
+       "Title is limited to 256 characters."},
+      {"control character in title", R"('existing', {title: "Bad\u0007title"})",
+       "Title must not contain control characters."},
+      {"over-limit description",
+       "'existing', {title: 'Ok', description: 'a'.repeat(257)}",
+       "Description is limited to 256 characters."},
+      {"control character in description",
+       R"('existing', {title: 'Ok', description: "Bad\u0007desc"})",
+       "Description must not contain control characters."},
+      {"too many read tabs",
+       "'existing', {title: 'Ok', permissions: {allowedReadTabs: "
+       "Array.from({length: 101}, (_, i) => i + 1)}}",
+       "Too many read tabs: maximum is 100."},
+      {"too many write tabs",
+       "'existing', {title: 'Ok', permissions: {allowedWriteTabs: "
+       "Array.from({length: 101}, (_, i) => i + 1)}}",
+       "Too many write tabs: maximum is 100."},
+      {"too many origins",
+       "'existing', {title: 'Ok', permissions: {allowedOrigins: "
+       "Array.from({length: 101}, (_, i) => `https://example${i}.com`)}}",
+       "Too many origins: maximum is 100."},
+      {"unknown read tab ID",
+       "'existing', {title: 'Ok', permissions: {allowedReadTabs: [999999]}}",
+       "No tab with id: 999999."},
+      {"unknown write tab ID",
+       "'existing', {title: 'Ok', permissions: {allowedWriteTabs: [999999]}}",
+       "No tab with id: 999999."},
+      {"empty origin",
+       "'existing', {title: 'Ok', permissions: {allowedOrigins: ['']}}",
+       "Invalid origin: ."},
+      {"malformed origin",
+       "'existing', {title: 'Ok', permissions: {allowedOrigins: "
+       "['not-a-url']}}",
+       "Invalid origin: not-a-url."},
+      {"chrome scheme origin",
+       "'existing', {title: 'Ok', permissions: {allowedOrigins: "
+       "['chrome://settings']}}",
+       "Invalid origin: chrome://settings."},
+      {"file scheme origin",
+       "'existing', {title: 'Ok', permissions: {allowedOrigins: "
+       "['file:///tmp/a']}}",
+       "Invalid origin: file:///tmp/a."},
+      {"origin with username",
+       "'existing', {title: 'Ok', permissions: {allowedOrigins: "
+       "['https://user@example.com']}}",
+       "Invalid origin: https://user@example.com."},
+      {"origin with password",
+       "'existing', {title: 'Ok', permissions: {allowedOrigins: "
+       "['https://user:pass@example.com']}}",
+       "Invalid origin: https://user:pass@example.com."},
+      {"origin with path",
+       "'existing', {title: 'Ok', permissions: {allowedOrigins: "
+       "['https://example.com/path']}}",
+       "Invalid origin: https://example.com/path."},
+      {"origin with query",
+       "'existing', {title: 'Ok', permissions: {allowedOrigins: "
+       "['https://example.com/?a=1']}}",
+       "Invalid origin: https://example.com/?a=1."},
+      {"origin with empty query",
+       "'existing', {title: 'Ok', permissions: {allowedOrigins: "
+       "['https://example.com/?']}}",
+       "Invalid origin: https://example.com/?."},
+      {"origin with ref",
+       "'existing', {title: 'Ok', permissions: {allowedOrigins: "
+       "['https://example.com/#section']}}",
+       "Invalid origin: https://example.com/#section."},
+      {"origin with empty ref",
+       "'existing', {title: 'Ok', permissions: {allowedOrigins: "
+       "['https://example.com/#']}}",
+       "Invalid origin: https://example.com/#."},
+      {"unknown conversation ID", "'missing', {title: 'Ok'}",
+       "Conversation not found: missing."},
+  };
+
+  for (const auto& test_case : kCases) {
+    SCOPED_TRACE(test_case.name);
+    EXPECT_EQ(
+        test_case.expected_error,
+        CallAgentFunction(extension->id(), "startTask", test_case.args_js));
+    const Agent* agent = service->GetAgent(extension->id());
+    ASSERT_NE(nullptr, agent);
+    ASSERT_EQ(1u, agent->conversations.size());
+    EXPECT_EQ(std::nullopt, agent->conversations[0].active_task);
+  }
+
+  // Starting a second task on a conversation with an active task fails without
+  // replacing the active task.
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "startTask",
+                                    "'existing', {title: 'First task'}"));
+  EXPECT_EQ("Conversation already has an active task: existing.",
+            CallAgentFunction(extension->id(), "startTask",
+                              "'existing', {title: 'Second task'}"));
+  const Agent* agent = service->GetAgent(extension->id());
+  ASSERT_NE(nullptr, agent);
+  ASSERT_TRUE(agent->conversations[0].active_task.has_value());
+  EXPECT_EQ(u"First task", agent->conversations[0].active_task->title);
+}
+
+// Tests that `chrome.agent.setTaskPermissions()` and `stopTask()` reject
+// invalid input, unknown conversations, and conversations without an active
+// task.
+IN_PROC_BROWSER_TEST_F(AgentApiTest,
+                       SetTaskPermissionsAndStopTaskRejectInvalidInput) {
+  const Extension* extension = LoadAgentExtension();
+  ASSERT_TRUE(extension);
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setConversations", R"([
+    {id: 'existing', title: 'Existing', status: 'ongoing', lastActivityTime: 0}
+  ])"));
+
+  EXPECT_EQ("ID must not be empty.",
+            CallAgentFunction(extension->id(), "setTaskPermissions", "'', {}"));
+  EXPECT_EQ("ID is limited to 256 characters.",
+            CallAgentFunction(extension->id(), "setTaskPermissions",
+                              "'a'.repeat(257), {}"));
+  EXPECT_EQ("Conversation not found: missing.",
+            CallAgentFunction(extension->id(), "setTaskPermissions",
+                              "'missing', {}"));
+  EXPECT_EQ("Conversation has no active task: existing.",
+            CallAgentFunction(extension->id(), "setTaskPermissions",
+                              "'existing', {}"));
+
+  EXPECT_EQ("ID must not be empty.",
+            CallAgentFunction(extension->id(), "stopTask", "''"));
+  EXPECT_EQ("ID is limited to 256 characters.",
+            CallAgentFunction(extension->id(), "stopTask", "'a'.repeat(257)"));
+  EXPECT_EQ("Conversation not found: missing.",
+            CallAgentFunction(extension->id(), "stopTask", "'missing'"));
+  EXPECT_EQ("Conversation has no active task: existing.",
+            CallAgentFunction(extension->id(), "stopTask", "'existing'"));
+
+  // Start a task and confirm invalid permission updates leave it unchanged.
+  AgentService* service = AgentServiceFactory::GetForProfile(profile());
+  ASSERT_NE(nullptr, service);
+  service->SetAutoApprovePermissions(true);
+  EXPECT_EQ("ok",
+            CallAgentFunction(extension->id(), "startTask",
+                              "'existing', {title: 'Active', permissions: "
+                              "{allowedOrigins: ['https://example.com']}}"));
+
+  const struct {
+    const char* name;
+    const char* args_js;
+    const char* expected_error;
+  } kUpdateCases[] = {
+      {"too many read tabs",
+       "'existing', {allowedReadTabs: Array.from({length: 101}, (_, i) => i + "
+       "1)}",
+       "Too many read tabs: maximum is 100."},
+      {"too many write tabs",
+       "'existing', {allowedWriteTabs: Array.from({length: 101}, (_, i) => i + "
+       "1)}",
+       "Too many write tabs: maximum is 100."},
+      {"too many origins",
+       "'existing', {allowedOrigins: Array.from({length: 101}, (_, i) => "
+       "`https://example${i}.com`)}",
+       "Too many origins: maximum is 100."},
+      {"unknown tab ID", "'existing', {allowedReadTabs: [999999]}",
+       "No tab with id: 999999."},
+      {"invalid origin",
+       "'existing', {allowedOrigins: ['https://example.com/path']}",
+       "Invalid origin: https://example.com/path."},
+  };
+
+  for (const auto& test_case : kUpdateCases) {
+    SCOPED_TRACE(test_case.name);
+    EXPECT_EQ(test_case.expected_error,
+              CallAgentFunction(extension->id(), "setTaskPermissions",
+                                test_case.args_js));
+    const Agent* agent = service->GetAgent(extension->id());
+    ASSERT_NE(nullptr, agent);
+    ASSERT_TRUE(agent->conversations[0].active_task.has_value());
+    EXPECT_THAT(
+        agent->conversations[0].active_task->permissions.allowed_origins,
+        ElementsAre(url::Origin::Create(GURL("https://example.com"))));
+  }
+}
+
+// Tests that `chrome.agent.startTask()` and `setTaskPermissions()` reject
+// incognito tab IDs even when the agent extension is allowed in incognito.
+IN_PROC_BROWSER_TEST_F(AgentApiTest, TaskPermissionsRejectIncognitoTabs) {
+  TestExtensionDir incognito_dir;
+  incognito_dir.WriteManifest(R"({
+    "name": "Incognito agent test",
+    "manifest_version": 3,
+    "version": "0.1",
+    "background": {"service_worker": "background.js"},
+    "agent": {}
+  })");
+  incognito_dir.WriteFile(FILE_PATH_LITERAL("background.js"), "");
+  const Extension* extension =
+      LoadExtension(incognito_dir.UnpackedPath(), {.allow_in_incognito = true});
+  ASSERT_TRUE(extension);
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setConversations", R"([
+    {id: 'c1', title: 'First', status: 'ongoing', lastActivityTime: 0}
+  ])"));
+
+  content::WebContents* incognito_contents =
+      PlatformOpenURLOffTheRecord(profile(), GURL("about:blank"));
+  ASSERT_NE(nullptr, incognito_contents);
+  const int incognito_tab_id = ExtensionTabUtil::GetTabId(incognito_contents);
+  ASSERT_NE(api::tabs::TAB_ID_NONE, incognito_tab_id);
+
+  const std::string expected_error =
+      base::StringPrintf("No tab with id: %d.", incognito_tab_id);
+  EXPECT_EQ(
+      expected_error,
+      CallAgentFunction(
+          extension->id(), "startTask",
+          base::StringPrintf(
+              "'c1', {title: 'Task', permissions: {allowedReadTabs: [%d]}}",
+              incognito_tab_id)));
+  EXPECT_EQ(
+      expected_error,
+      CallAgentFunction(
+          extension->id(), "startTask",
+          base::StringPrintf(
+              "'c1', {title: 'Task', permissions: {allowedWriteTabs: [%d]}}",
+              incognito_tab_id)));
+
+  AgentService* service = AgentServiceFactory::GetForProfile(profile());
+  ASSERT_NE(nullptr, service);
+  service->SetAutoApprovePermissions(true);
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "startTask",
+                                    "'c1', {title: 'Task'}"));
+  EXPECT_EQ(
+      expected_error,
+      CallAgentFunction(extension->id(), "setTaskPermissions",
+                        base::StringPrintf("'c1', {allowedReadTabs: [%d]}",
+                                           incognito_tab_id)));
+  EXPECT_EQ(
+      expected_error,
+      CallAgentFunction(extension->id(), "setTaskPermissions",
+                        base::StringPrintf("'c1', {allowedWriteTabs: [%d]}",
+                                           incognito_tab_id)));
+}
+
+// Tests that `chrome.agent.attachSession()` attaches registered BiDi sessions
+// to existing conversations and rejects invalid, missing, or already-attached
+// sessions.
+IN_PROC_BROWSER_TEST_F(AgentApiTest, AttachSession) {
+  const Extension* extension = LoadAgentExtension();
+  ASSERT_TRUE(extension);
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setConversations", R"([
+    {id: 'c1', title: 'First', status: 'ongoing', lastActivityTime: 0},
+    {id: 'c2', title: 'Second', status: 'ongoing', lastActivityTime: 0}
+  ])"));
+
+  AgentService* service = AgentServiceFactory::GetForProfile(profile());
+  ASSERT_NE(nullptr, service);
+  AgentPermissionsManager* permissions_manager =
+      service->GetPermissionsManager(extension->id());
+  ASSERT_NE(nullptr, permissions_manager);
+  ASSERT_TRUE(permissions_manager->RegisterSession("session-1"));
+  ASSERT_TRUE(permissions_manager->RegisterSession("session-2"));
+
+  EXPECT_EQ("ID must not be empty.",
+            CallAgentFunction(extension->id(), "attachSession", "'', 'c1'"));
+  EXPECT_EQ("ID is limited to 256 characters.",
+            CallAgentFunction(extension->id(), "attachSession",
+                              "'a'.repeat(257), 'c1'"));
+  EXPECT_EQ(
+      "ID must not be empty.",
+      CallAgentFunction(extension->id(), "attachSession", "'session-1', ''"));
+  EXPECT_EQ("ID is limited to 256 characters.",
+            CallAgentFunction(extension->id(), "attachSession",
+                              "'session-1', 'a'.repeat(257)"));
+  EXPECT_EQ("Conversation not found: missing.",
+            CallAgentFunction(extension->id(), "attachSession",
+                              "'session-1', 'missing'"));
+  EXPECT_EQ("Session not found or already attached: missing-session.",
+            CallAgentFunction(extension->id(), "attachSession",
+                              "'missing-session', 'c1'"));
+
+  // Attaching succeeds once; subsequent attempts on the same session reject.
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "attachSession",
+                                    "'session-1', 'c1'"));
+  EXPECT_EQ(
+      "Session not found or already attached: session-1.",
+      CallAgentFunction(extension->id(), "attachSession", "'session-1', 'c1'"));
+  EXPECT_EQ(
+      "Session not found or already attached: session-1.",
+      CallAgentFunction(extension->id(), "attachSession", "'session-1', 'c2'"));
+  EXPECT_FALSE(permissions_manager->AttachSession("session-1", "c2"));
+
+  // Multiple distinct sessions can attach to the same conversation.
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "attachSession",
+                                    "'session-2', 'c1'"));
+
+  // Unregistering and re-registering a session ID allows attaching again.
+  permissions_manager->UnregisterSession("session-1");
+  ASSERT_TRUE(permissions_manager->RegisterSession("session-1"));
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "attachSession",
+                                    "'session-1', 'c2'"));
+}
+
+// Runs `chrome.agent` function tests with `features::kAgents` disabled while
+// `extensions_features::kApiAgent` remains enabled.
+class AgentApiWithoutAgentsFeatureTest : public AgentApiTest {
+ public:
+  AgentApiWithoutAgentsFeatureTest() {
+    disabled_feature_.InitAndDisableFeature(features::kAgents);
+  }
+
+ private:
+  base::test::ScopedFeatureList disabled_feature_;
+};
+
+// Tests that `chrome.agent` functions reject when `features::kAgents` is
+// disabled.
+IN_PROC_BROWSER_TEST_F(AgentApiWithoutAgentsFeatureTest,
+                       FunctionsFailWhenAgentsDisabled) {
+  const Extension* extension = LoadAgentExtension();
+  ASSERT_TRUE(extension);
+
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "setConversations", "[]"));
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "updateConversation",
+                              "'c1', {title: 'Title'}"));
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "setShortcuts", "[]"));
+  EXPECT_EQ(
+      "Agents are not available.",
+      CallAgentFunction(extension->id(), "startTask", "'c1', {title: 'Task'}"));
+  EXPECT_EQ(
+      "Agents are not available.",
+      CallAgentFunction(extension->id(), "setTaskPermissions", "'c1', {}"));
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "stopTask", "'c1'"));
+  EXPECT_EQ(
+      "Agents are not available.",
+      CallAgentFunction(extension->id(), "attachSession", "'session-1', 'c1'"));
+}
+
+}  // namespace extensions

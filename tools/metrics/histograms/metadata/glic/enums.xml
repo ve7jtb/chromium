@@ -370,7 +370,7 @@ chromium-metrics-reviews@google.com.
   <int value="9" label="Anchored but technically ineligible."/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/browser/glic/glic_metrics.h:EntryPointStatus) -->
+<!-- LINT.ThenChange(//chrome/browser/glic/glic_profile_metrics.h:EntryPointStatus) -->
 
 <!-- LINT.IfChange(GlicExperimentalTriggeringErrorType) -->
 
@@ -867,7 +867,7 @@ chromium-metrics-reviews@google.com.
   <int value="16" label="Automatically opened by contextual cueing"/>
   <int value="17" label="User clicked the summarize button in the PDF viewer"/>
   <int value="18" label="From navigation capture"/>
-  <int value="19" label="Automatically opened for a PDF"/>
+  <int value="19" label="(Obsolete) Automatically opened for a PDF"/>
   <int value="20" label="From capture region hotkey"/>
   <int value="21" label="In-product help"/>
   <int value="22" label="User clicked an anchored contextual cue chip"/>
@@ -905,6 +905,7 @@ chromium-metrics-reviews@google.com.
       label="History page critical action row 'Open chat' linkout (opens at
              the recorded turn)"/>
   <int value="52" label="Context Hub Record Replay"/>
+  <int value="53" label="Tab added to an actor task"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/common/glic_enums.mojom:InvocationSource) -->
@@ -1006,14 +1007,42 @@ chromium-metrics-reviews@google.com.
   <int value="1" label="Web (explicit FRE override)"/>
   <int value="2" label="Web (special-case web FRE)"/>
   <int value="3" label="Web (profile ineligible, or feature off)">
-    The profile is not eligible for the native FRE, or GlicNativeFreAndroid is
-    off. In the control group, this bucket has the invocations that the enabled
-    group records as Native. Ineligible profiles do not query the feature.
+    The profile is not eligible for the native FRE (non-regular profile, Gemini
+    Enterprise / minor exclusions), or GlicNativeFreAndroid is off. Starting in
+    M161 (SelectionOutcome2), not-ready regular profiles report to buckets 5-7
+    instead. In the control group, this bucket has the invocations that the
+    enabled group records as Native. Ineligible profiles do not query the
+    feature.
   </int>
   <int value="4" label="Already consented (not recorded)"/>
+  <int value="5" label="Web (signed out)">
+    Regular profile is not ready because the user is signed out (and not
+    disallowed by admin policy).
+  </int>
+  <int value="6" label="Web (sign-in error)">
+    Regular profile is not ready because of a persistent sign-in / refresh-token
+    error (and not disallowed by admin policy).
+  </int>
+  <int value="7" label="Web (profile not ready, other)">
+    Regular profile is not ready for another reason, including admin-disabled
+    policy (which takes precedence over signed-out and sign-in error states) or
+    unverified/ineligible account capabilities.
+  </int>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/glic/service/glic_invoke_preparation.h:GlicNativeFreSelection) -->
+
+<!-- LINT.IfChange(GlicNetworkWarmupResult) -->
+
+<enum name="GlicNetworkWarmupResult">
+  <int value="0" label="Success"/>
+  <int value="1" label="Entry fetch failed"/>
+  <int value="2" label="Entry redirected cross-origin"/>
+  <int value="3" label="No subresources found"/>
+  <int value="4" label="All subresources failed"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/glic/host/glic_network_warmer.h:GlicNetworkWarmupResult) -->
 
 <!-- LINT.IfChange(GlicOnboardingFunnelStep) -->
 
@@ -1330,10 +1359,12 @@ chromium-metrics-reviews@google.com.
   <int value="74" label="navigation capture, attached, audio mode."/>
   <int value="75" label="navigation capture, detached, text mode."/>
   <int value="76" label="navigation capture, detached, audio mode."/>
-  <int value="77" label="Auto-opened for PDF, attached, text mode."/>
-  <int value="78" label="Auto-opened for PDF, attached, audio mode."/>
-  <int value="79" label="Auto-opened for PDF, detached, text mode."/>
-  <int value="80" label="Auto-opened for PDF, detached, audio mode."/>
+  <int value="77" label="(Obsolete) Auto-opened for PDF, attached, text mode."/>
+  <int value="78"
+      label="(Obsolete) Auto-opened for PDF, attached, audio mode."/>
+  <int value="79" label="(Obsolete) Auto-opened for PDF, detached, text mode."/>
+  <int value="80"
+      label="(Obsolete) Auto-opened for PDF, detached, audio mode."/>
   <int value="81" label="Capture Region hotkey, attached, text mode."/>
   <int value="82" label="Capture Region hotkey, attached, audio mode."/>
   <int value="83" label="Capture Region hotkey, detached, text mode."/>
@@ -1490,6 +1521,10 @@ chromium-metrics-reviews@google.com.
   <int value="210" label="Context Hub Record Replay, attached, audio mode."/>
   <int value="211" label="Context Hub Record Replay, detached, text mode."/>
   <int value="212" label="Context Hub Record Replay, detached, audio mode."/>
+  <int value="213" label="Actor task tab added, attached, text mode."/>
+  <int value="214" label="Actor task tab added, attached, audio mode."/>
+  <int value="215" label="Actor task tab added, detached, text mode."/>
+  <int value="216" label="Actor task tab added, detached, audio mode."/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/glic/service/metrics/metrics_types.h:ResponseSegmentation) -->
@@ -1620,7 +1655,7 @@ chromium-metrics-reviews@google.com.
   <int value="6" label="Tab Audio"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/browser/glic/service/metrics/glic_instance_metrics.cc:GlicTurnSource) -->
+<!-- LINT.ThenChange(//chrome/browser/glic/service/metrics/metrics_types.h:GlicTurnSource) -->
 
 <!-- LINT.IfChange(GlicUnpinTrigger) -->
 
@@ -1699,6 +1734,7 @@ chromium-metrics-reviews@google.com.
   <int value="4" label="Button hidden"/>
   <int value="5" label="Promo showing"/>
   <int value="6" label="Promotions disabled by policy"/>
+  <int value="7" label="Button can't play the cue"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/glic/service/glic_wayfinding_controller.h:GlicWayfindingCueResult) -->

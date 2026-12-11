@@ -4,6 +4,7 @@
 
 #include "cc/metrics/scroll_jank_v4_frame.h"
 
+#include <optional>
 #include <sstream>
 
 #include "base/time/time.h"
@@ -63,6 +64,31 @@ TEST(ScrollJankV4FrameTest,
             }));
 }
 
+TEST(ScrollJankV4FrameTest, RealHasInertialInput) {
+  EXPECT_FALSE(ScrollJankV4Frame::Stage::ScrollUpdates::Real(
+                   /*first_input_generation_ts=*/base::TimeTicks(),
+                   /*last_input_generation_ts=*/base::TimeTicks())
+                   .has_inertial_input());
+  EXPECT_FALSE(ScrollJankV4Frame::Stage::ScrollUpdates::Real(
+                   /*first_input_generation_ts=*/base::TimeTicks(),
+                   /*last_input_generation_ts=*/base::TimeTicks(),
+                   /*total_raw_delta_pixels=*/0.0f,
+                   /*max_abs_inertial_raw_delta_pixels=*/std::nullopt)
+                   .has_inertial_input());
+  EXPECT_TRUE(ScrollJankV4Frame::Stage::ScrollUpdates::Real(
+                  /*first_input_generation_ts=*/base::TimeTicks(),
+                  /*last_input_generation_ts=*/base::TimeTicks(),
+                  /*total_raw_delta_pixels=*/0.0f,
+                  /*max_abs_inertial_raw_delta_pixels=*/0.0f)
+                  .has_inertial_input());
+  EXPECT_TRUE(ScrollJankV4Frame::Stage::ScrollUpdates::Real(
+                  /*first_input_generation_ts=*/base::TimeTicks(),
+                  /*last_input_generation_ts=*/base::TimeTicks(),
+                  /*total_raw_delta_pixels=*/0.0f,
+                  /*max_abs_inertial_raw_delta_pixels=*/4.0f)
+                  .has_inertial_input());
+}
+
 TEST(ScrollJankV4FrameTest, EmptyRealScrollUpdatesToOstream) {
   std::optional<ScrollJankV4Frame::Stage::ScrollUpdates::Real> updates =
       std::nullopt;
@@ -75,12 +101,24 @@ TEST(ScrollJankV4FrameTest, EmptyRealScrollUpdatesToOstream) {
 
 TEST(ScrollJankV4FrameTest, NonEmptyRealScrollUpdatesToOstream) {
   std::optional<ScrollJankV4Frame::Stage::ScrollUpdates::Real> updates =
-      ScrollJankV4Frame::Stage::ScrollUpdates::Real{
-          .last_input_generation_ts = MillisecondsTicks(3),
-          .has_inertial_input = false,
-          .total_raw_delta_pixels = 10,
-          .max_abs_inertial_raw_delta_pixels = 0,
-      };
+      ScrollJankV4Frame::Stage::ScrollUpdates::Real(
+          /*first_input_generation_ts=*/base::TimeTicks(),
+          /*last_input_generation_ts=*/MillisecondsTicks(3),
+          /*total_raw_delta_pixels=*/10);
+
+  std::ostringstream out;
+  auto& result = out << updates;
+  EXPECT_THAT(out.str(), ::testing::MatchesRegex(R"(Real\{.+\})"));
+  EXPECT_EQ(&result, &out);
+}
+
+TEST(ScrollJankV4FrameTest, NonEmptyRealInertialScrollUpdatesToOstream) {
+  std::optional<ScrollJankV4Frame::Stage::ScrollUpdates::Real> updates =
+      ScrollJankV4Frame::Stage::ScrollUpdates::Real(
+          /*first_input_generation_ts=*/base::TimeTicks(),
+          /*last_input_generation_ts=*/MillisecondsTicks(3),
+          /*total_raw_delta_pixels=*/10,
+          /*max_abs_inertial_raw_delta_pixels=*/4.5f);
 
   std::ostringstream out;
   auto& result = out << updates;
@@ -113,13 +151,10 @@ TEST(ScrollJankV4FrameTest, NonEmptySyntheticScrollUpdatesToOstream) {
 
 TEST(ScrollJankV4FrameTest, ScrollUpdatesToOstream) {
   auto stage = ScrollJankV4Frame::Stage{ScrollJankV4Frame::Stage::ScrollUpdates(
-      ScrollJankV4Frame::Stage::ScrollUpdates::Real{
-          .first_input_generation_ts = MillisecondsTicks(1),
-          .last_input_generation_ts = MillisecondsTicks(3),
-          .has_inertial_input = false,
-          .total_raw_delta_pixels = -10,
-          .max_abs_inertial_raw_delta_pixels = 0,
-      },
+      ScrollJankV4Frame::Stage::ScrollUpdates::Real(
+          /*first_input_generation_ts=*/MillisecondsTicks(1),
+          /*last_input_generation_ts=*/MillisecondsTicks(3),
+          /*total_raw_delta_pixels=*/-10),
       /* synthetic= */ std::nullopt,
       /* scroll_begin_arrival_timestamp= */ MillisecondsTicks(5))};
 

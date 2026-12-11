@@ -6,8 +6,11 @@ package org.chromium.chrome.browser.actor.pip;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.AdditionalMatchers.aryEq;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.clearInvocations;
@@ -17,11 +20,13 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import android.app.PendingIntent;
 import android.app.PictureInPictureParams;
 import android.app.RemoteAction;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.os.Build;
 import android.util.Size;
 import android.widget.FrameLayout;
 
@@ -48,6 +53,7 @@ import org.chromium.base.DeviceInfo;
 import org.chromium.base.task.PostTask;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.RobolectricUtil;
+import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.chrome.browser.actor.ActorKeyedService;
 import org.chromium.chrome.browser.actor.ActorKeyedServiceFactory;
@@ -56,19 +62,22 @@ import org.chromium.chrome.browser.actor.ActorMetrics;
 import org.chromium.chrome.browser.actor.ActorTask;
 import org.chromium.chrome.browser.actor.ActorTaskState;
 import org.chromium.chrome.browser.actor.StoppedReason;
-import org.chromium.chrome.browser.actor.background_tabs.OffscreenRenderingManager;
 import org.chromium.chrome.browser.actor.foreground_service.ActorForegroundServiceManager;
 import org.chromium.chrome.browser.actor.notifications.ActorBroadcastReceiver;
 import org.chromium.chrome.browser.actor.notifications.ActorNotificationFactory;
 import org.chromium.chrome.browser.actor.ui.R;
+import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.glic.GlicKeyedService;
 import org.chromium.chrome.browser.glic.GlicKeyedServiceFactory;
 import org.chromium.chrome.browser.notifications.NotificationConstants;
+import org.chromium.chrome.browser.offscreen_rendering.OffscreenRenderingManager;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileResolver;
 import org.chromium.chrome.browser.profiles.ProfileResolverJni;
+import org.chromium.chrome.browser.profiles.ProfileTokenUtils;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
+import org.chromium.components.browser_ui.notifications.NotificationProxyUtils;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.ui.base.WindowAndroid;
 
@@ -85,11 +94,13 @@ public class ActorPictureInPictureControllerTest {
     private static class TestActivity extends ComponentActivity {
         PictureInPictureParams mPictureInPictureParams;
         Runnable mOnSetPictureInPictureParams;
+        int mSetPictureInPictureParamsCount;
 
         @Override
         public void setPictureInPictureParams(PictureInPictureParams params) {
             super.setPictureInPictureParams(params);
             mPictureInPictureParams = params;
+            mSetPictureInPictureParamsCount++;
             if (mOnSetPictureInPictureParams != null) {
                 Runnable callback = mOnSetPictureInPictureParams;
                 mOnSetPictureInPictureParams = null;
@@ -120,6 +131,7 @@ public class ActorPictureInPictureControllerTest {
 
     @Before
     public void setUp() {
+        NotificationProxyUtils.setNotificationEnabledForTest(false);
         ActorKeyedServiceFactoryJni.setInstanceForTesting(mActorKeyedServiceFactoryJni);
         GlicKeyedServiceFactory.setForTesting(mGlicKeyedService);
         OffscreenRenderingManager.setInstanceForTesting(mOffscreenRenderingManager);
@@ -523,6 +535,9 @@ public class ActorPictureInPictureControllerTest {
         assertEquals(
                 ActorMetrics.ActorPauseResumeSource.PIP,
                 intent.getIntExtra(NotificationConstants.EXTRA_ACTOR_PAUSE_RESUME_SOURCE, -1));
+        assertTrue(ProfileTokenUtils.hasProfileToken(intent));
+        assertNotNull(intent.getIdentifier());
+        assertEquals(ProfileTokenUtils.getProfileToken(intent), intent.getIdentifier());
     }
 
     @Test
@@ -566,6 +581,116 @@ public class ActorPictureInPictureControllerTest {
         assertEquals(
                 mActivity.getString(R.string.actor_pip_paused_status),
                 pausedActions.get(0).getTitle());
+    }
+
+    @Test
+    public void testUpdatePausePlayActions_DistinctPendingIntentsPerTask() {
+        createMockActorTask(101, "Task 1", ActorTaskState.ACTING);
+        mController.updatePipState();
+        RobolectricUtil.runAllBackgroundAndUi();
+        PendingIntent pendingIntent1 =
+                mActivity.mPictureInPictureParams.getActions().get(0).getActionIntent();
+
+        createMockActorTask(202, "Task 2", ActorTaskState.ACTING);
+        mController.updatePipState();
+        RobolectricUtil.runAllBackgroundAndUi();
+        PendingIntent pendingIntent2 =
+                mActivity.mPictureInPictureParams.getActions().get(0).getActionIntent();
+
+        assertNotEquals(pendingIntent1, pendingIntent2);
+        assertEquals(101, Shadows.shadowOf(pendingIntent1).getRequestCode());
+        assertEquals(202, Shadows.shadowOf(pendingIntent2).getRequestCode());
+        assertEquals(
+                101,
+                Shadows.shadowOf(pendingIntent1)
+                        .getSavedIntent()
+                        .getIntExtra(NotificationConstants.EXTRA_ACTOR_TASK_ID, -1));
+        assertEquals(
+                202,
+                Shadows.shadowOf(pendingIntent2)
+                        .getSavedIntent()
+                        .getIntExtra(NotificationConstants.EXTRA_ACTOR_TASK_ID, -1));
+
+        // Updating the same task and action reuses the existing PendingIntent.
+        mController.updatePipState();
+        RobolectricUtil.runAllBackgroundAndUi();
+        PendingIntent pendingIntent2Again =
+                mActivity.mPictureInPictureParams.getActions().get(0).getActionIntent();
+        assertSame(pendingIntent2, pendingIntent2Again);
+
+        // Switching the same task between pause and resume produces distinct PendingIntents.
+        createMockActorTask(202, "Task 2", ActorTaskState.PAUSED_BY_USER);
+        mController.updatePipState();
+        RobolectricUtil.runAllBackgroundAndUi();
+        PendingIntent resumePendingIntent =
+                mActivity.mPictureInPictureParams.getActions().get(0).getActionIntent();
+        assertNotEquals(pendingIntent2, resumePendingIntent);
+        assertEquals(202, Shadows.shadowOf(resumePendingIntent).getRequestCode());
+        assertEquals(
+                NotificationConstants.ACTION_ACTOR_PAUSE,
+                Shadows.shadowOf(pendingIntent2).getSavedIntent().getAction());
+        assertEquals(
+                NotificationConstants.ACTION_ACTOR_RESUME,
+                Shadows.shadowOf(resumePendingIntent).getSavedIntent().getAction());
+    }
+
+    @Test
+    public void testUpdatePausePlayActions_DistinctPendingIntentsPerProfile() {
+        Profile otherProfile = mock(Profile.class);
+        byte[] profileToken = new byte[] {1, 2, 3};
+        byte[] otherProfileToken = new byte[] {4, 5, 6};
+        when(mProfileResolverJni.tokenizeProfileToBytes(mProfile)).thenReturn(profileToken);
+        when(mProfileResolverJni.tokenizeProfileToBytes(otherProfile))
+                .thenReturn(otherProfileToken);
+
+        ActivityController<TestActivity> otherActivityController =
+                Robolectric.buildActivity(TestActivity.class).create();
+        TestActivity otherActivity = otherActivityController.get();
+        otherActivity.setTheme(R.style.Theme_BrowserUI_DayNight);
+        FrameLayout otherContentView = new FrameLayout(otherActivity);
+        otherContentView.setId(android.R.id.content);
+        otherActivity.setContentView(otherContentView);
+        ActorPictureInPictureController otherController =
+                new ActorPictureInPictureController(
+                        otherActivity,
+                        () -> otherProfile,
+                        () -> otherActivity.findViewById(android.R.id.content),
+                        () -> mTabModelSelector,
+                        () -> {},
+                        mToggleGlicCallback,
+                        new Size(1920, 1080),
+                        mOnPipChangedCallback);
+        otherActivityController.start().resume();
+
+        try {
+            createMockActorTask(101, "Task", ActorTaskState.ACTING);
+            mController.updatePipState();
+            RobolectricUtil.runAllBackgroundAndUi();
+            PendingIntent pendingIntent1 =
+                    mActivity.mPictureInPictureParams.getActions().get(0).getActionIntent();
+
+            otherController.updatePipState();
+            RobolectricUtil.runAllBackgroundAndUi();
+            PendingIntent pendingIntent2 =
+                    otherActivity.mPictureInPictureParams.getActions().get(0).getActionIntent();
+
+            assertNotEquals(pendingIntent1, pendingIntent2);
+            assertEquals(101, Shadows.shadowOf(pendingIntent1).getRequestCode());
+            assertEquals(101, Shadows.shadowOf(pendingIntent2).getRequestCode());
+
+            Intent savedIntent1 = Shadows.shadowOf(pendingIntent1).getSavedIntent();
+            Intent savedIntent2 = Shadows.shadowOf(pendingIntent2).getSavedIntent();
+            assertNotNull(savedIntent1.getIdentifier());
+            assertNotNull(savedIntent2.getIdentifier());
+            assertNotEquals(savedIntent1.getIdentifier(), savedIntent2.getIdentifier());
+            ProfileTokenUtils.retrieveProfileFromIntent(savedIntent1, p -> {});
+            ProfileTokenUtils.retrieveProfileFromIntent(savedIntent2, p -> {});
+            verify(mProfileResolverJni).resolveProfileFromBytes(aryEq(profileToken), any());
+            verify(mProfileResolverJni).resolveProfileFromBytes(aryEq(otherProfileToken), any());
+        } finally {
+            otherActivityController.pause().stop().destroy();
+            otherController.destroy();
+        }
     }
 
     @Test
@@ -685,6 +810,17 @@ public class ActorPictureInPictureControllerTest {
     }
 
     @Test
+    public void testDestroy_InPip_StopsOnlyActingTabOffscreenRendering() {
+        createMockActorTask(101, "Test Title", ActorTaskState.ACTING);
+        mController.onPictureInPictureEvent(PictureInPictureDelegate.Event.ENTERED, null);
+
+        mController.destroy();
+
+        verify(mOffscreenRenderingManager).stopOffscreenRendering(mTab);
+        verify(mOffscreenRenderingManager, never()).destroy();
+    }
+
+    @Test
     public void testOnTaskStateChanged_Completed_StopsOffscreenRendering() {
         createMockActorTask(101, "Test Title", ActorTaskState.ACTING);
         mController.onPictureInPictureEvent(PictureInPictureDelegate.Event.ENTERED, null);
@@ -738,5 +874,70 @@ public class ActorPictureInPictureControllerTest {
 
         exitWatcher.assertExpected();
         durationWatcher.assertExpected();
+    }
+
+    @Test
+    @Config(sdk = Build.VERSION_CODES.S)
+    @EnableFeatures(ChromeFeatureList.GLIC_BACKGROUND_ACTUATION)
+    public void testUpdatePipState_NotificationsRegranted_DisablesPipWithoutStoppingTasks() {
+        ActorTask mockTask = createMockActorTask(101, "Task", ActorTaskState.ACTING);
+        when(mActorService.getActiveTasks()).thenReturn(Collections.singletonList(mockTask));
+
+        assertTrue(mController.shouldEnterPip());
+        mController.updatePipState();
+        RobolectricUtil.runAllBackgroundAndUi();
+        assertTrue(mActivity.mPictureInPictureParams.isAutoEnterEnabled());
+        assertEquals(1, mActivity.mPictureInPictureParams.getActions().size());
+
+        NotificationProxyUtils.setNotificationEnabledForTest(true);
+
+        assertFalse(mController.shouldEnterPip());
+        mController.updatePipState();
+        RobolectricUtil.runAllBackgroundAndUi();
+        assertFalse(mActivity.mPictureInPictureParams.isAutoEnterEnabled());
+        assertTrue(mActivity.mPictureInPictureParams.getActions().isEmpty());
+        int disabledParamsCount = mActivity.mSetPictureInPictureParamsCount;
+        mController.updatePipState();
+        RobolectricUtil.runAllBackgroundAndUi();
+        assertEquals(disabledParamsCount, mActivity.mSetPictureInPictureParamsCount);
+        verify(mActorService, never()).stopTask(anyInt(), anyInt());
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.GLIC_BACKGROUND_ACTUATION)
+    public void testDestroy_BackgroundActuationEnabled_DoesNotStopActiveTasks() {
+        mController.shouldEnterPip();
+        ActorTask mockTask = createMockActorTask(101, "Task", ActorTaskState.ACTING);
+        when(mActorService.getActiveTasks()).thenReturn(Collections.singletonList(mockTask));
+        NotificationProxyUtils.setNotificationEnabledForTest(true);
+
+        mController.destroy();
+
+        verify(mActorService, never()).stopTask(anyInt(), anyInt());
+        verify(mActorService).removeObserver(mController);
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.GLIC_BACKGROUND_ACTUATION)
+    public void testDestroy_BackgroundActuationDisabled_StopsActiveTasks() {
+        mController.shouldEnterPip();
+        ActorTask mockTask = createMockActorTask(101, "Task", ActorTaskState.ACTING);
+        when(mActorService.getActiveTasks()).thenReturn(Collections.singletonList(mockTask));
+
+        mController.destroy();
+
+        verify(mActorService).stopTask(101, StoppedReason.SHUTDOWN);
+        verify(mActorService).removeObserver(mController);
+    }
+
+    @Test
+    public void testUpdatePipState_AlreadyDisabled_SkipsPipDelegateCommit() {
+        RobolectricUtil.runAllBackgroundAndUi();
+        int initialParamsCount = mActivity.mSetPictureInPictureParamsCount;
+
+        mController.updatePipState();
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        assertEquals(initialParamsCount, mActivity.mSetPictureInPictureParamsCount);
     }
 }

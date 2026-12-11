@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 
+#include "base/auto_reset.h"
 #include "base/check_op.h"
 #include "base/functional/bind.h"
 #include "base/memory/post_delayed_memory_reduction_task.h"
@@ -128,6 +129,12 @@ base::TimeDelta GetDelayForBackgroundTabFreezing() {
   return base::Milliseconds(kDelayForBackgroundTabFreezingMillis.Get());
 }
 
+bool IsOutermostLocalMainFrame(const FrameSchedulerImpl* frame_scheduler) {
+  return !frame_scheduler->IsInEmbeddedFrameTree() &&
+         frame_scheduler->GetFrameType() ==
+             FrameScheduler::FrameType::kMainFrame;
+}
+
 }  // namespace
 
 constexpr base::TimeDelta PageSchedulerImpl::kDefaultThrottledWakeUpInterval;
@@ -174,8 +181,11 @@ PageSchedulerImpl::~PageSchedulerImpl() {
   // frame.
   {
     PolicyUpdater policy_updater;
-    for (FrameSchedulerImpl* frame_scheduler : frame_schedulers_) {
-      frame_scheduler->OnPageSchedulerDeletion(policy_updater);
+    {
+      base::AutoReset auto_reset(&is_iterating_frames_, true);
+      for (FrameSchedulerImpl* frame_scheduler : frame_schedulers_) {
+        frame_scheduler->OnPageSchedulerDeletion(policy_updater);
+      }
     }
     agent_group_scheduler_->RemovePageScheduler(this);
   }
@@ -199,8 +209,11 @@ void PageSchedulerImpl::SetPageVisible(bool page_visible) {
   page_visibility_ = page_visibility;
   page_visibility_changed_time_ = main_thread_scheduler_->NowTicks();
 
-  for (FrameSchedulerImpl* frame_scheduler : frame_schedulers_) {
-    frame_scheduler->OnPageVisibilityChange(page_visibility_, policy_updater);
+  {
+    base::AutoReset auto_reset(&is_iterating_frames_, true);
+    for (FrameSchedulerImpl* frame_scheduler : frame_schedulers_) {
+      frame_scheduler->OnPageVisibilityChange(page_visibility_, policy_updater);
+    }
   }
 
   UpdatePolicyOnVisibilityChange(policy_updater);
@@ -238,9 +251,12 @@ void PageSchedulerImpl::SetPageFrozenImpl(
   if (is_frozen_ == frozen)
     return;
   is_frozen_ = frozen;
-  for (FrameSchedulerImpl* frame_scheduler : frame_schedulers_) {
-    frame_scheduler->SetPageFrozenForTracing(frozen);
-    frame_scheduler->SetShouldReportPostedTasksWhenDisabled(frozen);
+  {
+    base::AutoReset auto_reset(&is_iterating_frames_, true);
+    for (FrameSchedulerImpl* frame_scheduler : frame_schedulers_) {
+      frame_scheduler->SetPageFrozenForTracing(frozen);
+      frame_scheduler->SetShouldReportPostedTasksWhenDisabled(frozen);
+    }
   }
   policy_updater.UpdatePagePolicy(this);
   if (frozen) {
@@ -259,8 +275,11 @@ void PageSchedulerImpl::SetPageFrozenImpl(
     set_ipc_posted_handler_task_.Cancel();
     has_ipc_detection_enabled_ = false;
     main_thread_scheduler_->UpdateIpcTracking();
-    for (FrameSchedulerImpl* frame_scheduler : frame_schedulers_) {
-      frame_scheduler->DetachOnIPCTaskPostedWhileInBackForwardCacheHandler();
+    {
+      base::AutoReset auto_reset(&is_iterating_frames_, true);
+      for (FrameSchedulerImpl* frame_scheduler : frame_schedulers_) {
+        frame_scheduler->DetachOnIPCTaskPostedWhileInBackForwardCacheHandler();
+      }
     }
 
     main_thread_scheduler_->OnPageResumed();
@@ -296,15 +315,19 @@ void PageSchedulerImpl::SetPageBackForwardCached(
     // performance cost of introducing the update here.
     if (base::FeatureList::IsEnabled(features::kBFCacheWithSharedWorker) &&
         is_frozen_) {
-      const bool has_bfcache_runnable_queue = std::ranges::any_of(
-          frame_schedulers_, [](const FrameSchedulerImpl* frame_scheduler) {
-            return std::ranges::any_of(
-                frame_scheduler->frame_task_queue_controller_
-                    ->GetAllTaskQueuesAndVoters(),
-                [](const auto& task_queue_and_voter) {
-                  return task_queue_and_voter.first->CanRunInBFCache();
-                });
-          });
+      bool has_bfcache_runnable_queue;
+      {
+        base::AutoReset auto_reset(&is_iterating_frames_, true);
+        has_bfcache_runnable_queue = std::ranges::any_of(
+            frame_schedulers_, [](const FrameSchedulerImpl* frame_scheduler) {
+              return std::ranges::any_of(
+                  frame_scheduler->frame_task_queue_controller_
+                      ->GetAllTaskQueuesAndVoters(),
+                  [](const auto& task_queue_and_voter) {
+                    return task_queue_and_voter.first->CanRunInBFCache();
+                  });
+            });
+      }
       if (has_bfcache_runnable_queue) {
         PolicyUpdater policy_updater;
         policy_updater.UpdatePagePolicy(this);
@@ -317,8 +340,11 @@ void PageSchedulerImpl::SetUpIPCTaskDetection() {
   DCHECK(is_stored_in_back_forward_cache_);
   has_ipc_detection_enabled_ = true;
   main_thread_scheduler_->UpdateIpcTracking();
-  for (FrameSchedulerImpl* frame_scheduler : frame_schedulers_) {
-    frame_scheduler->SetOnIPCTaskPostedWhileInBackForwardCacheHandler();
+  {
+    base::AutoReset auto_reset(&is_iterating_frames_, true);
+    for (FrameSchedulerImpl* frame_scheduler : frame_schedulers_) {
+      frame_scheduler->SetOnIPCTaskPostedWhileInBackForwardCacheHandler();
+    }
   }
 }
 
@@ -335,12 +361,16 @@ bool PageSchedulerImpl::IsOrdinary() const {
 
 void PageSchedulerImpl::RegisterFrameSchedulerImpl(
     FrameSchedulerImpl* frame_scheduler) {
+  CHECK(!is_iterating_frames_);
   base::LazyNow lazy_now(main_thread_scheduler_->GetTickClock());
 
   MaybeInitializeWakeUpBudgetPools(&lazy_now);
   MaybeInitializeBackgroundCPUTimeBudgetPool(&lazy_now);
 
   frame_schedulers_.insert(frame_scheduler);
+  if (IsOutermostLocalMainFrame(frame_scheduler)) {
+    ++outermost_local_main_frame_count_;
+  }
   frame_scheduler->UpdatePolicy();
 }
 
@@ -356,8 +386,25 @@ std::unique_ptr<blink::FrameScheduler> PageSchedulerImpl::CreateFrameScheduler(
 }
 
 void PageSchedulerImpl::Unregister(FrameSchedulerImpl* frame_scheduler) {
+  CHECK(!is_iterating_frames_);
   DCHECK(frame_schedulers_.Contains(frame_scheduler));
   frame_schedulers_.erase(frame_scheduler);
+  if (IsOutermostLocalMainFrame(frame_scheduler)) {
+    CHECK_GT(outermost_local_main_frame_count_, 0u);
+    --outermost_local_main_frame_count_;
+    if (outermost_local_main_frame_count_ == 0 &&
+        main_thread_scheduler_->scheduling_settings()
+            .cross_origin_scroll_throttling_settings &&
+        main_thread_scheduler_->IsLocalScrollInProgress()) {
+      // If an outermost local main frame (e.g. a provisional main frame on an
+      // OOPIF page) is removed mid-scroll, ensure surviving cross-origin
+      // subframes do not stay stuck in kForegroundScroll.
+      base::AutoReset auto_reset(&is_iterating_frames_, true);
+      for (FrameSchedulerImpl* remaining_frame : frame_schedulers_) {
+        remaining_frame->OnScrollStateChanged();
+      }
+    }
+  }
 }
 
 void PageSchedulerImpl::AudioStateChanged(bool is_audio_playing) {
@@ -450,9 +497,12 @@ bool PageSchedulerImpl::IsCPUTimeThrottled() const {
 
 void PageSchedulerImpl::OnThrottlingStatusUpdated() {
   bool opted_out_from_aggressive_throttling = false;
-  for (FrameSchedulerImpl* frame_scheduler : frame_schedulers_) {
-    opted_out_from_aggressive_throttling |=
-        frame_scheduler->opted_out_from_aggressive_throttling();
+  {
+    base::AutoReset auto_reset(&is_iterating_frames_, true);
+    for (FrameSchedulerImpl* frame_scheduler : frame_schedulers_) {
+      opted_out_from_aggressive_throttling |=
+          frame_scheduler->opted_out_from_aggressive_throttling();
+    }
   }
 
   if (opted_out_from_aggressive_throttling_ !=
@@ -472,6 +522,7 @@ void PageSchedulerImpl::OnVirtualTimeEnabled() {
 
 void PageSchedulerImpl::OnTraceLogEnabled() {
   tracing_controller_.OnTraceLogEnabled();
+  base::AutoReset auto_reset(&is_iterating_frames_, true);
   for (FrameSchedulerImpl* frame_scheduler : frame_schedulers_) {
     frame_scheduler->OnTraceLogEnabled();
   }
@@ -534,6 +585,11 @@ void PageSchedulerImpl::WriteIntoTrace(perfetto::TracedValue context,
                    std::move(context), now);
              });
   }
+  if (scroll_wake_up_budget_pool_) {
+    dict.Add("scroll_wake_up_budget_pool", [&](perfetto::TracedValue context) {
+      scroll_wake_up_budget_pool_->WriteIntoTrace(std::move(context), now);
+    });
+  }
 
   dict.Add("frame_schedulers", frame_schedulers_);
 }
@@ -570,6 +626,9 @@ WakeUpBudgetPool* PageSchedulerImpl::GetWakeUpBudgetPool(
     }
     case ThrottlingType::kForegroundUnimportant: {
       return unimportant_wake_up_budget_pool_.get();
+    }
+    case ThrottlingType::kForegroundScroll: {
+      return scroll_wake_up_budget_pool_.get();
     }
     case ThrottlingType::kBackground: {
       return hidden_wake_up_budget_pool_.get();
@@ -636,6 +695,9 @@ void PageSchedulerImpl::MaybeInitializeWakeUpBudgetPools(
   cross_origin_intensive_wake_up_budget_pool_ =
       std::make_unique<WakeUpBudgetPool>(
           "Page - Intensive Wake Up Throttling - Cross-Origin to Main Frame");
+  scroll_wake_up_budget_pool_ = std::make_unique<WakeUpBudgetPool>(
+      "Page - Scroll Wake Up Throttling - Visible Cross-Origin to Main "
+      "Frame");
 
   // The Wake Up Duration and Unaligned Wake Ups Allowance are constant and set
   // here. The Wake Up Interval is set in UpdateWakeUpBudgetPools(), based on
@@ -752,6 +814,12 @@ void PageSchedulerImpl::UpdateWakeUpBudgetPools(base::LazyNow* lazy_now) {
 
   unimportant_wake_up_budget_pool_->SetWakeUpInterval(
       lazy_now->Now(), unimportant_timers_throttled_wake_up_interval_);
+  const auto& scroll_settings =
+      main_thread_scheduler_->scheduling_settings()
+          .cross_origin_scroll_throttling_settings;
+  scroll_wake_up_budget_pool_->SetWakeUpInterval(
+      lazy_now->Now(),
+      scroll_settings ? scroll_settings->wake_up_interval : base::TimeDelta());
   hidden_wake_up_budget_pool_->SetWakeUpInterval(
       lazy_now->Now(), kDefaultThrottledWakeUpInterval);
   same_origin_intensive_wake_up_budget_pool_->SetWakeUpInterval(
@@ -761,8 +829,11 @@ void PageSchedulerImpl::UpdateWakeUpBudgetPools(base::LazyNow* lazy_now) {
 }
 
 void PageSchedulerImpl::UpdatePolicy() {
-  for (FrameSchedulerImpl* frame_scheduler : frame_schedulers_) {
-    frame_scheduler->UpdatePolicy();
+  {
+    base::AutoReset auto_reset(&is_iterating_frames_, true);
+    for (FrameSchedulerImpl* frame_scheduler : frame_schedulers_) {
+      frame_scheduler->UpdatePolicy();
+    }
   }
 
   base::LazyNow lazy_now(main_thread_scheduler_->GetTickClock());
@@ -771,6 +842,16 @@ void PageSchedulerImpl::UpdatePolicy() {
 
 size_t PageSchedulerImpl::FrameCount() const {
   return frame_schedulers_.size();
+}
+
+void PageSchedulerImpl::OnScrollStateChanged() {
+  if (!HasOutermostLocalMainFrame()) {
+    return;
+  }
+  base::AutoReset auto_reset(&is_iterating_frames_, true);
+  for (FrameSchedulerImpl* frame_scheduler : frame_schedulers_) {
+    frame_scheduler->OnScrollStateChanged();
+  }
 }
 
 MainThreadSchedulerImpl* PageSchedulerImpl::GetMainThreadScheduler() const {
@@ -801,6 +882,7 @@ bool PageSchedulerImpl::HasWakeUpBudgetPools() const {
             !!same_origin_intensive_wake_up_budget_pool_);
   DCHECK_EQ(!!unimportant_wake_up_budget_pool_,
             !!cross_origin_intensive_wake_up_budget_pool_);
+  DCHECK_EQ(!!unimportant_wake_up_budget_pool_, !!scroll_wake_up_budget_pool_);
 
   return !!unimportant_wake_up_budget_pool_;
 }
@@ -874,7 +956,8 @@ PageSchedulerImpl::AllWakeUpBudgetPools() {
   return {unimportant_wake_up_budget_pool_.get(),
           hidden_wake_up_budget_pool_.get(),
           same_origin_intensive_wake_up_budget_pool_.get(),
-          cross_origin_intensive_wake_up_budget_pool_.get()};
+          cross_origin_intensive_wake_up_budget_pool_.get(),
+          scroll_wake_up_budget_pool_.get()};
 }
 
 }  // namespace scheduler

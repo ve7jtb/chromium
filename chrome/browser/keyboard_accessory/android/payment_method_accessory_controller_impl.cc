@@ -169,11 +169,11 @@ const CreditCard* UnwrapCardOrVirtualCard(
 
 PromoCodeInfo TranslateOffer(const AutofillOfferData* data) {
   CHECK(data, base::NotFatalUntil::M161);
-  CHECK(!data->GetPromoCode().empty(), base::NotFatalUntil::M161);
+  CHECK(!data->promo_code().empty(), base::NotFatalUntil::M161);
 
-  std::u16string promo_code = base::ASCIIToUTF16(data->GetPromoCode());
+  std::u16string promo_code = base::ASCIIToUTF16(data->promo_code());
   std::u16string details_text =
-      base::ASCIIToUTF16(data->GetDisplayStrings().value_prop_text);
+      base::ASCIIToUTF16(data->display_strings().value_prop_text);
   PromoCodeInfo promo_code_info(promo_code, details_text);
 
   return promo_code_info;
@@ -309,15 +309,21 @@ void PaymentMethodAccessoryControllerImpl::OnFillingTriggered(
     return;
   }
 
-  last_focused_field_id_ = focused_field_id;
-  if (FetchIfCreditCardId(selection.id())) {
-    return;
-  }
-  if (FetchIfIban(selection.id())) {
+  if (!focused_field_id || focused_field_id.frame_token !=
+                               LocalFrameToken(rfh->GetFrameToken().value())) {
     return;
   }
 
-  NOTREACHED() << "Neither fillable value nor known ID.";
+  const FillTarget target{focused_field_id, rfh->GetLastCommittedOrigin()};
+  if (FetchIfCreditCardId(selection.id(), target)) {
+    return;
+  }
+  if (FetchIfIban(selection.id(), target)) {
+    return;
+  }
+
+  // The card or IBAN may have been removed since the sheet was built. There is
+  // nothing to fill then.
 }
 
 void PaymentMethodAccessoryControllerImpl::OnPasskeySelected(
@@ -381,26 +387,29 @@ void PaymentMethodAccessoryControllerImpl::OnPaymentsDataChanged() {
 }
 
 void PaymentMethodAccessoryControllerImpl::OnCreditCardFetched(
+    const FillTarget& target,
     const CreditCard& credit_card) {
-  ApplyToField(credit_card.number());
+  ApplyToField(target, credit_card.number());
 }
 
 void PaymentMethodAccessoryControllerImpl::ApplyToField(
+    const FillTarget& target,
     const std::u16string& value) {
   content::RenderFrameHost* rfh = GetWebContents().GetFocusedFrame();
-  if (!rfh || !last_focused_field_id_ ||
-      last_focused_field_id_.frame_token !=
-          LocalFrameToken(rfh->GetFrameToken().value())) {
-    last_focused_field_id_ = {};
-    return;  // If frame isn't focused anymore, don't attempt to fill.
+  if (!rfh || !target.field_id ||
+      target.field_id.frame_token !=
+          LocalFrameToken(rfh->GetFrameToken().value()) ||
+      target.origin != rfh->GetLastCommittedOrigin()) {
+    // If the frame isn't focused anymore or shows another origin, don't
+    // attempt to fill.
+    return;
   }
 
   CHECK(GetDriver(), base::NotFatalUntil::M161);
 
   GetDriver()->ApplyFieldAction(mojom::FieldActionType::kReplaceAll,
                                 mojom::ActionPersistence::kFill,
-                                last_focused_field_id_, value);
-  last_focused_field_id_ = {};
+                                target.field_id, value);
 }
 
 // static
@@ -587,7 +596,8 @@ content::WebContents& PaymentMethodAccessoryControllerImpl::GetWebContents()
 }
 
 bool PaymentMethodAccessoryControllerImpl::FetchIfCreditCardId(
-    const std::string& selection_id) {
+    const std::string& selection_id,
+    FillTarget target) {
   std::vector<CardOrVirtualCard> cards = GetAllCreditCards();
   auto card_iter =
       std::ranges::find_if(cards, [&selection_id](const auto& card_or_virtual) {
@@ -605,12 +615,13 @@ bool PaymentMethodAccessoryControllerImpl::FetchIfCreditCardId(
       UnwrapCardOrVirtualCard(*card_iter),
       /*require_user_confirmation=*/false,
       base::BindOnce(&PaymentMethodAccessoryControllerImpl::OnCreditCardFetched,
-                     weak_ptr_factory_.GetWeakPtr()));
+                     weak_ptr_factory_.GetWeakPtr(), std::move(target)));
   return true;
 }
 
 bool PaymentMethodAccessoryControllerImpl::FetchIfIban(
-    const std::string& selection_id) {
+    const std::string& selection_id,
+    FillTarget target) {
   std::vector<Iban> ibans = GetIbans();
   auto iban_iter =
       std::ranges::find_if(ibans, [&selection_id](const Iban& available_iban) {
@@ -641,13 +652,14 @@ bool PaymentMethodAccessoryControllerImpl::FetchIfIban(
           payload,
           base::BindOnce(
               [](base::WeakPtr<PaymentMethodAccessoryControllerImpl> controller,
+                 const FillTarget& target,
                  base::expected<std::u16string,
                                 IbanAccessManager::FailureReason> result) {
                 if (controller && result.has_value()) {
-                  controller->ApplyToField(result.value());
+                  controller->ApplyToField(target, result.value());
                 }
               },
-              weak_ptr_factory_.GetWeakPtr()));
+              weak_ptr_factory_.GetWeakPtr(), std::move(target)));
   return true;
 }
 

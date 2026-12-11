@@ -8,21 +8,28 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
 #include "base/scoped_observation.h"
+#include "base/timer/timer.h"
 #include "chrome/browser/ui/views/tabs/shared/tab_strip_types.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "components/tabs/public/tab_collection.h"
 #include "components/tabs/public/tab_interface.h"
 #include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/views/focus/focus_manager.h"
 #include "ui/views/view.h"
 #include "ui/views/widget/widget_observer.h"
 
 class HorizontalTabStripOverflowIndicatorView;
+enum class HoverCardUpdateType;
 class PrefService;
 class RootTabCollectionNode;
 class TabCollectionNode;
 class PinnedTabContainerView;
 class UnpinnedTabContainerView;
 class TabScrollButtonContainer;
+
+namespace gfx {
+class Insets;
+}  // namespace gfx
 
 namespace tabs {
 class UnpinnedTabScrollTypeRecorder;
@@ -39,7 +46,8 @@ class Separator;
 // scrolling to the active tab view when the active tab changes.
 // Layout is managed by `TabStripViewLayout`.
 class TabStripView final : public views::View,
-                           public views::WidgetObserver {
+                           public views::WidgetObserver,
+                           public views::FocusChangeListener {
   METADATA_HEADER(TabStripView, views::View)
 
  public:
@@ -93,10 +101,15 @@ class TabStripView final : public views::View,
   void OnWidgetBoundsChanged(views::Widget* widget,
                              const gfx::Rect& new_bounds) override;
 
+  // views::FocusChangeListener:
+  void OnDidChangeFocus(views::View* focused_before,
+                        views::View* focused_now) override;
+
   void OnChildrenAdded(const tabs::TabCollectionNodes& handles);
   void OnChildrenRemoved();
   void OnChildMoved(TabCollectionNode* moved_node);
   void OnActiveTabChanged(const tabs::TabInterface* active_tab);
+  void OnTabDragEnded();
 
   void RecordMousePressedInTab();
   bool IsFocusInTabStrip();
@@ -124,6 +137,9 @@ class TabStripView final : public views::View,
   tabs::UnpinnedTabScrollableStateRecorder*
   unpinned_tab_scrollable_state_recorder_for_testing() {
     return unpinned_tab_scrollable_state_recorder_.get();
+  }
+  base::OneShotTimer& scroll_hover_refresh_timer_for_testing() {
+    return scroll_hover_refresh_timer_;
   }
 
  private:
@@ -166,6 +182,12 @@ class TabStripView final : public views::View,
                                           views::ScrollView* scroll_view);
   gfx::Rect GetUnmirroredScrollViewUnmaskedBounds(
       const views::ScrollView* scroll_view) const;
+  const HorizontalTabStripOverflowIndicatorView* GetLeftIndicator(
+      const views::ScrollView* scroll_view) const;
+  const HorizontalTabStripOverflowIndicatorView* GetRightIndicator(
+      const views::ScrollView* scroll_view) const;
+  gfx::Insets GetHorizontalOverflowIndicatorInsets(
+      const views::ScrollView* scroll_view) const;
   void UpdateScrollViewViewportClip(views::ScrollView* scroll_view);
   gfx::Rect GetOpaqueVisibleRectForScrollTarget(
       views::ScrollView* scroll_view,
@@ -177,7 +199,9 @@ class TabStripView final : public views::View,
   // z-order for the pinned and unpinned scroll views.
   void UpdateScrollViewLayers();
   void OnContentsScrolled();
-  void HideHoverCardOnScroll();
+  void ScheduleHoverStateRefreshAfterScroll();
+  void RefreshHoverStateAfterScroll();
+  void HideHoverCard(HoverCardUpdateType update_type);
   void OnScrollButtonsVisibilityChanged();
   bool ShouldHideSeparators() const;
   void UpdateSeparatorVisibility();
@@ -230,6 +254,8 @@ class TabStripView final : public views::View,
   base::CallbackListSubscription
       unpinned_leading_edge_paint_scheduled_subscription_;
   std::vector<base::CallbackListSubscription> callback_subscriptions_;
+
+  base::OneShotTimer scroll_hover_refresh_timer_;
 
   base::ScopedObservation<views::Widget, views::WidgetObserver>
       widget_observation_{this};

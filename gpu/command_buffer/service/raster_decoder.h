@@ -39,6 +39,9 @@ namespace raster {
 class GPU_GLES2_EXPORT RasterDecoder : public DecoderContext,
                                        public CommonDecoder {
  public:
+  // Deepest SkCanvas save stack that paint ops from the client may build.
+  static constexpr int kMaxRasterSaveCount = 1 << 20;
+
   static std::unique_ptr<RasterDecoder> Create(
       DecoderClient* client,
       CommandBufferServiceBase* command_buffer_service,
@@ -48,25 +51,17 @@ class GPU_GLES2_EXPORT RasterDecoder : public DecoderContext,
       scoped_refptr<MemoryTracker> memory_tracker,
       SharedImageManager* shared_image_manager,
       scoped_refptr<SharedContextState> shared_context_state,
-      bool is_priviliged);
+      bool is_privileged);
 
   RasterDecoder(const RasterDecoder&) = delete;
   RasterDecoder& operator=(const RasterDecoder&) = delete;
 
   ~RasterDecoder() override;
 
+  virtual QueryManager* GetQueryManager() = 0;
+
   // DecoderContext implementation.
-  bool initialized() const override;
-  TextureBase* GetTextureBase(uint32_t client_id) override;
-  void SetLevelInfo(uint32_t client_id,
-                    int level,
-                    unsigned internal_format,
-                    unsigned width,
-                    unsigned height,
-                    unsigned depth,
-                    unsigned format,
-                    unsigned type,
-                    const gfx::Rect& cleared_rect) override;
+  bool initialized() const;
   void BeginDecoding() override;
   void EndDecoding() override;
   std::string_view GetLogPrefix() override;

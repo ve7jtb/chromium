@@ -183,6 +183,7 @@ class ContentAutofillDriver : public AutofillDriver,
   LocalFrameToken GetFrameToken() const final;
   std::optional<LocalFrameToken> Resolve(FrameToken query) final;
   ContentAutofillDriver* GetParent() final;
+  bool IsMain() const final;
   bool IsActive() const final;
   bool IsEmbedded() const final;
   ContentAutofillClient& GetAutofillClient() final;
@@ -289,7 +290,8 @@ class ContentAutofillDriver : public AutofillDriver,
   // autofill::AutofillDriver:
   void LoadCustomFormControlScript(
       const std::string& script,
-      base::OnceCallback<void(bool success)> callback) override;
+      base::OnceCallback<void(mojom::CustomFormControlOperationResult)>
+          callback) override;
   void TriggerFormExtractionInDriverFrame(
       AutofillDriverRouterAndFormForestPassKey pass_key,
       bool force) override;

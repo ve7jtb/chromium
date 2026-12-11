@@ -2,7 +2,7 @@ Name: CrabbyAvif - Library for decoding AVIF files.
 Short Name: crabbyavif
 URL: https://github.com/webmproject/CrabbyAvif
 Version: N/A
-Revision: fc43fef7beed13866665bd270bf9054de5b06ea9
+Revision: 6ab9469382d89c944af20f386d8433315ab9e1e4
 Update Mechanism: Autoroll
 License: Apache-2.0
 License File: LICENSE

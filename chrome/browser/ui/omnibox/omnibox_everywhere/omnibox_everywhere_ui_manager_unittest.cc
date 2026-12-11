@@ -66,17 +66,22 @@
 #include "ui/display/screen.h"
 #include "ui/display/test/test_screen.h"
 #include "ui/events/test/event_generator.h"
+#include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/menus/simple_menu_model.h"
 #include "ui/native_theme/mock_os_settings_provider.h"
 #include "ui/native_theme/native_theme.h"
+#include "ui/views/bubble/bubble_dialog_delegate_view.h"
+#include "ui/views/bubble/bubble_frame_view.h"
 #include "ui/views/controls/button/button.h"
+#include "ui/views/controls/menu/menu_controller.h"
 #include "ui/views/controls/menu/menu_runner.h"
 #include "ui/views/controls/menu/menu_runner_handler.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/interaction/element_tracker_views.h"
+#include "ui/views/layout/layout_provider.h"
 #include "ui/views/test/button_test_api.h"
 #include "ui/views/test/menu_runner_test_api.h"
 #include "ui/views/test/mock_activation_controller.h"
@@ -215,6 +220,8 @@ class OmniboxEverywhereUIManagerTest : public ChromeViewsTestBase {
     ASSERT_TRUE(temp_start_menu_dir_.CreateUniqueTempDir());
     start_menu_override_.emplace(base::DIR_START_MENU,
                                  temp_start_menu_dir_.GetPath());
+    taskbar_pins_override_.emplace(base::DIR_TASKBAR_PINS);
+    implicit_app_shortcuts_override_.emplace(base::DIR_IMPLICIT_APP_SHORTCUTS);
 #endif
     ChromeViewsTestBase::SetUp();
   }
@@ -251,6 +258,8 @@ class OmniboxEverywhereUIManagerTest : public ChromeViewsTestBase {
 #if BUILDFLAG(IS_WIN)
   base::ScopedTempDir temp_start_menu_dir_;
   std::optional<base::ScopedPathOverride> start_menu_override_;
+  std::optional<base::ScopedPathOverride> taskbar_pins_override_;
+  std::optional<base::ScopedPathOverride> implicit_app_shortcuts_override_;
 #endif
 };
 
@@ -919,6 +928,83 @@ TEST_F(OmniboxEverywhereUIManagerTest, ShowOverflowMenu) {
   EXPECT_TRUE(widget->IsVisible());
   EXPECT_FALSE(ui_manager->is_demoted());
   EXPECT_FALSE(closed.IsReady());
+}
+
+TEST_F(OmniboxEverywhereUIManagerTest, DeferAutoResizeWhileOverflowMenuOpen) {
+  auto ui_manager = CreateUIManager();
+  // Use the real Views MenuController so an un-deferred SetBounds() would
+  // trigger MenuController::OnWidgetBoundsChanged() and cancel the menu.
+  ui_manager->context_menu_controller_for_testing()
+      ->SetMenuRunnerFactoryForTesting({});
+  ui_manager->ShowForProfile(&profile_, GetContext());
+  views::Widget* widget = ui_manager->widget();
+  ASSERT_TRUE(widget);
+
+  const gfx::Size initial_size = widget->GetSize();
+  const int updated_height = initial_size.height() + 120;
+
+  base::test::TestFuture<void> closed;
+  ui_manager->ShowOverflowMenu(gfx::Rect(100, 100, 28, 28),
+                               ui::mojom::MenuSourceType::kMouse,
+                               closed.GetCallback());
+  ASSERT_TRUE(views::MenuController::GetActiveInstance());
+  ASSERT_TRUE(ui_manager->context_menu_controller_for_testing()->IsOpen());
+
+  // Auto-resize while the overflow menu is open must be deferred so
+  // MenuController::OnWidgetBoundsChanged() does not cancel the menu.
+  ui_manager->ResizeDueToAutoResize(
+      ui_manager->web_contents(),
+      gfx::Size(initial_size.width(), updated_height));
+  EXPECT_EQ(widget->GetSize(), initial_size);
+  EXPECT_TRUE(views::MenuController::GetActiveInstance());
+  EXPECT_TRUE(ui_manager->context_menu_controller_for_testing()->IsOpen());
+  EXPECT_FALSE(closed.IsReady());
+
+  // Closing the menu flushes the pending auto-resize.
+  views::MenuController::GetActiveInstance()->Cancel(
+      views::MenuController::ExitType::kAll);
+  EXPECT_TRUE(closed.IsReady());
+  EXPECT_EQ(widget->GetSize().height(), updated_height);
+  task_environment()->FastForwardBy(base::TimeDelta());
+
+  // Closing the popup while an overflow menu holds a pending resize must
+  // flush offscreen and not leave a stale size that overwrites a later live
+  // resize after reopening.
+  base::test::TestFuture<void> closed_on_hide;
+  ui_manager->ShowOverflowMenu(gfx::Rect(100, 100, 28, 28),
+                               ui::mojom::MenuSourceType::kMouse,
+                               closed_on_hide.GetCallback());
+  ASSERT_TRUE(views::MenuController::GetActiveInstance());
+  const int collapsed_height = initial_size.height();
+  ui_manager->ResizeDueToAutoResize(
+      ui_manager->web_contents(),
+      gfx::Size(initial_size.width(), collapsed_height));
+  EXPECT_EQ(widget->GetSize().height(), updated_height);
+
+  ui_manager->Close();
+  EXPECT_TRUE(closed_on_hide.IsReady());
+  EXPECT_EQ(widget->GetSize().height(), collapsed_height);
+  task_environment()->FastForwardBy(base::TimeDelta());
+
+  ui_manager->ShowForProfile(&profile_, GetContext());
+  const int reopened_height = updated_height + 40;
+  ui_manager->ResizeDueToAutoResize(
+      ui_manager->web_contents(),
+      gfx::Size(initial_size.width(), reopened_height));
+  EXPECT_EQ(widget->GetSize().height(), reopened_height);
+
+  // Opening and closing a subsequent menu with no resize must preserve the
+  // live height.
+  base::test::TestFuture<void> closed_again;
+  ui_manager->ShowOverflowMenu(gfx::Rect(100, 100, 28, 28),
+                               ui::mojom::MenuSourceType::kMouse,
+                               closed_again.GetCallback());
+  ASSERT_TRUE(views::MenuController::GetActiveInstance());
+  views::MenuController::GetActiveInstance()->Cancel(
+      views::MenuController::ExitType::kAll);
+  EXPECT_TRUE(closed_again.IsReady());
+  EXPECT_EQ(widget->GetSize().height(), reopened_height);
+  task_environment()->FastForwardBy(base::TimeDelta());
 }
 
 // TODO(crbug.com/546604786): Deactivation within grace period tests are flaky
@@ -2695,6 +2781,20 @@ TEST_F(OmniboxEverywhereUIManagerTest, ScreenshareDisclosure_AcceptFlow) {
   views::Widget* disclosure_widget =
       ui_manager->disclosure_dialog_widget_for_testing();
   ASSERT_TRUE(disclosure_widget);
+  const int expected_visible_width =
+      views::LayoutProvider::Get()->GetSnappedDialogWidth(
+          widget->GetWindowBoundsInScreen().width() -
+          (omnibox::kOmniboxEverywhereDynamicSizingParam.Get() ? 64 : 48) - 4);
+  views::BubbleFrameView* frame_view = disclosure_widget->widget_delegate()
+                                           ->AsBubbleDialogDelegate()
+                                           ->GetBubbleFrameView();
+  ASSERT_TRUE(frame_view);
+  EXPECT_EQ(frame_view->GetContentsBounds().width(), expected_visible_width);
+  EXPECT_EQ(disclosure_widget->GetWindowBoundsInScreen().y() +
+                frame_view->GetInsets().top(),
+            widget->GetWindowBoundsInScreen().y() + 26);
+  EXPECT_EQ(disclosure_widget->GetWindowBoundsInScreen().CenterPoint().x(),
+            widget->GetWindowBoundsInScreen().CenterPoint().x());
   EXPECT_TRUE(ui_manager->web_contents()->ShouldIgnoreInputEventsForTesting());
   views::DialogDelegate* delegate =
       disclosure_widget->widget_delegate()->AsDialogDelegate();

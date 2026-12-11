@@ -16,7 +16,7 @@
 #include "base/android/application_status_listener.h"
 #include "base/functional/bind.h"
 #include "base/memory/weak_ptr.h"
-#include "chrome/browser/actor/android/background_tabs/offscreen_rendering_manager_android.h"
+#include "chrome/browser/offscreen_rendering/android/offscreen_rendering_manager_android.h"
 #include "content/public/browser/visibility.h"
 #endif
 
@@ -57,6 +57,7 @@ void GlicOffscreenRenderingController::UpdateState() {
   const bool should_render_offscreen =
       is_app_in_background_ && !delegate_->HasActiveEmbedder() &&
       (is_hidden_initializing_ || delegate_->IsActuating() ||
+       delegate_->IsAwaitingResponse() ||
        delegate_->HasActiveExperimentalTriggeringSession());
   if (!should_render_offscreen) {
     Stop();
@@ -78,7 +79,7 @@ void GlicOffscreenRenderingController::UpdateState() {
   // The old contents are already detached when the host destroyed them.
   CHECK(!attached_contents_);
   if (contents) {
-    actor::StartOffscreenRenderingForWebContents(contents);
+    offscreen_rendering::StartOffscreenRenderingForWebContents(contents);
     attached_contents_ = contents->GetWeakPtr();
   }
 #endif  // BUILDFLAG(IS_ANDROID)
@@ -88,7 +89,7 @@ void GlicOffscreenRenderingController::Stop() {
 #if BUILDFLAG(IS_ANDROID)
   if (base::WeakPtr<content::WebContents> contents =
           std::exchange(attached_contents_, nullptr)) {
-    actor::StopOffscreenRenderingForWebContents(contents.get());
+    offscreen_rendering::StopOffscreenRenderingForWebContents(contents.get());
     contents->UpdateWebContentsVisibility(delegate_->GetExpectedVisibility());
   }
 #endif  // BUILDFLAG(IS_ANDROID)

@@ -87,7 +87,7 @@ bool HTMLScriptElement::HasLegalLinkAttribute(const QualifiedName& name) const {
 void HTMLScriptElement::ChildrenChanged(const ChildrenChange& change) {
   HTMLElement::ChildrenChanged(change);
 
-  if (!GetDocument().StatePreservingAtomicMoveInProgress()) {
+  if (!change.IsStatePreservingAtomicMove()) {
     loader_->ChildrenChanged(change);
   }
 
@@ -144,7 +144,7 @@ void HTMLScriptElement::RemovedFrom(ContainerNode& insertion_point) {
   HTMLElement::RemovedFrom(insertion_point);
   loader_->Removed();
   if (GetDocument().GetRenderBlockingResourceManager() &&
-      !GetDocument().StatePreservingAtomicMoveInProgress()) {
+      !IsInAtomicMoveSubtree()) {
     GetDocument().GetRenderBlockingResourceManager()->RemovePendingScript(
         *this);
   }
@@ -207,7 +207,7 @@ void HTMLScriptElement::setTextContent(const String& string) {
   // "On setting [.. textContent ..]: Set [[ScriptText]] internal slot value to
   // the stringified attribute value. Perform the usual attribute setter steps."
   script_text_internal_slot_ = ParkableString(string.Impl());
-  Node::setTextContent(string);
+  HTMLElement::setTextContent(string);
 }
 
 String HTMLScriptElement::scriptTextContentForBinding() {
@@ -261,7 +261,7 @@ void HTMLScriptElement::setAsync(bool async) {
 }
 
 void HTMLScriptElement::FinishParsingChildren() {
-  Element::FinishParsingChildren();
+  HTMLElement::FinishParsingChildren();
 
   // We normally expect the parser to finish parsing before any script gets
   // a chance to manipulate the script. However, if script parsing gets
@@ -385,7 +385,7 @@ Document& HTMLScriptElement::GetDocument() const {
 }
 
 ExecutionContext* HTMLScriptElement::GetExecutionContext() const {
-  return Node::GetExecutionContext();
+  return HTMLElement::GetExecutionContext();
 }
 
 V8HTMLOrSVGScriptElement* HTMLScriptElement::AsV8HTMLOrSVGScriptElement() {

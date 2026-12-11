@@ -1985,6 +1985,7 @@ test("content_browsertests") {
     "//media:test_support",
     "//media/capture:test_support",
     "//media/midi",
+    "//media/midi:mojo",
     "//media/mojo/mojom",
     "//media/webrtc",
     "//mojo/core/embedder",
@@ -2280,6 +2281,7 @@ test("content_browsertests") {
       "../browser/date_time_chooser/android/date_time_chooser_browsertest.cc",
       "../browser/media/session/audio_focus_delegate_android_browsertest.cc",
       "../browser/renderer_host/compositor_impl_android_browsertest.cc",
+      "../renderer/java/gin_java_bridge_dispatcher_browsertest.cc",
       "../shell/android/browsertests_apk/content_browser_tests_jni_onload.cc",
     ]
     sources -= [
@@ -2288,6 +2290,7 @@ test("content_browsertests") {
     deps += [
       ":android_test_message_pump_support",
       ":content_browsertests_java",
+      "//components/origin_matcher",
       "//content/shell:content_shell_app",
       "//content/shell/android:content_shell_assets",
       "//content/shell/android:content_shell_jni_headers",
@@ -2314,10 +2317,7 @@ test("content_browsertests") {
     ]
 
     if (enable_chrome_android_internal) {
-      data_deps += [
-        "//clank/build/bot/filters:content_browsertests_filters",
-        "//internal/testing/filters:content_browsertests_filters",
-      ]
+      data_deps += [ "//internal/testing/filters:content_browsertests_filters" ]
     }
   } else {
     # Non-Android.
@@ -2326,7 +2326,6 @@ test("content_browsertests") {
       "../browser/renderer_host/clipboard_host_impl_browsertest.cc",
       "../browser/speech/speech_recognition_browsertest.cc",
       "../browser/speech/speech_synthesis_impl_browsertest.cc",
-      "../browser/speech/tts_ssml_browsertest.cc",
       "../browser/storage_service_restart_browsertest.cc",
       "../browser/storage_service_sandbox_browsertest.cc",
       "../browser/zoom_browsertest.cc",
@@ -2688,14 +2687,17 @@ test("content_unittests") {
     "../browser/devtools/devtools_agent_host_impl_unittest.cc",
     "../browser/devtools/devtools_background_services_context_impl_unittest.cc",
     "../browser/devtools/devtools_http_handler_unittest.cc",
+    "../browser/devtools/devtools_response_store_unittest.cc",
     "../browser/devtools/devtools_session_unittest.cc",
     "../browser/devtools/devtools_url_loader_interceptor_unittest.cc",
     "../browser/devtools/devtools_video_consumer_unittest.cc",
     "../browser/devtools/protocol/devtools_download_manager_delegate_unittest.cc",
+    "../browser/devtools/protocol/devtools_file_chooser_helper_unittest.cc",
     "../browser/devtools/protocol/digital_credentials_handler_unittest.cc",
     "../browser/devtools/protocol/display_capture_launcher_unittest.cc",
     "../browser/devtools/protocol/media_recorder_unittest.cc",
     "../browser/devtools/protocol/network_handler_unittest.cc",
+    "../browser/devtools/protocol/pending_file_chooser_unittest.cc",
     "../browser/devtools/protocol/tracing_handler_unittest.cc",
     "../browser/devtools/protocol_unittest.cc",
     "../browser/devtools/request_body_collector_unittest.cc",
@@ -2737,6 +2739,7 @@ test("content_unittests") {
     "../browser/idle/idle_manager_unittest.cc",
     "../browser/image_capture/image_capture_impl_unittest.cc",
     "../browser/installedapp/installed_app_provider_impl_unittest.cc",
+    "../browser/keyboard_lock/keyboard_lock_service_impl_unittest.cc",
     "../browser/loader/connection_allowlist_unittest.cc",
     "../browser/loader/cors_origin_pattern_setter_unittest.cc",
     "../browser/loader/file_url_loader_factory_unittest.cc",
@@ -2926,6 +2929,7 @@ test("content_unittests") {
     "../browser/renderer_host/render_widget_host_view_child_frame_unittest.cc",
     "../browser/renderer_host/text_input_manager_unittest.cc",
     "../browser/renderer_host/transient_allow_popup_unittest.cc",
+    "../browser/renderer_host/unbounded_surface_window_unittest.cc",
     "../browser/renderer_host/visible_time_request_trigger_unittest.cc",
     "../browser/resource_broker/resource_broker_features_unittest.cc",
     "../browser/resource_broker/resource_broker_host_unittest.cc",
@@ -3150,6 +3154,7 @@ test("content_unittests") {
 
   fuzztests = [
     "ActionsParserFuzzTest.ParsesJSONCorrectly",
+    "IndexedDbLevelDbCodingFuzzTest.CanonicalizeLevelDBKeyHandlesAnyInput",
     "IndexedDbLevelDbCodingFuzzTest.CompareHandlesAnyInput",
     "ClearSiteDataHandlerFuzzerTest.ParseHeader",
   ]
@@ -3333,6 +3338,7 @@ test("content_unittests") {
     "//cc",
     "//cc:test_support",
     "//cc/mojom",
+    "//components/back_forward_cache:enum",
     "//components/cbor",
     "//components/input",
     "//components/metrics",
@@ -3391,6 +3397,7 @@ test("content_unittests") {
     "//content/services/resource_broker:tests",
     "//content/test:test_support",
     "//crypto",
+    "//crypto:test_support",
     "//device/bluetooth",
     "//device/bluetooth:mocks",
     "//device/gamepad",
@@ -3583,6 +3590,13 @@ test("content_unittests") {
     ]
   }
 
+  if (enable_screen_ai_service) {
+    sources += [
+      "../renderer/accessibility/annotations/ax_canvas_annotator_unittest.cc",
+    ]
+    deps += [ "//services/screen_ai/public/mojom" ]
+  }
+
   # Screen capture unit tests.
   if (enable_screen_capture) {
     sources += [
@@ -3677,7 +3691,6 @@ test("content_unittests") {
   if (is_mac) {
     deps += [
       "//components/remote_cocoa/app_shim",
-      "//crypto:test_support",
       "//device/fido:icloud_keychain_test_support",
       "//sandbox/mac:seatbelt",
       "//third_party/ocmock",
@@ -3750,10 +3763,7 @@ test("content_unittests") {
     ]
 
     if (enable_chrome_android_internal) {
-      data_deps += [
-        "//clank/build/bot/filters:content_unittests_filters",
-        "//internal/testing/filters:content_unittests_filters",
-      ]
+      data_deps += [ "//internal/testing/filters:content_unittests_filters" ]
     }
     defines += [ "APPCACHE_USE_SIMPLE_CACHE" ]
   } else {
@@ -3824,6 +3834,7 @@ test("content_unittests") {
     deps += [
       "//components/webauthn/core/browser",
       "//components/webauthn/core/browser:client_data",
+      "//components/webauthn/core/browser:metrics",
       "//device/base",
       "//device/fido:mocks",
       "//device/fido:test_support",
@@ -3835,9 +3846,6 @@ test("content_unittests") {
         "//chromeos/dbus/u2f",
       ]
     }
-    if (is_ios && use_blink) {
-      deps += [ "//crypto:test_support" ]
-    }
   }
 
   if (use_aura) {
@@ -3846,6 +3854,7 @@ test("content_unittests") {
       "//ui/aura_extra",
       "//ui/base/dragdrop:types",
       "//ui/base/dragdrop/mojom",
+      "//ui/touch_selection",
       "//ui/wm",
     ]
   } else {

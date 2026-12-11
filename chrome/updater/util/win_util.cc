@@ -48,6 +48,7 @@
 #include "base/process/kill.h"
 #include "base/process/launch.h"
 #include "base/process/process.h"
+#include "base/process/process_handle.h"
 #include "base/process/process_iterator.h"
 #include "base/scoped_native_library.h"
 #include "base/strings/cstring_view.h"
@@ -1040,14 +1041,9 @@ void StopProcessesUnderPath(const base::FilePath& path,
         return false;
       }
 
-      DWORD path_len = MAX_PATH;
-      wchar_t path_string[MAX_PATH];
-      if (!::QueryFullProcessImageName(process.Handle(), 0, path_string,
-                                       &path_len)) {
-        return false;
-      }
-
-      return path_prefix_.IsParent(base::FilePath(path_string));
+      const base::FilePath path =
+          base::GetProcessExecutablePath(process.Handle());
+      return !path.empty() && path_prefix_.IsParent(path);
     }
 
    private:
@@ -1575,16 +1571,6 @@ std::wstring StringFromGuid(const GUID& guid) {
   wchar_t guid_string[kGuidStringCharacters] = {};
   CHECK_NE(::StringFromGUID2(guid, guid_string, kGuidStringCharacters), 0);
   return guid_string;
-}
-
-bool StoreRunTimeEnrollmentToken(const std::string& enrollment_token) {
-  VLOG(1) << __func__ << ": " << enrollment_token;
-  return base::win::RegKey(HKEY_LOCAL_MACHINE,
-                           GetAppClientsKey(kUpdaterAppId).c_str(),
-                           Wow6432(KEY_SET_VALUE))
-             .WriteValue(kRegValueCloudManagementEnrollmentToken,
-                         base::SysUTF8ToWide(enrollment_token).c_str()) ==
-         ERROR_SUCCESS;
 }
 
 std::optional<base::FilePath> GetBundledEnterpriseCompanionExecutablePath(

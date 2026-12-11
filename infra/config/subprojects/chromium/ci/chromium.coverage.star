@@ -944,6 +944,9 @@ nightly_coverage_builder(
                 ),
             ),
             "gpu_unittests": targets.mixin(
+                args = [
+                    "--use-gpu-in-tests",
+                ],
                 swarming = targets.swarming(
                     shards = 5,
                 ),
@@ -1729,6 +1732,8 @@ continuous_fuzz_coverage_builder(
     free_space = builders.free_space.high,
     target_platform = builder_config.target_platform.WIN,
     category = "win-fuzz",
+    # TODO(b/592389388): Lower timeout once fuzz target execution is sharded.
+    execution_timeout = 72 * time.hour,
     fuzz_engine = "libfuzzer",
     gn_extra_configs = [
         "asan",

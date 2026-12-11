@@ -8,6 +8,8 @@
 #include "build/build_config.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/views/animations/common_animation_values.h"
+#include "chrome/browser/ui/views/frame/browser_widget.h"
+#include "chrome/browser/ui/views/frame/multi_contents_background_view.h"
 #include "chrome/browser/ui/views/frame/safe_invoke/safe_invoke.h"
 #include "chrome/browser/ui/views/frame/web_contents_close_handler.h"
 #include "chrome/browser/ui/views/status_bubble_views.h"
@@ -18,7 +20,9 @@
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/base/metadata/metadata_utils.h"
 #include "ui/color/color_provider.h"
+#include "ui/color/color_provider_source.h"
 #include "ui/compositor/layer_solid_color.h"
 #include "ui/compositor/layer_tree_owner.h"
 #include "ui/views/view_class_properties.h"
@@ -71,18 +75,19 @@ void ContentsWebView::SetBackgroundVisible(bool background_visible) {
 }
 
 const gfx::RoundedCornersF& ContentsWebView::GetBackgroundRadii() const {
-  const ui::Layer* background_layer = layer();
-
-  CHECK(background_layer);
-  return background_layer->rounded_corner_radii();
+  return background_radii_;
 }
 
 void ContentsWebView::SetBackgroundRadii(const gfx::RoundedCornersF& radii) {
   ui::Layer* background_layer = layer();
 
   CHECK(background_layer);
-  background_layer->SetRoundedCornerRadius(radii);
+  background_radii_ = radii;
+  background_layer->SetRoundedCornerRadius(GetUnderlayRoundedCorners(radii));
   background_layer->SetIsFastRoundedCorner(true);
+  if (status_bubble_) {
+    status_bubble_->SetContentsCornerRadii(radii);
+  }
 }
 
 void ContentsWebView::SetIsAnimatingBounds(bool is_animating,
@@ -171,6 +176,7 @@ void ContentsWebView::SetWebContents(content::WebContents* web_contents) {
 
   if (!status_bubble_) {
     status_bubble_ = std::make_unique<StatusBubbleViews>(this);
+    status_bubble_->SetContentsCornerRadii(background_radii_);
     status_bubble_->Reposition();
   }
 
@@ -208,7 +214,17 @@ void ContentsWebView::DidGetUserInteraction(const blink::WebInputEvent& event) {
 #endif
 
 void ContentsWebView::UpdateBackgroundColor() {
-  const SkColor color = GetColorProvider()->GetColor(
+  ui::ColorProviderSource* color_provider_source =
+      GetColorProviderSourceForWebContents();
+  if (!color_provider_source) {
+    return;
+  }
+  const ui::ColorProvider* color_provider =
+      color_provider_source->GetColorProvider();
+  if (!color_provider) {
+    return;
+  }
+  const SkColor color = color_provider->GetColor(
       is_letterboxing() ? kColorWebContentsBackgroundLetterboxing
                         : kColorWebContentsBackground);
   // `color` must be opaque, see RenderWidgetHostView::SetBackgroundColor() for
@@ -284,6 +300,19 @@ void ContentsWebView::CloneWebContentsLayer() {
 
 void ContentsWebView::DestroyClonedLayer() {
   cloned_layer_tree_.reset();
+}
+
+ui::ColorProviderSource*
+ContentsWebView::GetColorProviderSourceForWebContents() {
+  views::Widget* widget = GetWidget();
+  if (!widget || widget->IsClosed()) {
+    return nullptr;
+  }
+  if (auto* browser_widget =
+          ui::metadata::AsClass<BrowserWidget, views::Widget>(widget)) {
+    return &browser_widget->GetWebContentsColorProviderSource();
+  }
+  return widget;
 }
 
 void ContentsWebView::RenderViewReady() {

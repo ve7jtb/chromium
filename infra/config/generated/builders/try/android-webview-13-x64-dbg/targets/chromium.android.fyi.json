@@ -30,7 +30,7 @@
             {
               "cipd_package": "chromium/android_webview/tools/cts_archive",
               "location": "android_webview/tools/cts_archive/cipd",
-              "revision": "oW6-jyOPGwPJeLlaldYwrxZoYqzXpjO1OZUdyF3Qq7sC"
+              "revision": "khUWcsrVsyx_JBwD11LksKGd48OuadqqUSxcsC7UiWkC"
             }
           ],
           "dimensions": {
@@ -52,8 +52,7 @@
               "caches": "android_33_google_apis_x64"
             }
           },
-          "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com",
-          "shards": 2
+          "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com"
         },
         "test": "webview_64_32_cts_tests",
         "test_id_prefix": "ninja://android_webview/test:webview_64_32_cts_tests/"
@@ -87,7 +86,7 @@
             {
               "cipd_package": "chromium/android_webview/tools/cts_archive",
               "location": "android_webview/tools/cts_archive/cipd",
-              "revision": "oW6-jyOPGwPJeLlaldYwrxZoYqzXpjO1OZUdyF3Qq7sC"
+              "revision": "khUWcsrVsyx_JBwD11LksKGd48OuadqqUSxcsC7UiWkC"
             }
           ],
           "dimensions": {
@@ -109,8 +108,7 @@
               "caches": "android_33_google_apis_x64"
             }
           },
-          "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com",
-          "shards": 2
+          "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com"
         },
         "test": "webview_64_cts_tests",
         "test_id_prefix": "ninja://android_webview/test:webview_64_cts_tests/"
@@ -145,7 +143,7 @@
             {
               "cipd_package": "chromium/android_webview/tools/cts_archive",
               "location": "android_webview/tools/cts_archive/cipd",
-              "revision": "oW6-jyOPGwPJeLlaldYwrxZoYqzXpjO1OZUdyF3Qq7sC"
+              "revision": "khUWcsrVsyx_JBwD11LksKGd48OuadqqUSxcsC7UiWkC"
             }
           ],
           "dimensions": {
@@ -167,8 +165,7 @@
               "caches": "android_33_google_apis_x64"
             }
           },
-          "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com",
-          "shards": 2
+          "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com"
         },
         "test": "webview_64_cts_tests",
         "test_id_prefix": "ninja://android_webview/test:webview_64_cts_tests/"

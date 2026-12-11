@@ -31,6 +31,7 @@
 <translation id="1278833599417554002">重新启动以更新 Chrome(&amp;C)</translation>
 <translation id="1289911795790071537">使用 Chrome 打开搜索功能</translation>
 <translation id="1290883685122687410">设置错误：<ph name="METAINSTALLER_EXIT_CODE" />。<ph name="WINDOWS_ERROR" /></translation>
+<translation id="1294709357058979305">如需在“使用 Chrome 搜索”功能中使用此个人资料，请打开 Chrome 并登录</translation>
 <translation id="1330562121671411446">检测语言</translation>
 <translation id="1333654552732143316">启动 Chrome</translation>
 <translation id="1341711321000856656">您可切换到另一份 Chrome 个人资料以查看其中的密码</translation>
@@ -225,6 +226,7 @@
 <translation id="3100998948628680988">请为您的 Chrome 个人资料命名</translation>
 <translation id="310459126943037700">未能结束任务。</translation>
 <translation id="3112458742631356345">Chrome 阻止了此项下载操作，因为这不是常下载的文件，可能具有危险性</translation>
+<translation id="3119234755690025886">显示 Chrome 网站快捷方式</translation>
 <translation id="3119573284443908657">Chrome 阻止了此项下载操作，因为归档文件包含可能隐藏恶意软件的其他文件</translation>
 <translation id="3124332159330678621">自定义您的 Chrome 浏览器，为它换上全新外观</translation>
 <translation id="3125851611828811913">随时随地搜索和提问，即使 Chrome 已最小化也无妨。允许 Chrome 在后台运行。</translation>
@@ -639,7 +641,6 @@
 <translation id="7288567540154601580">标签页和扩展程序</translation>
 <translation id="7290997427370476749">点击工具栏上的“Google 搜索面板”按钮，即可重新打开 Google 搜索面板，以便在浏览时随时提问</translation>
 <translation id="7299899569525778554">桌面快捷搜索</translation>
-<translation id="7302361266603927550">部分 Chrome 数据尚未保存到您的 Google 账号。建议等待几分钟，然后再尝试退出账号。如果现在就退出账号，这些数据将被删除。</translation>
 <translation id="7306401458628386911">即刻开启浏览之旅：Chrome 现在可以在 Windows 启动时启动。</translation>
 <translation id="7352651011704765696">出了点问题</translation>
 <translation id="7371412052245999753">保护 Chrome 的内存免受计算机上其他应用的影响。</translation>
@@ -784,7 +785,7 @@
 <translation id="8533056045953418157">将 Google Chrome 设为默认 PDF 查看器</translation>
 <translation id="854593887324189900">使用 Google 智能镜头搜索此图片</translation>
 <translation id="8555465886620020932">发生了服务错误：<ph name="SERVICE_ERROR" />。</translation>
-<translation id="8563392812123748563">在所有设备上使用同一账号登录 Chrome 后，您就可以获取更多个人数据，并从上次中断的位置继续浏览。</translation>
+<translation id="8563392812123748563">只需在所有设备上登录同一个 Chrome 账号，即可同步更多个人数据，随时随地接续之前的进度。</translation>
 <translation id="8564408666201523086">成功！现在，您可以使用侧边栏中的 Google 搜索，在浏览时轻松提问</translation>
 <translation id="856656450041460113">搜索语言列表</translation>
 <translation id="8568499811906962479">您可以固定 Google 搜索面板，以便在浏览时随时提问</translation>

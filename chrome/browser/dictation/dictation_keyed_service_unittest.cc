@@ -21,6 +21,8 @@
 #include "chrome/browser/dictation/dictation_context_fetcher.h"
 #include "chrome/browser/dictation/dictation_keyed_service_factory.h"
 #include "chrome/browser/dictation/dom_target.h"
+#include "chrome/browser/dictation/features.h"
+#include "chrome/browser/dictation/listener_stream_provider.h"
 #include "chrome/browser/dictation/metrics.h"
 #include "chrome/browser/dictation/noop_session_ui.h"
 #include "chrome/browser/dictation/reviewing_page_status_ui_controller.h"
@@ -29,9 +31,14 @@
 #include "chrome/browser/dictation/session_ui_delegate.h"
 #include "chrome/browser/dictation/stream_provider.h"
 #include "chrome/browser/dictation/test_util.h"
+#include "chrome/browser/optimization_guide/mock_optimization_guide_keyed_service.h"
+#include "chrome/browser/optimization_guide/optimization_guide_keyed_service_factory.h"
 #include "chrome/browser/ui/webui/webui_embedding_context.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/testing_profile.h"
+#include "components/optimization_guide/core/model_execution/model_broker_client.h"
+#include "components/optimization_guide/core/model_execution/on_device_features.h"
+#include "components/optimization_guide/public/mojom/model_broker.mojom.h"
 #include "components/prefs/pref_service.h"
 #include "components/tabs/public/mock_tab_interface.h"
 #include "content/public/browser/global_dom_node_id.h"
@@ -42,6 +49,8 @@
 #include "content/public/test/test_renderer_host.h"
 #include "content/public/test/web_contents_tester.h"
 #include "extensions/browser/test_event_router.h"
+#include "mojo/public/cpp/bindings/pending_remote.h"
+#include "mojo/public/cpp/bindings/receiver.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/dom/dom_node_id.h"
@@ -689,7 +698,8 @@ TEST_F(DictationKeyedServiceTest,
   SessionParams bubble_params;
   bubble_params.entry_point = DictationSessionEntryPoint::kContextMenu;
   base::WeakPtr<SessionController> bubble = service_->TriggerSession(
-      std::make_unique<DomTarget>(TargetDetails(TargetInPage(1))),
+      std::make_unique<DomTarget>(TargetDetails(TargetInPage(1)),
+                                  /*show_partials=*/false),
       std::move(bubble_params));
   ASSERT_TRUE(bubble);
   EXPECT_TRUE(second_ended);
@@ -873,13 +883,212 @@ TEST_F(DictationKeyedServiceTest,
   SessionParams dom_params;
   dom_params.entry_point = DictationSessionEntryPoint::kContextMenu;
   base::WeakPtr<SessionController> dom_session = service_->TriggerSession(
-      std::make_unique<DomTarget>(TargetDetails(TargetInPage(1))),
+      std::make_unique<DomTarget>(TargetDetails(TargetInPage(1)),
+                                  /*show_partials=*/false),
       std::move(dom_params));
   EXPECT_FALSE(overlay_session);
   ASSERT_TRUE(dom_session);
 
   histogram_tester.ExpectUniqueSample(kStreamExitReasonHistogramName,
                                       DictationStreamExitStatus::kAutoDone, 1);
+}
+
+namespace {
+
+class FakeModelBroker : public optimization_guide::mojom::ModelBroker {
+ public:
+  mojo::PendingRemote<optimization_guide::mojom::ModelBroker>
+  BindAndPassRemote() {
+    receiver_.reset();
+    return receiver_.BindNewPipeAndPassRemote();
+  }
+
+  void Subscribe(optimization_guide::mojom::ModelSubscriptionOptionsPtr options,
+                 mojo::PendingRemote<optimization_guide::mojom::ModelSubscriber>
+                     subscriber) override {}
+  void GetConfig(optimization_guide::mojom::OnDeviceFeature feature,
+                 GetConfigCallback callback) override {}
+  void AddModelDownloadProgressObserver(
+      const std::string& use_case,
+      mojo::PendingRemote<on_device_model::mojom::DownloadObserver> observer)
+      override {}
+  void RequestAssetsFor(
+      const std::string& use_case,
+      optimization_guide::mojom::AssetRequestPriority priority) override {
+    request_future_.SetValue(use_case);
+  }
+
+  std::string TakeRequestedUseCase() { return request_future_.Take(); }
+
+ private:
+  mojo::Receiver<optimization_guide::mojom::ModelBroker> receiver_{this};
+  base::test::TestFuture<std::string> request_future_;
+};
+
+class DictationKeyedServiceOnDeviceDownloadTest : public testing::Test {
+ public:
+  DictationKeyedServiceOnDeviceDownloadTest()
+      : scoped_feature_list_(CreateEnablingFeatureList()) {
+    TestingProfile::Builder builder;
+    builder.AddTestingFactory(
+        OptimizationGuideKeyedServiceFactory::GetInstance(),
+        base::BindRepeating(
+            [](content::BrowserContext*) -> std::unique_ptr<KeyedService> {
+              return std::make_unique<
+                  testing::NiceMock<MockOptimizationGuideKeyedService>>();
+            }));
+    profile_ = builder.Build();
+    mock_opt_guide_ = static_cast<MockOptimizationGuideKeyedService*>(
+        OptimizationGuideKeyedServiceFactory::GetForProfile(profile_.get()));
+    CHECK(DictationKeyedService::Get(profile_.get()));
+  }
+
+  ~DictationKeyedServiceOnDeviceDownloadTest() override {
+    mock_opt_guide_ = nullptr;
+  }
+
+ protected:
+  content::BrowserTaskEnvironment task_environment_;
+  base::test::ScopedFeatureList scoped_feature_list_;
+  std::unique_ptr<TestingProfile> profile_;
+  raw_ptr<MockOptimizationGuideKeyedService> mock_opt_guide_;
+  FakeModelBroker fake_broker_;
+};
+
+TEST_F(DictationKeyedServiceOnDeviceDownloadTest,
+       EnablingPrefRequestsSmallExpertModelAssets) {
+  base::test::ScopedFeatureList feature_list(kDictationOnDeviceSetting);
+  EXPECT_CALL(*mock_opt_guide_, CreateModelBrokerClient()).WillOnce([this]() {
+    return std::make_unique<optimization_guide::ModelBrokerClient>(
+        fake_broker_.BindAndPassRemote(), /*logger=*/nullptr);
+  });
+
+  profile_->GetPrefs()->SetBoolean(prefs::kVoiceTypingOnDeviceEnabled, true);
+  EXPECT_EQ(fake_broker_.TakeRequestedUseCase(),
+            optimization_guide::ToUseCaseName(
+                optimization_guide::mojom::OnDeviceFeature::
+                    kSpeechRecognitionSmallExpertModel));
+
+  // Turning the pref off does not create another broker client (enforced by
+  // WillOnce above).
+  profile_->GetPrefs()->SetBoolean(prefs::kVoiceTypingOnDeviceEnabled, false);
+}
+
+TEST_F(DictationKeyedServiceOnDeviceDownloadTest,
+       EnablingPrefDoesNotRequestAssetsWhenFlagDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(kDictationOnDeviceSetting);
+  EXPECT_CALL(*mock_opt_guide_, CreateModelBrokerClient()).Times(0);
+
+  profile_->GetPrefs()->SetBoolean(prefs::kVoiceTypingOnDeviceEnabled, true);
+}
+
+TEST_F(DictationKeyedServiceOnDeviceDownloadTest,
+       EnablingPrefDoesNotRequestAssetsWhenDisabledByPolicy) {
+  base::test::ScopedFeatureList feature_list(kDictationOnDeviceSetting);
+  profile_->GetPrefs()->SetInteger(prefs::kVoiceTypingSettings, 2);
+  EXPECT_CALL(*mock_opt_guide_, CreateModelBrokerClient()).Times(0);
+
+  profile_->GetPrefs()->SetBoolean(prefs::kVoiceTypingOnDeviceEnabled, true);
+}
+
+}  // namespace
+
+TEST_F(DictationKeyedServiceTest, OnDeviceBackendAndPartialsDisabledByDefault) {
+  EXPECT_FALSE(service_->ShouldUseOnDeviceBackend());
+  EXPECT_FALSE(service_->ShouldShowPartials());
+
+  service_->set_use_real_stream_provider(true);
+  StartContextMenuSession();
+  ASSERT_NE(service_->session_controller(), nullptr);
+  const auto* provider = static_cast<const ListenerStreamProvider*>(
+      service_->session_controller()->attached_stream_provider());
+  ASSERT_NE(provider, nullptr);
+  EXPECT_FALSE(provider->use_on_device_backend_for_testing());
+  ASSERT_NE(provider->GetTarget(), nullptr);
+  const DomTarget* dom_target = provider->GetTarget()->AsDomTarget();
+  ASSERT_NE(dom_target, nullptr);
+  EXPECT_FALSE(dom_target->show_partials());
+}
+
+TEST_F(DictationKeyedServiceTest, OnDevicePrefIgnoredWhenSettingFlagDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(kDictationOnDeviceSetting);
+  profile_.GetPrefs()->SetBoolean(prefs::kVoiceTypingOnDeviceEnabled, true);
+
+  EXPECT_FALSE(service_->ShouldUseOnDeviceBackend());
+  EXPECT_FALSE(service_->ShouldShowPartials());
+}
+
+TEST_F(DictationKeyedServiceTest,
+       OnDevicePrefEnablesBackendAndPartialsWhenSettingFlagEnabled) {
+  base::test::ScopedFeatureList feature_list(kDictationOnDeviceSetting);
+  profile_.GetPrefs()->SetBoolean(prefs::kVoiceTypingOnDeviceEnabled, true);
+
+  EXPECT_TRUE(service_->ShouldUseOnDeviceBackend());
+  EXPECT_TRUE(service_->ShouldShowPartials());
+
+  service_->set_use_real_stream_provider(true);
+  StartContextMenuSession();
+  ASSERT_NE(service_->session_controller(), nullptr);
+  const auto* provider = static_cast<const ListenerStreamProvider*>(
+      service_->session_controller()->attached_stream_provider());
+  ASSERT_NE(provider, nullptr);
+  EXPECT_TRUE(provider->use_on_device_backend_for_testing());
+  ASSERT_NE(provider->GetTarget(), nullptr);
+  const DomTarget* dom_target = provider->GetTarget()->AsDomTarget();
+  ASSERT_NE(dom_target, nullptr);
+  EXPECT_TRUE(dom_target->show_partials());
+}
+
+TEST_F(DictationKeyedServiceTest,
+       WebSpeechApiBackendParamDoesNotForcePartials) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeatureWithParameters(
+      kDictation, {{"web_speech_api_backend", "true"}});
+
+  EXPECT_TRUE(service_->ShouldUseOnDeviceBackend());
+  EXPECT_FALSE(service_->ShouldShowPartials());
+}
+
+TEST_F(DictationKeyedServiceTest,
+       ShowPartialsParamDoesNotForceOnDeviceBackend) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeatureWithParameters(kDictation,
+                                                  {{"show_partials", "true"}});
+
+  EXPECT_FALSE(service_->ShouldUseOnDeviceBackend());
+  EXPECT_TRUE(service_->ShouldShowPartials());
+}
+
+TEST_F(DictationKeyedServiceTest, EvalModeDisablesWebSpeechApiBackendParam) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeatureWithParameters(
+      kDictation, {{"eval_mode", "true"}, {"web_speech_api_backend", "true"}});
+
+  EXPECT_FALSE(service_->ShouldUseOnDeviceBackend());
+}
+
+TEST_F(DictationKeyedServiceTest,
+       EvalModeDisablesOnDevicePrefBackendAndPartials) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeaturesAndParameters(
+      {{kDictation, {{"eval_mode", "true"}}}, {kDictationOnDeviceSetting, {}}},
+      {});
+  profile_.GetPrefs()->SetBoolean(prefs::kVoiceTypingOnDeviceEnabled, true);
+
+  EXPECT_FALSE(service_->ShouldUseOnDeviceBackend());
+  EXPECT_FALSE(service_->ShouldShowPartials());
+}
+
+TEST_F(DictationKeyedServiceTest,
+       EvalModeStillAllowsExplicitShowPartialsParam) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeatureWithParameters(
+      kDictation, {{"eval_mode", "true"}, {"show_partials", "true"}});
+
+  EXPECT_FALSE(service_->ShouldUseOnDeviceBackend());
+  EXPECT_TRUE(service_->ShouldShowPartials());
 }
 
 }  // namespace dictation

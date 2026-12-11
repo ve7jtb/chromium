@@ -96,13 +96,14 @@ GdkEventKey* GdkEventFromImeKeyEvent(const ui::KeyEvent& key_event) {
 
   // Get keyval and state
   GdkModifierType state = GetGdkKeyEventState(key_event);
+  // `keyval` may legitimately end up as GDK_KEY_VoidSymbol, e.g. for keys
+  // disabled in the keymap (XKB option caps:none). GTK delivers such keys to
+  // the IM context as-is, so do the same.
   guint keyval = GDK_KEY_VoidSymbol;
   GdkModifierType consumed;
   gdk_keymap_translate_keyboard_state(keymap, hw_code, state, group, &keyval,
                                       nullptr, nullptr, &consumed);
   gdk_keymap_add_virtual_modifiers(keymap, &state);
-  CHECK_NE(keyval, static_cast<guint>(GDK_KEY_VoidSymbol),
-           base::NotFatalUntil::M163);
 
   // Build GdkEvent
   GdkEvent* gdk_event = gdk_event_new(event_type);
@@ -350,13 +351,20 @@ void InputMethodContextImplGtk::UpdateFocus(
     ui::TextInputType old_type,
     const TextInputClientAttributes& new_client_attributes,
     ui::TextInputClient::FocusReason reason) {
-  type_ = new_client_attributes.input_type;
+  // ibus/fcitx on X11 only turn IME off for NONE/PASSWORD, so an active IME
+  // swallows the digits a date/time sub-field consumes directly.
+  ui::TextInputType new_type = new_client_attributes.input_type;
+  if (new_type == ui::TEXT_INPUT_TYPE_DATE_TIME_FIELD) {
+    new_type = ui::TEXT_INPUT_TYPE_NONE;
+  }
 
-  // We only focus when the focus is in a textfield.
-  if (old_type != ui::TEXT_INPUT_TYPE_NONE) {
+  // We only focus when the focus is in a textfield. `old_type` is the
+  // unmapped type, so pair focus in/out on the previous `type_` instead.
+  if (type_ != ui::TEXT_INPUT_TYPE_NONE) {
     gtk_im_context_focus_out(gtk_context_);
   }
-  if (new_client_attributes.input_type != ui::TEXT_INPUT_TYPE_NONE) {
+  type_ = new_type;
+  if (new_type != ui::TEXT_INPUT_TYPE_NONE) {
     gtk_im_context_focus_in(gtk_context_);
   }
 

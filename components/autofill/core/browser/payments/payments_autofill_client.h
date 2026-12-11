@@ -89,7 +89,6 @@ class BnplStrategy;
 class BnplUiDelegate;
 class MandatoryReauthManager;
 class MultipleRequestPaymentsNetworkInterface;
-class PaymentsChurnedUsersUiDelegate;
 class PaymentsNetworkInterface;
 class PaymentsWindowManager;
 class SaveAndFillManager;
@@ -717,6 +716,11 @@ class PaymentsAutofillClient : public RiskDataLoader {
   // not be used on those platforms.
   virtual bool ShowTouchToFillProgress(base::OnceClosure cancel_callback) = 0;
 
+  // Closes the Touch To Fill BNPL progress screen upon flow completion without
+  // invoking `cancel_callback`. Should be called only on Android if the feature
+  // is supported by the platform.
+  virtual void CloseTouchToFillProgress();
+
   // Shows the Touch To Fill surface with BNPL issuer information, if possible,
   // returning `true` on success. `bnpl_issuer_contexts` provides a read-only
   // list of BNPL issuer contexts to be shown. `app_locale` provides the
@@ -826,10 +830,6 @@ class PaymentsAutofillClient : public RiskDataLoader {
   // Gets the `WalletReminderNoticeManager` instance associated with the
   // client.
   virtual WalletReminderNoticeManager* GetWalletReminderNoticeManager();
-
-  // Gets the `PaymentsChurnedUsersUiDelegate` instance associated with the
-  // client. Handles the resurrection UI for the Payments Churned Users flow.
-  virtual PaymentsChurnedUsersUiDelegate* GetPaymentsChurnedUsersUiDelegate();
 
   // Requests the platform UI layer to show the Payments Churned Users
   // resurrection UI, prompting churned users who turned off Autofill payment

@@ -4,6 +4,7 @@
 
 #include "chrome/browser/ui/webui/new_tab_page/core/ntp_load_time_data.h"
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <string>
@@ -12,6 +13,7 @@
 #include <vector>
 
 #include "base/feature_list.h"
+#include "base/metrics/field_trial_params.h"
 #include "base/notreached.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -21,6 +23,8 @@
 #include "chrome/browser/after_startup_task_utils.h"
 #include "chrome/browser/autocomplete/aim_eligibility_service_factory.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/new_tab_page/modules/modules_constants.h"
+#include "chrome/browser/new_tab_page/modules/widget_platform/widget_platform_page_handler.h"
 #include "chrome/browser/new_tab_page/new_tab_page_util.h"
 #include "chrome/browser/new_tab_page/prefs/ntp_pref_names.h"
 #include "chrome/browser/profiles/profile.h"
@@ -59,7 +63,6 @@
 #include "components/signin/public/identity_manager/identity_manager.h"
 #include "components/strings/grit/components_strings.h"
 #include "components/themes/ntp_background_data.h"
-#include "components/user_education/common/user_education_features.h"
 #include "content/public/browser/url_data_source.h"
 #include "content/public/browser/web_contents.h"
 #include "net/base/url_util.h"
@@ -73,9 +76,11 @@
 #include "ui/webui/webui_allowlist.h"
 #include "url/gurl.h"
 #include "url/origin.h"
+#include "url/url_constants.h"
 #include "url/url_util.h"
 
 #if !BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/launchpad/features.h"           // nogncheck
 #include "chrome/browser/launchpad/launchpad_service.h"  // nogncheck
 #include "chrome/browser/ui/views/side_panel/customize_chrome/customize_chrome_utils.h"
 #endif  // !BUILDFLAG(IS_ANDROID)
@@ -118,6 +123,20 @@ bool IsThreadsRailEnabled(bool aim_eligible, bool has_lhs_rail_config) {
 #else
   return false;
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)
+}
+
+std::string GetLaunchpadUrl(
+    const std::vector<ModuleIdDetail>& module_id_details,
+    const base::FeatureParam<std::string>& param) {
+  if (!std::ranges::contains(module_id_details, ntp_modules::kLaunchpadModuleId,
+                             &ModuleIdDetail::id_)) {
+    return std::string();
+  }
+  const GURL url(param.Get());
+  if (!url.is_valid() || !url.SchemeIs(url::kHttpsScheme)) {
+    return std::string();
+  }
+  return url.spec();
 }
 
 std::string GetUserGivenName(Profile* profile) {
@@ -251,8 +270,7 @@ base::DictValue BuildLoadTimeData(Profile* profile,
       "modulesLoadTimeout",
       static_cast<int>(ntp_features::GetModulesLoadTimeout().InMilliseconds()));
   dict.Set("modulesMaxColumnCount", ntp_features::GetModulesMaxColumnCount());
-  dict.Set("widgetPlatformEnabled",
-           base::FeatureList::IsEnabled(ntp_features::kNtpWidgetPlatform));
+  dict.Set("widgetPlatformDefaultPresetId", ntp::kClassicWidgetPresetId);
   dict.Set("multipleLoadedModulesMaxModuleInstanceCount",
            ntp_features::GetMultipleLoadedModulesMaxModuleInstanceCount());
   dict.Set("mostRelevantTabResumptionAllowFaviconServerFallback",
@@ -265,8 +283,6 @@ base::DictValue BuildLoadTimeData(Profile* profile,
           ntp_features::kNtpMostRelevantTabResumptionModuleFallbackToHost));
   dict.Set("footerEnabled",
            base::FeatureList::IsEnabled(ntp_features::kNtpFooter));
-  dict.Set("widgetPlatformEnabled",
-           base::FeatureList::IsEnabled(ntp_features::kNtpWidgetPlatform));
   dict.Set(
       "showCustomizeButton",
       base::FeatureList::IsEnabled(ntp_features::kNtpCustomizeWebUiAndroid) ||
@@ -547,24 +563,51 @@ base::DictValue BuildLoadTimeData(Profile* profile,
       {"modulesLaunchpadTitle", IDS_NTP_MODULES_LAUNCHPAD_TITLE},
       {"modulesLaunchpadZeroStateGreeting",
        IDS_NTP_MODULES_LAUNCHPAD_ZERO_STATE_GREETING},
+      {"modulesChromeShortcutsTitle", IDS_NTP_MODULES_CHROME_SHORTCUTS_TITLE},
 
       // Widget platform onboarding.
       {"widgetPlatformOnboardingCurrentPreset",
        IDS_NTP_WIDGET_PLATFORM_ONBOARDING_CURRENT_PRESET},
       {"widgetPlatformOnboardingDescription",
        IDS_NTP_WIDGET_PLATFORM_ONBOARDING_DESCRIPTION},
-      {"widgetPlatformOnboardingDismissButton",
-       IDS_NTP_WIDGET_PLATFORM_ONBOARDING_DISMISS_BUTTON},
+      {"widgetPlatformOnboardingDisableButton",
+       IDS_NTP_WIDGET_PLATFORM_ONBOARDING_DISABLE_BUTTON},
+      {"widgetPlatformOnboardingDismissedToast",
+       IDS_NTP_WIDGET_PLATFORM_ONBOARDING_DISMISSED_TOAST},
       {"widgetPlatformOnboardingEyebrow",
        IDS_NTP_WIDGET_PLATFORM_ONBOARDING_EYEBROW},
       {"widgetPlatformOnboardingKeepPresetButton",
        IDS_NTP_WIDGET_PLATFORM_ONBOARDING_KEEP_PRESET_BUTTON},
+      {"widgetPlatformOnboardingKeptToast",
+       IDS_NTP_WIDGET_PLATFORM_ONBOARDING_KEPT_TOAST},
       {"widgetPlatformOnboardingSwitchBackButton",
        IDS_NTP_WIDGET_PLATFORM_ONBOARDING_SWITCH_BACK_BUTTON},
+      {"widgetPlatformOnboardingSwitchedToast",
+       IDS_NTP_WIDGET_PLATFORM_ONBOARDING_SWITCHED_TOAST},
       {"widgetPlatformOnboardingTitle",
        IDS_NTP_WIDGET_PLATFORM_ONBOARDING_TITLE},
       {"widgetPlatformOnboardingTryPresetButton",
        IDS_NTP_WIDGET_PLATFORM_ONBOARDING_TRY_PRESET_BUTTON},
+
+      // Widget platform browse widgets empty state.
+      {"browseWidgetsTitle", IDS_NTP_WIDGET_PLATFORM_BROWSE_WIDGETS_TITLE},
+      {"browseWidgetsDescription",
+       IDS_NTP_WIDGET_PLATFORM_BROWSE_WIDGETS_DESCRIPTION},
+      {"browseWidgetsButtonLabel",
+       IDS_NTP_WIDGET_PLATFORM_BROWSE_WIDGETS_BUTTON},
+      {"browseWidgetsDismissAriaLabel",
+       IDS_NTP_WIDGET_PLATFORM_BROWSE_WIDGETS_DISMISS_ARIA_LABEL},
+      {"browseWidgetsDismissedToast",
+       IDS_NTP_WIDGET_PLATFORM_BROWSE_WIDGETS_DISMISSED_TOAST},
+
+      // Recently closed widget.
+      {"widgetsRecentlyClosedTitle", IDS_NTP_WIDGET_RECENTLY_CLOSED_TITLE},
+      {"widgetsRecentlyClosedZeroStateHeading",
+       IDS_NTP_WIDGET_RECENTLY_CLOSED_ZERO_STATE_BODY_HEADING},
+      {"widgetsRecentlyClosedZeroStateDescription",
+       IDS_NTP_WIDGET_RECENTLY_CLOSED_ZERO_STATE_BODY_DESCRIPTION},
+      {"widgetsRecentlyClosedOpenHistory",
+       IDS_NTP_WIDGET_RECENTLY_CLOSED_OPEN_HISTORY},
 
       {"mobilePromoDescription", IDS_NTP_MOBILE_PROMO_DESCRIPTION},
       {"mobilePromoHeader", IDS_NTP_MOBILE_PROMO_HEADER},
@@ -715,6 +758,8 @@ base::DictValue BuildLoadTimeData(Profile* profile,
            enable_threads_rail &&
                base::FeatureList::IsEnabled(
                    ntp_features::kNtpThreadsRailBrandmarkOverlay));
+  dict.Set("threadsRailLoadTimeoutMs",
+           ntp_features::kNtpThreadsRailLoadTimeoutMsParam.Get());
   dict.Set("threadsRailPreloadDebounceMs",
            ntp_features::kNtpThreadsRailPreloadDebounceMsParam.Get());
   if (enable_threads_rail && lhs_rail_config) {
@@ -765,25 +810,13 @@ base::DictValue BuildLoadTimeData(Profile* profile,
           ntp_features::kNtpScaledActionChipsUncappedWidth));
 
   // User education browser promos.
-  bool browser_promos_enabled = false;
-  int browser_promo_limit = 0;
-  int browser_completed_promo_limit = 0;
-  switch (user_education::features::GetNtpBrowserPromoType()) {
-    case user_education::features::NtpBrowserPromoType::kSimple:
-      browser_promos_enabled = true;
-      // Hard code the limit to 1 for now, as we removed the param accessor.
-      browser_promo_limit = 1;
-      break;
-    case user_education::features::NtpBrowserPromoType::kNone:
-      break;
-  }
 #if BUILDFLAG(IS_ANDROID)
   // TODO(b/502297163): Implement for Android.
-  browser_promos_enabled = false;
+  constexpr bool kBrowserPromosEnabled = false;
+#else
+  constexpr bool kBrowserPromosEnabled = true;
 #endif  // BUILDFLAG(IS_ANDROID)
-  dict.Set("browserPromosEnabled", browser_promos_enabled);
-  dict.Set("browserPromoLimit", browser_promo_limit);
-  dict.Set("browserPromoCompletedLimit", browser_completed_promo_limit);
+  dict.Set("browserPromosEnabled", kBrowserPromosEnabled);
 
   dict.Set("composeboxPersistentAimButton",
            base::FeatureList::IsEnabled(
@@ -845,10 +878,12 @@ base::DictValue BuildNavigationLoadTimeData(
   update.Set("modulesEnabled",
              HasModulesEnabled(module_id_details,
                                IdentityManagerFactory::GetForProfile(profile)));
-  update.Set(
-      "focusModeEnabled",
-      base::FeatureList::IsEnabled(ntp_features::kNtpWidgetPlatform) &&
-          profile->GetPrefs()->GetBoolean(ntp_prefs::kNtpFocusModeEnabled));
+  update.Set("widgetPlatformEnabled",
+             IsWidgetPlatformEnabled(profile->GetPrefs()));
+  update.Set("focusModeEnabled", ntp::IsFocusModeEnabled(profile->GetPrefs()));
+  update.Set("browseWidgetsDismissed",
+             profile->GetPrefs()->GetBoolean(
+                 ntp_prefs::kNtpWidgetPlatformBrowseWidgetsDismissed));
 
   // Used to split NTP request timing metrics by startup and non-startup loads.
   update.Set("ntpLoadDuringStartup",
@@ -857,9 +892,20 @@ base::DictValue BuildNavigationLoadTimeData(
 #if !BUILDFLAG(IS_ANDROID)
   update.Set("launchpadCanActOnWeb",
              launchpad::LaunchpadService::CanActOnWeb(profile));
+  update.Set("launchpadDebuggingDocUrl",
+             GetLaunchpadUrl(module_id_details,
+                             launchpad::features::kDebuggingDocUrl));
+  update.Set(
+      "launchpadBugReportUrl",
+      GetLaunchpadUrl(module_id_details, launchpad::features::kBugReportUrl));
 #else
   update.Set("launchpadCanActOnWeb", false);
+  update.Set("launchpadDebuggingDocUrl", "");
+  update.Set("launchpadBugReportUrl", "");
 #endif  // !BUILDFLAG(IS_ANDROID)
+  update.Set("launchpadFeedbackUrl",
+             GetLaunchpadUrl(module_id_details,
+                             ntp_features::kNtpLaunchpadFeedbackUrlParam));
   update.Set("userGivenName", GetUserGivenName(profile));
 
   return update;

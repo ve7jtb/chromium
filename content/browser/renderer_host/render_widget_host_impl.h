@@ -350,6 +350,7 @@ class CONTENT_EXPORT RenderWidgetHostImpl
   void DragSourceSystemDragEnded() override;
   void FilterDropData(DropData* drop_data) override;
   void SetCursor(const ui::Cursor& cursor) override;
+  void SetBrowserCursor(const ui::Cursor& cursor) override;
   void ShowContextMenuAtPoint(
       const gfx::Point& point,
       const ui::mojom::MenuSourceType source_type) override;
@@ -892,6 +893,9 @@ class CONTENT_EXPORT RenderWidgetHostImpl
       ) override;
   bool IsAutoscrollInProgress() override;
   void OnAutoscrollTargetResolved(bool success);
+  // Ends the autoscroll of this widget and tells its renderer to leave middle
+  // click autoscroll. For an autoscroll that the browser ends itself.
+  void CancelAutoscroll();
   void SetMouseCapture(bool capture) override;
   void SetAutoscrollSelectionActiveInMainFrame(
       bool autoscroll_selection) override;
@@ -1280,6 +1284,23 @@ class CONTENT_EXPORT RenderWidgetHostImpl
       blink::mojom::IntrinsicSizingInfoPtr sizing_info) override;
   void AutoscrollStart(const gfx::PointF& position) override;
   void AutoscrollFling(const gfx::Vector2dF& velocity) override;
+
+  // Tells the renderer to leave middle click autoscroll. The renderer does not
+  // know otherwise that the browser ended its autoscroll or did not accept it,
+  // and it would stay in autoscroll until its next mouse press.
+  void StopMiddleClickAutoscrollInRenderer();
+
+  // Stops autoscroll on the input event router (tab-wide when `tab_wide` is
+  // true, or scoped to `GetView()` otherwise) and cancels any active or
+  // pending autoscroll on `this` (for the unlocked root-view fallback). Returns
+  // false if `this` was synchronously destroyed.
+  [[nodiscard]] bool StopAutoscrollAndCancelIfNeeded(bool tab_wide);
+
+  // Stops autoscroll when `is_key_down` is true. When
+  // `cancel_unlocked_fallback` is true (e.g., when the keydown is consumed by
+  // the browser instead of forwarded), also cancels any unlocked root-view
+  // fallback on `this`.
+  void StopAutoscrollOnKeyDown(bool is_key_down, bool cancel_unlocked_fallback);
 
   // When the RenderWidget is destroyed and recreated, this resets states in the
   // browser to match the clean start for the renderer side.

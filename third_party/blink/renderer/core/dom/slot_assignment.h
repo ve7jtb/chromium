@@ -14,9 +14,11 @@
 namespace blink {
 
 class AXObjectCache;
+class Document;
 class HTMLSlotElement;
 class Node;
 class ShadowRoot;
+class SlotRecalcSideEffects;
 
 // Slot assignment for one shadow root.
 //
@@ -40,11 +42,15 @@ class ShadowRoot;
 //  - Pass 1 computes the assignment data for every root in the list, with no
 //    side effects. Flat tree traversal is forbidden. Computing one root's
 //    assignment only reads its host's children, its slots, and those slots'
-//    children, so no other root's flat tree data is needed.
+//    children, so no other root's flat tree data is needed. Lazy flat-tree
+//    reads (RecalcAssignment()) run pass 1 only and record the resulting side
+//    effects on the shadow root for the next lifecycle update.
 //  - Pass 2 applies the side effects (style and layout tree invalidation,
-//    canvas subtree propagation, accessibility, dir=auto). Every root in the
-//    list is clean, so flat tree reads, including the *NoRecalc accessors,
-//    are accurate.
+//    accessibility, dir=auto). Pass 2 runs only from
+//    SlotAssignmentEngine::RecalcSlotAssignments() (the document lifecycle
+//    boundary and explicit selector-querying flushes), when every connected
+//    root is clean and flat tree reads (including *NoRecalc accessors) are
+//    accurate.
 //
 // Rules
 // -----
@@ -58,8 +64,9 @@ class ShadowRoot;
 //     FocusedElementChangeObservers run.
 // R4. Recalc does not dirty slot assignment and does not re-enter recalc.
 // R5. Recalc is never triggered while the tree is unstable: in the middle of
-//     a DOM mutation, during layout-tree detach, or during style, layout, or
-//     paint (see SlotAssignmentRecalcForbiddenScope).
+//     a DOM mutation, during layout-tree detach, or during style, layout,
+//     compositing inputs, pre-paint, paint, or intersection observation,
+//     across any document (see SlotAssignmentRecalcForbiddenScope).
 // R6. No partial staleness. Side effects run only after every dirty shadow
 //     root they can reach has its assignment data recomputed.
 // R7. The flat tree is not read while assignment data is being recomputed
@@ -75,19 +82,18 @@ class ShadowRoot;
 // Recalc hooks
 // ------------
 // Hooks reachable from pass 2 (Node::FlatTreeParentChanged(),
-// Node::RemovedFromFlatTree(), Element::DidChangeIsInCanvasSubtree()) and
-// from pass 1 (Element::ManuallyAssignSlots()) must follow these rules. In
-// practice, they may only mark style or layout-tree dirty, detach layout
-// trees, update node flags, notify accessibility (without traversing dirty
-// data), and queue work for later. Anything else must be posted as a task,
-// or suppressed, by the code that wants it.
+// Node::RemovedFromFlatTree()) and from pass 1 (Element::ManuallyAssignSlots())
+// must follow these rules. In practice, they may only mark style or layout-tree
+// dirty, detach layout trees, update node flags, notify accessibility (without
+// traversing dirty data), and queue work for later. Anything else must be
+// posted as a task, or suppressed, by the code that wants it.
 //
 // Stale accessors
 // ---------------
 // The *NoRecalc and *WithoutRecalc accessors read cached assignment data
 // without recalculating it, so they may return stale data. They are allowed
 // only where documented, mostly mutation-time style dirty-marking
-// (Node::FlatTreeParentForChildDirty()) and canvas subtree propagation.
+// (Node::FlatTreeParentForChildDirty()).
 class SlotAssignment final : public GarbageCollected<SlotAssignment> {
  public:
   explicit SlotAssignment(ShadowRoot& owner);
@@ -120,13 +126,30 @@ class SlotAssignment final : public GarbageCollected<SlotAssignment> {
   bool NeedsAssignmentRecalc() const { return needs_assignment_recalc_; }
   void SetNeedsAssignmentRecalc();
 
-  // Lazy entry point: if this shadow root's assignment is dirty, recalculates
-  // its recalc list.
+  // True if pass 1 has run lazily and its pass 2 side effects are waiting for
+  // the next lifecycle flush (SlotAssignmentEngine::RecalcSlotAssignments()).
+  bool HasPendingSideEffects() const {
+    return pending_side_effects_ != nullptr;
+  }
+
+  // Returns the pending pass-2 side effects for `slot`, if pass 1 ran lazily
+  // without pass 2 having run yet.
+  const SlotRecalcSideEffects* PendingSideEffectsForSlot(
+      const HTMLSlotElement& slot) const;
+
+  // Lazy entry point: if this shadow root's assignment is dirty, runs pass 1
+  // only on its recalc list, recording side effects for the next lifecycle
+  // flush. Does not detach layout trees or mutate style/observers.
   void RecalcAssignment();
 
-  // Recalculates the assignment of the shadow roots in `roots`, in two
-  // passes. All of `roots` must be dirty and belong to the same document.
-  static void RecalcShadowRoots(const HeapVector<Member<ShadowRoot>>& roots);
+  // Runs pass 1 on `roots_needing_recalc` and then pass 2 on all roots with
+  // pending side effects (`roots_needing_recalc` plus
+  // `roots_needing_side_effects`). Called from
+  // SlotAssignmentEngine::RecalcSlotAssignments(). All roots must belong to
+  // the same document.
+  static void RecalcShadowRoots(
+      const HeapVector<Member<ShadowRoot>>& roots_needing_recalc,
+      const HeapVector<Member<ShadowRoot>>& roots_needing_side_effects);
 
  private:
   enum class SlotMutationType {
@@ -135,6 +158,12 @@ class SlotAssignment final : public GarbageCollected<SlotAssignment> {
   };
 
   class RecalcSideEffects;
+
+  // Runs pass 1 only on `roots` (caller must hold
+  // SlotAssignmentRecalcInProgressScope). All of `roots` must be dirty and
+  // belong to `document`.
+  static void ComputeShadowRoots(const HeapVector<Member<ShadowRoot>>& roots,
+                                 Document& document);
 
   HTMLSlotElement* FindSlotInManualSlotting(Node&);
 
@@ -148,13 +177,18 @@ class SlotAssignment final : public GarbageCollected<SlotAssignment> {
                              SlotMutationType);
 
   // Pass 1: computes this shadow root's assignment data, without side
-  // effects. Returns the side effects to apply in pass 2.
-  RecalcSideEffects* ComputeAssignment();
+  // effects, recording/merging pending side effects into
+  // `pending_side_effects_`.
+  void ComputeAssignment();
+  // Takes and clears `pending_side_effects_`, removing the root from the
+  // engine's pending side-effects set.
+  RecalcSideEffects* TakePendingSideEffects();
   // Pass 2.
   static void ApplySideEffects(RecalcSideEffects&, AXObjectCache*);
 
   HeapVector<Member<HTMLSlotElement>> slots_;
   Member<TreeOrderedMap> slot_map_;
+  Member<RecalcSideEffects> pending_side_effects_;
   WeakMember<ShadowRoot> owner_;
   unsigned needs_collect_slots_ : 1;
   unsigned needs_assignment_recalc_ : 1;

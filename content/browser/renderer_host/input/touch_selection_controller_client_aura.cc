@@ -6,6 +6,7 @@
 
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
 #include "content/browser/renderer_host/render_widget_host_delegate.h"
 #include "content/browser/renderer_host/render_widget_host_impl.h"
@@ -154,7 +155,14 @@ void TouchSelectionControllerClientAura::OnScrollCompleted() {
     return;
   }
   scroll_in_progress_ = false;
+  // The active client can report new selection bounds here. That can close the
+  // quick menu, which can synchronously destroy or detach `this`.
+  base::WeakPtr<TouchSelectionControllerClientAura> weak_this =
+      weak_ptr_factory_.GetWeakPtr();
   active_client_->DidScroll();
+  if (!weak_this || !rwhva_) {
+    return;
+  }
   rwhva_->selection_controller()->SetTemporarilyHidden(false);
   UpdateQuickMenu();
 }
@@ -187,7 +195,14 @@ bool TouchSelectionControllerClientAura::HandleContextMenu(
     } else {
       if (::features::IsTouchTextEditingRedesignEnabled() &&
           params.source_type == ui::mojom::MenuSourceType::kTouch) {
+        // Hiding the handles can close the quick menu, which can synchronously
+        // destroy or detach `this`.
+        base::WeakPtr<TouchSelectionControllerClientAura> weak_this =
+            weak_ptr_factory_.GetWeakPtr();
         rwhva_->selection_controller()->HideAndDisallowShowingAutomatically();
+        if (!weak_this || !rwhva_) {
+          return true;
+        }
         quick_menu_requested_ = false;
         UpdateQuickMenu();
         return true;
@@ -265,7 +280,15 @@ void TouchSelectionControllerClientAura::InvalidateClient(
   CHECK(client != &internal_client_, base::NotFatalUntil::M152);
   if (client == active_client_) {
     if (GetTouchSelectionController()) {
+      // Hiding the handles can close the quick menu, which can synchronously
+      // destroy or detach `this`. If `this` is only detached, it must still
+      // stop using `client` below.
+      base::WeakPtr<TouchSelectionControllerClientAura> weak_this =
+          weak_ptr_factory_.GetWeakPtr();
       GetTouchSelectionController()->HideAndDisallowShowingAutomatically();
+      if (!weak_this) {
+        return;
+      }
     }
     active_client_ = &internal_client_;
     active_menu_client_ = this;
@@ -368,7 +391,15 @@ void TouchSelectionControllerClientAura::UpdateQuickMenu() {
   // Hide the quick menu if there is any. This should happen even if the menu
   // should be shown again, in order to update its location or content.
   if (menu_is_showing) {
+    // The menu runner is shared by all windows. Closing the menu can
+    // synchronously move or blur another window, which can tear down the view
+    // that owns `this`, destroying or detaching `this`.
+    base::WeakPtr<TouchSelectionControllerClientAura> weak_this =
+        weak_ptr_factory_.GetWeakPtr();
     ui::TouchSelectionMenuRunner::GetInstance()->CloseMenu();
+    if (!weak_this || !rwhva_) {
+      return;
+    }
   } else {
     quick_menu_timer_.Stop();
   }
@@ -491,6 +522,10 @@ void TouchSelectionControllerClientAura::OnSelectionEvent(
   if (!rwhva_) {
     return;
   }
+  // UpdateQuickMenu() can synchronously destroy or detach `this`. Each branch
+  // below that uses `this` after that call must check first.
+  base::WeakPtr<TouchSelectionControllerClientAura> weak_this =
+      weak_ptr_factory_.GetWeakPtr();
   // This function (implicitly) uses active_menu_client_, so we don't go to the
   // active view for this.
   switch (event) {
@@ -499,6 +534,9 @@ void TouchSelectionControllerClientAura::OnSelectionEvent(
       [[fallthrough]];
     case ui::INSERTION_HANDLE_SHOWN:
       UpdateQuickMenu();
+      if (!weak_this || !rwhva_) {
+        return;
+      }
       env_event_observer_ = std::make_unique<EnvEventObserver>(
           rwhva_->selection_controller(), rwhva_->GetNativeView());
       break;
@@ -517,11 +555,17 @@ void TouchSelectionControllerClientAura::OnSelectionEvent(
     case ui::INSERTION_HANDLE_DRAG_STOPPED:
       handle_drag_in_progress_ = false;
       UpdateQuickMenu();
+      if (!weak_this || !rwhva_) {
+        return;
+      }
       HideMagnifier();
       break;
     case ui::SELECTION_HANDLES_MOVED:
     case ui::INSERTION_HANDLE_MOVED:
       UpdateQuickMenu();
+      if (!weak_this || !rwhva_) {
+        return;
+      }
       if (handle_drag_in_progress_) {
         ShowMagnifier();
       }
@@ -581,7 +625,8 @@ bool TouchSelectionControllerClientAura::IsCommandIdEnabled(
   }
   bool editable = rwhva_->GetTextInputType() != ui::TEXT_INPUT_TYPE_NONE;
   bool readable = rwhva_->GetTextInputType() != ui::TEXT_INPUT_TYPE_PASSWORD;
-  bool has_selection = !rwhva_->GetSelectedText().empty();
+  // Use the length, which also counts a masked password selection.
+  bool has_selection = rwhva_->GetSelectedTextLength() > 0;
   switch (command_id) {
     case std::to_underlying(ui::TouchEditable::MenuCommands::kCut):
       return editable && readable && has_selection;
@@ -593,7 +638,7 @@ bool TouchSelectionControllerClientAura::IsCommandIdEnabled(
     case std::to_underlying(ui::TouchEditable::MenuCommands::kSelectAll): {
       gfx::Range text_range;
       if (rwhva_->GetTextRange(&text_range)) {
-        return text_range.length() > rwhva_->GetSelectedText().length();
+        return text_range.length() > rwhva_->GetSelectedTextLength();
       }
       return true;
     }
@@ -618,7 +663,14 @@ void TouchSelectionControllerClientAura::ExecuteCommand(int command_id,
           std::to_underlying(ui::TouchEditable::MenuCommands::kSelectAll) &&
       command_id !=
           std::to_underlying(ui::TouchEditable::MenuCommands::kSelectWord)) {
+    // Hiding the handles can close the quick menu, which can synchronously
+    // destroy or detach `this`.
+    base::WeakPtr<TouchSelectionControllerClientAura> weak_this =
+        weak_ptr_factory_.GetWeakPtr();
     rwhva_->selection_controller()->HideAndDisallowShowingAutomatically();
+    if (!weak_this || !rwhva_) {
+      return;
+    }
   }
   RenderWidgetHostDelegate* host_delegate =
       rwhva_->host() ? rwhva_->host()->delegate() : nullptr;

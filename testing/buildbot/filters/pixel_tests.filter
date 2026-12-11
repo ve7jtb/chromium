@@ -8,6 +8,7 @@
 
 AccessCodeCastDialogBrowserTest.*
 AccountSettingsPagePixelBrowserTest.*
+AccountSwitchingBubbleUIPixelTest.*
 ActorUiDomNodeGeometryBrowserTest.*
 ActorUiHandoffButtonControllerPixelTest.*
 *AutofillAiLocalSaveNotificationViewBrowsertest.*
@@ -65,6 +66,7 @@ EditAddressProfileDialogControllerImplTest.InvokeUi_*
 *EmbeddedPermissionPromptUiTest.InvokeUi_*
 MahiMenuPixelBrowserTest.*
 ManagedUserProfileNoticeUIModalPixelTest.*
+ManagedUserProfileNoticeUIStatePixelTest.*
 ManagedUserProfileNoticeUIWindowPixelTest.*
 ExtensionInstallDialogViewInteractiveBrowserTest.*
 ExtensionUninstallDialogViewInteractiveBrowserTest.*

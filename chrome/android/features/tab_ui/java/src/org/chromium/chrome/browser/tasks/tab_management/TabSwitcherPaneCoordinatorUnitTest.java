@@ -15,8 +15,10 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.spy;
@@ -36,9 +38,12 @@ import static org.chromium.ui.test.util.MockitoHelper.doCallback;
 import android.app.Activity;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.PopupWindow;
 
 import androidx.test.ext.junit.rules.ActivityScenarioRule;
 
@@ -79,6 +84,7 @@ import org.chromium.chrome.browser.hub.SingleChildViewManager;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceOrchestrator;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceOrchestratorFactory;
 import org.chromium.chrome.browser.price_tracking.PriceTrackingFeatures;
+import org.chromium.chrome.browser.price_tracking.PriceTrackingUtilities;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileProvider;
 import org.chromium.chrome.browser.tab.MockTab;
@@ -117,16 +123,20 @@ import org.chromium.components.feature_engagement.Tracker;
 import org.chromium.components.tab_group_sync.TabGroupSyncService;
 import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.components.tab_groups.TabGroupsFeatureMap;
+import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.components.visited_url_ranking.url_grouping.GroupSuggestionsService;
 import org.chromium.ui.KeyboardVisibilityDelegate;
 import org.chromium.ui.base.TestActivity;
 import org.chromium.ui.base.WindowAndroid;
 import org.chromium.ui.modaldialog.ModalDialogManager;
 import org.chromium.ui.modelutil.PropertyModel;
+import org.chromium.ui.widget.ChromePopupWindow;
+import org.chromium.ui.widget.UiWidgetFactory;
 import org.chromium.ui.widget.ViewRectProvider;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 
 /**
@@ -206,6 +216,8 @@ public class TabSwitcherPaneCoordinatorUnitTest {
 
     @Before
     public void setUp() {
+        UserPrefs.setPrefServiceForTesting(
+                mProfile, PriceTrackingUtilities.createPrefServiceForTesting());
         // Required to allow SendTabToSelfTabCardLabelData to be initialized.
         PersistedTabDataConfiguration.setUseTestConfig(true);
 
@@ -668,6 +680,79 @@ public class TabSwitcherPaneCoordinatorUnitTest {
                         .getModelForTesting()
                         .get(TabGridDialogProperties.PAGE_KEY_LISTENER));
         controller.hideDialog(false);
+    }
+
+    private void runWithMockColorPickerPopup(
+            BiConsumer<DialogController, ChromePopupWindow> testBody) {
+        UiWidgetFactory originalFactory = UiWidgetFactory.getInstance();
+        UiWidgetFactory mockFactory = mock(UiWidgetFactory.class);
+        ChromePopupWindow mockPopupWindow = mock(ChromePopupWindow.class);
+        when(mockFactory.createPopupWindow(any())).thenReturn(mockPopupWindow);
+        when(mockPopupWindow.getBackground()).thenReturn(new ColorDrawable(Color.WHITE));
+        UiWidgetFactory.setInstance(mockFactory);
+
+        try {
+            DialogController controller = showTabGridDialogWithTabs();
+            TabGridDialogCoordinator dialogCoordinator =
+                    mCoordinator.getTabGridDialogCoordinatorForTesting();
+            View colorIcon = mActivity.findViewById(R.id.tab_group_color_icon);
+            assertNotNull(colorIcon);
+
+            dialogCoordinator
+                    .getModelForTesting()
+                    .get(TabGridDialogProperties.COLOR_ICON_CLICK_LISTENER)
+                    .onClick(colorIcon);
+
+            testBody.accept(controller, mockPopupWindow);
+        } finally {
+            UiWidgetFactory.setInstance(originalFactory);
+        }
+    }
+
+    @Test
+    public void testColorPickerPopupIsTouchModalAndDismissedOnHide() {
+        runWithMockColorPickerPopup(
+                (controller, mockPopupWindow) -> {
+                    verify(mockPopupWindow).setFocusable(true);
+                    verify(mockPopupWindow).setTouchModal(true);
+                    verify(mockPopupWindow).setOutsideTouchable(true);
+
+                    controller.hideDialog(/* showAnimation= */ true);
+                    verify(mockPopupWindow).dismiss();
+                });
+    }
+
+    @Test
+    public void testColorPickerPopupDismissedBeforeMediatorDestroy() {
+        runWithMockColorPickerPopup(
+                (controller, mockPopupWindow) -> {
+                    ArgumentCaptor<PopupWindow.OnDismissListener> dismissListenerCaptor =
+                            ArgumentCaptor.forClass(PopupWindow.OnDismissListener.class);
+                    verify(mockPopupWindow).setOnDismissListener(dismissListenerCaptor.capture());
+
+                    doAnswer(
+                                    invocation -> {
+                                        assertNotNull(mOverlayViewSupplier.get());
+                                        verify(mKeyboardVisibilityDelegate, never())
+                                                .removeKeyboardVisibilityListener(any());
+                                        dismissListenerCaptor.getValue().onDismiss();
+                                        return null;
+                                    })
+                            .when(mockPopupWindow)
+                            .dismiss();
+
+                    mCoordinator.getTabGridDialogCoordinatorForTesting().destroy();
+
+                    verify(mockPopupWindow).dismiss();
+                    assertNull(mOverlayViewSupplier.get());
+                    verify(mKeyboardVisibilityDelegate).removeKeyboardVisibilityListener(any());
+
+                    // Recreate the coordinator so #tearDown() does not double-destroy the dialog.
+                    RobolectricUtil.runAllBackgroundAndUi();
+                    mOverlayViewManager.destroy();
+                    reset(mMessageManager);
+                    onActivityCreated(mActivity);
+                });
     }
 
     @Test

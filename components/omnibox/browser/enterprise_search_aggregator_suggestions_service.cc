@@ -91,8 +91,9 @@ void EnterpriseSearchAggregatorSuggestionsService::
     requests[i]->load_flags = net::LOAD_DO_NOT_SAVE_COOKIES;
 
     requests[i]->site_for_cookies = net::SiteForCookies::FromUrl(suggest_url);
-    variations::AppendVariationsHeaderUnknownSignedIn(
-        requests[i]->url, variations::InIncognito::kNo, requests[i].get());
+    variations::AppendVariationsHeader(
+        requests[i]->url, variations::InIncognito::kNo,
+        variations::SignedIn::kUnknown, requests[i].get());
 
     creation_callback.Run(requests[i].get());
   }
@@ -206,6 +207,10 @@ void EnterpriseSearchAggregatorSuggestionsService::
 
   std::unique_ptr<network::SimpleURLLoader> loader =
       network::SimpleURLLoader::Create(std::move(request), traffic_annotation);
+  // Enterprise search aggregator suggestions are only enabled for signed-in
+  // non-OTR profiles.
+  variations::SetVariationsRedirectCallback(loader.get(),
+                                            variations::InIncognito::kNo);
   if (!request_body.empty()) {
     loader->AttachStringForUpload(request_body, "application/json");
   }

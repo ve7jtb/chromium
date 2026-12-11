@@ -23,8 +23,9 @@ common = importlib.import_module(
 ORDER = 5
 CANONICAL_BINARIES = ('chrome', 'd8')
 ENVIRONMENT_BINARIES = (('chrome-desktop', 'chrome'), ('d8', 'd8'))
-MANUAL_BUILDS = ('dcheck', 'msan', 'ubsan', 'hwasan', 'official')
-BUILDS = ('asan', 'release') + MANUAL_BUILDS
+AUTOMATED_BUILDS = ('asan', 'release', 'dcheck')
+MANUAL_BUILDS = ('msan', 'ubsan', 'hwasan', 'official')
+BUILDS = AUTOMATED_BUILDS + MANUAL_BUILDS
 ARCHES = ('x64', 'arm64', 'x86', 'arm')
 # Chrome switches that turn off the sandbox for all or some processes. A bug
 # that only reproduces with one of these is not a security bug.
@@ -38,6 +39,14 @@ SANDBOX_OFF_SWITCHES = frozenset(
         'disable-setuid-sandbox',
     }
 )
+# Chrome switches that make Chrome render with SwiftShader. A bug that needs
+# SwiftShader is not a security bug.
+SWIFTSHADER_SWITCHES = frozenset({'enable-unsafe-swiftshader'})
+# Switches that select SwiftShader only with certain values.
+SWIFTSHADER_SWITCH_VALUES = {
+    'use-angle': frozenset({'swiftshader', 'swiftshader-webgl'}),
+    'use-vulkan': frozenset({'swiftshader'}),
+}
 REQUIRED_PORT = 8000
 CANONICAL_OS_PAIRS = (
     ('linux', 'Linux'),
@@ -106,6 +115,17 @@ SANITIZER_RE = re.compile(
     r'==\d+==(?:ERROR|WARNING):)',
     re.IGNORECASE,
 )
+# The line V8 prints when one of its DCHECKs fails.
+V8_DCHECK_FAILURE_RE = re.compile(r'Debug check failed:')
+# Build arguments (args.gn lines) quoted in a report. Only `= true` matches,
+# so a report that turns an argument off is not flagged.
+DEBUG_BUILD_ARG_RE = re.compile(r'\bis_debug\s*=\s*true\b')
+ASAN_BUILD_ARG_RE = re.compile(r'\bis_asan\s*=\s*true\b')
+DCHECK_BUILD_ARG_RE = re.compile(r'\b(?:v8_)?dcheck_always_on\s*=\s*true\b')
+DCHECK_BUILD_ARGS = (
+    '`is_asan=false is_debug=false dcheck_always_on=false'
+    ' v8_dcheck_always_on=true`'
+)
 CRASH_HEADER_RE = re.compile(
     r'(?:==\d+==(?:ERROR|WARNING):|CHECK failed:|DCHECK failed:|'
     r'Debug check failed:|FATAL:|signal \d+ \(SIG\w+\)|'
@@ -125,6 +145,12 @@ CANONICAL_CRASH_LOG_NAMES = frozenset(
 )
 WINDOWS_PATH_RE = re.compile(r'[A-Za-z]:\\')
 NONE_LIKE_STRINGS = frozenset({'none', 'n/a', 'na', 'not applicable'})
+# A `user_interaction` text that says no gesture is needed, such as
+# "None with these flags: ...". Such a value must be JSON null instead.
+# Matched against the lowercased text.
+NO_GESTURE_RE = re.compile(
+    r'(?:none|nothing|no|n/a|na|not applicable)(?![a-z])'
+)
 PLACEHOLDER_RE = re.compile(
     r'\[(?:x\.x\.x\.x|goes here|steps go here|stable, beta, or dev|'
     r'tab, browser, etc\.|please indicate [^\]]{0,200}|'
@@ -389,8 +415,10 @@ def _check_build(
     Debug builds (`is_debug=true`) are not supported for chrome or d8; V8
     DCHECK crashes use a `dcheck` build instead. A release, official, or
     dcheck build cannot produce a sanitizer trace (the detailed memory-error
-    report from tools like ASan), so that pair is a conflict. Builds other
-    than asan and release go to a human.
+    report from tools like ASan), so that pair is a conflict. An ASan build
+    with DCHECKs on is not supported either, so an `asan` build whose crash
+    log shows only a V8 DCHECK failure is also a conflict. Builds other than
+    asan, release and dcheck go to a human.
     """
     raw_build = values['build']
     build = raw_build.strip().lower()
@@ -403,8 +431,7 @@ def _check_build(
             'config.build',
             'Debug builds (`is_debug=true`) are not supported for chrome or'
             ' d8.',
-            'Use "dcheck" (`is_asan=false is_debug=false'
-            ' dcheck_always_on=false v8_dcheck_always_on=true`) for V8 DCHECK'
+            'Use "dcheck" (' + DCHECK_BUILD_ARGS + ') for V8 DCHECK'
             ' crashes, or "asan" / "release" otherwise.',
         )
     if build not in BUILDS:
@@ -423,7 +450,22 @@ def _check_build(
             f'Build "{build}" conflicts with the sanitizer trace in'
             ' "crash_log".',
             'Set "build": "asan" (or the matching sanitizer), or attach the'
-            ' trace from the build you named.',
+            ' trace from the build you named. A sanitizer build with DCHECKs'
+            ' on is not supported.',
+        )
+    if (
+        build == 'asan'
+        and V8_DCHECK_FAILURE_RE.search(crash_text)
+        and not SANITIZER_RE.search(crash_text)
+    ):
+        submission.set_field('build', common.CONFLICT, build)
+        return _fail_both(
+            'config.build',
+            'Build "asan" conflicts with "crash_log", which shows a V8 DCHECK'
+            ' failure and no sanitizer error. An ASan build with DCHECKs on'
+            ' is not supported.',
+            'Reproduce on a "dcheck" build (' + DCHECK_BUILD_ARGS + ') and'
+            ' set "build": "dcheck".',
         )
     submission.set_field('build', common.VALUE, build)
     checks = [
@@ -444,17 +486,88 @@ def _check_build(
     return checks
 
 
+def _check_report_build_args(report: str | None) -> list[common.Check]:
+    """Checks the build arguments (args.gn lines) quoted in the report.
+
+    Two builds are not accepted: a debug build (`is_debug=true`), and an
+    ASan build with DCHECKs on. Both fail report quality only: automated
+    reproduction still runs the build named in `repro.json`, but that build
+    is not the one the researcher saw the bug on.
+    """
+    if report is None:
+        return []
+    if DEBUG_BUILD_ARG_RE.search(report):
+        return [
+            common.Check(
+                'config.build_args',
+                common.FAIL,
+                'The report uses a debug build (`is_debug=true`), which is'
+                ' not supported for chrome or d8.',
+                fix='Reproduce with `is_debug=false`: use a "dcheck" build ('
+                + DCHECK_BUILD_ARGS
+                + ') for V8 DCHECK crashes, or "asan" / "release" otherwise.',
+                axis=common.AXIS_QUALITY,
+            )
+        ]
+    # A report may list two builds, for example an ASan build and a DCHECK
+    # build. Only arguments in the same block (no blank line between them)
+    # describe one build.
+    for block in re.split(r'\n\s*\n', report):
+        if ASAN_BUILD_ARG_RE.search(block) and DCHECK_BUILD_ARG_RE.search(
+            block
+        ):
+            return [
+                common.Check(
+                    'config.build_args',
+                    common.FAIL,
+                    'The report uses an ASan build with DCHECKs on'
+                    ' (`is_asan=true` with `dcheck_always_on=true`), which'
+                    ' is not supported.',
+                    fix='Set `dcheck_always_on=false` in the ASan build. For'
+                    ' a V8 DCHECK crash, reproduce on a "dcheck" build ('
+                    + DCHECK_BUILD_ARGS
+                    + ') instead.',
+                    axis=common.AXIS_QUALITY,
+                )
+            ]
+    return []
+
+
+def _switch_name_and_value(flag: str) -> tuple[str, str]:
+    """Splits a Chrome switch into its name and value, both lowercase.
+
+    Chrome accepts both `-` and `--` before a switch name and trims spaces
+    around each argument, so `-no-sandbox` and `"--no-sandbox=1 "` give the
+    name `no-sandbox`. Case is ignored because Windows lowercases switch
+    names. Quotes around the value are dropped because reports often paste
+    shell text such as `--use-angle="swiftshader"`. Text that is not a
+    switch gives two empty strings.
+    """
+    trimmed = flag.strip()
+    if not trimmed.startswith('-'):
+        return '', ''
+    name, _, value = trimmed.lstrip('-').partition('=')
+    return name.lower(), value.strip('\'" ').lower()
+
+
 def _is_sandbox_off_switch(flag: str) -> bool:
     """Returns whether `flag` is a Chrome switch that turns off a sandbox.
 
-    Chrome accepts both `-` and `--` before a switch name, trims spaces
-    around each argument, and ignores any `=value`, so `-no-sandbox` and
-    `"--no-sandbox=1 "` also count. Case is ignored because Windows
-    lowercases switch names.
+    Any `=value` is ignored, so `--no-sandbox=1` also counts.
     """
-    trimmed = flag.strip()
-    name = trimmed.lstrip('-').split('=', 1)[0].lower()
-    return trimmed.startswith('-') and name in SANDBOX_OFF_SWITCHES
+    return _switch_name_and_value(flag)[0] in SANDBOX_OFF_SWITCHES
+
+
+def _is_swiftshader_switch(flag: str) -> bool:
+    """Returns whether `flag` is a Chrome switch that selects SwiftShader.
+
+    Some switches always select it; `--use-angle` and `--use-vulkan` do so
+    only with certain values, so `--use-angle=vulkan` does not count.
+    """
+    name, value = _switch_name_and_value(flag)
+    return name in SWIFTSHADER_SWITCHES or value in (
+        SWIFTSHADER_SWITCH_VALUES.get(name, ())
+    )
 
 
 def _check_flags(
@@ -466,9 +579,11 @@ def _check_flags(
 
     Switches that turn off the sandbox fail report quality only: automated
     reproduction still runs, but a bug that needs the sandbox off is not a
-    security bug. Whether a d8 PoC that calls V8 internal functions
-    (`%Foo()`) also lists `--allow-natives-syntax` is left to the agent, so
-    no JavaScript has to be parsed here.
+    security bug. Switches that select SwiftShader fail both report quality
+    and automated reproduction, which does not run them. Whether a d8 PoC
+    that calls V8 internal functions (`%Foo()`) also lists
+    `--allow-natives-syntax` is left to the agent, so no JavaScript has to
+    be parsed here.
     """
     flags = values['flags']
     bad = [flag for flag in flags if len(flag) < 2 or not flag.startswith('-')]
@@ -481,6 +596,20 @@ def _check_flags(
             ' in "poc", not in "flags".',
         )
     submission.set_field('flags', common.VALUE, flags)
+    # SwiftShader has its own check id so that a report with both problems
+    # shows both, instead of one replacing the other.
+    swiftshader = [flag for flag in flags if _is_swiftshader_switch(flag)]
+    swiftshader_checks = (
+        _fail_both(
+            'config.swiftshader_flags',
+            f'"flags" selects SwiftShader: {_quote(swiftshader)}.',
+            'Remove these switches and confirm the bug still reproduces'
+            ' without SwiftShader; a bug that needs SwiftShader is not a'
+            ' security bug.',
+        )
+        if swiftshader
+        else []
+    )
     sandbox_off = [flag for flag in flags if _is_sandbox_off_switch(flag)]
     if sandbox_off:
         return [
@@ -493,7 +622,7 @@ def _check_flags(
                 ' sandbox off is not a security bug.',
                 axis=common.AXIS_QUALITY,
             )
-        ]
+        ] + swiftshader_checks
     return [
         common.Check(
             'config.flags',
@@ -501,7 +630,7 @@ def _check_flags(
             f'{len(flags)} flag(s) listed.',
             axis=common.AXIS_QUALITY,
         )
-    ]
+    ] + swiftshader_checks
 
 
 def _check_entry(
@@ -870,6 +999,12 @@ def _check_context(
     Each must be JSON null or a real description, not "none" or template
     text. A simple text search of the report flags a null value when the
     report mentions host or policy setup, or a user action such as a click.
+    `user_interaction` has two states: null (no input needed with the listed
+    flags) or the gestures a person must make. A text that only says no
+    gesture is needed fails, so that the two states stay easy to tell apart.
+    A `chrome-desktop` report that needs a user action goes to a human:
+    automated reproduction sends no clicks or key presses. d8 has no window,
+    so a d8 report that names a user action fails report quality.
     """
     steps_text = ''
     # Only look for user actions in the "Steps to reproduce" part and after,
@@ -912,6 +1047,14 @@ def _check_context(
                 f'"{key}" must be null or a concrete description, got'
                 f' "{_quote(value)}"'
             )
+        elif key == 'user_interaction' and NO_GESTURE_RE.match(
+            value.strip().lower()
+        ):
+            submission.set_field(key, common.INVALID, None)
+            problems.append(
+                '"user_interaction" must be null when the PoC needs no gesture'
+                f' with the listed flags, got "{_quote(value)}"'
+            )
         else:
             submission.set_field(key, common.VALUE, value.strip())
     if problems:
@@ -921,7 +1064,7 @@ def _check_context(
             'Use JSON null when nothing is needed; otherwise describe the setup'
             ' or gesture.',
         )
-    return [
+    checks = [
         common.Check(
             'config.context',
             common.PASS,
@@ -929,6 +1072,35 @@ def _check_context(
             axis=common.AXIS_QUALITY,
         )
     ]
+    # Other environments already go to a human in `_check_environment`; d8 has
+    # no window, so a gesture there is a mistake in the file.
+    names_gesture = values['user_interaction'] is not None
+    if names_gesture and values['environment'] == 'd8':
+        checks.append(
+            common.Check(
+                'config.user_interaction',
+                common.FAIL,
+                '"user_interaction" names a gesture, but d8 has no window to'
+                ' interact with.',
+                fix='Set "user_interaction": null, or use environment'
+                ' "chrome-desktop" if the bug needs the browser.',
+                axis=common.AXIS_QUALITY,
+            )
+        )
+    if names_gesture and values['environment'] == 'chrome-desktop':
+        checks.append(
+            common.Check(
+                'config.user_interaction.repro',
+                common.PASS,
+                'A required user gesture routes to manual verification.',
+                fix='If the bug also reproduces with no gesture, set'
+                ' "user_interaction": null so it gets verified automatically'
+                ' and faster.',
+                axis=common.AXIS_REPRO,
+                manual=True,
+            )
+        )
+    return checks
 
 
 def _vrp_flag_problems(
@@ -1087,12 +1259,14 @@ def _suggest_config(submission: common.Submission) -> dict[str, Any]:
         'version': common.CONFIG_VERSION,
         'environment': env,
         'binary': pick('binary', dict(ENVIRONMENT_BINARIES).get(env)),
-        'build': pick('build', '<asan|release>'),
-        # Drop sandbox-off switches so copying the template fixes them.
+        'build': pick('build', '<asan|release|dcheck>'),
+        # Drop sandbox-off and SwiftShader switches so copying the template
+        # fixes them.
         'flags': [
             flag
             for flag in pick('flags', default_flags)
             if not _is_sandbox_off_switch(flag)
+            and not _is_swiftshader_switch(flag)
         ],
         'poc': pick('poc', default_poc),
         'server': (
@@ -1206,6 +1380,7 @@ def _run_check(submission: common.Submission) -> list[common.Check]:
     checks += _check_environment(submission, config)
     checks += _check_binary(submission, values)
     checks += _check_build(submission, values, crash_text)
+    checks += _check_report_build_args(submission.report)
     checks += _check_flags(submission, values, poc_text)
     checks += _check_entry(submission, values, names)
     server = values['server']

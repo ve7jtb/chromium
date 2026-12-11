@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_BOOKMARKS_ANDROID_BOOKMARK_BRIDGE_H_
 #define CHROME_BROWSER_BOOKMARKS_ANDROID_BOOKMARK_BRIDGE_H_
 
+#include <cstdint>
 #include <memory>
 #include <set>
 #include <string>
@@ -12,6 +13,7 @@
 #include "base/android/jni_android.h"
 #include "base/android/jni_weak_ref.h"
 #include "base/containers/flat_map.h"
+#include "base/functional/callback_forward.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_multi_source_observation.h"
@@ -37,6 +39,10 @@
 #include "url/android/gurl_android.h"
 
 class BookmarkBridgeTest;
+
+namespace bookmarks {
+struct BookmarkNodeData;
+}  // namespace bookmarks
 
 // Values for a bitmask used to refer to a collection of bookmark nodes.
 // GENERATED_JAVA_ENUM_PACKAGE: org.chromium.chrome.browser.bookmarks
@@ -119,15 +125,13 @@ class BookmarkBridge : public ProfileObserver,
                                                              int64_t id,
                                                              int32_t type);
 
-  void GetAllFoldersWithDepths(
-      JNIEnv* env,
-      const base::android::JavaRef<jobject>& j_folders_obj,
-      const base::android::JavaRef<jobject>& j_depths_obj);
+  void GetAllFoldersWithDepths(JNIEnv* env,
+                               base::android::JavaRef<jobject> j_folders_obj,
+                               base::android::JavaRef<jobject> j_depths_obj);
 
-  void GetTopLevelFolderIds(
-      JNIEnv* env,
-      int32_t j_force_visible_mask,
-      const base::android::JavaRef<jobject>& j_result_obj);
+  void GetTopLevelFolderIds(JNIEnv* env,
+                            int32_t j_force_visible_mask,
+                            base::android::JavaRef<jobject> j_result_obj);
   std::vector<const bookmarks::BookmarkNode*> GetTopLevelFolderIdsImpl(
       BookmarkNodeMaskBit force_visible_mask);
   base::android::ScopedJavaLocalRef<jobject> GetRootFolderId(JNIEnv* env);
@@ -157,7 +161,7 @@ class BookmarkBridge : public ProfileObserver,
   void GetChildIds(JNIEnv* env,
                    int64_t id,
                    int32_t type,
-                   const base::android::JavaRef<jobject>& j_result_obj);
+                   base::android::JavaRef<jobject> j_result_obj);
   std::vector<const bookmarks::BookmarkNode*> GetChildIdsImpl(
       const bookmarks::BookmarkNode* parent);
 
@@ -169,8 +173,8 @@ class BookmarkBridge : public ProfileObserver,
                                                         int32_t index);
 
   void ReorderChildren(JNIEnv* env,
-                       const base::android::JavaRef<jobject>& j_bookmark_id_obj,
-                       const base::android::JavaRef<jlongArray>& arr);
+                       base::android::JavaRef<jobject> j_bookmark_id_obj,
+                       base::android::JavaRef<jlongArray> arr);
 
   // Get the number of bookmarks in the sub tree of the specified bookmark node.
   // The specified node must be of folder type.
@@ -186,7 +190,7 @@ class BookmarkBridge : public ProfileObserver,
   void SetPowerBookmarkMeta(JNIEnv* env,
                             int64_t id,
                             int32_t type,
-                            const base::android::JavaRef<jbyteArray>& bytes);
+                            base::android::JavaRef<jbyteArray> bytes);
 
   base::android::ScopedJavaLocalRef<jbyteArray>
   GetPowerBookmarkMeta(JNIEnv* env, int64_t id, int32_t type);
@@ -198,9 +202,9 @@ class BookmarkBridge : public ProfileObserver,
   bool IsFolderVisible(JNIEnv* env, int64_t id, int32_t type);
 
   void SearchBookmarks(JNIEnv* env,
-                       const base::android::JavaRef<jobject>& j_list,
+                       base::android::JavaRef<jobject> j_list,
                        const std::u16string& query,
-                       const base::android::JavaRef<jobjectArray>& j_tags,
+                       base::android::JavaRef<jobjectArray> j_tags,
                        int32_t type,
                        int32_t max_results);
   std::vector<const bookmarks::BookmarkNode*> SearchBookmarksImpl(
@@ -208,39 +212,71 @@ class BookmarkBridge : public ProfileObserver,
       int max_results);
 
   void GetBookmarksOfType(JNIEnv* env,
-                          const base::android::JavaRef<jobject>& j_list,
+                          base::android::JavaRef<jobject> j_list,
                           int32_t type);
 
   base::android::ScopedJavaLocalRef<jobject> AddFolder(
       JNIEnv* env,
-      const base::android::JavaRef<jobject>& j_parent_id_obj,
+      base::android::JavaRef<jobject> j_parent_id_obj,
       int32_t index,
       const std::u16string& title);
 
   void DeleteBookmark(JNIEnv* env,
-                      const base::android::JavaRef<jobject>& j_bookmark_id_obj);
+                      base::android::JavaRef<jobject> j_bookmark_id_obj);
 
   void DeleteBookmarkImpl(const bookmarks::BookmarkNode* node, int type);
 
   void CopyToClipboard(JNIEnv* env,
-                       const base::android::JavaRef<jobject>& j_bookmark_id_obj,
+                       base::android::JavaRef<jobject> j_bookmark_id_obj,
                        bool is_off_the_record);
 
   void CopyToClipboardImpl(const bookmarks::BookmarkNode* node,
                            bool is_off_the_record);
 
   void CutToClipboard(JNIEnv* env,
-                      const base::android::JavaRef<jobject>& j_bookmark_id_obj,
+                      base::android::JavaRef<jobject> j_bookmark_id_obj,
                       bool is_off_the_record);
 
   void CutToClipboardImpl(const bookmarks::BookmarkNode* node,
                           bool is_off_the_record);
 
+  // Checks whether clipboard metadata contains pasteable bookmark/URL formats
+  // for `j_parent_id_obj`. Invokes `callback` synchronously with `false` when
+  // the parent is null/missing, invalid, or non-writable (or the model is
+  // unloaded), and otherwise runs `callback` synchronously or asynchronously
+  // with the probe result (dropped if `BookmarkBridge` is destroyed first).
+  void CanPasteFromClipboard(
+      JNIEnv* env,
+      const base::android::JavaRef<jobject>& j_parent_id_obj,
+      base::OnceCallback<void(bool)> callback);
+
+  // Checks whether clipboard metadata contains pasteable bookmark/URL formats
+  // for `parent`. Invokes `callback` synchronously with `false` when `parent`
+  // is null, invalid, or non-writable (or the model is unloaded), and otherwise
+  // runs `callback` synchronously or asynchronously with the probe result
+  // (dropped if `BookmarkBridge` is destroyed first).
+  void CanPasteFromClipboardImpl(const bookmarks::BookmarkNode* parent,
+                                 base::OnceCallback<void(bool)> callback);
+
+  // Pastes bookmark or URL data from the clipboard into `j_parent_id_obj` at
+  // `index` (negative appends; out-of-range clamps to the end). No-ops if the
+  // target is invalid or non-writable.
+  void PasteFromClipboard(
+      JNIEnv* env,
+      const base::android::JavaRef<jobject>& j_parent_id_obj,
+      int32_t index);
+
+  // Pastes bookmark or URL data from the clipboard into `parent` at `index`
+  // (negative appends; out-of-range clamps to the end). `parent` may be null,
+  // in which case this returns early without reading the clipboard.
+  void PasteFromClipboardImpl(const bookmarks::BookmarkNode* parent,
+                              int32_t index);
+
   void RemoveAllUserBookmarks(JNIEnv* env);
 
   void MoveBookmark(JNIEnv* env,
-                    const base::android::JavaRef<jobject>& j_bookmark_id_obj,
-                    const base::android::JavaRef<jobject>& j_parent_id_obj,
+                    base::android::JavaRef<jobject> j_bookmark_id_obj,
+                    base::android::JavaRef<jobject> j_parent_id_obj,
                     int32_t j_index);
 
   void MoveBookmarkImpl(const bookmarks::BookmarkNode* node,
@@ -251,27 +287,25 @@ class BookmarkBridge : public ProfileObserver,
 
   base::android::ScopedJavaLocalRef<jobject> AddBookmark(
       JNIEnv* env,
-      const base::android::JavaRef<jobject>& j_parent_id_obj,
+      base::android::JavaRef<jobject> j_parent_id_obj,
       int32_t index,
       const std::u16string& title,
       const GURL& url);
 
   base::android::ScopedJavaLocalRef<jobject> AddToReadingList(
       JNIEnv* env,
-      const base::android::JavaRef<jobject>& j_parent_id_obj,
+      base::android::JavaRef<jobject> j_parent_id_obj,
       const std::string& title,
       const GURL& url);
 
   void SetReadStatus(JNIEnv* env,
-                     const base::android::JavaRef<jobject>& j_id,
+                     base::android::JavaRef<jobject> j_id,
                      bool j_read);
   void SetReadStatusImpl(const GURL& url, bool read);
 
-  int32_t GetUnreadCount(JNIEnv* env,
-                         const base::android::JavaRef<jobject>& j_id);
+  int32_t GetUnreadCount(JNIEnv* env, base::android::JavaRef<jobject> j_id);
 
-  bool IsAccountBookmark(JNIEnv* env,
-                         const base::android::JavaRef<jobject>& j_id);
+  bool IsAccountBookmark(JNIEnv* env, base::android::JavaRef<jobject> j_id);
   bool IsAccountBookmarkImpl(const bookmarks::BookmarkNode* node);
 
   void Undo(JNIEnv* env);
@@ -297,7 +331,7 @@ class BookmarkBridge : public ProfileObserver,
       const bookmarks::BookmarkNode* node);
   void ExtractBookmarkNodeInformation(
       const bookmarks::BookmarkNode* node,
-      const base::android::JavaRef<jobject>& j_result_obj);
+      base::android::JavaRef<jobject> j_result_obj);
   const bookmarks::BookmarkNode* GetNodeByID(long node_id, int type);
   const bookmarks::BookmarkNode* GetFolderWithFallback(long folder_id,
                                                        int type);
@@ -308,17 +342,46 @@ class BookmarkBridge : public ProfileObserver,
   // Returns whether |node| belongs to the normal bookmark tree (excluding
   // partner bookmarks and reading list nodes).
   bool IsNormalBookmarkNode(const bookmarks::BookmarkNode* node) const;
+  // Returns the normal bookmark node for a Java BookmarkId, or nullptr if the
+  // model is not loaded or the ID is null, non-normal, or missing.
+  const bookmarks::BookmarkNode* GetNormalBookmarkNode(
+      JNIEnv* env,
+      const base::android::JavaRef<jobject>& j_bookmark_id_obj) const;
+  // Returns whether bookmarks can be pasted into `parent`. `parent` may be
+  // null, in which case this returns `false`.
+  bool CanPasteIntoParent(const bookmarks::BookmarkNode* parent) const;
   // Returns whether |node| is a managed bookmark.
   bool IsManaged(const bookmarks::BookmarkNode* node) const;
   bool IsReachable(const bookmarks::BookmarkNode* node) const;
   bool IsLoaded() const;
   bool IsFolderAvailable(const bookmarks::BookmarkNode* folder) const;
   void NotifyIfDoneLoading();
+  // Completes `PasteFromClipboardImpl()` after reading bookmark/URL clipboard
+  // data, falling back to plain-text URLs when `bookmark_data` is null.
+  void OnReadBookmarkDataForPaste(
+      int64_t parent_id,
+      int32_t index,
+      std::unique_ptr<bookmarks::BookmarkNodeData> bookmark_data);
+  // Completes `PasteFromClipboardImpl()` after reading plain-text clipboard
+  // URLs; no-ops if `bookmark_data` is null or `parent_id` is no longer valid.
+  void OnReadTextForPaste(
+      int64_t parent_id,
+      int32_t index,
+      std::unique_ptr<bookmarks::BookmarkNodeData> bookmark_data);
+  // Inserts `bookmark_data` into `parent` at `index` (negative appends;
+  // out-of-range clamps). Both `parent` and `bookmark_data` must be non-null.
+  // When `disambiguate_all_urls` is true, every URL element gets a unique
+  // title; otherwise only a single-URL payload is disambiguated.
+  void PasteBookmarkNodeData(
+      const bookmarks::BookmarkNode* parent,
+      int32_t index,
+      std::unique_ptr<bookmarks::BookmarkNodeData> bookmark_data,
+      bool disambiguate_all_urls);
   // Filters `nodes` on `IsReachable` and adds the result to the given
   // `j_result_obj`.
   void AddBookmarkNodesToBookmarkIdList(
       JNIEnv* env,
-      const base::android::JavaRef<jobject>& j_result_obj,
+      base::android::JavaRef<jobject> j_result_obj,
       const std::vector<const bookmarks::BookmarkNode*>& nodes);
   void FilterUnreachableBookmarks(
       std::vector<const bookmarks::BookmarkNode*>* nodes);

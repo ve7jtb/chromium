@@ -42,6 +42,7 @@ class WebContents;
 
 namespace gfx {
 class Point;
+class PointF;
 }  // namespace gfx
 
 namespace ttc {
@@ -98,6 +99,7 @@ class SessionControllerImpl : public SessionController,
 
   // SessionViewDelegate implementation:
   BrowserWindowInterface* GetBrowserWindowInterface() override;
+  content::WebContents* GetVoiceFocusedWebContents() override;
   bool SetMicMuted(bool muted) override;
   bool IsMicMuted() const override;
   Speaker GetSpeaker() const override;
@@ -109,18 +111,14 @@ class SessionControllerImpl : public SessionController,
   void OnVoiceFocusedContentsChanged(
       content::WebContents* web_contents) override;
 
-  // The contents of the tab this session acts on, or null. Same tab the page
-  // context is read from.
-  content::WebContents* GetVoiceFocusedWebContents();
-
   actor::TaskId GetActorTaskId() const;
 
   // Replaces the session's actor task if it was stopped outside of the
   // session. Must be called before acting.
   void EnsureActorTaskCreated();
 
-  // Tells observers where the get_pointer tool reported the user to be
-  // pointing. See Observer::OnPointerLocationsReported().
+  // Tells observers where the user is taken to be pointing. See
+  // Observer::OnPointerLocationsReported().
   void NotifyPointerLocationsReported(base::span<const gfx::Point> points);
 
 #if BUILDFLAG(ENABLE_TTC_DEBUG_TOOLS)
@@ -161,8 +159,10 @@ class SessionControllerImpl : public SessionController,
  private:
   // Sends the context `result` fetched for `page`, the primary page of the
   // voice-focused contents, to the conversation.
-  void OnPageContextFetched(content::Page& page,
-                            const PageContextResult& result);
+  void OnPageContextFetched(content::Page& page, PageContextResult result);
+  // Moves page context and pointer tracking to `web_contents`, which may be
+  // null.
+  void UpdateVoiceFocusedContents(content::WebContents* web_contents);
   void OnInactivityTimeout();
   void OnSessionEndConditionDetected(
       SessionEndConditionDetector::Reason reason);
@@ -176,6 +176,10 @@ class SessionControllerImpl : public SessionController,
   // Passes the transcripts of the current exchange on to observers.
   void NotifyTranscriptsUpdated();
   void MaybeStartSpeechMonitor();
+
+  // Called when `pointer_snapshot_cache_` starts the capture for a word that
+  // was spoken with the pointer at `point`.
+  void OnPointerSnapshotCaptureStarted(const gfx::PointF& point);
 
   // Safe because TtcKeyedService owns this object and outlives it. Gets
   // assigned on construction.

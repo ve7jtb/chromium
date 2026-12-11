@@ -1478,6 +1478,18 @@ chromium-metrics-reviews@google.com.
   <int value="2146164868" label="v410"/>
 </enum>
 
+<!-- LINT.IfChange(FrameSinkCaptureMode) -->
+
+<enum name="FrameSinkCaptureMode">
+  <int value="0" label="GPU compositing with I420"/>
+  <int value="1" label="GPU compositing with NV12"/>
+  <int value="2" label="GPU compositing with other pixel format"/>
+  <int value="3" label="Software compositing"/>
+  <int value="4" label="SwiftShader"/>
+</enum>
+
+<!-- LINT.ThenChange(//content/browser/media/capture/frame_sink_video_capture_device.h:FrameSinkCaptureMode) -->
+
 <enum name="GenericEnum">
   <summary>Generic enums where the label is just the raw number</summary>
   <int value="0" label="Enum placerholder. See crbug/1179826"/>
@@ -2160,7 +2172,7 @@ chromium-metrics-reviews@google.com.
   <int value="3" label="Page"/>
   <int value="4" label="App Menu"/>
   <int value="5" label="System Tray"/>
-  <int value="6" label="Sharing Hub"/>
+  <int value="6" label="(Obsolete) Sharing Hub"/>
 </enum>
 
 <enum name="MediaRouterDialogActivationLocationAndCastMode">
@@ -2184,15 +2196,15 @@ chromium-metrics-reviews@google.com.
   <int value="17" label="App menu and tab mirroring"/>
   <int value="18" label="App menu and desktop mirroring"/>
   <int value="19" label="(Obsolete) App menu and local file"/>
-  <int value="20" label="Sharing Hub and presentation"/>
-  <int value="21" label="Sharing Hub and tab mirroring"/>
-  <int value="22" label="Sharing Hub and desktop mirroring"/>
+  <int value="20" label="(Obsolete) Sharing Hub and presentation"/>
+  <int value="21" label="(Obsolete) Sharing Hub and tab mirroring"/>
+  <int value="22" label="(Obsolete) Sharing Hub and desktop mirroring"/>
   <int value="23" label="Pinned toolbar icon and remote playback"/>
   <int value="24" label="Ephemeral icon and remote playback"/>
   <int value="25" label="Context menu and remote playback"/>
   <int value="26" label="Page and remote playback"/>
   <int value="27" label="App menu and remote playback"/>
-  <int value="28" label="Sharing Hub and remote playback"/>
+  <int value="28" label="(Obsolete) Sharing Hub and remote playback"/>
 </enum>
 
 <enum name="MediaRouterIconState">
@@ -3219,20 +3231,6 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(//media/base/video_types.h:VideoChromaSampling) -->
-
-<!-- LINT.IfChange(VideoFrameStorageType) -->
-
-<enum name="VideoFrameStorageType">
-  <int value="0" label="Invalid"/>
-  <int value="1" label="Unknown"/>
-  <int value="2" label="External, non owned memory"/>
-  <int value="3" label="Internal, owned memory"/>
-  <int value="4" label="Read-only shared memory region"/>
-  <int value="5" label="Dmabuf file descriptor"/>
-  <int value="6" label="GpuMemoryBuffer"/>
-</enum>
-
-<!-- LINT.ThenChange(//media/base/video_frame.h:StorageType) -->
 
 <!-- LINT.IfChange(VideoPixelFormatUnion) -->
 

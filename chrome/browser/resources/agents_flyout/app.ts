@@ -86,6 +86,41 @@ export class AgentsFlyoutAppElement extends CrLitElement {
     handler.showUI();
   }
 
+  protected onNewConversationClick_() {
+    if (this.agent_) {
+      browserProxyFactory.getInstance().handler.newConversation(
+          this.agent_.extensionId);
+    }
+  }
+
+  protected onChatAboutTabClick_() {
+    if (this.agent_) {
+      browserProxyFactory.getInstance().handler.chatAboutTab(
+          this.agent_.extensionId);
+    }
+  }
+
+  protected onConversationClick_(e: Event) {
+    const conversation = this.agent_?.conversations[this.getIndex_(e)];
+    if (this.agent_ && conversation) {
+      browserProxyFactory.getInstance().handler.openConversation(
+          this.agent_.extensionId, conversation.id);
+    }
+  }
+
+  protected onShortcutClick_(e: Event) {
+    const shortcut = this.agent_?.shortcuts[this.getIndex_(e)];
+    if (this.agent_ && shortcut) {
+      browserProxyFactory.getInstance().handler.openShortcut(
+          this.agent_.extensionId, shortcut.id);
+    }
+  }
+
+  // Returns the index of the clicked list item, from its `data-index`.
+  private getIndex_(e: Event): number {
+    return Number((e.currentTarget as HTMLElement).dataset['index']);
+  }
+
   protected getStatusClass_(status: ConversationStatus): string {
     switch (status) {
       case ConversationStatus.kOngoing:
@@ -116,10 +151,10 @@ export class AgentsFlyoutAppElement extends CrLitElement {
     }
   }
 
-  // Returns whether `date` should be shown. The browser leaves the date unset
-  // if the agent didn't provide a valid one. A finite base::Time can still be
-  // outside the range of a JS Date, in which case it decodes to an invalid
-  // Date.
+  // Returns whether `date` should be shown. The browser leaves a conversation's
+  // last activity time unset if it is null or infinite. A finite base::Time can
+  // still be outside the range of a JS Date, in which case it decodes to an
+  // invalid Date.
   protected hasDate_(date: Date|null): date is Date {
     return !!date && !Number.isNaN(date.getTime());
   }

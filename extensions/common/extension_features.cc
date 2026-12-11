@@ -46,10 +46,11 @@ const base::FeatureParam<std::string> kGlicTabSharingUploadScottyUrlParam(
     /*name=*/"upload_scotty_url",
     /*default_value=*/"https://push.clients6.google.com/upload/");
 
-const base::FeatureParam<std::string> kGlicTabSharingUploadOAuth2ScopeParam(
-    &kApiGlicPrivateTabSharing,
-    /*name=*/"upload_oauth2_scope",
-    /*default_value=*/"https://www.googleapis.com/auth/gemini");
+const base::FeatureParam<std::string>
+    kGlicTabSharingDisableContextSharingListParam(
+        &kApiGlicPrivateTabSharing,
+        /*name=*/"disable_context_sharing_list",
+        /*default_value=*/"");
 
 BASE_FEATURE(kApiEnterpriseReportingPrivateOnDataMaskingRulesTriggered,
              base::FEATURE_ENABLED_BY_DEFAULT);
@@ -106,9 +107,6 @@ BASE_FEATURE(kApiRuntimeGetPlatformInfoNaClArch,
 BASE_FEATURE(kApiRuntimeGetDocumentId, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kWebRequestSecurityInfo, base::FEATURE_DISABLED_BY_DEFAULT);
-
-BASE_FEATURE(kWebRequestPerContextEventDispatch,
-             base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kApiDesktopAndroidNativeMessaging,
              base::FEATURE_ENABLED_BY_DEFAULT);

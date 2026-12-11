@@ -188,6 +188,14 @@ class GlicGlobalEnabling {
   // switch containers when the device folds or unfolds.
   static bool IsAndroidSidePanelFormFactor(ui::DeviceFormFactor form_factor,
                                            bool is_foldable);
+  // Returns whether kGlicVoice is enabled and `form_factor` is a phone or
+  // tablet, which covers foldables in either posture. Voice stays off on
+  // desktop, TV, automotive, and XR, and checks kGlicVoice only for allowed
+  // form factors so other devices never activate a GlicVoice study.
+  static bool IsGlicVoiceEnabledForFormFactor(ui::DeviceFormFactor form_factor);
+  // Same as above for ui::GetDeviceFormFactor(). Backs
+  // GlicEnabling.isVoiceEnabled() in Java.
+  static bool IsGlicVoiceEnabled();
 #endif  // BUILDFLAG(IS_ANDROID)
   bool IsLocaleEnabled() const { return locale_enablement_.value_or(true); }
   // Note that country checks are executed along profile-level checks because
@@ -307,6 +315,20 @@ class GlicEnabling final : public signin::IdentityManager::Observer,
   // available only to adult users.
   static bool CanUseAdultFeatures(const AccountCapabilities& capabilities);
 
+  // Profile-level eligibility outcome for the Android native FRE.
+  enum class NativeFreProfileEligibility {
+    kEligible,
+    kSignedOut,
+    kSignInError,
+    kNotReadyOther,
+    kIneligibleOrDisabled,
+  };
+
+  // Returns whether `profile` is eligible for the Android native FRE, or the
+  // reason it is not eligible.
+  static NativeFreProfileEligibility GetNativeFreProfileEligibility(
+      Profile* profile);
+
   // Returns whether `profile` is eligible for the Android native FRE.
   static bool IsProfileEligibleForNativeFre(Profile* profile);
 
@@ -417,6 +439,20 @@ class GlicEnabling final : public signin::IdentityManager::Observer,
   // Whether the profile is in the Glic tiered rollout population.
   static bool IsEligibleForGlicTieredRollout(Profile* profile);
 
+  // Whether Glic would be enabled for `profile` if it were latched to
+  // `provider`, using that provider's checks instead of the latched one's. Like
+  // `ProfileEnablement::IsEnabled()`, it doesn't consider FRE consent.
+  static bool IsEnabledForProvider(Profile* profile, GlicProvider provider);
+
+  // Whether `profile` can switch to a provider other than its current one (see
+  // `GlicProviderSpec::CanSwitchToProvider()`) and would be enabled for it
+  // after the relaunch (see `IsEnabledForProvider()`).
+  static bool CanSwitchToEligibleProvider(Profile* profile);
+
+  // Whether the Settings page shows the control to switch providers. Can change
+  // at runtime.
+  static bool ShouldShowProviderSwitcherInSettings(Profile* profile);
+
   // Whether the glic internals page is enabled.
   static bool IsInternalsWebUIEnabled(Profile* profile);
 
@@ -436,9 +472,6 @@ class GlicEnabling final : public signin::IdentityManager::Observer,
   // * Glic is enabled for the client and profile
   // * OR the user has lost access for a reason that may be recoverable.
   static bool ShouldShowGlicButton(Profile* profile);
-
-  // Whether the auto open for pdf flow is enabled.
-  static bool IsAutoOpenForPdfEnabled(Profile* profile);
 
   // Whether the PDF viewer's summarize button and its API are enabled for the
   // profile. This includes the kPdfGlicSummarize flag.
@@ -719,7 +752,8 @@ class GlicEnabling final : public signin::IdentityManager::Observer,
   static void RecordProfileIneligibilityMetricsAtStartup(Profile* profile);
 
   // The user status fetcher only exists if `features::kGlicUserStatusCheck` is
-  // enabled and the profile's provider requires Gemini account eligibility.
+  // enabled and the profile's provider requires Gemini account eligibility, or
+  // the profile can switch between Gemini providers.
   bool HasUserStatusFetcherForTesting() const {
     return !!glic_user_status_fetcher_;
   }

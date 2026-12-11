@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include "base/command_line.h"
@@ -16,6 +17,7 @@
 #include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/shared_memory_mapping.h"
+#include "base/memory/weak_ptr.h"
 #include "base/memory/writable_shared_memory_region.h"
 #include "base/threading/thread_restrictions.h"
 #include "base/trace_event/traced_value.h"
@@ -23,6 +25,7 @@
 #include "content/browser/bad_message.h"
 #include "content/browser/browser_main_loop.h"
 #include "content/browser/renderer_host/compositor_dependencies_android.h"
+#include "content/browser/renderer_host/render_widget_host_impl.h"
 #include "content/browser/renderer_host/render_widget_host_view_android.h"
 #include "content/browser/web_contents/web_contents_impl.h"
 #include "content/common/android/sync_compositor_statics.h"
@@ -229,7 +232,8 @@ scoped_refptr<SynchronousCompositor::FrameFuture>
 SynchronousCompositorHost::DemandDrawHwAsync(
     const gfx::Size& viewport_size,
     const gfx::Rect& viewport_rect_for_tile_priority,
-    const gfx::Transform& transform_for_tile_priority) {
+    const gfx::Transform& transform_for_tile_priority,
+    std::optional<int> top_controls_visible_height) {
   velocity_in_pixels_per_second_ = 0.f;
   draw_hw_called_ = true;
   invalidate_needs_draw_ = false;
@@ -238,8 +242,9 @@ SynchronousCompositorHost::DemandDrawHwAsync(
   if (!allow_async_draw_) {
     allow_async_draw_ = allow_async_draw_ || IsReadyForSynchronousCall();
     auto frame_ptr = std::make_unique<Frame>();
-    *frame_ptr = DemandDrawHw(viewport_size, viewport_rect_for_tile_priority,
-                              transform_for_tile_priority);
+    *frame_ptr =
+        DemandDrawHw(viewport_size, viewport_rect_for_tile_priority,
+                     transform_for_tile_priority, top_controls_visible_height);
     frame_future->SetFrame(std::move(frame_ptr));
     return frame_future;
   }
@@ -248,7 +253,8 @@ SynchronousCompositorHost::DemandDrawHwAsync(
       blink::mojom::SyncCompositorDemandDrawHwParams::New(
           viewport_size, viewport_rect_for_tile_priority,
           transform_for_tile_priority,
-          /*need_new_local_surface_id=*/was_evicted_);
+          /*need_new_local_surface_id=*/was_evicted_,
+          top_controls_visible_height);
 
   blink::mojom::SynchronousCompositor* compositor = GetSynchronousCompositor();
   if (!bridge_->SetFrameFutureOnUIThread(frame_future)) {
@@ -264,12 +270,14 @@ SynchronousCompositorHost::DemandDrawHwAsync(
 SynchronousCompositor::Frame SynchronousCompositorHost::DemandDrawHw(
     const gfx::Size& viewport_size,
     const gfx::Rect& viewport_rect_for_tile_priority,
-    const gfx::Transform& transform_for_tile_priority) {
+    const gfx::Transform& transform_for_tile_priority,
+    std::optional<int> top_controls_visible_height) {
   blink::mojom::SyncCompositorDemandDrawHwParamsPtr params =
       blink::mojom::SyncCompositorDemandDrawHwParams::New(
           viewport_size, viewport_rect_for_tile_priority,
           transform_for_tile_priority,
-          /*need_new_local_surface_id=*/was_evicted_);
+          /*need_new_local_surface_id=*/was_evicted_,
+          top_controls_visible_height);
 
   was_evicted_ = false;
 
@@ -350,7 +358,9 @@ class ScopedSetSkCanvas {
 
 }
 
-bool SynchronousCompositorHost::DemandDrawSwInProc(SkCanvas* canvas) {
+bool SynchronousCompositorHost::DemandDrawSwInProc(
+    SkCanvas* canvas,
+    std::optional<int> top_controls_visible_height) {
   mojo::SyncCallRestrictions::ScopedAllowSyncCall allow_sync_call;
   base::ScopedAllowBaseSyncPrimitivesOutsideBlockingScope
       allow_base_sync_primitives;
@@ -358,7 +368,9 @@ bool SynchronousCompositorHost::DemandDrawSwInProc(SkCanvas* canvas) {
   std::optional<viz::CompositorFrameMetadata> metadata;
   ScopedSetSkCanvas set_sk_canvas(canvas);
   blink::mojom::SyncCompositorDemandDrawSwParamsPtr params =
-      blink::mojom::SyncCompositorDemandDrawSwParams::New();  // Unused.
+      blink::mojom::SyncCompositorDemandDrawSwParams::New();
+  // The draw happens in this process, so only the height is used.
+  params->top_controls_visible_height = top_controls_visible_height;
   uint32_t metadata_version = 0u;
   invalidate_needs_draw_ = false;
   if (!IsReadyForSynchronousCall() ||
@@ -386,15 +398,19 @@ class SynchronousCompositorHost::ScopedSendZeroMemory {
   const raw_ptr<SynchronousCompositorHost> host_;
 };
 
-bool SynchronousCompositorHost::DemandDrawSw(SkCanvas* canvas,
-                                             bool software_canvas) {
+bool SynchronousCompositorHost::DemandDrawSw(
+    SkCanvas* canvas,
+    bool software_canvas,
+    std::optional<int> top_controls_visible_height) {
   velocity_in_pixels_per_second_ = 0.f;
   num_invalidates_since_last_draw_ = 0u;
-  if (use_in_process_zero_copy_software_draw_)
-    return DemandDrawSwInProc(canvas);
+  if (use_in_process_zero_copy_software_draw_) {
+    return DemandDrawSwInProc(canvas, top_controls_visible_height);
+  }
 
   blink::mojom::SyncCompositorDemandDrawSwParamsPtr params =
       blink::mojom::SyncCompositorDemandDrawSwParams::New();
+  params->top_controls_visible_height = top_controls_visible_height;
   params->size = gfx::Size(canvas->getBaseLayerSize().width(),
                            canvas->getBaseLayerSize().height());
   SkIRect canvas_clip = canvas->getDeviceClipBounds();
@@ -712,6 +728,7 @@ void SynchronousCompositorHost::OnBeginFrame(const viz::BeginFrameArgs& args) {
   last_begin_frame_args_ = args;
 
   ClearBeginFrameRequest(BEGIN_FRAME);
+  ClearBeginFrameRequest(CHILD_FLING_BEGIN_FRAME);
 
   if (on_compute_scroll_called_ ||
       !rwhva_->GetViewRenderInputRouter()->is_currently_scrolling_viewport()) {
@@ -727,6 +744,14 @@ void SynchronousCompositorHost::OnBeginFrame(const viz::BeginFrameArgs& args) {
       // If we are not ticking flings ourselves, also reset the tracking state
       // for fling so the first tap during / after fling is not suppressed.
       rwhva_->host()->StopFling();
+    }
+  }
+
+  auto child_fling_hosts = std::move(child_fling_hosts_);
+  child_fling_hosts_.clear();
+  for (const auto& host : child_fling_hosts) {
+    if (host) {
+      host->ProgressFlingIfNeeded(args.frame_time);
     }
   }
 
@@ -844,6 +869,19 @@ void SynchronousCompositorHost::ClearBeginFrameRequest(
 
 void SynchronousCompositorHost::RequestOneBeginFrame() {
   AddBeginFrameRequest(BEGIN_FRAME);
+}
+
+void SynchronousCompositorHost::RequestBeginFrameForFlingProgress(
+    base::WeakPtr<RenderWidgetHostImpl> fling_host) {
+  if (!fling_host || fling_host.get() == rwhva_->host()) {
+    RequestOneBeginFrame();
+    return;
+  }
+  if (!std::ranges::contains(child_fling_hosts_, fling_host.get(),
+                             &base::WeakPtr<RenderWidgetHostImpl>::get)) {
+    child_fling_hosts_.push_back(std::move(fling_host));
+  }
+  AddBeginFrameRequest(CHILD_FLING_BEGIN_FRAME);
 }
 
 void SynchronousCompositorHost::AddBeginFrameCompletionCallback(

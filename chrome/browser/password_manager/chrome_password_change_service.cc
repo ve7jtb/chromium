@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "base/command_line.h"
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/task/single_thread_task_runner.h"
@@ -89,7 +90,7 @@ void PopulateChangePasswordUrl(
 using Logger = password_manager::BrowserSavePasswordProgressLogger;
 
 optimization_guide::prefs::FeatureOptInState GetFeatureState(
-    PrefService* pref_service) {
+    const PrefService* pref_service) {
   return static_cast<optimization_guide::prefs::FeatureOptInState>(
       pref_service->GetInteger(
           optimization_guide::prefs::GetSettingEnabledPrefName(
@@ -190,14 +191,32 @@ bool ChromePasswordChangeService::IsPasswordChangeSupported(
 #endif  // BUILDFLAG(IS_ANDROID)
 }
 
+// static
+bool ChromePasswordChangeService::IsPasswordChangeOptedIn(
+    const PrefService* pref_service) {
+  if (!pref_service) {
+    return false;
+  }
+#if !BUILDFLAG(IS_ANDROID)
+  if (pref_service->GetBoolean(
+          password_manager::prefs::
+              kPasswordChangeWithPrivateInferenceNoticeAgreement) &&
+      base::FeatureList::IsEnabled(
+          password_change::features::
+              kPasswordChangeWithPrivateInferenceLoginCheck)) {
+    return true;
+  }
+#endif  // !BUILDFLAG(IS_ANDROID)
+  return GetFeatureState(pref_service) ==
+         optimization_guide::prefs::FeatureOptInState::kEnabled;
+}
+
 bool ChromePasswordChangeService::UserIsActivePasswordChangeUser() const {
   auto [log_manager, logger] = CreateLoggerPair(log_router_);
 
   // The feature becomes enabled when user accepts to change a compromised
   // password.
-  if (!pref_service_ ||
-      (GetFeatureState(pref_service_) !=
-       optimization_guide::prefs::FeatureOptInState::kEnabled)) {
+  if (!IsPasswordChangeOptedIn(pref_service_)) {
     if (logger) {
       logger->LogMessage(Logger::STRING_PASSWORD_CHANGE_USER_IS_NOT_ACTIVE);
     }
@@ -281,13 +300,21 @@ password_manager::PasswordChangeCredentialsProvider*
 ChromePasswordChangeService::GetCredentialsProviderForActorSurface(
     int32_t actor_surface_id) {
 #if !BUILDFLAG(IS_ANDROID)
+  // `ScriptPasswordChangeActuator` does not act through an `ActorSurface` and
+  // can never reach here; only `GlicPasswordChangeActuator` uses this lookup.
+  if (!base::FeatureList::IsEnabled(
+          password_change::features::kPasswordChangeWithGlic)) {
+    return nullptr;
+  }
   actor::ActorSurface* surface =
       actor::ActorSurfaceHandle::FromRawValue(actor_surface_id).Get();
-  if (!surface) {
+  content::WebContents* web_contents =
+      surface ? surface->GetWebContents() : nullptr;
+  if (!web_contents) {
     return nullptr;
   }
   for (const auto& delegate : password_change_delegates_) {
-    if (delegate->IsPasswordChangeOngoing(surface->GetWebContents())) {
+    if (delegate->IsPasswordChangeExecutor(web_contents)) {
       return delegate.get();
     }
   }

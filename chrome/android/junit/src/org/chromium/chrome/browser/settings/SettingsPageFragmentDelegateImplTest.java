@@ -25,6 +25,7 @@ import static org.mockito.Mockito.when;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.View;
@@ -54,6 +55,7 @@ import org.mockito.junit.MockitoRule;
 import org.robolectric.Robolectric;
 import org.robolectric.annotation.Config;
 
+import org.chromium.base.IntentUtils;
 import org.chromium.base.supplier.MonotonicObservableSupplier;
 import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.OneshotSupplier;
@@ -70,6 +72,7 @@ import org.chromium.chrome.browser.init.AsyncInitializationActivity;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileProvider;
+import org.chromium.chrome.browser.settings.search.SettingsIndexDataHolder;
 import org.chromium.chrome.browser.settings.search.SettingsSearchCoordinator;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
@@ -224,6 +227,7 @@ public class SettingsPageFragmentDelegateImplTest {
         when(mMockSettingsHostFragment.getSettingsNavigation())
                 .thenAnswer(invocation -> mHostSettingsNavigation);
         when(mTab.getId()).thenReturn(TAB_ID);
+        when(mProfile.getOriginalProfile()).thenReturn(mProfile);
 
         mDelegate =
                 new SettingsPageFragmentDelegateImpl(
@@ -239,7 +243,7 @@ public class SettingsPageFragmentDelegateImplTest {
 
     @After
     public void tearDown() {
-        SettingsIndexData.reset();
+        SettingsIndexDataHolder.resetForTesting();
     }
 
     /**
@@ -453,7 +457,7 @@ public class SettingsPageFragmentDelegateImplTest {
 
     @Test
     public void testInitSettings_withIntent_passesInitialBreadcrumbPathToTitleUpdater() {
-        SettingsIndexData indexData = SettingsIndexData.createInstance();
+        SettingsIndexData indexData = SettingsIndexDataHolder.getForProfile(mProfile);
         indexData.resetNeedsIndexing();
 
         String mainSettings = "org.chromium.chrome.browser.settings.MainSettings";
@@ -477,7 +481,10 @@ public class SettingsPageFragmentDelegateImplTest {
         indexData.addEntry(id2, entry2);
 
         Intent intent = new Intent();
+        intent.setPackage(mActivity.getPackageName());
+        intent.setData(Uri.parse(UrlConstants.SETTINGS_URL));
         intent.putExtra(SettingsIntentUtil.EXTRA_SHOW_FRAGMENT, child2);
+        IntentUtils.addTrustedIntentExtras(intent);
         mActivity.setIntent(intent);
         mActivity.mSavedInstanceState = null;
 
@@ -493,6 +500,45 @@ public class SettingsPageFragmentDelegateImplTest {
         assertEquals(2, path.size());
         assertEquals("key1", path.get(0).key);
         assertEquals("key2", path.get(1).key);
+    }
+
+    @Test
+    public void testInitSettings_withUntrustedIntent_ignoresInitialBreadcrumbPath() {
+        SettingsIndexData indexData = SettingsIndexDataHolder.getForProfile(mProfile);
+        indexData.resetNeedsIndexing();
+
+        String mainSettings = "org.chromium.chrome.browser.settings.MainSettings";
+        String child1 = "Child1Fragment";
+        String child2 = "Child2Fragment";
+
+        String id1 = PreferenceParser.createUniqueId(mainSettings, "key1");
+        String id2 = PreferenceParser.createUniqueId(child1, "key2");
+
+        SettingsIndexData.Entry entry1 =
+                new SettingsIndexData.Entry.Builder(id1, "key1", "Title 1", mainSettings)
+                        .setFragment(child1)
+                        .build();
+        SettingsIndexData.Entry entry2 =
+                new SettingsIndexData.Entry.Builder(id2, "key2", "Title 2", child1)
+                        .setFragment(child2)
+                        .build();
+
+        indexData.addEntry(id1, entry1);
+        indexData.addEntry(id2, entry2);
+
+        Intent intent = new Intent();
+        intent.setData(Uri.parse(UrlConstants.SETTINGS_URL));
+        intent.putExtra(SettingsIntentUtil.EXTRA_SHOW_FRAGMENT, child2);
+        mActivity.setIntent(intent);
+        mActivity.mSavedInstanceState = null;
+
+        mDelegate.initSettings(mContainerView, "", mPadAdjusterGenerator);
+        triggerFragmentViewCreated();
+
+        ArgumentCaptor<MultiColumnTitleUpdater> captor =
+                ArgumentCaptor.forClass(MultiColumnTitleUpdater.class);
+        verify(mMultiColumnSettings).addObserver(captor.capture());
+        assertNull(captor.getValue().getInitialBreadcrumbPathForTesting());
     }
 
     @Test

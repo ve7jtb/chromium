@@ -252,6 +252,22 @@ TEST(GlicProviderSpecImplTest,
                                  features::kGlicSelectionPrompt);
 }
 
+TEST(GlicProviderSpecImplTest,
+     GeminiSelectionInlineCueFollowsSmartSelectionInlineCue) {
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures({features::kSmartSelectionInlineCue},
+                                  {features::kGlicSelectionPrompt});
+    EXPECT_TRUE(GeminiSupportsFeature(GlicFeature::kSelectionInlineCue));
+  }
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures({}, {features::kGlicSelectionPrompt,
+                                       features::kSmartSelectionInlineCue});
+    EXPECT_FALSE(GeminiSupportsFeature(GlicFeature::kSelectionInlineCue));
+  }
+}
+
 TEST(GlicProviderSpecImplTest, GeminiCaptureRegionFollowsGlicCaptureRegion) {
   ExpectGeminiFeatureFollowsFlag(GlicFeature::kCaptureRegion,
                                  features::kGlicCaptureRegion);
@@ -268,11 +284,6 @@ TEST(GlicProviderSpecImplTest, GeminiDoesNotSupportFirstRunShowcase) {
   EXPECT_FALSE(GeminiSupportsFeature(GlicFeature::kFirstRunShowcase));
 }
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-
-TEST(GlicProviderSpecImplTest, GeminiPdfAutoOpenFollowsAutoOpenGlicForPdf) {
-  ExpectGeminiFeatureFollowsFlag(GlicFeature::kPdfAutoOpen,
-                                 features::kAutoOpenGlicForPdf);
-}
 
 #if BUILDFLAG(ENABLE_PDF)
 TEST(GlicProviderSpecImplTest, GeminiPdfSummarizeFollowsPdfGlicSummarize) {
@@ -299,6 +310,27 @@ TEST(GlicProviderSpecImplTest, OnlyGeminiSupportsGeminiAppsActivity) {
   EXPECT_TRUE(GeminiSupportsFeature(GlicFeature::kGeminiAppsActivity));
   EXPECT_FALSE(CreateGlicProviderSpec(GlicProvider::kGeminiEnterprise, {})
                    ->SupportsFeature(GlicFeature::kGeminiAppsActivity));
+}
+
+TEST(GlicProviderSpecImplTest, GeminiSelectionSmallChipFollowsFlags) {
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures({features::kGlicSelectionSmallChip},
+                                  {features::kSmartSelectionInlineCue});
+    EXPECT_TRUE(GeminiSupportsFeature(GlicFeature::kSelectionSmallChip));
+  }
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures({features::kSmartSelectionInlineCue},
+                                  {features::kGlicSelectionSmallChip});
+    EXPECT_TRUE(GeminiSupportsFeature(GlicFeature::kSelectionSmallChip));
+  }
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures({}, {features::kGlicSelectionSmallChip,
+                                       features::kSmartSelectionInlineCue});
+    EXPECT_FALSE(GeminiSupportsFeature(GlicFeature::kSelectionSmallChip));
+  }
 }
 
 TEST(GlicProviderSpecImplTest,
@@ -412,8 +444,9 @@ TEST(GlicProviderSpecImplTest, GeminiEnterpriseSupportsNoFeatures) {
       features::kGlicExperimentalTriggeringScreenshot,
       features::kGlicGuestUrlPresets,
       features::kGlicDynamicChromeTools,
-      features::kAutoOpenGlicForPdf,
       features::kGlicSelectionPrompt,
+      features::kSmartSelectionInlineCue,
+      features::kGlicSelectionSmallChip,
       features::kGlicCaptureRegion,
       features::kGlicTextSelectionContextMenu,
       features::kGlicDrivePicker,
@@ -440,44 +473,21 @@ TEST(GlicProviderSpecImplTest, GeminiEnterpriseSupportsNoFeatures) {
   }
 }
 
-TEST(GlicProviderSpecImplTest, PdfAutoOpenFeatureParams) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeatureWithParameters(
-      features::kAutoOpenGlicForPdf,
-      {{features::kAutoOpenGlicForPdfWithOnboardingParam, "false"},
-       {features::kAutoOpenGlicCooldownParam, "30m"}});
-
-  GlicPdfAutoOpenFeatureParams gemini_params =
-      CreateGlicProviderSpec(GlicProvider::kGemini, {})
-          ->GetPdfAutoOpenFeatureParams();
-  EXPECT_FALSE(gemini_params.with_onboarding);
-  EXPECT_EQ(gemini_params.cooldown, base::Minutes(30));
-
-  GlicPdfAutoOpenFeatureParams geic_params =
-      CreateGlicProviderSpec(GlicProvider::kGeminiEnterprise, {})
-          ->GetPdfAutoOpenFeatureParams();
-  EXPECT_TRUE(geic_params.with_onboarding);
-  EXPECT_EQ(geic_params.cooldown, base::Hours(1));
-}
-
 #if BUILDFLAG(ENABLE_PDF)
 TEST(GlicProviderSpecImplTest, PdfSummarizeFeatureParams) {
   base::test::ScopedFeatureList feature_list;
   feature_list.InitAndEnableFeatureWithParameters(
       features::kPdfGlicSummarize,
-      {{features::kPdfGlicSummarizeArmParam, "2"},
-       {features::kPdfGlicSummarizeUseLongButtonTextParam, "true"}});
+      {{features::kPdfGlicSummarizeUseLongButtonTextParam, "true"}});
 
   GlicPdfSummarizeFeatureParams gemini_params =
       CreateGlicProviderSpec(GlicProvider::kGemini, {})
           ->GetPdfSummarizeFeatureParams();
-  EXPECT_EQ(gemini_params.arm, 2);
   EXPECT_TRUE(gemini_params.use_long_button_text);
 
   GlicPdfSummarizeFeatureParams geic_params =
       CreateGlicProviderSpec(GlicProvider::kGeminiEnterprise, {})
           ->GetPdfSummarizeFeatureParams();
-  EXPECT_EQ(geic_params.arm, 3);
   EXPECT_FALSE(geic_params.use_long_button_text);
 }
 #else
@@ -485,7 +495,6 @@ TEST(GlicProviderSpecImplTest, PdfSummarizeFeatureParamsWithoutPdf) {
   GlicPdfSummarizeFeatureParams gemini_params =
       CreateGlicProviderSpec(GlicProvider::kGemini, {})
           ->GetPdfSummarizeFeatureParams();
-  EXPECT_EQ(gemini_params.arm, 3);
   EXPECT_FALSE(gemini_params.use_long_button_text);
 }
 #endif  // BUILDFLAG(ENABLE_PDF)
@@ -537,6 +546,45 @@ TEST(GlicProviderSpecImplTest, TextSelectionContextMenuFeatureParams) {
           ->GetTextSelectionContextMenuFeatureParams();
   EXPECT_FALSE(geic_params.message_first_fre);
   EXPECT_FALSE(geic_params.auto_submit);
+}
+
+TEST(GlicProviderSpecImplTest, NetworkWarmupFeatureParams) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeatureWithParameters(
+      features::kGlicNetworkWarmup,
+      {{features::kGlicNetworkWarmupIntervalParam, "12h"},
+       {features::kGlicNetworkWarmupStartupDelayParam, "45s"},
+       {features::kGlicNetworkWarmupAllowCellularParam, "true"},
+       {features::kGlicNetworkWarmupUsePerformanceManagerParam, "true"}});
+
+  GlicNetworkWarmupFeatureParams gemini_params =
+      CreateGlicProviderSpec(GlicProvider::kGemini, {})
+          ->GetNetworkWarmupFeatureParams();
+  EXPECT_TRUE(gemini_params.enabled);
+  EXPECT_EQ(gemini_params.interval, base::Hours(12));
+  EXPECT_EQ(gemini_params.startup_delay, base::Seconds(45));
+  EXPECT_TRUE(gemini_params.allow_cellular);
+  EXPECT_TRUE(gemini_params.use_performance_manager);
+
+  GlicNetworkWarmupFeatureParams geic_params =
+      CreateGlicProviderSpec(GlicProvider::kGeminiEnterprise, {})
+          ->GetNetworkWarmupFeatureParams();
+  EXPECT_FALSE(geic_params.enabled);
+  EXPECT_EQ(geic_params.interval, base::Days(1));
+  EXPECT_EQ(geic_params.startup_delay, base::Seconds(30));
+  EXPECT_FALSE(geic_params.allow_cellular);
+  EXPECT_FALSE(geic_params.use_performance_manager);
+
+  base::test::ScopedFeatureList disabled;
+  disabled.InitAndDisableFeature(features::kGlicNetworkWarmup);
+  GlicNetworkWarmupFeatureParams disabled_params =
+      CreateGlicProviderSpec(GlicProvider::kGemini, {})
+          ->GetNetworkWarmupFeatureParams();
+  EXPECT_FALSE(disabled_params.enabled);
+  EXPECT_EQ(disabled_params.interval, base::Days(1));
+  EXPECT_EQ(disabled_params.startup_delay, base::Seconds(30));
+  EXPECT_FALSE(disabled_params.allow_cellular);
+  EXPECT_FALSE(disabled_params.use_performance_manager);
 }
 
 TEST(GlicProviderSpecImplTest, CanonicalizeGuestNavigationUrl) {
@@ -604,17 +652,15 @@ TEST(GlicProviderSpecImplTest, CanonicalizeGuestNavigationUrl) {
 
 TEST(GlicProviderSpecImplTest, WebActuationSettingsParamsConsumer) {
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitWithFeaturesAndParameters(
-      {{features::kGlicSettingsA11yContextFix, {}},
-       {features::kGlicLearnMoreURLConfig,
-        {{"glic-actuation-on-web-toggle-learn-more-url",
-          "https://support.google.com/gemini?p=custom_agent"},
-         {"glic-actuation-on-web-toggle-things-to-consider-safely-url",
-          "https://example.com/safely"},
-         {"glic-actuation-on-web-toggle-things-to-consider-unexpected-results-"
-          "url",
-          "https://example.com/unexpected"}}}},
-      {});
+  feature_list.InitAndEnableFeatureWithParameters(
+      features::kGlicLearnMoreURLConfig,
+      {{"glic-actuation-on-web-toggle-learn-more-url",
+        "https://support.google.com/gemini?p=custom_agent"},
+       {"glic-actuation-on-web-toggle-things-to-consider-safely-url",
+        "https://example.com/safely"},
+       {"glic-actuation-on-web-toggle-things-to-consider-unexpected-results-"
+        "url",
+        "https://example.com/unexpected"}});
 
   auto spec = CreateGlicProviderSpec(GlicProvider::kGemini, {});
   EXPECT_EQ(
@@ -634,7 +680,6 @@ TEST(GlicProviderSpecImplTest, WebActuationSettingsParamsConsumer) {
             IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_2_V2);
   GlicWebActuationOptionalSettings optional_settings =
       spec->GetWebActuationOptionalSettings();
-  EXPECT_TRUE(optional_settings.sublabel_has_aria_placeholders);
   EXPECT_EQ(
       optional_settings.consider_2_country_variant_id,
       IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_2_V2_COUNTRY_VARIANT);
@@ -643,12 +688,11 @@ TEST(GlicProviderSpecImplTest, WebActuationSettingsParamsConsumer) {
             "https://example.com/safely");
   EXPECT_EQ(optional_settings.consider_2_links->unexpected_results_url,
             "https://example.com/unexpected");
-  ASSERT_TRUE(optional_settings.consider_2_links->aria_labels.has_value());
   EXPECT_EQ(
-      optional_settings.consider_2_links->aria_labels->safely_id,
+      optional_settings.consider_2_links->safely_aria_label_id,
       IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_SAFELY_ARIA_LABEL);
   EXPECT_EQ(
-      optional_settings.consider_2_links->aria_labels->unexpected_results_id,
+      optional_settings.consider_2_links->unexpected_results_aria_label_id,
       IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_UNEXPECTED_RESULTS_ARIA_LABEL);
   EXPECT_EQ(
       spec->GetWebActuationLearnMoreUrl(),
@@ -659,32 +703,6 @@ TEST(GlicProviderSpecImplTest, WebActuationSettingsParamsConsumer) {
             "Glic.Settings.WebActuation.Disabled");
   EXPECT_EQ(spec->GetWebActuationAction(WebActuationAction::kLearnMore),
             "Settings.AiPage.GlicShortcuts.WebActuationToggleLearnMoreClicked");
-
-  base::test::ScopedFeatureList no_a11y_fix;
-  no_a11y_fix.InitWithFeaturesAndParameters(
-      {{features::kGlicLearnMoreURLConfig,
-        {{"glic-actuation-on-web-toggle-things-to-consider-safely-url", ""}}}},
-      {features::kGlicSettingsA11yContextFix});
-  auto legacy_spec = CreateGlicProviderSpec(GlicProvider::kGemini, {});
-  EXPECT_EQ(
-      legacy_spec->GetWebActuationStringId(WebActuationStringId::kSublabel),
-      IDS_SETTINGS_GLIC_PERMISSIONS_CHROME_WEB_ACTUATION_TOGGLE_SUBLABEL);
-  EXPECT_EQ(
-      legacy_spec->GetWebActuationStringId(
-          WebActuationStringId::kSublabelLearnMoreAriaLabel),
-      IDS_SETTINGS_GLIC_PERMISSIONS_CHROME_WEB_ACTUATION_TOGGLE_LEARN_MORE_ARIA_LABEL);
-  EXPECT_EQ(
-      legacy_spec->GetWebActuationStringId(WebActuationStringId::kConsider2),
-      IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_2);
-  GlicWebActuationOptionalSettings legacy_optional =
-      legacy_spec->GetWebActuationOptionalSettings();
-  EXPECT_FALSE(legacy_optional.sublabel_has_aria_placeholders);
-  EXPECT_EQ(
-      legacy_optional.consider_2_country_variant_id,
-      IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_2_COUNTRY_VARIANT);
-  ASSERT_TRUE(legacy_optional.consider_2_links.has_value());
-  EXPECT_TRUE(legacy_optional.consider_2_links->safely_url.empty());
-  EXPECT_FALSE(legacy_optional.consider_2_links->aria_labels.has_value());
 }
 
 TEST(GlicProviderSpecImplTest, WebActuationSettingsParamsEnterprise) {
@@ -705,7 +723,6 @@ TEST(GlicProviderSpecImplTest, WebActuationSettingsParamsEnterprise) {
               IDS_SETTINGS_GEIC_WEB_ACTUATION_TOGGLE_CONSIDER_2);
     GlicWebActuationOptionalSettings optional_settings =
         spec->GetWebActuationOptionalSettings();
-    EXPECT_TRUE(optional_settings.sublabel_has_aria_placeholders);
     EXPECT_FALSE(optional_settings.consider_2_country_variant_id.has_value());
     EXPECT_FALSE(optional_settings.consider_2_links.has_value());
     EXPECT_EQ(spec->GetWebActuationLearnMoreUrl(),

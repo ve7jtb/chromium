@@ -5,6 +5,7 @@
 #include "chrome/browser/glic/public/glic_enabling.h"
 
 #include <algorithm>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <string_view>
@@ -19,6 +20,7 @@
 #include "base/memory/ptr_util.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/user_metrics.h"
+#include "base/notreached.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_split.h"
@@ -37,6 +39,7 @@
 #include "chrome/browser/glic/glic_user_status_code.h"
 #include "chrome/browser/glic/glic_user_status_fetcher.h"
 #include "chrome/browser/glic/host/glic.mojom.h"
+#include "chrome/browser/glic/host/glic_client_data_storage.h"
 #include "chrome/browser/glic/host/glic_features.mojom-features.h"
 #include "chrome/browser/glic/host/glic_synthetic_trial_manager.h"
 #include "chrome/browser/glic/public/features.h"
@@ -44,13 +47,13 @@
 #include "chrome/browser/glic/public/glic_fre_store.h"
 #include "chrome/browser/glic/public/glic_keyed_service.h"
 #include "chrome/browser/glic/public/glic_keyed_service_factory.h"
+#include "chrome/browser/glic/public/glic_provider.h"
 #include "chrome/browser/glic/public/glic_provider_change.h"
 #include "chrome/browser/glic/public/glic_provider_latch_factory.h"
 #include "chrome/browser/glic/public/glic_provider_metrics.h"
 #include "chrome/browser/glic/public/glic_provider_spec.h"
 #include "chrome/browser/glic/public/glic_provider_switch_notice.h"
 #include "chrome/browser/global_features.h"
-#include "chrome/browser/metrics/chrome_feature_list_creator.h"
 #include "chrome/browser/metrics/chrome_metrics_service_accessor.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
@@ -65,7 +68,6 @@
 #include "components/actor/core/task_id.h"
 #include "components/optimization_guide/core/feature_registry/feature_registration.h"
 #include "components/optimization_guide/core/optimization_guide_features.h"
-#include "components/pdf/common/constants.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
 #include "components/signin/public/base/signin_switches.h"
@@ -144,10 +146,16 @@ const GlicFreStore& GetFreStore(Profile* profile) {
   return GetGlicProviderSpec(profile).GetFreStore();
 }
 
-// Whether `profile`'s entry point can be anchored, given whether it has
+// Whether `profile` has completed `provider_spec`'s FRE.
+bool HasCompletedFre(const GlicProviderSpec& provider_spec, Profile* profile) {
+  return provider_spec.GetFreStore().GetStatus(profile) ==
+         prefs::FreStatus::kCompleted;
+}
+
+// Whether the entry point can be anchored, given whether the profile has
 // `consented`: only onboarded profiles of providers that support anchoring are.
-bool IsAnchorable(Profile* profile, bool consented) {
-  return consented && GetGlicProviderSpec(profile).SupportsAnchoredEntryPoint();
+bool IsAnchorable(const GlicProviderSpec& provider_spec, bool consented) {
+  return consented && provider_spec.SupportsAnchoredEntryPoint();
 }
 
 std::string_view ToString(
@@ -506,12 +514,12 @@ mojom::ProfileReadyState GetSanitizedProfileReadyState(int state_val) {
 // Decides to still show the entry point if the user has previously onboarded,
 // but is missing an overridable requirement (account capability or country).
 void MaybeAnchorForOverridableRequirements(
-    Profile* profile,
+    const GlicProviderSpec& provider_spec,
     GlicEnabling::ProfileEnablement& result) {
   const bool overridable_requirements_met =
       result.primary_account_is_capable && result.allowed_by_country_filter;
   if (!overridable_requirements_met &&
-      IsAnchorable(profile, result.fre_is_consented) &&
+      IsAnchorable(provider_spec, result.fre_is_consented) &&
       base::FeatureList::IsEnabled(
           features::kGlicAnchorEntryPointForOnboardedUsers)) {
     result.anchor_entrypoint_override_active = true;
@@ -520,6 +528,7 @@ void MaybeAnchorForOverridableRequirements(
 
 void ApplyGeminiAccountEligibility(
     Profile* profile,
+    const GlicProviderSpec& provider_spec,
     std::optional<std::pair<std::string_view, std::string_view>>
         country_override,
     const AccountInfo* account_info_override,
@@ -582,7 +591,7 @@ void ApplyGeminiAccountEligibility(
             primary_account.GetAccountCapabilities());
       }
 
-      MaybeAnchorForOverridableRequirements(profile, result);
+      MaybeAnchorForOverridableRequirements(provider_spec, result);
 
       result.live_allowed = GlicEnabling::CanUseAdultFeatures(
           primary_account.GetAccountCapabilities());
@@ -620,8 +629,10 @@ void ApplyGeminiAccountEligibility(
   }
 }
 
+// Computes enablement for `profile` as if it were latched to `provider_spec`.
 GlicEnabling::ProfileEnablement ComputeProfileEnablement(
     Profile* profile,
+    const GlicProviderSpec& provider_spec,
     std::optional<std::pair<std::string_view, std::string_view>>
         country_override,
     const AccountInfo* account_info_override) {
@@ -663,13 +674,13 @@ GlicEnabling::ProfileEnablement ComputeProfileEnablement(
     return result;
   }
 
-  result.fre_is_consented = GlicEnabling::HasConsentedForProfile(profile);
+  result.fre_is_consented = HasCompletedFre(provider_spec, profile);
   if (!global_criteria_met) {
     result.anchor_entrypoint_override_active =
         result.feature_flag_enabled &&
         GlicEnabling::IsAnchoredButIneligible(
             global_criteria_met,
-            IsAnchorable(profile, result.fre_is_consented));
+            IsAnchorable(provider_spec, result.fre_is_consented));
     if (!result.anchor_entrypoint_override_active) {
       result.feature_enabled = false;
       return result;
@@ -684,14 +695,13 @@ GlicEnabling::ProfileEnablement ComputeProfileEnablement(
   // (`account_info_override` is ignored), the GeminiSettings policy and the
   // server-side user status checks below. Those fields keep their default
   // (allowed) values, and the checks above still apply.
-  const GlicProviderSpec& provider_spec = GetGlicProviderSpec(profile);
   if (provider_spec.RequiresGeminiAccountEligibility()) {
-    ApplyGeminiAccountEligibility(profile, country_override,
+    ApplyGeminiAccountEligibility(profile, provider_spec, country_override,
                                   account_info_override, result);
   } else {
     // These providers keep the default (capable) account state, so only the
     // country filter can fail here.
-    MaybeAnchorForOverridableRequirements(profile, result);
+    MaybeAnchorForOverridableRequirements(provider_spec, result);
   }
 
   result.live_allowed =
@@ -757,8 +767,7 @@ std::string GlicEnablingDelegate::GetLocale() const {
   if (!startup_data) {
     return std::string();
   }
-  return base::ToLowerASCII(
-      startup_data->chrome_feature_list_creator()->actual_locale());
+  return base::ToLowerASCII(startup_data->actual_locale());
 }
 
 GlicEnabling::ProfileEnablement::ProfileEnablement() = default;
@@ -869,7 +878,8 @@ bool GlicEnabling::ProfileEnablement::DisallowedByAdmin() const {
 // static
 GlicEnabling::ProfileEnablement GlicEnabling::EnablementForProfile(
     Profile* profile) {
-  return ComputeProfileEnablement(profile, /*country_override=*/std::nullopt,
+  return ComputeProfileEnablement(profile, GetGlicProviderSpec(profile),
+                                  /*country_override=*/std::nullopt,
                                   /*account_info_override=*/nullptr);
 }
 
@@ -944,6 +954,30 @@ bool GlicGlobalEnabling::IsAndroidSidePanelFormFactor(
   return form_factor == ui::DEVICE_FORM_FACTOR_DESKTOP ||
          (form_factor == ui::DEVICE_FORM_FACTOR_TABLET &&
           base::FeatureList::IsEnabled(features::kGlicAndroidTablet));
+}
+
+// static
+bool GlicGlobalEnabling::IsGlicVoiceEnabledForFormFactor(
+    ui::DeviceFormFactor form_factor) {
+  switch (form_factor) {
+    case ui::DEVICE_FORM_FACTOR_PHONE:
+    case ui::DEVICE_FORM_FACTOR_FOLDABLE:
+    case ui::DEVICE_FORM_FACTOR_TABLET:
+      // Check the feature only here, so other form factors never activate a
+      // GlicVoice study.
+      return base::FeatureList::IsEnabled(features::kGlicVoice);
+    case ui::DEVICE_FORM_FACTOR_DESKTOP:
+    case ui::DEVICE_FORM_FACTOR_TV:
+    case ui::DEVICE_FORM_FACTOR_AUTOMOTIVE:
+    case ui::DEVICE_FORM_FACTOR_XR:
+      return false;
+  }
+  NOTREACHED();
+}
+
+// static
+bool GlicGlobalEnabling::IsGlicVoiceEnabled() {
+  return IsGlicVoiceEnabledForFormFactor(ui::GetDeviceFormFactor());
 }
 #endif  // BUILDFLAG(IS_ANDROID)
 
@@ -1084,8 +1118,9 @@ bool GlicEnabling::IsProfileEligible(Profile* profile) {
   // onboarded and the anchor override is active (to keep the entry point
   // visible for error states).
   return global_criteria ||
-         IsAnchoredButIneligible(global_criteria,
-                                 IsAnchorable(profile, consented));
+         IsAnchoredButIneligible(
+             global_criteria,
+             IsAnchorable(GetGlicProviderSpec(profile), consented));
 }
 
 // static
@@ -1157,9 +1192,46 @@ bool GlicEnabling::IsEnabledForFirstRunProfile(
     return false;
   }
   return ComputeProfileEnablement(
-             profile, std::make_pair(permanent_country, session_country),
-             &account_info)
+             profile, GetGlicProviderSpec(profile),
+             std::make_pair(permanent_country, session_country), &account_info)
       .IsEnabled();
+}
+
+// static
+bool GlicEnabling::IsEnabledForProvider(Profile* profile,
+                                        GlicProvider provider) {
+  // Only the provider's static properties are used, so the spec doesn't need
+  // the options (such as the guest URL) of a real latch.
+  const std::unique_ptr<const GlicProviderSpec> provider_spec =
+      CreateGlicProviderSpec(provider, /*geic_options=*/{});
+  return ComputeProfileEnablement(profile, *provider_spec,
+                                  /*country_override=*/std::nullopt,
+                                  /*account_info_override=*/nullptr)
+      .IsEnabled();
+}
+
+// static
+bool GlicEnabling::CanSwitchToEligibleProvider(Profile* profile) {
+  if (!profile || profile->IsOffTheRecord()) {
+    return false;
+  }
+  const GlicProviderSpec& spec = GetGlicProviderSpec(profile);
+  for (int i = 0; i <= std::to_underlying(GlicProvider::kMaxValue); ++i) {
+    const auto provider = static_cast<GlicProvider>(i);
+    // `CanSwitchToProvider()` is checked first since it's cheap and false for
+    // the current provider.
+    if (spec.CanSwitchToProvider(*profile, provider) &&
+        IsEnabledForProvider(profile, provider)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// static
+bool GlicEnabling::ShouldShowProviderSwitcherInSettings(Profile* profile) {
+  return GetGlicProviderSpec(profile).CanSwitchBetweenGeminiProviders() &&
+         CanSwitchToEligibleProvider(profile);
 }
 
 // static
@@ -1170,7 +1242,7 @@ bool GlicEnabling::WasPreviouslyNotAllowed(Profile* profile) {
 
 // static
 bool GlicEnabling::HasConsentedForProfile(Profile* profile) {
-  return profile && GetCompletedFre(profile) == prefs::FreStatus::kCompleted;
+  return profile && HasCompletedFre(GetGlicProviderSpec(profile), profile);
 }
 
 // static
@@ -1223,16 +1295,12 @@ bool GlicEnabling::IsReadyForProfile(Profile* profile) {
          GetProfileReadyState(profile) == mojom::ProfileReadyState::kReady;
 }
 
-// static
-mojom::ProfileReadyState GlicEnabling::GetProfileReadyState(Profile* profile) {
+namespace {
+
+mojom::ProfileReadyState GetProfileReadyStateFromEnablement(
+    const GlicEnabling::ProfileEnablement& enablement) {
   // The order of these checks is important. Higher priority states (like admin
   // disablement or sign-in requirements) should be returned first.
-  auto* command_line = base::CommandLine::ForCurrentProcess();
-  if (command_line->HasSwitch(::switches::kGlicAutomation)) {
-    return mojom::ProfileReadyState::kReady;
-  }
-
-  const ProfileEnablement enablement = EnablementForProfile(profile);
   if (enablement.DisallowedByAdmin()) {
     return mojom::ProfileReadyState::kDisabledByAdmin;
   }
@@ -1278,6 +1346,18 @@ mojom::ProfileReadyState GlicEnabling::GetProfileReadyState(Profile* profile) {
   }
 
   return mojom::ProfileReadyState::kReady;
+}
+
+}  // namespace
+
+// static
+mojom::ProfileReadyState GlicEnabling::GetProfileReadyState(Profile* profile) {
+  auto* command_line = base::CommandLine::ForCurrentProcess();
+  if (command_line->HasSwitch(::switches::kGlicAutomation)) {
+    return mojom::ProfileReadyState::kReady;
+  }
+
+  return GetProfileReadyStateFromEnablement(EnablementForProfile(profile));
 }
 
 // static
@@ -1458,20 +1538,6 @@ bool GlicEnabling::IsChromeOSProfileEligible(Profile* profile) {
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 // static
-bool GlicEnabling::IsAutoOpenForPdfEnabled(Profile* profile) {
-  const GlicProviderSpec& spec = GetGlicProviderSpec(profile);
-  if (!spec.SupportsFeature(GlicFeature::kPdfAutoOpen)) {
-    return false;
-  }
-
-  if (HasConsentedForProfile(profile)) {
-    return true;
-  }
-
-  return spec.GetPdfAutoOpenFeatureParams().with_onboarding;
-}
-
-// static
 bool GlicEnabling::IsPdfSummarizeEnabled(Profile* profile) {
   return IsEnabledForProfile(profile) &&
          GetGlicProviderSpec(profile).SupportsFeature(
@@ -1566,9 +1632,12 @@ GlicEnabling::GlicEnabling(
   // and policy checks (rollout, primary account identity and capabilities,
   // GeminiSettings policy, server-side user status, and AI subscription tier)
   // don't apply to providers that skip those checks (Gemini Enterprise).
+  // Profiles that can switch providers still watch them, since they decide
+  // whether the switch is offered.
   const bool requires_gemini_account_eligibility =
       provider_spec_->RequiresGeminiAccountEligibility();
-  if (requires_gemini_account_eligibility) {
+  if (requires_gemini_account_eligibility ||
+      provider_spec_->CanSwitchBetweenGeminiProviders()) {
     pref_registrar_.Add(
         optimization_guide::prefs::kGeminiSettings,
         base::BindRepeating(&GlicEnabling::OnGlicSettingsPolicyChanged,
@@ -1795,17 +1864,33 @@ bool GlicEnabling::CanUseAdultFeatures(
 }
 
 // static
-bool GlicEnabling::IsProfileEligibleForNativeFre(Profile* profile) {
+GlicEnabling::NativeFreProfileEligibility
+GlicEnabling::GetNativeFreProfileEligibility(Profile* profile) {
 #if !BUILDFLAG(IS_ANDROID)
-  return false;
+  return NativeFreProfileEligibility::kIneligibleOrDisabled;
 #else
-  if (!profile || !profile->IsRegularProfile() || !IsReadyForProfile(profile)) {
-    return false;
+  if (!profile || !profile->IsRegularProfile()) {
+    return NativeFreProfileEligibility::kIneligibleOrDisabled;
+  }
+
+  if (!base::CommandLine::ForCurrentProcess()->HasSwitch(
+          ::switches::kGlicAutomation)) {
+    const ProfileEnablement enablement = EnablementForProfile(profile);
+    const mojom::ProfileReadyState ready_state =
+        GetProfileReadyStateFromEnablement(enablement);
+    if (ready_state == mojom::ProfileReadyState::kSignInRequired) {
+      return enablement.primary_account_needs_signed_in
+                 ? NativeFreProfileEligibility::kSignedOut
+                 : NativeFreProfileEligibility::kSignInError;
+    }
+    if (ready_state != mojom::ProfileReadyState::kReady) {
+      return NativeFreProfileEligibility::kNotReadyOther;
+    }
   }
 
   // Exclude Gemini Enterprise (GEiC); Workspace accounts on Glic stay eligible.
   if (!GetGlicProviderSpec(profile).RequiresGeminiAccountEligibility()) {
-    return false;
+    return NativeFreProfileEligibility::kIneligibleOrDisabled;
   }
 
   if (!base::CommandLine::ForCurrentProcess()->HasSwitch(
@@ -1813,7 +1898,7 @@ bool GlicEnabling::IsProfileEligibleForNativeFre(Profile* profile) {
     signin::IdentityManager* identity_manager =
         IdentityManagerFactory::GetForProfile(profile);
     if (!identity_manager) {
-      return false;
+      return NativeFreProfileEligibility::kIneligibleOrDisabled;
     }
     AccountInfo primary_account =
         identity_manager->FindExtendedAccountInfoByAccountId(
@@ -1822,13 +1907,20 @@ bool GlicEnabling::IsProfileEligibleForNativeFre(Profile* profile) {
     // 18+ only. kReady is not enough: in minor-enabled countries, minors are
     // Glic-capable via can_use_gemini_in_chrome.
     if (!CanUseAdultFeatures(primary_account.GetAccountCapabilities())) {
-      return false;
+      return NativeFreProfileEligibility::kIneligibleOrDisabled;
     }
   }
 
   // Query last: this activates the Finch study.
-  return base::FeatureList::IsEnabled(features::kGlicNativeFreAndroid);
+  return base::FeatureList::IsEnabled(features::kGlicNativeFreAndroid)
+             ? NativeFreProfileEligibility::kEligible
+             : NativeFreProfileEligibility::kIneligibleOrDisabled;
 #endif  // !BUILDFLAG(IS_ANDROID)
+}
+
+bool GlicEnabling::IsProfileEligibleForNativeFre(Profile* profile) {
+  return GetNativeFreProfileEligibility(profile) ==
+         NativeFreProfileEligibility::kEligible;
 }
 
 syncer::DeviceInfo::GlicExperimentalTriggeringState
@@ -1858,8 +1950,11 @@ GlicEnabling::ComputeExperimentalTriggeringState() const {
   bool is_managed = IsBrowserManaged(profile_) || IsDeviceManaged() ||
                     IsEnterpriseAccount(profile_);
 
-  // Apply policy if managed, unless it's a dogfood client.
-  if (is_managed && !IsLikelyDogfoodClient()) {
+  // Apply policy if managed, unless it's a dogfood client or exempt from
+  // policy control.
+  if (is_managed && !IsLikelyDogfoodClient() &&
+      !base::FeatureList::IsEnabled(
+          features::kExperimentalTriggeringPolicyControlExemption)) {
     // Check policy
     auto* pref_service = profile_->GetPrefs();
     auto policy_state = static_cast<glic::prefs::GlicSparkPolicyState>(
@@ -2024,14 +2119,27 @@ base::CallbackListSubscription GlicEnabling::RegisterProfileReadyStateChanged(
 
 void GlicEnabling::OnPrimaryAccountChanged(
     const signin::PrimaryAccountChangeEvent& event_details) {
+  const auto event_type =
+      event_details.GetEventTypeFor(signin::ConsentLevel::kSignin);
+  if (event_type == signin::PrimaryAccountChangeEvent::Type::kCleared ||
+      (event_type == signin::PrimaryAccountChangeEvent::Type::kSet &&
+       !event_details.GetPreviousState().primary_account.IsEmpty())) {
+    if (auto* service = GlicKeyedService::Get(profile_)) {
+      service->client_data_storage().ClearAll();
+    } else {
+      profile_->GetPrefs()->ClearPref(prefs::kGlicClientDataStorage);
+    }
 #if BUILDFLAG(IS_ANDROID)
-  if (event_details.GetEventTypeFor(signin::ConsentLevel::kSignin) ==
-      signin::PrimaryAccountChangeEvent::Type::kCleared) {
-    provider_spec_->GetFreStore().OnPrimaryAccountCleared(profile_);
-    profile_->GetPrefs()->ClearPref(prefs::kGlicUserEnabledActuationOnWeb);
-    profile_->GetPrefs()->ClearPref(prefs::kGlicGeolocationEnabled);
-  }
+    if (event_type == signin::PrimaryAccountChangeEvent::Type::kCleared) {
+      provider_spec_->GetFreStore().OnPrimaryAccountCleared(profile_);
+      profile_->GetPrefs()->ClearPref(prefs::kGlicUserEnabledActuationOnWeb);
+      profile_->GetPrefs()->ClearPref(prefs::kGlicGeolocationEnabled);
+      profile_->GetPrefs()->ClearPref(prefs::kGlicCameraEnabled);
+      profile_->GetPrefs()->ClearPref(
+          prefs::kGlicCameraPermissionDialogDeclined);
+    }
 #endif
+  }
   UpdateEnabledStatus();
 }
 

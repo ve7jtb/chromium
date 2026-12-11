@@ -607,6 +607,10 @@ Called by update_bad_message_reasons.py.-->
   <int value="416" label="PMM_SUBSCRIBE_INVALID_STORAGE_KEY"/>
   <int value="417" label="PMM_UNSUBSCRIBE_INVALID_STORAGE_KEY"/>
   <int value="418" label="PMM_GET_SUBSCRIPTION_INVALID_STORAGE_KEY"/>
+  <int value="419"
+      label="BIBI_BIND_MIDI_SESSION_PROVIDER_BLOCKED_BY_PERMISSIONS_POLICY"/>
+  <int value="420"
+      label="BIBI_BIND_CROSS_ORIGIN_STORAGE_MANAGER_BLOCKED_BY_PERMISSIONS_POLICY"/>
 </enum>
 
 <enum name="BadMessageReasonExtensions">
@@ -661,6 +665,7 @@ Called by update_bad_message_reasons.py.-->
   <int value="43" label="AER_INVALID_PROCESS_FOR_AUTOMATION_BINDING"/>
   <int value="44" label="MS_EMPTY_ANDROID_CERTIFICATES_FOR_PACKED_EXTENSION"/>
   <int value="45" label="EMF_INVALID_CHANNEL_TYPE"/>
+  <int value="46" label="EMF_NON_OPENER_PORT_ID"/>
 </enum>
 
 <enum name="BadMessageReasonGuestView">
@@ -1224,31 +1229,6 @@ Called by update_debug_scenarios.py.-->
   <int value="31" label="GPU process crash count"/>
   <int value="32" label="Utility process crash count"/>
   <int value="33" label="Utility process launch count"/>
-</enum>
-
-<enum name="StabilityPageLoadType">
-  <summary>
-    Load types included in the &quot;Total pageloads&quot; shown on the
-    stability dashboard.
-  </summary>
-  <int value="0" label="Visible tab - Main frame different document"/>
-  <int value="1" label="Visible tab - Sub frame different document"/>
-  <int value="2" label="Visible tab - Main frame same document"/>
-  <int value="3" label="Visible tab - Sub frame same document"/>
-  <int value="4" label="Visible tab - No commit"/>
-  <int value="5" label="Hidden tab - Main frame different document"/>
-  <int value="6" label="Hidden tab - Sub frame different document"/>
-  <int value="7" label="Hidden tab - Main frame same document"/>
-  <int value="8" label="Hidden tab - Sub frame same document"/>
-  <int value="9" label="Hidden tab - No commit"/>
-  <int value="10" label="Prerender - Main frame different document"/>
-  <int value="11" label="Prerender - Sub frame different document"/>
-  <int value="12" label="Prerender - Main frame same document"/>
-  <int value="13" label="Prerender - Sub frame same document"/>
-  <int value="14" label="Prerender - No commit"/>
-  <int value="15" label="Extension background page"/>
-  <int value="16" label="DevTools"/>
-  <int value="17" label="Unknown"/>
 </enum>
 
 <enum name="TerminationStatus">

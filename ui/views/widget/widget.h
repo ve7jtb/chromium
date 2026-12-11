@@ -1679,8 +1679,8 @@ class VIEWS_EXPORT Widget : public internal::NativeWidgetDelegate,
 
   // Called when the focus manager will be destroyed, or detached.  If a
   // descendent of |root_view_| is focused, then clear the focus.  If this is a
-  // child widget, it will notify `WillClearFocusManager` as they will lose the
-  // access to focus manager during destruction.
+  // child widget, it will call `PropagateWillClearFocusManager()` as they will
+  // lose access to the focus manager during destruction.
   void ClearFocusManagerFromWidget();
 
   // Notifies the parent that a window-modal child's visibility changed.
@@ -1834,6 +1834,12 @@ class VIEWS_EXPORT Widget : public internal::NativeWidgetDelegate,
   // that explains why we save this.
   ui::mojom::WindowShowState saved_show_state_ =
       ui::mojom::WindowShowState::kDefault;
+
+#if BUILDFLAG(IS_WIN)
+  // The show state last seen in OnNativeWidgetSizeChanged().
+  ui::mojom::WindowShowState last_show_state_ =
+      ui::mojom::WindowShowState::kDefault;
+#endif
 
   // The restored bounds used for the initial show. This is only used if
   // |saved_show_state_| is maximized. initial_restored_bounds_ is in DIP units

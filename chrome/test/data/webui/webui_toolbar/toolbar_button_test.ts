@@ -472,6 +472,61 @@ suite('ToolbarButtonTest', function() {
     assertEquals(0, longPressCount);
   });
 
+  // Tests that a right-click that dismisses the context menu doesn't reopen it,
+  // as can happen on Windows, where the dismissing press is reposted.
+  test('PressHandlerContextMenuNotReopened', function() {
+    target.setPointerCapture = (_id) => {};
+    target.hasPointerCapture = (_id) => false;
+
+    function rightClick(pointerType: string = 'mouse') {
+      const pointerdown = new PointerEvent('pointerdown', {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 1,
+        pointerType: 'mouse',
+        button: 2,
+        clientX: TARGET_MIDDLE,
+        clientY: TARGET_MIDDLE,
+      });
+      Object.defineProperty(
+          pointerdown, 'currentTarget', {value: target, writable: false});
+      handler.onPointerdown(pointerdown);
+      const contextmenu = new PointerEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        pointerType,
+        button: 2,
+        clientX: TARGET_MIDDLE,
+        clientY: TARGET_MIDDLE,
+      });
+      handler.onContextmenu(contextmenu);
+      // The native context menu should always be suppressed.
+      assertTrue(contextmenu.defaultPrevented);
+    }
+
+    // When the context menu isn't showing, a right-click opens it.
+    rightClick();
+    assertEquals(1, longPressCount);
+
+    // A right-click while the context menu is showing doesn't reopen it.
+    handler.onContextMenuVisibilityChanged(true);
+    rightClick();
+    assertEquals(1, longPressCount);
+
+    // Nor does a right-click arriving just after the menu closed, as the
+    // closing state may arrive before the dismissing right-click.
+    handler.onContextMenuVisibilityChanged(false);
+    rightClick();
+    assertEquals(1, longPressCount);
+
+    // Keyboard-initiated context menus are never skipped.
+    handler.onContextMenuVisibilityChanged(true);
+    rightClick(/*pointerType=*/ '');
+    assertEquals(2, longPressCount);
+
+    assertEquals(0, shortPressCount);
+  });
+
   suite('LongPress', function() {
     const LONG_PRESS_MS = PressHandler.LONG_PRESS_TIMER_THRESHOLD_MS;
     const DRAG_DISTANCE_PX = PressHandler.DRAG_THRESHOLD_PX + 1;
@@ -812,9 +867,26 @@ suite('MediaButton', function() {
 
   test('AriaHasPopupIsDialog', () => {
     assertTrue(!!mediaButton.shadowRoot);
-    const crIconButton =
-        mediaButton.shadowRoot.querySelector('cr-icon-button')!;
-    assertEquals('dialog', crIconButton.getAttribute('aria-haspopup'));
+    assertEquals(
+        'dialog', mediaButton.$.button.$.button.getAttribute('aria-haspopup'));
+  });
+
+  // Like native MediaToolbarButtonView, the accessible name comes from the
+  // tooltip, with no description repeating it. Like native
+  // Button::OnTooltipTextChanged(), the name stays while an IPH clears the
+  // tooltip.
+  test('NameFromTooltipWithoutDescription', async () => {
+    const innerButton = mediaButton.$.button.$.button;
+    const tooltip = innerButton.title;
+    assertTrue(tooltip.length > 0);
+    assertEquals(tooltip, innerButton.getAttribute('aria-label'));
+    assertEquals('', innerButton.getAttribute('aria-description'));
+
+    mediaButton.hasHelpBubble = true;
+    await microtasksFinished();
+    assertEquals('', innerButton.title);
+    assertEquals(tooltip, innerButton.getAttribute('aria-label'));
+    assertFalse(innerButton.hasAttribute('aria-description'));
   });
 
   test('RespectsReducedMotion', async () => {
@@ -846,30 +918,17 @@ suite('MediaButton', function() {
       await microtasksFinished();
 
       for (const host of buttons) {
-        const chip = host.shadowRoot.querySelector('toolbar-chip-button');
-        if (chip) {
-          // toolbar-chip-button turns off its highlight fades under reduced
-          // motion.
-          assertEquals(
-              prefersReducedMotion ? '0s' : '0.25s',
-              window.getComputedStyle(chip.$.background, '::before')
-                  .transitionDuration);
-          assertEquals(
-              prefersReducedMotion ? '0s' : '0.3s',
-              window.getComputedStyle(chip.$.background, '::after')
-                  .transitionDuration);
-          continue;
-        }
-        const crIconButton = host.shadowRoot.querySelector('cr-icon-button')!;
+        // toolbar-chip-button turns off its highlight fades under reduced
+        // motion.
+        const chip = host.shadowRoot.querySelector('toolbar-chip-button')!;
         assertEquals(
-            prefersReducedMotion ? '0s' : '150ms ease-in-out',
-            window.getComputedStyle(crIconButton)
-                .getPropertyValue('--cr-icon-button-transition')
-                .trim());
-        const crIcon = crIconButton.shadowRoot.querySelector('cr-icon')!;
+            prefersReducedMotion ? '0s' : '0.25s',
+            window.getComputedStyle(chip.$.background, '::before')
+                .transitionDuration);
         assertEquals(
-            prefersReducedMotion ? '0s, 0s' : '0.15s, 0.15s',
-            window.getComputedStyle(crIcon).transitionDuration);
+            prefersReducedMotion ? '0s' : '0.3s',
+            window.getComputedStyle(chip.$.background, '::after')
+                .transitionDuration);
       }
     } finally {
       for (const el of extraButtons) {
@@ -973,6 +1032,57 @@ suite('SplitTabsButton', function() {
     }
   });
 
+  test('RightClickWhileActionMenuOpenShowsContextMenu', async () => {
+    splitTabsButton.state = {
+      ...splitTabsButton.state,
+      isCurrentTabSplit: true,
+      shouldBeShown: true,
+      isActionMenuVisible: true,
+      isContextMenuVisible: false,
+    };
+    await microtasksFinished();
+
+    const button =
+        splitTabsButton.shadowRoot.querySelector('toolbar-chip-button')!;
+    assertTrue(button.hasAttribute('is-menu-open'));
+    assertTrue(splitTabsButton.shouldPreventOverflow());
+
+    // A right-click while the action menu is open should NOT be suppressed by
+    // contextMenuTracker, so on Windows (where MenuController reposts the
+    // dismissing press) the context menu opens.
+    button.dispatchEvent(new PointerEvent(
+        'pointerdown', {button: BUTTON_RIGHT, pointerType: 'mouse'}));
+    button.dispatchEvent(new PointerEvent(
+        'contextmenu', {button: BUTTON_RIGHT, pointerType: 'mouse'}));
+    assertEquals(
+        1, browserProxy.toolbarUIHandler.getCallCount('showContextMenu'));
+    assertEquals(
+        ContextMenuType.kSplitTabsContext,
+        browserProxy.toolbarUIHandler.getArgs('showContextMenu')[0][0]);
+  });
+
+  test('RightClickWhileContextMenuOpenIsSuppressed', async () => {
+    splitTabsButton.state = {
+      ...splitTabsButton.state,
+      isCurrentTabSplit: true,
+      shouldBeShown: true,
+      isActionMenuVisible: false,
+      isContextMenuVisible: true,
+    };
+    await microtasksFinished();
+
+    const button =
+        splitTabsButton.shadowRoot.querySelector('toolbar-chip-button')!;
+    assertTrue(button.hasAttribute('is-menu-open'));
+
+    button.dispatchEvent(new PointerEvent(
+        'pointerdown', {button: BUTTON_RIGHT, pointerType: 'mouse'}));
+    button.dispatchEvent(new PointerEvent(
+        'contextmenu', {button: BUTTON_RIGHT, pointerType: 'mouse'}));
+    assertEquals(
+        0, browserProxy.toolbarUIHandler.getCallCount('showContextMenu'));
+  });
+
   // Like native SplitTabsToolbarButton, whose tooltip is its accessible name,
   // the button has no accessible description, so screen readers don't read
   // the name twice. The empty aria-description also keeps Blink from falling
@@ -1000,6 +1110,18 @@ suite('IconButtons', function() {
     'reload-button',
     'home-button',
     'split-tabs-button',
+    'battery-saver-button',
+    'performance-intervention-button',
+    'media-button',
+    'overflow-button',
+  ];
+
+  // Buttons whose native counterparts don't flip their icon in RTL
+  // (SetFlipCanvasOnPaintForRTLUI(false)).
+  const NO_RTL_FLIP_TAG_NAMES = [
+    'battery-saver-button',
+    'performance-intervention-button',
+    'media-button',
   ];
 
   setup(() => {
@@ -1032,7 +1154,9 @@ suite('IconButtons', function() {
       // Only the icon is mirrored, not the chip itself.
       document.documentElement.dir = 'rtl';
       assertEquals(
-          'matrix(-1, 0, 0, 1, 0, 0)', getComputedStyle(icon).transform);
+          NO_RTL_FLIP_TAG_NAMES.includes(tagName) ? 'none' :
+                                                    'matrix(-1, 0, 0, 1, 0, 0)',
+          getComputedStyle(icon).transform);
       assertEquals('none', getComputedStyle(chip).transform);
     });
 
@@ -1083,7 +1207,8 @@ suite('OverflowButton', function() {
   });
 
   test('CtrlLeftClickOnDown', () => {
-    const button = overflowButton.shadowRoot.querySelector('cr-icon-button')!;
+    const button =
+        overflowButton.shadowRoot.querySelector('toolbar-chip-button')!;
     button.dispatchEvent(new PointerEvent('pointerdown', {
       button: BUTTON_LEFT,
       ctrlKey: true,
@@ -1161,7 +1286,8 @@ suite('OverflowButton', function() {
     TrackedElementManager.setInstance(mockManager as TrackedElementManager);
 
     try {
-      const button = overflowButton.shadowRoot.querySelector('cr-icon-button')!;
+      const button =
+          overflowButton.shadowRoot.querySelector('toolbar-chip-button')!;
       overflowButton.setOverflowedElementIds(['kOverflowId1', 'kOverflowId2']);
       await microtasksFinished();
       assertFalse(button.hasAttribute('is-menu-open'));

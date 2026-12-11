@@ -26,9 +26,7 @@ class PropertyStringifier {
         if (usageBytes == -1) {
             return naString(context);
         }
-        long usageMb = usageBytes / (1024L * 1024L);
-        String number = NumberFormat.getInstance(Locale.getDefault()).format(usageMb);
-        return context.getString(R.string.task_manager_mem_cell_mb_text, number);
+        return BytesFormatting.formatBytes(usageBytes);
     }
 
     static String getMemoryUsageText(Context context, GpuMemoryUsage memoryUsage) {
@@ -45,7 +43,15 @@ class PropertyStringifier {
         if (Float.isNaN(cpuUsage)) {
             return naString(context);
         }
-        return percentageForUi(cpuUsage);
+
+        // Use a pure number rather than a percentage for Chromium platform
+        // consistency. See GetCpuUsageText() in
+        // //chrome/browser/ui/task_manager/task_manager_table_model.cc for more
+        // information.
+        NumberFormat formatter = NumberFormat.getInstance(Locale.getDefault());
+        formatter.setMinimumFractionDigits(1);
+        formatter.setMaximumFractionDigits(1);
+        return formatter.format(cpuUsage);
     }
 
     static String getNetworkUsageText(Context context, long networkUsage) {
@@ -60,12 +66,5 @@ class PropertyStringifier {
 
     private static String naString(Context context) {
         return context.getString(R.string.task_manager_na_cell_text);
-    }
-
-    private static String percentageForUi(float percentage) {
-        NumberFormat formatter = NumberFormat.getPercentInstance(Locale.getDefault());
-        formatter.setMinimumFractionDigits(1);
-        formatter.setMaximumFractionDigits(1);
-        return formatter.format(percentage / 100.0);
     }
 }

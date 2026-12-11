@@ -7,6 +7,8 @@
 #ifndef MEDIA_BASE_MEDIA_SWITCHES_H_
 #define MEDIA_BASE_MEDIA_SWITCHES_H_
 
+#include <stddef.h>
+
 #include <string>
 
 #include "base/feature_list.h"
@@ -136,7 +138,6 @@ class AudioParameters;
 // alongside the definition of their values in the .cc file.
 
 MEDIA_EXPORT BASE_DECLARE_FEATURE(kAVDColorSpaceChanges);
-MEDIA_EXPORT BASE_DECLARE_FEATURE(kAomVpxUsePresentationThreadType);
 MEDIA_EXPORT BASE_DECLARE_FEATURE(kAudioFocusDuckFlash);
 MEDIA_EXPORT BASE_DECLARE_FEATURE(kAudioRendererMixerImmediatePause);
 MEDIA_EXPORT extern const base::FeatureParam<base::TimeDelta>
@@ -226,6 +227,8 @@ MEDIA_EXPORT BASE_DECLARE_FEATURE(kLiveCaptionAutomaticLanguageDownload);
 MEDIA_EXPORT BASE_DECLARE_FEATURE(kLiveCaptionExperimentalLanguages);
 MEDIA_EXPORT BASE_DECLARE_FEATURE(kLiveCaptionLogFlickerRate);
 MEDIA_EXPORT BASE_DECLARE_FEATURE(kLiveCaptionRightClick);
+MEDIA_EXPORT BASE_DECLARE_FEATURE(kLiveCaptionScrollable);
+MEDIA_EXPORT BASE_DECLARE_FEATURE_PARAM(size_t, kLiveCaptionScrollableMaxLines);
 MEDIA_EXPORT BASE_DECLARE_FEATURE(
     kLiveCaptionSpeechRecognitionSmallExpertModel);
 MEDIA_EXPORT BASE_DECLARE_FEATURE(kLiveCaptionUseGreedyTextStabilizer);
@@ -409,6 +412,7 @@ MEDIA_EXPORT BASE_DECLARE_FEATURE(kPauseMediaOnSystemSleepAndroid);
 MEDIA_EXPORT BASE_DECLARE_FEATURE(kRequestSystemAudioFocus);
 MEDIA_EXPORT BASE_DECLARE_FEATURE(kSkipMediaCodecReallocation);
 MEDIA_EXPORT BASE_DECLARE_FEATURE(kStrictMediaCodecAudioDecoderSupport);
+MEDIA_EXPORT BASE_DECLARE_FEATURE(kUnlockCodecWrapperAroundMediaCodecCalls);
 MEDIA_EXPORT BASE_DECLARE_FEATURE(
     kUseMediaCryptoRequiresSecureDecoderComponent);
 MEDIA_EXPORT BASE_DECLARE_FEATURE(kUseAudioLatencyFromHAL);

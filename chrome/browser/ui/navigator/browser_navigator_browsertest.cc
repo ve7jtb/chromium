@@ -5,6 +5,7 @@
 #include "chrome/browser/ui/navigator/browser_navigator_browsertest.h"
 
 #include <memory>
+#include <optional>
 
 #include "base/compiler_specific.h"
 #include "base/strings/strcat.h"
@@ -21,6 +22,7 @@
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager_uma_helper.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
+#include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/renderer_host/chrome_navigation_ui_data.h"
 #include "chrome/browser/search/search.h"
@@ -51,6 +53,7 @@
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/user_education/show_promo_in_page.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.h"
 #include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
@@ -372,6 +375,51 @@ BrowserWindowInterface* BrowserNavigatorTest::NavigateHelper(
 }
 
 namespace {
+
+IN_PROC_BROWSER_TEST_F(BrowserNavigatorTest,
+                       ChromePagesRejectDisallowedWindowCreation) {
+  Profile* profile = browser()->GetProfile();
+  Profile* incognito_profile = profile->GetPrimaryOTRProfile(
+      /*create_if_needed=*/true);
+  IncognitoModePrefs::SetAvailability(
+      profile->GetPrefs(), policy::IncognitoModeAvailability::kDisabled);
+  ASSERT_EQ(BrowserWindowInterface::CreationStatus::kErrorProfileUnsuitable,
+            GetBrowserWindowCreationStatusForProfile(*incognito_profile));
+  const size_t browser_count =
+      GlobalBrowserCollection::GetInstance()->GetSize();
+
+  chrome::ShowSettingsSubPageForProfile(incognito_profile, std::string());
+  chrome::ShowPageWithPromoForProfile(incognito_profile,
+                                      ShowPromoInPage::Params());
+  chrome::ShowSharedTabGroupActivity(incognito_profile);
+  ShowSingletonTab(incognito_profile, GetSettingsURL());
+  ShowSingletonTabOverwritingNTP(incognito_profile, GetSettingsURL());
+
+  EXPECT_EQ(browser_count, GlobalBrowserCollection::GetInstance()->GetSize());
+}
+
+IN_PROC_BROWSER_TEST_F(BrowserNavigatorTest,
+                       RejectedNormalWindowDoesNotNavigateIncognito) {
+  Profile* profile = browser()->GetProfile();
+  BrowserWindowInterface* incognito_browser = CreateIncognitoBrowser();
+  CloseBrowserSynchronously(browser());
+  MarkProfileDirectoryForDeletion(profile->GetPath());
+  ASSERT_EQ(BrowserWindowInterface::CreationStatus::kErrorProfileUnsuitable,
+            GetBrowserWindowCreationStatusForProfile(*profile));
+  content::WebContents* contents =
+      incognito_browser->GetTabStripModel()->GetActiveWebContents();
+  const GURL original_url = contents->GetLastCommittedURL();
+
+  NavigateParams params(MakeNavigateParams(incognito_browser));
+  params.url = GetSettingsURL();
+  params.disposition = ui::mojom::WindowOpenDisposition::kSingletonTab;
+  EXPECT_FALSE(Navigate(&params));
+
+  EXPECT_EQ(nullptr, params.browser);
+  EXPECT_EQ(1u, GlobalBrowserCollection::GetInstance()->GetSize());
+  EXPECT_EQ(1, incognito_browser->GetTabStripModel()->count());
+  EXPECT_EQ(original_url, contents->GetLastCommittedURL());
+}
 
 // This test verifies that when a navigation occurs within a tab, the tab count
 // of the Browser remains the same and the current tab bears the loaded URL.
@@ -2270,7 +2318,8 @@ IN_PROC_BROWSER_TEST_P(
   // Attempt to open another Document PiP window with `browser()` (a TYPE_NORMAL
   // window) as `params.browser` and `pip_child` as `params.source_contents`.
   NavigateParams second_params = MakeNavigateParams(browser());
-  second_params.disposition = WindowOpenDisposition::kNewPictureInPicture;
+  second_params.disposition =
+      ui::mojom::WindowOpenDisposition::kNewPictureInPicture;
   second_params.source_contents = pip_child;
   second_params.contents_to_insert = WebContents::Create(web_contents_params);
   base::HistogramTester histogram_tester;
@@ -2325,7 +2374,7 @@ IN_PROC_BROWSER_TEST_P(BrowserNavigatorPictureInPictureTest,
   NavigateParams params(
       browser(),
       WebContents::Create(WebContents::CreateParams(browser()->GetProfile())));
-  params.disposition = WindowOpenDisposition::kNewPictureInPicture;
+  params.disposition = ui::mojom::WindowOpenDisposition::kNewPictureInPicture;
   params.source_contents = opener;
   EXPECT_EQ(nullptr, Navigate(&params));
   EXPECT_EQ(nullptr, params.browser);
@@ -3175,11 +3224,11 @@ IN_PROC_BROWSER_TEST_F(BrowserNavigatorTest,
 // `OpenURLParams::FromNavigationHandle()` and `WebContents::OpenURL()` (which
 // populates an explicit primary main frame `FrameTreeNodeId` and routes
 // through `Navigate()` -> `LoadURLParamsFromNavigateParams()`) preserves
-// allowlisted `ChromeNavigationUIData` fields while resetting single-attempt
+// carried `ChromeNavigationUIData` fields while resetting single-attempt
 // caller-supplied fields.
 IN_PROC_BROWSER_TEST_F(
     BrowserNavigatorTest,
-    ReissuedMainFrameNavigationCarriesAllowlistedNavigationUIData) {
+    ReissuedMainFrameNavigationPreservesCarriedNavigationUIData) {
   constexpr int64_t kBookmarkId = 42;
   ASSERT_TRUE(embedded_test_server()->Start());
   const GURL initial_url = embedded_test_server()->GetURL("/title1.html");
@@ -3194,8 +3243,8 @@ IN_PROC_BROWSER_TEST_F(
   NavigateParams initial_params(MakeNavigateParams());
   initial_params.url = initial_url;
   initial_params.disposition = ui::mojom::WindowOpenDisposition::kCurrentTab;
-  initial_params.navigation_ui_data =
-      std::make_unique<ChromeNavigationUIData>();
+  initial_params.navigation_ui_data = std::make_unique<ChromeNavigationUIData>(
+      /*navigation_initiator=*/std::nullopt);
   initial_params.navigation_ui_data->set_bookmark_id(kBookmarkId);
   initial_params.navigation_ui_data->set_force_no_https_upgrade(true);
 #if !BUILDFLAG(IS_ANDROID)

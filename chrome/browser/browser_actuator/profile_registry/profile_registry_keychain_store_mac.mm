@@ -7,7 +7,9 @@
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
 
+#include <optional>
 #include <utility>
+#include <vector>
 
 #include "base/apple/bridging.h"
 #include "base/apple/foundation_util.h"
@@ -22,6 +24,7 @@
 #include "base/task/task_traits.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "chrome/browser/browser_actuator/local_actuation/local_actuation_names.h"
+#include "chrome/browser/browser_actuator/profile_registry/profile_registry_metrics.h"
 #include "crypto/apple/keychain_v2.h"
 
 using base::apple::CFToNSPtrCast;
@@ -102,9 +105,11 @@ bool WriteProfileRegistryEntryToKeychain(
   OSStatus status =
       keychain.ItemUpdate(NSToCFPtrCast(query), NSToCFPtrCast(update));
   if (status == errSecSuccess) {
+    RecordProfileRegistryKeychainWriteStatus(status);
     return true;
   }
   if (status != errSecItemNotFound) {
+    RecordProfileRegistryKeychainWriteStatus(status);
     OSSTATUS_DLOG(ERROR, status) << "Updating profile registry entry failed";
     return false;
   }
@@ -116,6 +121,7 @@ bool WriteProfileRegistryEntryToKeychain(
     CFToNSPtrCast(kSecValueData) : data,
   }];
   status = keychain.ItemAdd(NSToCFPtrCast(query), /*result=*/nullptr);
+  RecordProfileRegistryKeychainWriteStatus(status);
   if (status != errSecSuccess) {
     OSSTATUS_DLOG(ERROR, status) << "Adding profile registry entry failed";
     return false;
@@ -123,25 +129,30 @@ bool WriteProfileRegistryEntryToKeychain(
   return true;
 }
 
-bool DeleteProfileRegistryEntryFromKeychain(std::string_view key) {
+ProfileRegistryKeychainDeleteResult DeleteProfileRegistryEntryFromKeychain(
+    std::string_view key) {
   CHECK(!key.empty());
   NSMutableDictionary* query = ItemQuery(key);
   if (!query) {
     DLOG(ERROR) << "Profile registry key is not valid UTF-8";
-    return false;
+    return ProfileRegistryKeychainDeleteResult::kFailed;
   }
   base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
                                                 base::BlockingType::WILL_BLOCK);
   OSStatus status =
       crypto::apple::KeychainV2::GetInstance().ItemDelete(NSToCFPtrCast(query));
-  if (status != errSecSuccess && status != errSecItemNotFound) {
-    OSSTATUS_DLOG(ERROR, status) << "Deleting profile registry entry failed";
-    return false;
+  RecordProfileRegistryKeychainDeleteStatus(status);
+  if (status == errSecSuccess) {
+    return ProfileRegistryKeychainDeleteResult::kDeleted;
   }
-  return true;
+  if (status == errSecItemNotFound) {
+    return ProfileRegistryKeychainDeleteResult::kNotFound;
+  }
+  OSSTATUS_DLOG(ERROR, status) << "Deleting profile registry entry failed";
+  return ProfileRegistryKeychainDeleteResult::kFailed;
 }
 
-std::vector<ProfileRegistryKeychainItem>
+std::optional<std::vector<ProfileRegistryKeychainItem>>
 ReadAllProfileRegistryEntriesFromKeychain() {
   base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
                                                 base::BlockingType::WILL_BLOCK);
@@ -155,12 +166,13 @@ ReadAllProfileRegistryEntriesFromKeychain() {
   base::apple::ScopedCFTypeRef<CFTypeRef> result;
   OSStatus status = crypto::apple::KeychainV2::GetInstance().ItemCopyMatching(
       NSToCFPtrCast(query), result.InitializeInto());
+  RecordProfileRegistryKeychainReadAllStatus(status);
   if (status == errSecItemNotFound) {
-    return {};
+    return std::vector<ProfileRegistryKeychainItem>{};
   }
   if (status != errSecSuccess) {
     OSSTATUS_DLOG(ERROR, status) << "Listing profile registry entries failed";
-    return {};
+    return std::nullopt;
   }
 
   std::vector<ProfileRegistryKeychainItem> items;

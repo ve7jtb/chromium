@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "base/command_line.h"
 #include "base/files/file_enumerator.h"
 #include "base/files/file_path_watcher.h"
 #include "base/files/file_util.h"
@@ -20,6 +21,7 @@
 #include "content/public/test/content_browser_test.h"
 #include "gpu/config/gpu_feature_info.h"
 #include "gpu/config/gpu_finch_features.h"
+#include "gpu/config/gpu_switches.h"
 #include "media/media_buildflags.h"
 #include "mojo/public/cpp/bindings/receiver.h"
 #include "services/viz/privileged/mojom/gl/gpu_service.mojom.h"
@@ -72,6 +74,7 @@ class GpuHostImplPersistentCacheTest : public ContentBrowserTest {
   GpuHostImplPersistentCacheTest()
       : gpu_service_thread_("Gpu Service"),
         cache_factory_thread_("Cache Factory") {
+    EnableGpuShaderDiskCache();
     feature_list_.InitWithFeatures(
         {features::kGpuPersistentCache, features::kSkiaGraphite,
          features::kSkiaGraphiteUsePersistentCache},
@@ -86,6 +89,7 @@ class GpuHostImplPersistentCacheTest : public ContentBrowserTest {
   }
   ~GpuHostImplPersistentCacheTest() override {
     base::ScopedAllowBlockingForTesting allow_blocking;
+    base::ScopedAllowBaseSyncPrimitivesForTesting allow_sync_primitives;
     viz::PersistentCacheSandboxedFileFactory::SetInstanceForTesting(nullptr);
     cache_factory_thread_.Stop();
   }
@@ -239,5 +243,23 @@ IN_PROC_BROWSER_TEST_F(GpuHostImplPersistentCacheTest, ClearCacheOnCrash) {
 }
 
 #endif  // BUILDFLAG(SKIA_USE_DAWN)
+
+class GpuHostImplPersistentCacheDisabledTest
+    : public GpuHostImplPersistentCacheTest {
+ public:
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    GpuHostImplPersistentCacheTest::SetUpCommandLine(command_line);
+    command_line->AppendSwitch(switches::kDisableGpuShaderDiskCache);
+  }
+};
+
+// Check that no persistent cache files are created when the GPU shader disk
+// cache is disabled.
+IN_PROC_BROWSER_TEST_F(GpuHostImplPersistentCacheDisabledTest,
+                       NoCacheFilesCreated) {
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  cache_factory_thread_.FlushForTesting();
+  EXPECT_TRUE(base::IsDirectoryEmpty(temp_dir_.GetPath()));
+}
 
 }  // namespace content

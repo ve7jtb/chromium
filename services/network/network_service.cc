@@ -44,7 +44,6 @@
 #include "build/build_config.h"
 #include "build/chromecast_buildflags.h"
 #include "components/vrp_flags/buildflags.h"
-#include "components/webrtc/features.h"
 #include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/scoped_message_error_crash_key.h"
@@ -853,6 +852,24 @@ void NetworkService::SetRawHeadersAccess(
   }
 }
 
+void NetworkService::SetDevToolsResponseRecordsEnabled(
+    network::RendererProcessId process_id,
+    bool enabled) {
+  DCHECK(process_id);
+  if (enabled) {
+    devtools_response_records_enabled_pids_.insert(process_id);
+  } else {
+    devtools_response_records_enabled_pids_.erase(process_id);
+  }
+}
+
+void NetworkService::SetDevToolsResponseRecordSink(
+    mojo::PendingRemote<mojom::DevToolsResponseRecordSink> sink) {
+  devtools_response_record_sink_.reset();
+  devtools_response_record_sink_.Bind(std::move(sink));
+  devtools_response_record_sink_.reset_on_disconnect();
+}
+
 void NetworkService::SetMaxConnectionsPerProxyChain(
     std::optional<uint32_t> max_connection_normal,
     std::optional<uint32_t> max_connection_websocket,
@@ -890,6 +907,29 @@ bool NetworkService::HasRawHeadersAccess(
     return false;
   }
   return it->second.find(url::Origin::Create(resource_url)) != it->second.end();
+}
+
+bool NetworkService::DevToolsResponseRecordsEnabled(
+    const network::OriginatingProcessId& process_id) const {
+  if (process_id.is_browser() || !devtools_response_record_sink_.is_bound()) {
+    return false;
+  }
+  return devtools_response_records_enabled_pids_.contains(
+      process_id.renderer_process_id());
+}
+
+bool NetworkService::SendDevToolsResponseRecord(
+    const network::OriginatingProcessId& process_id,
+    const std::string& devtools_request_id,
+    const GURL& url,
+    mojom::DevToolsResponseRecordPtr record) {
+  if (!DevToolsResponseRecordsEnabled(process_id)) {
+    return false;
+  }
+  devtools_response_record_sink_->OnResponseRecord(
+      process_id.renderer_process_id(), devtools_request_id, url,
+      std::move(record));
+  return true;
 }
 
 net::NetLog* NetworkService::net_log() const {
@@ -940,8 +980,7 @@ void NetworkService::OnPeerToPeerConnectionsCountChange(uint32_t count) {
   // in-process network thread has its own priority handling (see
   // BoostNetworkThreadPriority in
   // content/browser/network_service_instance_impl.cc).
-  if (registry_ && base::FeatureList::IsEnabled(
-                       webrtc::features::kWebRTCBoostMediaIOThreads)) {
+  if (registry_) {
     if (count > 0 && !io_thread_type_lease_) {
       io_thread_type_lease_.emplace(base::ThreadType::kAudioProcessing);
     } else if (count == 0) {

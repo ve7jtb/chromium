@@ -13,14 +13,6 @@ class GURL;
 // (see `TopChromeWebUIConfig::ProcessModel`). Returns false for WebUIs that
 // are locked to their own site URL, which includes all `chrome-untrusted://`
 // WebUIs.
-bool IsTopChromeWebUIURL(const GURL& url);
-
-// Returns true if `url` is the URL of an untrusted Top Chrome WebUI on desktop
-// browsers. These URLs always have the format
-// "chrome-untrusted://*.top-chrome".
-bool IsTopChromeUntrustedWebUIURL(const GURL& url);
-
-// Returns true if the Top Chrome WebUI at `url` should not become the key view.
-bool ShouldRefuseBecomingKeyViewForTopChromeWebUI(const GURL& url);
+bool UsesTopChromeWebUIProcess(const GURL& url);
 
 #endif  // CHROME_BROWSER_UI_WEBUI_WEBUI_URL_UTILS_H_

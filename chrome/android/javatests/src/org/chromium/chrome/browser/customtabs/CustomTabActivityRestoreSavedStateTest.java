@@ -30,7 +30,6 @@ import org.chromium.base.test.util.ApplicationTestUtils;
 import org.chromium.base.test.util.CommandLineFlags;
 import org.chromium.base.test.util.CriteriaHelper;
 import org.chromium.base.test.util.DoNotBatch;
-import org.chromium.chrome.browser.crypto.CipherFactory;
 import org.chromium.chrome.browser.firstrun.FirstRunStatus;
 import org.chromium.chrome.browser.flags.ChromeSwitches;
 import org.chromium.chrome.browser.fullscreen.FullscreenOptions;
@@ -40,7 +39,7 @@ import org.chromium.chrome.browser.incognito.reauth.IncognitoReauthControllerImp
 import org.chromium.chrome.browser.incognito.reauth.IncognitoReauthManager;
 import org.chromium.chrome.browser.incognito.reauth.IncognitoReauthSettingUtils;
 import org.chromium.chrome.browser.preferences.Pref;
-import org.chromium.chrome.browser.profiles.ProfileManager;
+import org.chromium.chrome.browser.session_crypto.SessionStateCryptor;
 import org.chromium.chrome.browser.ui.ExclusiveAccessManager;
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.components.user_prefs.UserPrefs;
@@ -91,7 +90,7 @@ public class CustomTabActivityRestoreSavedStateTest {
         if (!mReauthEnabled) return;
         ThreadUtils.runOnUiThreadBlocking(
                 () ->
-                        UserPrefs.get(ProfileManager.getLastUsedRegularProfile())
+                        UserPrefs.get(mCustomTabActivityTestRule.getProfile(/* incognito= */ false))
                                 .setBoolean(Pref.INCOGNITO_REAUTHENTICATION_FOR_ANDROID, false));
         IncognitoReauthSettingUtils.setIsDeviceScreenLockEnabledForTesting(false);
         IncognitoReauthManager.setIsIncognitoReauthFeatureAvailableForTesting(false);
@@ -219,7 +218,7 @@ public class CustomTabActivityRestoreSavedStateTest {
         CustomTabActivity activity = launch(createIncognitoIntent());
         ThreadUtils.runOnUiThreadBlocking(
                 () ->
-                        UserPrefs.get(ProfileManager.getLastUsedRegularProfile())
+                        UserPrefs.get(mCustomTabActivityTestRule.getProfile(/* incognito= */ false))
                                 .setBoolean(Pref.INCOGNITO_REAUTHENTICATION_FOR_ANDROID, true));
         return activity;
     }
@@ -236,7 +235,7 @@ public class CustomTabActivityRestoreSavedStateTest {
         assertTrue(
                 "The bundle must hold the cipher key",
                 ThreadUtils.runOnUiThreadBlocking(
-                        () -> new CipherFactory().restoreFromBundle(savedInstanceState)));
+                        () -> new SessionStateCryptor().restoreFromBundle(savedInstanceState)));
     }
 
     private Intent createIncognitoIntent() {
@@ -288,8 +287,8 @@ public class CustomTabActivityRestoreSavedStateTest {
         CriteriaHelper.pollUiThread(
                 () -> {
                     Bundle bundle = new Bundle();
-                    activity.getCipherFactoryForTesting().saveToBundle(bundle);
-                    return new CipherFactory().restoreFromBundle(bundle);
+                    activity.getSessionStateCryptorForTesting().saveToBundle(bundle);
+                    return new SessionStateCryptor().restoreFromBundle(bundle);
                 },
                 "The cipher key should be created when the incognito tab state is saved");
     }

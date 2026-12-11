@@ -220,6 +220,8 @@ _BROWSER_AND_PLATFORM_SPECIFIC_FILTER['chrome-headless-shell']['mac'] = [
 _BROWSER_AND_PLATFORM_SPECIFIC_FILTER['chrome-headless-shell']['win'] = [
   # https://crbug.com/40176424
   'ChromeDriverTest.testWindowFullScreenHeadless',
+  # https://crbug.com/592805675
+  'ChromeDriverSiteIsolation.testNestedCrossSiteIframeTreesAfterConsent',
 ]
 
 _DESKTOP_NEGATIVE_FILTER = [
@@ -6076,13 +6078,13 @@ class ChromeDriverSecureContextTest(ChromeDriverBaseTestWithWebServer):
         transports: ["usb"],
       }, {
         extensions: {
-          cmtgKey: true,
+          cmtgKeys: true,
         }
       }).then(done);
     """
     result = self._driver.ExecuteAsyncScript(assert_script)
     self.assertEqual("OK", result['status'])
-    self.assertIn('cmtgKey', result['extensions'])
+    self.assertIn('cmtgKeys', result['extensions'])
 
     # Verify the store now has 2 CMTG keys and active index is updated.
     credentials = self._driver.GetCredentials(authenticatorId)

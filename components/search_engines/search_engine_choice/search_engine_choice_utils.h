@@ -10,8 +10,6 @@
 #include <vector>
 
 #include "base/memory/raw_ptr.h"
-#include "base/types/expected.h"
-#include "base/version.h"
 #include "build/build_config.h"
 #include "components/country_codes/country_codes.h"
 #include "components/regional_capabilities/regional_capabilities_metrics.h"  // IWYU pragma: export
@@ -22,14 +20,6 @@
 class PrefService;
 class SearchTermsData;
 struct TemplateURLData;
-
-namespace base {
-class Time;
-}  // namespace base
-
-namespace regional_capabilities {
-class RegionalCapabilitiesService;
-}  // namespace regional_capabilities
 
 namespace metrics {
 class ProfileMetricsService;
@@ -56,6 +46,8 @@ inline constexpr char
 inline constexpr char
     kSearchEngineChoiceScreenDefaultSearchEngineType2Histogram[] =
         "Search.ChoiceScreenDefaultSearchEngineType2";
+inline constexpr char kSearchEngineChoiceMadeLocationHistogram[] =
+    "Search.ChoiceMadeLocation";
 inline constexpr char kSearchEngineCountInSettingsFullListHistogram[] =
     "Search.EngineCountInSettings.FullList";
 inline constexpr char kSearchEngineCountInSettingsDsePickerHistogram[] =
@@ -275,48 +267,6 @@ void RecordUnexpectedSearchProvider(const TemplateURLData& data);
 // version, to ensure the choice screen is shown again.
 void WipeSearchEngineChoicePrefs(PrefService& profile_prefs,
                                  SearchEngineChoiceWipeReason reason);
-
-struct ChoiceCompletionMetadata {
-  enum class ParseError {
-    kAbsent,
-    kMissingVersion,
-    kInvalidVersion,
-    kMissingTimestamp,
-    kNullTimestamp,
-    kInvalidProgram,
-  };
-
-  base::Time timestamp;
-  base::Version version;
-  int serialized_program;
-};
-
-base::expected<ChoiceCompletionMetadata, ChoiceCompletionMetadata::ParseError>
-GetChoiceCompletionMetadata(const PrefService& prefs);
-
-// Creates a `ChoiceCompletionMetadata` with the specified program and current
-// timestamp and version.
-ChoiceCompletionMetadata CreateChoiceCompletionMetadataWithProgram(
-    int serialized_program);
-
-// Creates a `ChoiceCompletionMetadata` for the current state by getting the
-// active program from `regional_capabilities_service`.
-ChoiceCompletionMetadata CreateChoiceCompletionMetadataForCurrentState(
-    regional_capabilities::RegionalCapabilitiesService&
-        regional_capabilities_service);
-
-// Persists the choice completion metadata to prefs.
-void SetChoiceCompletionMetadata(PrefService& prefs,
-                                 ChoiceCompletionMetadata metadata);
-
-// Returns the timestamp of search engine choice screen. No value if no choice
-// has been made.
-std::optional<base::Time> GetChoiceScreenCompletionTimestamp(
-    PrefService& prefs);
-
-void ClearSearchEngineChoiceInvalidation(PrefService& prefs);
-
-bool IsSearchEngineChoiceInvalid(const PrefService& prefs);
 
 }  // namespace search_engines
 

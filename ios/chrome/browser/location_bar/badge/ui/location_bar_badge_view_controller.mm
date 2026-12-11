@@ -19,6 +19,7 @@
 #import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/location_bar/badge/model/badge_type.h"
 #import "ios/chrome/browser/location_bar/badge/model/location_bar_badge_configuration.h"
+#import "ios/chrome/browser/location_bar/badge/model/location_bar_badge_util.h"
 #import "ios/chrome/browser/location_bar/badge/ui/location_bar_badge_constants.h"
 #import "ios/chrome/browser/location_bar/badge/ui/location_bar_badge_item.h"
 #import "ios/chrome/browser/location_bar/badge/ui/location_bar_badge_mutator.h"
@@ -56,8 +57,6 @@ const CGFloat kLeadingSeparatorSpace = 5.0;
 }  // anonymous namespace
 
 @implementation LocationBarBadgeViewController {
-  /// Whether the contextual panel badge should be visible.
-  BOOL _contextualPanelEntrypointShouldBeVisible;
   // Whether the location bar badge should be visible.
   BOOL _locationBarBadgeShouldBeVisible;
   /// Whether the incognito badge view should be visible.
@@ -107,6 +106,10 @@ const CGFloat kLeadingSeparatorSpace = 5.0;
   UIView* _unreadIndicatorView;
   // Vertical separator view displayed trailing the badge.
   UIView* _separatorView;
+  // Monotonic counter incremented when a collapse starts or is superseded by
+  // a badge config change, hide, or re-expansion, so stale completion blocks
+  // are dropped.
+  NSUInteger _collapseGeneration;
 }
 
 #pragma mark - Public
@@ -238,6 +241,7 @@ const CGFloat kLeadingSeparatorSpace = 5.0;
     return;
   }
 
+  ++_collapseGeneration;
   _badgeItems = nil;
   _buttonContainer.accessibilityIdentifier = nil;
   _buttonContainer.accessibilityLabel = config.accessibilityLabel;
@@ -311,7 +315,6 @@ const CGFloat kLeadingSeparatorSpace = 5.0;
 // is obsolete. Should not be used to update Location Bar Badge visibility.
 // Should instead use `setLocationBarBadgeHidden`.
 - (void)setContextualPanelEntrypointHidden:(BOOL)hidden {
-  _contextualPanelEntrypointShouldBeVisible = !hidden;
 }
 
 - (void)setContextualPanelItemType:
@@ -355,27 +358,8 @@ const CGFloat kLeadingSeparatorSpace = 5.0;
   }
   HideViewIfNecessary(_badgeStackView, hideBadgeStackView);
 
-  // Whether the default/placeholder badge should show. Only shown if no other
-  // badge or chip is shown.
-  BOOL placeholderHidden = self.view && !_badgeConfig && _badgeItems.count == 0;
-
-  if (!self.view || placeholderHidden == self.view.hidden) {
-    return;
-  }
-
-  // Records why the placeholder view is hidden. These are not mutually
-  // exclusive, price tracking will take precedence over messages.
-  if (placeholderHidden) {
-    if (_contextualPanelEntrypointShouldBeVisible) {
-      // TODO(crbug.com/574546707): Adapt to record hiding badges for any badge
-      // that goes through LocationBarBadge.
-      RecordLensEntrypointHidden(IOSLocationBarLeadingIconType::kPriceTracking);
-    } else if ([_badgeConfig fromBadgeFactory]) {
-      RecordLensEntrypointHidden(IOSLocationBarLeadingIconType::kMessage);
-    } else if ([self displayedBadgeType] == LocationBarBadgeType::kReaderMode) {
-      RecordLensEntrypointHidden(IOSLocationBarLeadingIconType::kReaderMode);
-    }
-  }
+  // TODO(crbug.com/574546707): Record hiding the placeholder view for any badge
+  // that goes through LocationBarBadge.
 }
 
 // Returns YES if `_separatorView` should be visible.
@@ -602,6 +586,16 @@ const CGFloat kLeadingSeparatorSpace = 5.0;
   return _badgeConfig ? _badgeConfig.badgeType : LocationBarBadgeType::kNone;
 }
 
+// Forwards collapse completion only if no newer badge state transition has
+// superseded `generation`.
+- (void)didCollapseBadgeContainer:(LocationBarBadgeType)badgeType
+                       generation:(NSUInteger)generation {
+  if (generation != _collapseGeneration) {
+    return;
+  }
+  [self didCollapseBadgeContainer:badgeType];
+}
+
 // Refreshes the VoiceOver bounding box and notifies the mutator that the
 // animation to collapse the `badgeType` badge container is complete.
 - (void)didCollapseBadgeContainer:(LocationBarBadgeType)badgeType {
@@ -641,8 +635,7 @@ const CGFloat kLeadingSeparatorSpace = 5.0;
 // Returns the default badge tint color. Ignores applying a tint color in favor
 // of using an image gradient layer.
 - (UIColor*)defaultBadgeTintColor {
-  BOOL useImageGradient = [self displayedBadgeType] ==
-                          LocationBarBadgeType::kGeminiContextualCueChip;
+  BOOL useImageGradient = IsGeminiChipBadgeType([self displayedBadgeType]);
   return useImageGradient ? nil : [UIColor colorNamed:kBlue600Color];
 }
 
@@ -699,8 +692,7 @@ const CGFloat kLeadingSeparatorSpace = 5.0;
 }
 
 - (BOOL)useMultiBadge {
-  return [self displayedBadgeType] !=
-             LocationBarBadgeType::kGeminiContextualCueChip &&
+  return !IsGeminiChipBadgeType([self displayedBadgeType]) &&
          IsPageActionMenuEnabled();
 }
 
@@ -826,7 +818,7 @@ const CGFloat kLeadingSeparatorSpace = 5.0;
   }
 
   const LocationBarBadgeType badgeType = [self displayedBadgeType];
-  if (badgeType == LocationBarBadgeType::kGeminiContextualCueChip) {
+  if (IsGeminiChipBadgeType(badgeType)) {
     if ([self.visibilityDelegate
             respondsToSelector:@selector(disableProactiveSuggestionOverlay:)]) {
       [self.visibilityDelegate disableProactiveSuggestionOverlay:YES];
@@ -870,6 +862,9 @@ const CGFloat kLeadingSeparatorSpace = 5.0;
 }
 
 - (void)hideBadge {
+  // Invalidate any in-flight collapse completion before triggering a new
+  // collapse for the outgoing badge.
+  ++_collapseGeneration;
   [self collapseBadgeContainer];
   [self transitionToContextualPanelOpenedState:NO];
 
@@ -883,7 +878,7 @@ const CGFloat kLeadingSeparatorSpace = 5.0;
     [self.layoutGuideCenter referenceView:nil
                                 underName:kReaderModeOptionsEntrypointGuide];
   }
-  if (badgeType == LocationBarBadgeType::kGeminiContextualCueChip) {
+  if (IsGeminiChipBadgeType(badgeType)) {
     if ([self.visibilityDelegate
             respondsToSelector:@selector(disableProactiveSuggestionOverlay:)]) {
       [self.visibilityDelegate disableProactiveSuggestionOverlay:NO];
@@ -910,6 +905,7 @@ const CGFloat kLeadingSeparatorSpace = 5.0;
   // Captured now because `-setBadgeItems:` may swap in a different badge before
   // the collapse animation completes.
   const LocationBarBadgeType collapsingBadgeType = [self displayedBadgeType];
+  const NSUInteger collapseGeneration = ++_collapseGeneration;
   __weak LocationBarBadgeViewController* weakSelf = self;
 
   void (^animateBadgeContainerCollapse)() = ^{
@@ -930,7 +926,8 @@ const CGFloat kLeadingSeparatorSpace = 5.0;
                                UIViewAnimationOptionAllowUserInteraction)
                    animations:animateBadgeContainerCollapse
                    completion:^(BOOL completed) {
-                     [weakSelf didCollapseBadgeContainer:collapsingBadgeType];
+                     [weakSelf didCollapseBadgeContainer:collapsingBadgeType
+                                              generation:collapseGeneration];
                    }];
 
   [_buttonContainer removeGestureRecognizer:_swipeRecognizer];
@@ -944,6 +941,7 @@ const CGFloat kLeadingSeparatorSpace = 5.0;
     return;
   }
 
+  ++_collapseGeneration;
   [_layoutGuideCenter referenceView:_buttonContainer
                           underName:kLocationBarBadgeLargeEntrypointGuide];
 

@@ -347,9 +347,9 @@ class GlicActorTaskLifecycleGmailOtpEnabledBrowserTest
     content::WaitForCopyableViewInWebContents(web_contents());
     TestFuture<::actor::ActorKeyedService::TabObservationResult>
         tab_observation_future;
-    actor_keyed_service()->RequestTabObservation(
-        *active_tab(), task_id, std::nullopt,
-        tab_observation_future.GetCallback());
+    actor_keyed_service()->RequestActorSurfaceObservation(
+        ::actor::ActorSurfaceHandle::From(active_tab()->GetHandle()), task_id,
+        std::nullopt, tab_observation_future.GetCallback());
     const ::actor::ActorKeyedService::TabObservationResult& result =
         tab_observation_future.Get();
     std::optional<std::string> error_message =
@@ -1293,7 +1293,7 @@ IN_PROC_BROWSER_TEST_F(GlicActorTaskLifecycleFunctionalBrowserTest,
   ToggleGlicForActiveTab();
   EXPECT_OK(WaitForGlicClose());
   EXPECT_OK(
-      WaitForWebUiContentsVisibility(instance, content::Visibility::HIDDEN));
+      WaitForActiveContentsVisibility(instance, content::Visibility::HIDDEN));
   EXPECT_EQ(guest_contents->GetVisibility(), content::Visibility::HIDDEN);
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -1319,7 +1319,7 @@ IN_PROC_BROWSER_TEST_F(GlicActorTaskLifecycleFunctionalBrowserTest,
     ToggleGlicForActiveTab();
     EXPECT_OK(WaitForGlicClose());
     EXPECT_OK(
-        WaitForWebUiContentsVisibility(instance, content::Visibility::HIDDEN));
+        WaitForActiveContentsVisibility(instance, content::Visibility::HIDDEN));
     EXPECT_EQ(guest_contents->GetVisibility(), content::Visibility::HIDDEN);
   } else {
     EXPECT_EQ(guest_contents->GetVisibility(), content::Visibility::HIDDEN);

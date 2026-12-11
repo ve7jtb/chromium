@@ -1233,6 +1233,8 @@ MediaSessionImpl::GetMediaSessionInfoSync() {
   info->can_enter_browser_initiated_autopip =
       CanEnterBrowserInitiatedAutomaticPictureInPicture();
 
+  info->has_hardware_secure_video = HasHardwareSecureVideo();
+
   return info;
 }
 
@@ -1830,7 +1832,15 @@ RenderFrameHost* MediaSessionImpl::ComputeFrameForRouting(bool ensure_service) {
         highest_player_ancestors.insert(ancestor);
       }
     }
+  }
+
+  for (RenderFrameHost* frame : frames) {
+    size_t depth = ComputeFrameDepth(frame, &map_rfh_to_depth);
     if (depth >= min_depth) {
+      continue;
+    }
+    if (!highest_player_origins.contains(frame->GetLastCommittedOrigin()) &&
+        !highest_player_ancestors.contains(frame)) {
       continue;
     }
     if (ensure_service && !IsServiceActiveForRenderFrameHost(frame)) {
@@ -1900,6 +1910,13 @@ void MediaSessionImpl::OnVideoVisibilityChanged() {
 
 void MediaSessionImpl::OnVideoFrameAvailabilityChanged() {
   RebuildAndNotifyActionsChanged();
+}
+
+void MediaSessionImpl::OnHasHardwareSecureVideoChanged() {
+  if (normal_players_.empty()) {
+    return;
+  }
+  RebuildAndNotifyMediaSessionInfoChanged();
 }
 
 void MediaSessionImpl::SetRemotePlaybackMetadata(
@@ -2212,6 +2229,16 @@ bool MediaSessionImpl::HasSufficientlyVisibleVideo() const {
   for (const auto& player : normal_players_) {
     if (player.first.observer->HasSufficientlyVisibleVideo(
             player.first.player_id)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+bool MediaSessionImpl::HasHardwareSecureVideo() const {
+  for (const auto& player : normal_players_) {
+    if (player.first.observer->HasHardwareSecureVideo(player.first.player_id)) {
       return true;
     }
   }

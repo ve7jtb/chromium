@@ -5,6 +5,7 @@
 #include "ash/system/unified/unified_system_tray_model.h"
 
 #include "ash/accessibility/accessibility_controller.h"
+#include "ash/public/cpp/pagination/pagination_model.h"
 #include "ash/shelf/shelf_widget.h"
 #include "ash/shell.h"
 #include "ash/shell_observer.h"
@@ -14,6 +15,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/scoped_observation.h"
 #include "chromeos/dbus/power_manager/backlight.pb.h"
+#include "ui/display/screen.h"
 
 namespace {
 

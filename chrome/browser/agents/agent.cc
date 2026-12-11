@@ -11,6 +11,24 @@
 
 namespace agents {
 
+Agent::Conversation::Permissions::Permissions() = default;
+Agent::Conversation::Permissions::Permissions(const Permissions&) = default;
+Agent::Conversation::Permissions& Agent::Conversation::Permissions::operator=(
+    const Permissions&) = default;
+Agent::Conversation::Permissions::Permissions(Permissions&&) = default;
+Agent::Conversation::Permissions& Agent::Conversation::Permissions::operator=(
+    Permissions&&) = default;
+Agent::Conversation::Permissions::~Permissions() = default;
+
+Agent::Conversation::Task::Task() = default;
+Agent::Conversation::Task::Task(const Task&) = default;
+Agent::Conversation::Task& Agent::Conversation::Task::operator=(const Task&) =
+    default;
+Agent::Conversation::Task::Task(Task&&) = default;
+Agent::Conversation::Task& Agent::Conversation::Task::operator=(Task&&) =
+    default;
+Agent::Conversation::Task::~Task() = default;
+
 Agent::Conversation::Conversation() = default;
 Agent::Conversation::Conversation(const Conversation&) = default;
 Agent::Conversation& Agent::Conversation::operator=(const Conversation&) =
@@ -39,5 +57,33 @@ Agent& Agent::operator=(const Agent&) = default;
 Agent::Agent(Agent&&) = default;
 Agent& Agent::operator=(Agent&&) = default;
 Agent::~Agent() = default;
+
+Agent::Status Agent::GetStatus() const {
+  bool has_ongoing = false;
+  bool has_unseen_completed = false;
+  for (const Conversation& conversation : conversations) {
+    switch (conversation.status) {
+      case Conversation::Status::kNeedsHumanInput:
+        return Status::kNeedsHumanInput;
+      case Conversation::Status::kOngoing:
+        has_ongoing = true;
+        break;
+      case Conversation::Status::kFinished:
+        if (conversation.unseen) {
+          has_unseen_completed = true;
+        }
+        break;
+      case Conversation::Status::kFailed:
+        break;
+    }
+  }
+  if (has_ongoing) {
+    return Status::kOngoing;
+  }
+  if (has_unseen_completed) {
+    return Status::kUnseenCompleted;
+  }
+  return Status::kIdle;
+}
 
 }  // namespace agents

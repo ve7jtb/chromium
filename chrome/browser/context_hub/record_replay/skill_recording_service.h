@@ -140,7 +140,7 @@ class SkillRecordingService final : public KeyedService,
                      std::string description);
 
   using GenerateSkillCallback =
-      base::OnceCallback<void(std::optional<std::string> skill_instructions)>;
+      base::OnceCallback<void(std::optional<GeneratedSkill> generated_skill)>;
 
   // Generates skill instructions from the most recently recorded session's
   // actions, transcripts, and screenshots via MES. Asynchronously resolves
@@ -180,6 +180,11 @@ class SkillRecordingService final : public KeyedService,
   void OnAudioCaptureStoppedForTesting();
 
   SkillRecordingHud* hud_for_testing() { return hud_.get(); }
+
+  // Populates `options` with the `FetchPageContextOptions` used when capturing
+  // viewport screenshots for recorded actions.
+  static void PopulateScreenshotFetchOptionsForTesting(
+      page_content_annotations::FetchPageContextOptions& options);
 
   // Returns a screenshot completion callback bound to `weak_ptr_factory_` for
   // testing screenshot handling and callback invalidation across sessions.

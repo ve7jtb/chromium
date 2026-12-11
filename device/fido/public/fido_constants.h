@@ -311,6 +311,7 @@ enum class CoseAlgorithmIdentifier : int {
   kEs256 = -7,
   kEdDSA = -8,
   kEs384 = -35,
+  kEs512 = -36,
   kMlDsa44 = -48,
   kMlDsa65 = -49,
   kMlDsa87 = -50,
@@ -511,7 +512,7 @@ COMPONENT_EXPORT(FIDO_PUBLIC) extern const char kExtensionPRFEvalByCredential[];
 COMPONENT_EXPORT(FIDO_PUBLIC) extern const char kExtensionPRFFirst[];
 COMPONENT_EXPORT(FIDO_PUBLIC) extern const char kExtensionPRFResults[];
 COMPONENT_EXPORT(FIDO_PUBLIC) extern const char kExtensionPRFSecond[];
-COMPONENT_EXPORT(FIDO_PUBLIC) extern const char kExtensionCmtgKey[];
+COMPONENT_EXPORT(FIDO_PUBLIC) extern const char kExtensionCmtgKeys[];
 COMPONENT_EXPORT(FIDO_PUBLIC) extern const char kExtensionMtcDebug[];
 
 // Constants for the largeBlob extension

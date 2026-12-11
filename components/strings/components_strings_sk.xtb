@@ -138,7 +138,6 @@ Ich používanie by bolo inak blokované vašimi nastaveniami ochrany súkromia.
 <translation id="1227224963052638717">Neznáme pravidlo.</translation>
 <translation id="1227677022489889280">Poskytnite dôvod premiestnenia (povinné)</translation>
 <translation id="1228893227497259893">Nesprávny identifikátor entity</translation>
-<translation id="122989279399348496">Keď budete mať prihlásený účet, <ph name="DOMAIN" /> bude môcť na podporovaných weboch overovať adresu <ph name="EMAIL" />, aby ste si nemuseli kontrolovať doručenú poštu</translation>
 <translation id="1230244617745022071"><ph name="SOURCE" /> (automaticky rozpoznané)</translation>
 <translation id="1232569758102978740">Bez názvu</translation>
 <translation id="1234539281285007945">Pole <ph name="FIELD_1" /> je povinné</translation>
@@ -204,7 +203,6 @@ Ich používanie by bolo inak blokované vašimi nastaveniami ochrany súkromia.
           <ph name="LIST_ITEM" />váš poskytovateľ internetu
         <ph name="END_LIST" /></translation>
 <translation id="133753543318803399">Krajina vydania</translation>
-<translation id="1337692097987160377">Zdieľať túto kartu</translation>
 <translation id="1339601241726513588">Doména registrácie:</translation>
 <translation id="1340482604681802745">Adresa vyzdvihnutia</translation>
 <translation id="1343830902827845050">Prihláste sa do Chromu</translation>
@@ -547,7 +545,6 @@ Ich používanie by bolo inak blokované vašimi nastaveniami ochrany súkromia.
 <translation id="1919367280705858090">Pomoc s konkrétnym chybovým hlásením</translation>
 <translation id="1919526244108283799">400 × 600 mm</translation>
 <translation id="192020519938775529">{COUNT,plural, =0{Žiadne}=1{1 web}few{# weby}many{# webu}other{# webov}}</translation>
-<translation id="192095259937375524">Tlačidlo Zdieľať túto kartu, ktorého aktivovaním budete zdieľať túto kartu prostredníctvom odkazu, vytvorením QR kódu, prenosom a ďalšími spôsobmi</translation>
 <translation id="1924727005275031552">Nové</translation>
 <translation id="1927930548546198515">Chrome zaznamenáva, ako funkciu používate, napríklad vaše žiadosti a správanie, keď prijímate alebo ignorujete návrhy</translation>
 <translation id="1932098463447129402">Nie pred</translation>
@@ -2910,6 +2907,7 @@ Ak chcete skryť možnosti zaplatenia neskôr, prejdite do sekcie <ph name="BEGI
 <translation id="5841007907672481419">Z webu <ph name="TYPE_1" /></translation>
 <translation id="5843987376989109187">Tento jazyk zatiaľ nie je podporovaný.
     <ph name="BEGIN_LINK" />Ďalšie informácie<ph name="END_LINK" /></translation>
+<translation id="5847430652732393677">Vaša organizácia sleduje sieťovú premávku</translation>
 <translation id="5848445080378515710">Po kontrole objednávky sa musíte prihlásiť do účtu <ph name="BNPL_ISSUER_NAME" /> alebo si ho vytvoriť. Tento účet bude automaticky prepojený v Peňaženke Google.</translation>
 <translation id="5848916806551637625">Účet Pix bude prepojený s účtom <ph name="ACCOUNT_EMAIL" />. Ak chcete vypnúť rozpoznávanie kódu Pix, prejdite do <ph name="BEGIN_LINK1" />nastavení Chromu<ph name="END_LINK1" />.</translation>
 <translation id="5851548754964597211">Zoznam kariet</translation>
@@ -3337,6 +3335,7 @@ Ak chcete skryť možnosti zaplatenia neskôr, prejdite do sekcie <ph name="BEGI
 <translation id="654687379535971584"><ph name="ORIGIN" /> – <ph name="DESTINATION" /></translation>
 <translation id="6547208576736763147">Dve dierky vľavo</translation>
 <translation id="6550245281449521513">Uzamknutie myši nie je povolené</translation>
+<translation id="6550289909915742225">Výhodné ponuky a odmeny</translation>
 <translation id="6551737294564628267"><ph name="ATTRIBUTE_NAME" />, nové</translation>
 <translation id="6552244083450538912">Vaša aktivita sa môže zobrazovať: navštíveným webom, vášmu zamestnávateľovi alebo škole, vášmu poskytovateľovi internetu</translation>
 <translation id="6552566579578780089">Platby</translation>
@@ -3825,7 +3824,6 @@ Ak chcete skryť možnosti zaplatenia neskôr, prejdite do sekcie <ph name="BEGI
 <translation id="7399616692258236448">Žiadosti o polohu sú automaticky blokované pre všetky weby okrem tých, ktoré povolíte</translation>
 <translation id="7400418766976504921">Webová adresa</translation>
 <translation id="7402375256128852434">Pridajte nedávne karty</translation>
-<translation id="7403392780200267761">Zdieľajte túto kartu prostredníctvom odkazu, vytvorením QR kódu, prenosom a ďalšími spôsobmi</translation>
 <translation id="7403591733719184120">Zariadenie <ph name="DEVICE_NAME" /> je spravované</translation>
 <translation id="7404785524901232736">{NUM_SOURCES,plural, =1{Návrh bol odstránený. Pôvodný zdroj sa neodstráni.}few{Návrh bol odstránený. Pôvodné zdroje sa neodstránia.}many{Návrh bol odstránený. Pôvodné zdroje sa neodstránia.}other{Návrh bol odstránený. Pôvodné zdroje sa neodstránia.}}</translation>
 <translation id="7405878640835614059">Doména <ph name="ENROLLMENT_DOMAIN" /> nainštalovala aplikácie pre ďalšie funkcie. Aplikácie majú prístup k niektorým vašim údajom.</translation>
@@ -4629,6 +4627,7 @@ Ak chcete skryť možnosti zaplatenia neskôr, prejdite do sekcie <ph name="BEGI
 <translation id="8755125092386286553">A4×9</translation>
 <translation id="875657606603537618">vložený obsah</translation>
 <translation id="8757526089434340176">K dispozícii je ponuka Google Pay</translation>
+<translation id="8757610766390556726">Vypĺňať výhodné ponuky a odmeny</translation>
 <translation id="8758529215314160755">Svoje meno môžete upraviť v <ph name="BEGIN_LINK" />účte Google <ph name="END_LINK" /> <ph name="ACCOUNT" />.</translation>
 <translation id="8759274551635299824">Platnosť tejto karty vypršala</translation>
 <translation id="87601671197631245">Tento web používa zastaranú konfiguráciu zabezpečenia, ktorá môže odhaliť vaše informácie (napríklad heslá, správy alebo kreditné karty), keď ich naň odošlete.</translation>
@@ -4779,7 +4778,6 @@ Ak chcete skryť možnosti zaplatenia neskôr, prejdite do sekcie <ph name="BEGI
 <translation id="901834265349196618">e-mail</translation>
 <translation id="90196294733273307">Bolo zobrazené dialógové okno s údajmi kreditnej karty</translation>
 <translation id="9020742383383852663">A8</translation>
-<translation id="9021429684248523859"><ph name="SHARE_THIS_PAGE_FOCUSED_FRIENDLY_MATCH_TEXT" />, postupným stlačením klávesov Tab a Enter zdieľajte túto kartu prostredníctvom odkazu, vytvorením QR kódu, prenosom a ďalšími spôsobmi</translation>
 <translation id="902590795160480390">Načítava sa PDF</translation>
 <translation id="9026253329950610248">Weby Google</translation>
 <translation id="9027020981272345766">Vyskúšať Chrome Enterprise Core</translation>

@@ -10,9 +10,11 @@
 #import "base/test/ios/wait_util.h"
 #import "components/prefs/pref_service.h"
 #import "ios/chrome/browser/download/coordinator/auto_deletion/auto_deletion_coordinator_delegate.h"
+#import "ios/chrome/browser/download/model/auto_deletion/auto_deletion_service.h"
 #import "ios/chrome/browser/download/ui/auto_deletion/auto_deletion_promo_commands.h"
 #import "ios/chrome/browser/download/ui/auto_deletion/auto_deletion_promo_mutator.h"
 #import "ios/chrome/browser/download/ui/auto_deletion/auto_deletion_promo_view_controller.h"
+#import "ios/chrome/browser/download/ui/auto_deletion/constants.h"
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
 #import "ios/chrome/browser/shared/model/browser/test/test_browser.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
@@ -21,6 +23,7 @@
 #import "ios/chrome/test/scoped_key_window.h"
 #import "ios/web/public/test/fakes/fake_download_task.h"
 #import "ios/web/public/test/web_task_environment.h"
+#import "testing/gtest_mac.h"
 #import "testing/platform_test.h"
 #import "third_party/ocmock/OCMock/OCMock.h"
 #import "third_party/ocmock/gtest_support.h"
@@ -126,15 +129,22 @@ class AutoDeletionCoordinatorTest : public PlatformTest {
   AutoDeletionCoordinator* coordinator_;
 };
 
-// Tests that starting the coordinator when auto-deletion is enabled presents
-// the enrollment action sheet.
+// Tests that starting the coordinator when auto-deletion is enabled claims
+// an idle tracking slot and presents the enrollment action sheet.
 TEST_F(AutoDeletionCoordinatorTest, PresentsActionSheetWhenEnabled) {
   local_state()->SetBoolean(prefs::kDownloadAutoDeletionEnabled, true);
   AutoDeletionCoordinator* coordinator = CreateCoordinator();
+  auto_deletion::AutoDeletionService* service =
+      GetApplicationContext()->GetAutoDeletionService();
+  ASSERT_FALSE(service->IsTrackingTask(download_task_.get()));
 
   [coordinator start];
 
-  EXPECT_TRUE(WaitForPresentedViewControllerOfClass([UIAlertController class]));
+  EXPECT_TRUE(service->IsTrackingTask(download_task_.get()));
+  ASSERT_TRUE(WaitForPresentedViewControllerOfClass([UIAlertController class]));
+  EXPECT_NSEQ(kAutoDeletionActionSheetAccessibilityIdentifier,
+              base_view_controller_.presentedViewController.view
+                  .accessibilityIdentifier);
 }
 
 // Tests that the coordinator notifies the delegate to stop it when the action
@@ -149,6 +159,70 @@ TEST_F(AutoDeletionCoordinatorTest, StopsWhenActionSheetCannotBePresented) {
       [delegate_mock_ autoDeletionCoordinatorWantsToBeStopped:coordinator]);
   [coordinator start];
   EXPECT_EQ(nil, detached_view_controller.presentedViewController);
+}
+
+// Tests that stopping the coordinator while the action sheet is presented
+// without a button tap releases the tracked task without re-entering dismiss.
+TEST_F(AutoDeletionCoordinatorTest,
+       StoppingWithoutInteractionReleasesTrackedTask) {
+  local_state()->SetBoolean(prefs::kDownloadAutoDeletionEnabled, true);
+  AutoDeletionCoordinator* coordinator = CreateCoordinator();
+  auto_deletion::AutoDeletionService* service =
+      GetApplicationContext()->GetAutoDeletionService();
+  service->SetDownloadTask(download_task_.get());
+
+  [coordinator start];
+  ASSERT_TRUE(WaitForPresentedViewControllerOfClass([UIAlertController class]));
+  ASSERT_TRUE(service->IsTrackingTask(download_task_.get()));
+
+  [coordinator stop];
+  EXPECT_FALSE(service->IsTrackingTask(download_task_.get()));
+}
+
+// Tests that stopping the coordinator after the action sheet fails to present
+// releases the tracked task without requesting dismissal a second time.
+TEST_F(AutoDeletionCoordinatorTest,
+       FailedActionSheetPresentationReleasesTrackedTask) {
+  local_state()->SetBoolean(prefs::kDownloadAutoDeletionEnabled, true);
+  UIViewController* detached_view_controller = [[UIViewController alloc] init];
+  AutoDeletionCoordinator* coordinator = CreateCoordinator(
+      /*incognito=*/false, detached_view_controller);
+  auto_deletion::AutoDeletionService* service =
+      GetApplicationContext()->GetAutoDeletionService();
+  service->SetDownloadTask(download_task_.get());
+
+  OCMExpect(
+      [delegate_mock_ autoDeletionCoordinatorWantsToBeStopped:coordinator])
+      .andDo(^(NSInvocation*) {
+        [coordinator stop];
+      });
+  [coordinator start];
+  EXPECT_EQ(nil, detached_view_controller.presentedViewController);
+  EXPECT_FALSE(service->IsTrackingTask(download_task_.get()));
+}
+
+// Tests that starting the coordinator when another download task is already
+// tracked suppresses the action sheet, preserves the first task, and notifies
+// the delegate to stop immediately.
+TEST_F(AutoDeletionCoordinatorTest, StopsImmediatelyWhenAnotherTaskIsTracked) {
+  local_state()->SetBoolean(prefs::kDownloadAutoDeletionEnabled, true);
+  auto first_task = std::make_unique<web::FakeDownloadTask>(
+      GURL("https://example.test/first"), "application/pdf");
+  auto_deletion::AutoDeletionService* service =
+      GetApplicationContext()->GetAutoDeletionService();
+  service->SetDownloadTask(first_task.get());
+
+  AutoDeletionCoordinator* coordinator = CreateCoordinator();
+
+  OCMExpect(
+      [delegate_mock_ autoDeletionCoordinatorWantsToBeStopped:coordinator])
+      .andDo(^(NSInvocation*) {
+        [coordinator stop];
+      });
+  [coordinator start];
+  EXPECT_EQ(nil, base_view_controller_.presentedViewController);
+  EXPECT_TRUE(service->IsTrackingTask(first_task.get()));
+  EXPECT_FALSE(service->IsTrackingTask(download_task_.get()));
 }
 
 // Tests that starting the coordinator when auto-deletion is disabled and the

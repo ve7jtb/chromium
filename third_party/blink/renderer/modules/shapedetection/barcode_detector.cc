@@ -16,7 +16,6 @@
 #include "skia/ext/image_operations.h"
 #include "third_party/blink/public/platform/task_type.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
-#include "third_party/blink/renderer/bindings/core/v8/v8_throw_dom_exception.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_barcode_detector_options.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_detected_barcode.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_point_2d.h"
@@ -353,18 +352,8 @@ void BarcodeDetector::OnConnectionError() {
   HeapHashSet<Member<ScriptPromiseResolverBase>> resolvers;
   resolvers.swap(detect_requests_);
   for (const auto& resolver : resolvers) {
-    // Check if callback's resolver is still valid.
-    if (!IsInParallelAlgorithmRunnable(resolver->GetExecutionContext(),
-                                       resolver->GetScriptState())) {
-      continue;
-    }
-    // Enter into resolver's context to support creating DOMException.
-    ScriptState::Scope script_state_scope(resolver->GetScriptState());
-
-    resolver->Reject(V8ThrowDOMException::CreateOrDie(
-        resolver->GetScriptState()->GetIsolate(),
-        DOMExceptionCode::kNotSupportedError,
-        "Barcode Detection not implemented."));
+    resolver->RejectWithDOMException(DOMExceptionCode::kNotSupportedError,
+                                     "Barcode Detection not implemented.");
   }
 }
 

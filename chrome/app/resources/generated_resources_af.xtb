@@ -98,6 +98,7 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="1094158807129647987">Vra oor “<ph name="SELECTION" />”</translation>
 <translation id="1095879482467973146">Google Wagwoordbestuurder op die web</translation>
 <translation id="1097016918605049747">Hierdie bladsy kon nie vertaal word nie.</translation>
+<translation id="1099464891222954946">{COUNT,plural, =0{Deel}=1{Deel (1)}other{Deel (#)}}</translation>
 <translation id="1099962274138857708">Prent is van <ph name="DEVICE_NAME" /> af gekopieer</translation>
 <translation id="1100040363679327583">Gaan taak na. Vra Gemini</translation>
 <translation id="1100504063505580045">Huidige ikoon</translation>
@@ -249,6 +250,7 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="1239841552505950173">Begin aansoek</translation>
 <translation id="1241066500170667906">Kies eksperimentstatus vir <ph name="EXPERIMENT_NAME" /></translation>
 <translation id="1241968867980182121">Maak boaansig toe</translation>
+<translation id="1242021766834951264">Deel oortjies met Gemini</translation>
 <translation id="1242044645101871359">Meld weer aan</translation>
 <translation id="1242633766021457174"><ph name="THIRD_PARTY_TOOL_NAME" /> wil jou instellings terugstel.</translation>
 <translation id="1243314992276662751">Laai op</translation>
@@ -371,6 +373,7 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="1396139853388185343">Kon nie drukker opstel nie</translation>
 <translation id="1398853756734560583">Maak groot</translation>
 <translation id="1402426911829176748">Koppel tans aan jou toestel</translation>
+<translation id="1404030265605479999">Gemini sien net gekose oortjies</translation>
 <translation id="1405779994569073824">Omgeval.</translation>
 <translation id="1407135791313364759">Maak alles oop</translation>
 <translation id="1407970155431887387">Klik om Wysig dialoog vir <ph name="SEARCH_ENGINE_NAME" /> oop te maak</translation>
@@ -404,7 +407,9 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="144518587530125858">Kon nie "<ph name="IMAGE_PATH" />" vir tema laai nie.</translation>
 <translation id="1447895950459090752">Voorskou van oortjie se stilhangkaart</translation>
 <translation id="1450484535522155181">Maak besoekerprofiel oop</translation>
+<translation id="1450831951450934841">Kry meer inligting oor Gemini Enterprise-outonavigeer</translation>
 <translation id="1451375123200651445">Webbladsy, enkellêer</translation>
+<translation id="1451820830020478570">Chrome-kortpaaie</translation>
 <translation id="1452651021404174820">Kies ’n toestel</translation>
 <translation id="1453561711872398978">Stuur
     <ph name="BEGIN_LINK" />ontfoutloglêers<ph name="END_LINK" /> (aanbeveel)</translation>
@@ -551,6 +556,7 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="1601560923496285236">Pas toe</translation>
 <translation id="1603116295689434284">Chrome-stelselinligting</translation>
 <translation id="1603914832182249871">(Incognito)</translation>
+<translation id="1604656450599422676">Nie nuttige oudio nie</translation>
 <translation id="1605744057217831567">Sien alle werfdata en toestemmings</translation>
 <translation id="1606379448341930963">Meld op albei toestelle by dieselfde rekening aan om aan te gaan waar jy opgehou het</translation>
 <translation id="1606566847233779212">Verwyder die spesifieke werwe wat jy bygevoeg het?</translation>
@@ -732,6 +738,7 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="1798726622311813209">Krediet- en debietkaarte</translation>
 <translation id="1802687198411089702">Hierdie bladsy reageer nie. Jy kan daarvoor wag of uitgaan.</translation>
 <translation id="1803287124763873748">Meld aan op foon?</translation>
+<translation id="1803357771926359311">Jou kletsgeskiedenis of -instellings kan dalk geraak word.</translation>
 <translation id="1803531841600994172">Taal om in te vertaal</translation>
 <translation id="1803703903842028149">Krediet- en debietkaarte en IBAN’s</translation>
 <translation id="180441032496361123">Klik om <ph name="SEARCH_ENGINE_NAME" /> te aktiveer</translation>
@@ -1010,7 +1017,6 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="2111670510994270194">Nuwe oortjie aan die regterkant</translation>
 <translation id="2111778868023567359">Jy sal nie weer oortjiegroepe op hierdie bladsy sien nie</translation>
 <translation id="2112554630428445878">Welkom, <ph name="USERNAME" /></translation>
-<translation id="211293389175579495"><ph name="NUM_MEGABYTES" /> MB</translation>
 <translation id="2113314491145966441">Bekyk ingevoerde sertifikate van macOS af</translation>
 <translation id="21133533946938348">Speld oortjie vas</translation>
 <translation id="2113479184312716848">Maak lêer oop …</translation>
@@ -1146,6 +1152,7 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="2241634353105152135">Net een keer</translation>
 <translation id="2242687258748107519">Lêerinligting</translation>
 <translation id="2243452222143104807">Onaktiewe oortjie</translation>
+<translation id="2243830411213202683">Die bladsy-inhoud en URL’e wat Gemini Enterprise tydens ’n taak gebruik, sal met Google gedeel word en kan vir veiligheid nagegaan word.</translation>
 <translation id="2244790431750694258"><ph name="APP_NAME" />-<ph name="APP_TITLE" /></translation>
 <translation id="2246104792527215550">Verander wagwoorde outomaties</translation>
 <translation id="2246549592927364792">Kry prentbeskrywings van Google af?</translation>
@@ -1196,7 +1203,6 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="229524410604268773">Skakel af in instellings</translation>
 <translation id="2295864384543949385"><ph name="NUM_RESULTS" /> resultate</translation>
 <translation id="2296218178174497398">Toestelopsporing</translation>
-<translation id="2297822946037605517">Deel hierdie bladsy</translation>
 <translation id="229871422646860597">Ontspeld van nutsbalk</translation>
 <translation id="2299734369537008228">Glyer: <ph name="MIN_LABEL" /> tot <ph name="MAX_LABEL" /></translation>
 <translation id="2300332192655962933">Lêer was nie op werf beskikbaar nie</translation>
@@ -1314,7 +1320,6 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="2438853563451647815">Nie aan drukker gekoppel nie</translation>
 <translation id="2439626940657133600">Laai tans <ph name="WINDOW_TITLE" /></translation>
 <translation id="2440604414813129000">Bekyk bron</translation>
-<translation id="244071666433939959">Apps maak in ’n venster oop</translation>
 <translation id="2442916515643169563">Teksskadu</translation>
 <translation id="2443487764245141020">Werwe sal dalk ook 'n identifiseerder gebruik om jou toestel te herken</translation>
 <translation id="2444282212665587861">update, updates, upgrade, version, build, info, check for updates (opdatering, opdaterings, opgradeer, weergawe, bou, inligting, kyk vir opdaterings)</translation>
@@ -1604,6 +1609,7 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="2744221223678373668">Gedeelde</translation>
 <translation id="2744919074068076548">Maak verdeelde aansig oop</translation>
 <translation id="2745080116229976798">Microsoft se gekwalifiseerde ondergeskiktheid</translation>
+<translation id="2747970947836470432">Deel oortjies met <ph name="ORIGIN" /></translation>
 <translation id="2749881179542288782">Gaan grammatika saam met spelling na</translation>
 <translation id="2750602041558385535">Ongeverifieerde aflaai is geblokkeer</translation>
 <translation id="2751320815618312249">+ nog <ph name="NUM" /></translation>
@@ -1714,6 +1720,7 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="2871029453856004998">Hierdie app is moontlik gevaarlik en is deur Google geblokkeer</translation>
 <translation id="2871733351037274014">Laai bladsye vooraf</translation>
 <translation id="2871813825302180988">Hierdie rekening word reeds op hierdie toestel gebruik.</translation>
+<translation id="2872736500963950098">Jou organisasie het hul beleide vir Gemini Enterprise in Chrome opgedateer</translation>
 <translation id="2874939134665556319">Vorige snit</translation>
 <translation id="2875698561019555027">(Chrome-foutbladsye)</translation>
 <translation id="2876369937070532032">Stuur URL'e van sommige bladsye wat jy besoek aan Google wanneer jou sekuriteit bedreig word</translation>
@@ -2027,6 +2034,7 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="3195773549050092642">Gemini sal taak stop</translation>
 <translation id="3199637719075529971">Hierdie oortjie is aan ’n reekspoort gekoppel</translation>
 <translation id="3201237270673604992">Z tot A</translation>
+<translation id="3201749168732432347">Aanbiedings en lojaliteitskaarte</translation>
 <translation id="3202499879214571401">Onderbreek uitsending van die skerm na <ph name="DEVICE_NAME" /></translation>
 <translation id="3202578601642193415">Nuutste</translation>
 <translation id="3207344462385471911">Jy sien voorgestelde soektogte en inkopieafslag waarin jy dalk belangstel op grond van jou onlangse aktiwiteit.
@@ -2040,6 +2048,7 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="3209703592917353472">’n Werf wat jy besoek, kan inligting stoor oor wat jy besig is om te doen sodat dit kan werk soos verwag – byvoorbeeld, om jou by ’n werf aangemeld te hou of items in jou inkopiemandjie te stoor. Werwe stoor hierdie inligting dikwels tydelik op jou toestel.</translation>
 <translation id="3210736980143419785">Kon nie aflaai voltooi nie</translation>
 <translation id="321084946921799184">Geel en wit</translation>
+<translation id="3212691651066766046">Hou oor of kies ’n oortjie om te voorbeskou</translation>
 <translation id="321367297115597343">Voeg ’n boekmerk by die vouer</translation>
 <translation id="3213681682237645841">Laai tans <ph name="LANGUAGE" /> stemme af …</translation>
 <translation id="3217843140356091325">Skep kortpad?</translation>
@@ -2138,6 +2147,7 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
         <ph name="BREAK" />
         <ph name="BREAK" />
         Jy kan instellings deur die kaartkieslys bestuur, of meer opsies sien in Pasmaak Chrome.</translation>
+<translation id="3307355280394823921">Maak geskiedenis oop</translation>
 <translation id="3308604065765626613">{GROUP_COUNT,plural, =1{Die oortjies sal op hierdie toestel oop bly, maar die groep sal permanent uitgevee word.}other{Die oortjies sal op hierdie toestel oop bly, maar die groepe sal permanent uitgevee word.}}</translation>
 <translation id="3309124184713871355">Strukture</translation>
 <translation id="3309330461362844500">Sertifikaatprofiel-ID</translation>
@@ -2185,7 +2195,6 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="3359465538772230055">Geen take nie</translation>
 <translation id="3360297538363969800">Kon nie uitdruk nie. Gaan asseblief jou drukker na en probeer weer.</translation>
 <translation id="3360306038446926262">Windows</translation>
-<translation id="3361954577771524115">Uit die app</translation>
 <translation id="3362915550009543917">’n Rustige olieverfskildery wat ’n geelgetinte weiland voorstel en ’n gevoel van kalmte en intellektuele besinning gee.</translation>
 <translation id="3363202073972776113">Hierdie nuwe profiel sal deur jou organisasie bestuur word. <ph name="BEGIN_LINK" />Kom meer te wete<ph name="END_LINK" /></translation>
 <translation id="3365598184818502391">Gebruik óf Ctrl óf Alt</translation>
@@ -2334,7 +2343,6 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="3519014757432845220">Help om strooiposbeskerming te verbeter deur kennisgewinginhoud en die werf se URL met Google te deel. Inhoud kan deur mense gekontrolleer word.</translation>
 <translation id="3519382402703204668">Kies ’n oortjie</translation>
 <translation id="3519564332031442870">Drukbedienerkantdiens</translation>
-<translation id="3519938335881974273">Stoor bladsy as …</translation>
 <translation id="3521388823983121502">Kan nie voortgaan met <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> nie</translation>
 <translation id="3521405806571557477">Vee gestoorde data uit vir <ph name="SITE_NAME" /></translation>
 <translation id="3523447078673133727">Moenie werwe toelaat om jou hande na te spoor nie</translation>
@@ -2436,6 +2444,7 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="3619115746895587757">Cappuccino</translation>
 <translation id="3619294456800709762">Werwe kan prent-in-prent outomaties ingaan</translation>
 <translation id="3620136223548713675">Geoligging</translation>
+<translation id="3620199734340040152">Verwante instellings</translation>
 <translation id="3621841019087952625">Stel later</translation>
 <translation id="3623318122257816196">Werwe wat jy besoek kan inhoud van ander werwe af inbed, byvoorbeeld prente, advertensies en teks. Hierdie ander werwe kan toestemming vra om inligting wat hulle oor jou gestoor het te gebruik terwyl jy deur die webwerf blaai.</translation>
 <translation id="362333465072914957">Wag vir die CA om 'n sertifikaat uit te reik</translation>
@@ -2737,6 +2746,7 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="3899457911440165602">Kon nie sertifikaat uitvee nie</translation>
 <translation id="3900966090527141178">Voer wagwoorde uit</translation>
 <translation id="3904572359926093799">Verdeelde aansig se handvatsel vir grootteverandering (sleepbaar)</translation>
+<translation id="3908715699339898190">KI-terugspeel</translation>
 <translation id="3909456989251621103">As jy ’n bedienersertifikaat uitvee, sal Chrome dit nie meer gebruik om bedieners te identifiseer nie.</translation>
 <translation id="3909701002594999354">Wys alle &amp;Kontroles</translation>
 <translation id="3909791450649380159">Knip</translation>
@@ -2917,6 +2927,7 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="4120817667028078560">Pad te lank</translation>
 <translation id="4124823734405044952">Jou sekuriteitsleutel is teruggestel</translation>
 <translation id="4124935795427217608">Eenhoring</translation>
+<translation id="4125194502694636697">Werf sien net gekose oortjies</translation>
 <translation id="412730574613779332">Spandex</translation>
 <translation id="4130199216115862831">Toestelloglêer</translation>
 <translation id="4130948219446157616">Maak onderaansig toe</translation>
@@ -3082,7 +3093,6 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="4306810703452026910">Chrome sal ophou om kennisgewings van hierdie werf af as strooipos te merk</translation>
 <translation id="4309035504231554969">Installasie het weens ’n onbekende rede misluk.</translation>
 <translation id="4309183709806093061">Deel ook stelseloudio. Hierdie toestel sal gedemp word om ’n oudioterugvoerlus te voorkom.</translation>
-<translation id="4309420042698375243"><ph name="NUM_KILOBYTES" />K (<ph name="NUM_KILOBYTES_LIVE" />K regstreeks)</translation>
 <translation id="4310496734563057511">As jy hierdie toestel met ander mense deel, kan jy Windows Hello aanskakel om te verifieer dis jy wanneer ook al jy ’n gestoorde wagwoord gebruik</translation>
 <translation id="431076611119798497">Besonderhede</translation>
 <translation id="431127643228811252">Verdeelde aansig maak dit makliker om veelvuldige take te verrig</translation>
@@ -3155,7 +3165,6 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="4381997246130185847">Jy kan aangaan waar jy opgehou het of nuwe oortjiegroepe skep terwyl jy aan die beweeg is</translation>
 <translation id="4384652540891215547">Aktiveer die uitbreiding</translation>
 <translation id="438503109373656455">Saratoga</translation>
-<translation id="4385146930797718821">Skermskoot is na knipbord gekopieer</translation>
 <translation id="4385985255515673508">{NUM_EXTENSIONS,plural, =1{Hierdie uitbreiding is afgeskakel omdat dit nie meer gesteun word nie}other{Hierdie uitbreidings is afgeskakel omdat hulle nie meer gesteun word nie}}</translation>
 <translation id="4386435410933281983">Kan nie stoor nie. Probeer weer</translation>
 <translation id="4387890294700445764">Gekompromitteerde wagwoorde</translation>
@@ -3336,6 +3345,7 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="4593021220803146968">Gaan na <ph name="URL" /></translation>
 <translation id="4593962599442730215">Verander jou voorkeure</translation>
 <translation id="4595560905247879544">Programme en uitbreidings kan slegs deur die bestuurder (<ph name="CUSTODIAN_NAME" />) gewysig word.</translation>
+<translation id="4595827772758283031">Jou kletsgeskiedenis of -instellings kan dalk geraak word</translation>
 <translation id="4598345735110653698">Bestuur toegangsleutels</translation>
 <translation id="4600978165652322776">'n Netwerkfout het voorgekom. Gaan jou internetverbinding en netwerkinstellings na.</translation>
 <translation id="4601095002996233687">Omvattende skanderings vir verdagte aflaaie.</translation>
@@ -3354,6 +3364,7 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="4610022258080608778">Wysig keusekortpad</translation>
 <translation id="4610493438923139095">Gewantrou</translation>
 <translation id="4610637590575890427">Het jy bedoel om na <ph name="SITE" /> te gaan?</translation>
+<translation id="4611391350618233018">Gemini Enterprise gebruik outonavigeer om in jou oortjies te werk en take te voltooi wat jy vir Gemini gee. <ph name="LINK_BEGIN" />Meer inligting<ph name="LINK_END" /></translation>
 <translation id="4616024182698834938">Sleep en los lêers hier</translation>
 <translation id="461613135510474570">Sin</translation>
 <translation id="4617001782309103936">Te kort</translation>
@@ -3454,6 +3465,7 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="4715631922189108923">Wysig gebruikernaam</translation>
 <translation id="47158868804223727">Klik die groepnaam om dit uit of in te vou</translation>
 <translation id="471759229191973607">Verander tema</translation>
+<translation id="4721436080211542611">Jou organisasie het hul beleide vir Gemini Enterprise in Chrome opgedateer en vereis dat jy jou blaaier herbegin om voort te gaan.</translation>
 <translation id="4722332387043141878">Werwe gebruik gewoonlik jou toestel se beweging- en ligsensors vir kenmerke soos virtuele realiteit of fiksheidnasporing</translation>
 <translation id="4722676601353983425">{GROUP_COUNT,plural, =1{Vee groep uit}other{Vee groepe uit}}</translation>
 <translation id="4722735765955348426">Wagwoord vir <ph name="USERNAME" /></translation>
@@ -3719,6 +3731,7 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="4994754230098574403">Stel tans op</translation>
 <translation id="4995676741161760215">Aan, uitbreiding is geaktiveer</translation>
 <translation id="4997086284911172121">Geen internetverbinding nie.</translation>
+<translation id="4999850761179946438">Vra Gemini oor hierdie prent</translation>
 <translation id="5001526427543320409">Derdepartywebkoekies</translation>
 <translation id="5003993274120026347">Volgende sin</translation>
 <translation id="5005498671520578047">Kopieer wagwoord</translation>
@@ -3735,6 +3748,7 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="5020008942039547742">Kies ’n ander venster</translation>
 <translation id="5020146655450187658">Jy is vanlyn. Gaan jou internetverbinding na om werwe te bestuur waarby Gemini jou kan aanmeld.</translation>
 <translation id="5021500396464456616">Kontak die persoon wat hierdie skakel gestuur het</translation>
+<translation id="5022002733221273941">Bladsyinhoud</translation>
 <translation id="5024511550058813796">Jy sal jou geskiedenis op al jou gesinkroniseerde toestelle hê sodat jy kan voortgaan met dit waarmee jy besig was</translation>
 <translation id="5024992827689317672">Data is uitgevee</translation>
 <translation id="5026572062076949786">controls, customization, language, privacy, defaults, advanced (kontroles, pasmaking, taal, privaatheid, verstekke, gevorderd)</translation>
@@ -4183,7 +4197,6 @@ Gaan jou wagwoorde enige tyd na in <ph name="GOOGLE_PASSWORD_MANAGER" />.</trans
 <translation id="5533001281916885985"><ph name="SITE_NAME" /> wil</translation>
 <translation id="5533343601674003130">PDF-diens</translation>
 <translation id="5535769176698670170">Ruil met boaansig</translation>
-<translation id="5536642445914063887">Wissel profiel</translation>
 <translation id="5537725057119320332">Saai uit</translation>
 <translation id="553876896781261711">delete, remove, security, privacy, cleanup, storage, reset, cache, cookies, slow, speed, history (vee uit, verwyder, sekuriteit, privaatheid, opruim, berging, stel terug, kas, webkoekies, stadig, spoed, geskiedenis)</translation>
 <translation id="5541091577812545428">Wagwoord is nie verander nie</translation>
@@ -4422,7 +4435,6 @@ Maak seker jy wys nie enige sensitiewe inligting nie.</translation>
 <translation id="5820751560028604030">Plaaslike aflaai is geblokkeer</translation>
 <translation id="5821565227679781414">Skep kortpad</translation>
 <translation id="5826993284769733527">Semi-deursigtig</translation>
-<translation id="5827056944126565928">Promosiekodes en lojaliteitskaarte</translation>
 <translation id="5827266244928330802">Safari</translation>
 <translation id="5827835011646404677">Vaardighede word in jou Google-rekening gestoor</translation>
 <translation id="5828181959764767444">Sonsondergang</translation>
@@ -4575,6 +4587,7 @@ Maak seker jy wys nie enige sensitiewe inligting nie.</translation>
 <translation id="5990386583461751448">Vertaal</translation>
 <translation id="5991039386730545918">Jou gekose bladsykleurtema word net gebruik terwyl stelselhoëkontras aan is</translation>
 <translation id="5992652489368666106">Geen rand nie</translation>
+<translation id="599463189994396731">Lêers wat jy oopmaak of wat met jou gedeel word, verskyn hier</translation>
 <translation id="5996490984199062729">Jou profiel is nie opgestel nie</translation>
 <translation id="5997337190805127100">Kom meer te wete oor werftoegang</translation>
 <translation id="5997562608469198702">Wys besonderhede vir <ph name="MODEL_CATEGORY" /></translation>
@@ -4608,6 +4621,7 @@ Maak seker jy wys nie enige sensitiewe inligting nie.</translation>
 <translation id="6027945736510816438">Het jy bedoel <ph name="WEBSITE" />?</translation>
 <translation id="6028117231645531007">Voeg vingerafdruk by</translation>
 <translation id="6032715498678347852">Om aan 'n uitbreiding toegang tot hierdie werf te gee, moet jy dit klik.</translation>
+<translation id="6034356080386006056">Ander vensters</translation>
 <translation id="6037727536002947990">Zion Nasionale Park</translation>
 <translation id="6038929619733116134">Blokkeer as werf indringerige of misleidende advertensies wys</translation>
 <translation id="6040143037577758943">Maak toe</translation>
@@ -4626,7 +4640,6 @@ Maak seker jy wys nie enige sensitiewe inligting nie.</translation>
 <translation id="6057312498756061228">Hierdie lêer is te groot vir 'n sekuriteitkontrole. Jy kan lêers van tot 50 MB oopmaak.</translation>
 <translation id="6057381398996433816">Hierdie werf word verhinder om beweging- en ligsensors te gebruik.</translation>
 <translation id="6059652578941944813">Sertifikaathiërargie</translation>
-<translation id="6063284707309177505">Skep QR-kode</translation>
 <translation id="606449270532897041">Bestuur werfdata</translation>
 <translation id="6065289257230303064">Sertifikaatonderwerp se gidseienskappe</translation>
 <translation id="6069799426896362048">Skei aansigte</translation>
@@ -4676,6 +4689,7 @@ Maak seker jy wys nie enige sensitiewe inligting nie.</translation>
 <translation id="611080676871930948">Stuur terugvoer oor leesmodus</translation>
 <translation id="611445235536308485">Titellose taak</translation>
 <translation id="6119008366402292080">Geen drukker beskikbaar nie</translation>
+<translation id="6120683816534325867">Rollees oortjies agtertoe</translation>
 <translation id="6121773125605585883">Bekyk wagwoord met gebruikernaam <ph name="USERNAME" /> vir <ph name="WEBSITE" /></translation>
 <translation id="6122093587541546701">E-pos (opsioneel):</translation>
 <translation id="6122095009389448667">Hou aan om hierdie werf te blokkeer om die knipbord te sien</translation>
@@ -4856,6 +4870,7 @@ Maak seker jy wys nie enige sensitiewe inligting nie.</translation>
 <translation id="6303023592034094909">’n Nuwe weergawe van hierdie app is beskikbaar</translation>
 <translation id="630308129961693966">Kies jou adresbalkposisie</translation>
 <translation id="6304017513498618504">Jy kan ook dinge soos “som op” vra</translation>
+<translation id="6305257382500066042">Probeer dit nou</translation>
 <translation id="6307884029666635765">Skep &amp;QR-kode</translation>
 <translation id="6307990684951724544">Stelsel besig</translation>
 <translation id="6308778163698400658">Voeg by nutsbalk</translation>
@@ -5061,6 +5076,7 @@ Maak seker jy wys nie enige sensitiewe inligting nie.</translation>
 <translation id="6543442716664192638">Skep profiel?</translation>
 <translation id="654871471440386944">Skakel karetblaai aan?</translation>
 <translation id="6549689063733911810">Onlangs</translation>
+<translation id="6550289909915742225">Winskope en belonings</translation>
 <translation id="6550675742724504774">Opsies</translation>
 <translation id="6550790536557204077">Jou <ph name="BEGIN_LINK" />profiel word bestuur<ph name="END_LINK" /> deur <ph name="MANAGER" /></translation>
 <translation id="6550891580932862748">Beskerm jou nie teen gevaarlike webwerwe, aflaaie en uitbreidings nie. Jou Veiligblaai-instellings in ander Google-produkte sal nie geraak word nie.</translation>
@@ -5283,6 +5299,7 @@ Jy het nog # gekompromitteerde wagwoorde. Google Wagwoordbestuurder beveel aan d
 <translation id="6774766462964447244">Die inhoud en URL’e van die bladsye wat jy besoek, kan in ’n privaat ruimte in die wolk verwerk word om tydige voorstelle vir wagwoordverandering te maak. <ph name="LINK" /></translation>
 <translation id="6776589734354015877">Kry bykomende kenmerke</translation>
 <translation id="6777817260680419853">Herleiding is geblokkeer</translation>
+<translation id="677790449852070664">Dankie! Jou terugvoer help.</translation>
 <translation id="6779092717724412415">Kies enige teks en regsklik om 'n hoogtepunt soos hierdie een te skep.</translation>
 <translation id="6779348349813025131">Google Wagwoordbestuurder het toegang tot MacOS Keychain nodig</translation>
 <translation id="677965093459947883">Baie klein</translation>
@@ -5395,6 +5412,7 @@ Jy het nog # gekompromitteerde wagwoorde. Google Wagwoordbestuurder beveel aan d
 <translation id="6874986444867497677">Die installasie kon nie voltooi word nie. Probeer asseblief weer of maak hierdie venster toe.</translation>
 <translation id="6876155724392614295">Fiets</translation>
 <translation id="6876469544038980967">Nie nuttig nie</translation>
+<translation id="6877400790008150835">Nuttige oudio</translation>
 <translation id="6878422606530379992">Sensors toegelaat</translation>
 <translation id="6878862640969460273">Landskap</translation>
 <translation id="6880587130513028875">Prente is op hierdie bladsy geblokkeer.</translation>
@@ -5627,6 +5645,7 @@ Jy het nog # gekompromitteerde wagwoorde. Google Wagwoordbestuurder beveel aan d
 <translation id="7130680050151101667">Moenie hierdie kaart wys nie</translation>
 <translation id="7131040479572660648">Lees jou data op <ph name="WEBSITE_1" />, <ph name="WEBSITE_2" /> en <ph name="WEBSITE_3" /></translation>
 <translation id="713122686776214250">Voeg bladsy by …</translation>
+<translation id="7133176876277573225">Gemini Enterprise kan jou help om werwe te navigeer, vorms in te vul of ander take te doen wat jy vir Gemini gee.</translation>
 <translation id="7134227297966612037">Vra oor hierdie bladsy</translation>
 <translation id="7134951043985383439">Gevaarlike lêer afgelaai</translation>
 <translation id="7135729336746831607">Skakel Bluetooth aan?</translation>
@@ -5671,6 +5690,7 @@ Jy het nog # gekompromitteerde wagwoorde. Google Wagwoordbestuurder beveel aan d
 <translation id="718427252411067142">Maak die app oop om jou wagwoord te verander om ander te keer om jou wagwoord te gebruik</translation>
 <translation id="718512729823942418">Geen mikrofoon beskikbaar nie</translation>
 <translation id="7186303001964993981"><ph name="ORIGIN" /> kan nie hierdie vouer oopmaak nie omdat dit stelsellêers bevat</translation>
+<translation id="7186467208993616698">Rollees oortjies vorentoe</translation>
 <translation id="7186568385131859684">Beheer hoe blaaigeskiedenis met jou ander data oral in Google-dienste gebruik word</translation>
 <translation id="7186903260115204164">Voeg vryhandtekeninge, handtekeninge en kleurmerke by met die nuwe Teken-nutsding</translation>
 <translation id="7186935534137027449">Appopdrag</translation>
@@ -5682,6 +5702,7 @@ Jy het nog # gekompromitteerde wagwoorde. Google Wagwoordbestuurder beveel aan d
 <translation id="7191063546666816478">Sommige gesteunde skakels sal steeds in <ph name="APP_NAME" />, <ph name="APP_NAME_2" />, <ph name="APP_NAME_3" /> en <ph name="NUMBER_OF_OTHER_APPS" /> ander programme oopmaak.</translation>
 <translation id="7191631508323321927">Voorportaal</translation>
 <translation id="7191632649590906354">Jou gesinslede kan nou jou gebruikersnaam en wagwoord gebruik wanneer hulle Google Wagwoordbestuurder gebruik. Sê vir hulle om na <ph name="WEBSITE" /> te gaan om aan te meld.</translation>
+<translation id="7193316103691252734">Geen passende oortjies nie</translation>
 <translation id="7193374945610105795">Geen wagwoorde vir <ph name="ORIGIN" /> is gestoor nie</translation>
 <translation id="7193887851827841439">Stoor ’n prent van die videoraam vanaf Mediakontroles</translation>
 <translation id="7194343495483122559">Vou oortjies uit</translation>
@@ -5799,6 +5820,7 @@ Jy het nog # gekompromitteerde wagwoorde. Google Wagwoordbestuurder beveel aan d
 <translation id="7312040805247765153">Kan nie app installeer nie</translation>
 <translation id="731239254927333251">Alt+L</translation>
 <translation id="7314722166530073269">{NUM_EVENTS,plural, =1{1 geleentheid kon nie gedateer word nie en word nie gewys nie}other{# geleenthede kon nie gedateer word nie en word nie gewys nie}}</translation>
+<translation id="7314814439604294185">Gemini wys die stappe en probeer om te bevestig voordat dit sensitiewe stappe neem. Jy kan enige tyd stop of oorneem.</translation>
 <translation id="7314989823816739632">Romanties</translation>
 <translation id="7317342082064136423">Verifieer jou rekening</translation>
 <translation id="731827437403763009">KI-innovasies</translation>
@@ -5848,7 +5870,6 @@ Jy het nog # gekompromitteerde wagwoorde. Google Wagwoordbestuurder beveel aan d
 <translation id="7362387053578559123">Werwe kan vra om aan Bluetooth-toestelle te koppel</translation>
 <translation id="7363349185727752629">'n Gids tot jou privaatheidkeuses</translation>
 <translation id="7364591875953874521">Toegang versoek</translation>
-<translation id="7364745943115323529">Saai uit</translation>
 <translation id="7364796246159120393">Kies lêer</translation>
 <translation id="7365995455115045224"><ph name="WINDOW_TITLE" /> – vasgespeld</translation>
 <translation id="7366415735885268578">Voeg 'n werf by</translation>
@@ -5919,6 +5940,7 @@ Jy het nog # gekompromitteerde wagwoorde. Google Wagwoordbestuurder beveel aan d
 <translation id="7425037327577270384">Help my skryf</translation>
 <translation id="7427348830195639090">Agtergrondbladsy: <ph name="BACKGROUND_PAGE_URL" /></translation>
 <translation id="7427729970025360383">Hierdie profiel word bestuur</translation>
+<translation id="7428628421298269695">Gebruik steminvoer</translation>
 <translation id="7429568074268678162"><ph name="FILENAME" /> kan gevaarlik wees. Voeg ’n wagwoord by as jy wil hê Chrome moet dit verifieer, of laai dit direk af.</translation>
 <translation id="7431719494109538750">Geen HID-toestelle gekry nie</translation>
 <translation id="7431991332293347422">Beheer hoe jou blaaigeskiedenis gebruik word om Search en meer te personaliseer</translation>
@@ -6061,11 +6083,13 @@ Jy het nog # gekompromitteerde wagwoorde. Google Wagwoordbestuurder beveel aan d
 <translation id="7605594153474022051">Sinkronisering werk nie</translation>
 <translation id="7606802863538485839">Speel effekte</translation>
 <translation id="7607002721634913082">Laat wag</translation>
+<translation id="7611951270190687683">Gebruik Gemini Enterprise versigtig. Dit kan foute maak en onverwagte resultate lewer.</translation>
 <translation id="7612050744024016345">Alle uitbreidings</translation>
 <translation id="7612497353238585898">Aktiewe werf</translation>
 <translation id="7612989789287281429">Meld jou tans aan …</translation>
 <translation id="76131528886466333">Installeer Google Search vir Microsoft Edge-uitbreiding</translation>
 <translation id="7613308212159091597">Gefokus op <ph name="GROUP_LABEL" /></translation>
+<translation id="7615983329033515783">Geen oop oortjies beskikbaar nie</translation>
 <translation id="7616964248951412133">Werwe gebruik hierdie kenmerke om die aktiwiteit van jou muis vas te vang en te gebruik, soos vir speletjies of apps op afstandrekenaars</translation>
 <translation id="7617648809369507487">Gebruik stiller boodskapdiens</translation>
 <translation id="7620049858153799769">Gesprekke oor gedeelde oortjies kan deur mense wat kontrolering uitvoer gesien word om Gemini te verbeter.</translation>
@@ -6476,6 +6500,7 @@ Hou jou sleutellêer op 'n veilige plek. Jy gaan dit nodig hê om nuwe weergawes
 <translation id="8053390638574070785">Herlaai hierdie bladsy</translation>
 <translation id="8054517699425078995">Hierdie tipe lêer kan jou toestel beskadig. Wil jy <ph name="FILE_NAME" /> nog hou?</translation>
 <translation id="8054883179223321715">Beskikbaar vir spesifieke videowerwe</translation>
+<translation id="8056380829138945153">Wys Google Lens en KI-modus</translation>
 <translation id="8058655154417507695">Vervaljaar</translation>
 <translation id="8058859727260002063">Het na <ph name="USER_EMAIL" /> verander</translation>
 <translation id="8058986560951482265">Rukkerig</translation>
@@ -6542,7 +6567,6 @@ Hou jou sleutellêer op 'n veilige plek. Jy gaan dit nodig hê om nuwe weergawes
 <translation id="8133297578569873332">Aanvaarbaar – FM</translation>
 <translation id="8133676275609324831">Wys in vouer</translation>
 <translation id="8134188842648614148"><ph name="PROFILE_NAME" /> • <ph name="TIER_NAME" /></translation>
-<translation id="8135557862853121765"><ph name="NUM_KILOBYTES" />K</translation>
 <translation id="8136269678443988272">Die PIN’e wat jy ingevoer het, pas nie</translation>
 <translation id="8137559199583651773">Bestuur uitbreidings</translation>
 <translation id="8137711267692884979">{NUM_EXTENSIONS,plural, =1{Hersien 1 uitbreiding wat onveilig kan wees}other{Hersien {NUM_EXTENSIONS} uitbreidings wat onveilig kan wees}}</translation>
@@ -6591,6 +6615,7 @@ Hou jou sleutellêer op 'n veilige plek. Jy gaan dit nodig hê om nuwe weergawes
 <translation id="8189257540098107776">Kan nie Google Wagwoordbestuurder bereik nie</translation>
 <translation id="8191230140820435481">Bestuur jou programme, uitbreidings en temas</translation>
 <translation id="8192944472786724289"><ph name="APP_NAME" /> wil jou skerm se inhoud deel.</translation>
+<translation id="8192987867137903606">Stop steminvoer</translation>
 <translation id="8193195501228940758">Verwyder <ph name="WEBSITE" /></translation>
 <translation id="8197673340773315084">Voeg ’n naam of etiket by, soos Werk of Persoonlik</translation>
 <translation id="8198181050118789419">Tema: <ph name="THEME_NAME" /></translation>
@@ -6624,6 +6649,7 @@ Hou jou sleutellêer op 'n veilige plek. Jy gaan dit nodig hê om nuwe weergawes
 <translation id="8226222018808695353">Verbode</translation>
 <translation id="8227119283605456246">Heg lêer aan</translation>
 <translation id="8227793900613581774">Sit jou sekuriteitsleutel in en raak daaraan om dit vir <ph name="APP_NAME" /> op te stel</translation>
+<translation id="8228175756124063692">Versteek hierdie voorstel</translation>
 <translation id="8228783756378591900">Kontroleer tans hierdie dokument met jou organisasie se sekuriteitbeleide …</translation>
 <translation id="8230134520748321204">Stoor wagwoord vir <ph name="ORIGIN" />?</translation>
 <translation id="8230326817897075865">Vee <ph name="CREDENTIAL_TYPE" /> uit</translation>
@@ -6681,6 +6707,7 @@ Hou jou sleutellêer op 'n veilige plek. Jy gaan dit nodig hê om nuwe weergawes
 <translation id="8284326494547611709">Onderskrifte</translation>
 <translation id="8285625579699113397">Jou rekening</translation>
 <translation id="8286036467436129157">Meld aan</translation>
+<translation id="8287009018010202411">Produktiwiteit</translation>
 <translation id="8287902281644548111">Soek volgens API-oproep/URL</translation>
 <translation id="8288032458496410887">Deïnstalleer tans <ph name="APP" /> …</translation>
 <translation id="8291415872436043161">Laai Chrome af</translation>
@@ -7418,6 +7445,7 @@ Dit kan inligting oor geïnstalleerde sagteware, lêers, jou blaaier, die toeste
 <translation id="9084064520949870008">Maak as venster oop</translation>
 <translation id="9084383457260170045">Geïsoleerde webapps kan vra om slimkaartlesers te beheer</translation>
 <translation id="9085256200913095638">Dupliseer geselekteerde oortjie</translation>
+<translation id="9087278630667466898">Nog geen lêers nie</translation>
 <translation id="9088234649737575428"><ph name="PLUGIN_NAME" /> word deur ondernemingbeleid geblokkeer</translation>
 <translation id="90885733430013283">Wi-Fi-SSID</translation>
 <translation id="9088578317174654338">Gemini se onderste blad is toegemaak.</translation>

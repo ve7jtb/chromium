@@ -8,7 +8,11 @@
 
 #include "base/functional/bind.h"
 #include "base/metrics/metrics_hashes.h"
+#include "base/test/metrics/histogram_tester.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
+#include "base/time/time.h"
+#include "components/metrics/metrics_features.h"
 #include "components/metrics/metrics_reporting_choice_service.h"
 #include "components/ukm/scheme_constants.h"
 #include "components/ukm/test_ukm_recorder.h"
@@ -16,6 +20,7 @@
 #include "services/metrics/public/cpp/ukm_builders.h"
 #include "services/metrics/public/cpp/ukm_entry_builder.h"
 #include "services/metrics/public/cpp/ukm_recorder.h"
+#include "services/metrics/public/cpp/ukm_recorder_impl_utils.h"
 #include "services/metrics/public/cpp/ukm_source.h"
 #include "services/metrics/public/cpp/ukm_source_id.h"
 #include "testing/gmock/include/gmock/gmock-matchers.h"
@@ -32,7 +37,10 @@ class TestUkmRecorderImpl : public UkmRecorderImpl {
   TestUkmRecorderImpl() = default;
   ~TestUkmRecorderImpl() override = default;
 
+  using UkmRecorderImpl::AddEntry;
   using UkmRecorderImpl::RecordNavigation;
+  using UkmRecorderImpl::StoreRecordingsInReport;
+  using UkmRecorderImpl::UpdateSourceURL;
 
   bool ShouldUseMetricsConsentRestructure() const override {
     return metrics::MetricsReportingChoiceService::
@@ -696,6 +704,76 @@ TEST(UkmRecorderImplTest, WebDXFeaturesSampling) {
                   downsampling_rate)));
 }
 
+TEST(UkmRecorderImplTest, WebDXFeaturesMaxLimit) {
+  TestUkmRecorderImpl impl;
+  base::HistogramTester histogram_tester;
+
+  impl.EnableRecording();
+  impl.UpdateRecording({MSBB});
+  impl.SetWebDXFeaturesSamplingForTesting(1);
+
+  const size_t max_sources = impl.max_sources_;
+  ASSERT_GT(max_sources, 1u);
+
+  // Fill up to `max_sources_`, including an empty feature set (empty sets are
+  // preserved so server-side aggregation can count total page loads).
+  const SourceId first_source_id =
+      ConvertToSourceId(1, SourceIdType::NAVIGATION_ID);
+  impl.RecordWebDXFeatures(first_source_id, {kWebDXFeature1},
+                           kWebDXFeatureNumberOfFeaturesForTesting);
+  const SourceId empty_source_id =
+      ConvertToSourceId(2, SourceIdType::NAVIGATION_ID);
+  impl.RecordWebDXFeatures(empty_source_id, {},
+                           kWebDXFeatureNumberOfFeaturesForTesting);
+  for (size_t i = 3; i <= max_sources; ++i) {
+    impl.RecordWebDXFeatures(ConvertToSourceId(i, SourceIdType::NAVIGATION_ID),
+                             {kWebDXFeature1},
+                             kWebDXFeatureNumberOfFeaturesForTesting);
+  }
+  EXPECT_EQ(impl.webdx_features().size(), max_sources);
+  EXPECT_TRUE(impl.webdx_features().contains(empty_source_id));
+  histogram_tester.ExpectTotalCount("UKM.WebDXFeatureSets.Dropped", 0);
+
+  // New sources beyond `max_sources_` (non-empty or empty) are dropped with
+  // MAX_HIT.
+  const SourceId overflow_source_id =
+      ConvertToSourceId(max_sources + 1, SourceIdType::NAVIGATION_ID);
+  impl.RecordWebDXFeatures(overflow_source_id, {kWebDXFeature1},
+                           kWebDXFeatureNumberOfFeaturesForTesting);
+  const SourceId overflow_empty_source_id =
+      ConvertToSourceId(max_sources + 2, SourceIdType::NAVIGATION_ID);
+  impl.RecordWebDXFeatures(overflow_empty_source_id, {},
+                           kWebDXFeatureNumberOfFeaturesForTesting);
+  EXPECT_EQ(impl.webdx_features().size(), max_sources);
+  EXPECT_FALSE(impl.webdx_features().contains(overflow_source_id));
+  EXPECT_FALSE(impl.webdx_features().contains(overflow_empty_source_id));
+  histogram_tester.ExpectUniqueSample("UKM.WebDXFeatureSets.Dropped",
+                                      DroppedDataReason::MAX_HIT, 2);
+
+  // Updating an already-recorded source at capacity still succeeds without
+  // growing the map or emitting a drop.
+  impl.RecordWebDXFeatures(first_source_id, {kWebDXFeature2},
+                           kWebDXFeatureNumberOfFeaturesForTesting);
+  EXPECT_EQ(impl.webdx_features().size(), max_sources);
+  EXPECT_TRUE(
+      impl.webdx_features().at(first_source_id).Contains(kWebDXFeature1));
+  EXPECT_TRUE(
+      impl.webdx_features().at(first_source_id).Contains(kWebDXFeature2));
+  histogram_tester.ExpectUniqueSample("UKM.WebDXFeatureSets.Dropped",
+                                      DroppedDataReason::MAX_HIT, 2);
+
+  // After storing recordings in a report, new sources can be recorded again.
+  Report report;
+  impl.StoreRecordingsInReport(&report);
+  EXPECT_EQ(static_cast<size_t>(report.web_features_size()), max_sources);
+  EXPECT_TRUE(impl.webdx_features().empty());
+
+  impl.RecordWebDXFeatures(overflow_source_id, {kWebDXFeature1},
+                           kWebDXFeatureNumberOfFeaturesForTesting);
+  EXPECT_EQ(impl.webdx_features().size(), 1u);
+  EXPECT_TRUE(impl.webdx_features().contains(overflow_source_id));
+}
+
 TEST(UkmRecorderImplTest, GetDocumentToNavigationUrlsMap) {
   base::test::TaskEnvironment task_environment;
   TestUkmRecorderImpl impl;
@@ -982,5 +1060,330 @@ TEST(UkmRecorderImplTest, StoreDownsamplingParametersInReport) {
   EXPECT_THAT(report.downsampling_rates(),
               testing::Contains(MatchesDownsamplingRate(
                   base::HashMetricName("My.OtherEvent"), 30)));
+}
+
+TEST(UkmRecorderImplTest, PruneOldSources) {
+  struct SourceSpec {
+    int64_t raw_id;
+    int created_at_sec;
+  };
+  struct TestCase {
+    const char* name;
+    const char* max_kept_sources;
+    std::vector<SourceSpec> sources;
+    int flush_at_sec;
+    int expected_age_sec;
+    std::vector<int64_t> expected_kept_raw_ids;  // In ascending SourceId order.
+  };
+
+  const GURL kUrl("https://example.com/");
+  const std::vector<TestCase> kCases = {
+      {"Empty", "3", {}, 0, 0, {}},
+      {"BelowLimit", "3", {{1, 0}, {2, 10}}, 20, 0, {1, 2}},
+      {"AtLimit", "3", {{1, 0}, {2, 10}, {3, 20}}, 30, 0, {1, 2, 3}},
+      // K = 7 > M / 2 = 5 with non-monotonic IDs; newest pruned is 80 @ 60s.
+      {"MajorityUnsorted",
+       "3",
+       {{50, 0},
+        {10, 10},
+        {90, 20},
+        {30, 30},
+        {70, 40},
+        {20, 50},
+        {80, 60},
+        {40, 70},
+        {60, 80},
+        {100, 90}},
+       95,
+       35,
+       {40, 60, 100}},
+      // K = 2 < M / 2 = 3 with descending IDs; newest pruned is 50 @ 10s.
+      {"MinorityDescending",
+       "4",
+       {{60, 0}, {50, 10}, {40, 20}, {30, 30}, {20, 40}, {10, 50}},
+       57,
+       47,
+       {10, 20, 30, 40}},
+      // K = 1; single oldest is 30 @ 0s.
+      {"PruneOne",
+       "4",
+       {{30, 0}, {10, 10}, {50, 20}, {20, 30}, {40, 40}},
+       45,
+       45,
+       {10, 20, 40, 50}},
+      // K = M - 1; newest pruned is 20 @ 30s, keeps only 40 @ 40s.
+      {"KeepOne",
+       "1",
+       {{30, 0}, {10, 10}, {50, 20}, {20, 30}, {40, 40}},
+       45,
+       15,
+       {40}},
+      // MaxKeptSources = 0; prunes all, newest pruned is 20 @ 20s.
+      {"PruneAll", "0", {{30, 0}, {10, 10}, {20, 20}}, 32, 12, {}},
+      // Duplicate creation_time straddling K - 1 breaks ties by SourceId:
+      // 50@0s and {20, 30}@10s evicted; 40@10s and 10@20s kept.
+      {"DuplicateTimestampsTieBreak",
+       "2",
+       {{50, 0}, {40, 10}, {20, 10}, {30, 10}, {10, 20}},
+       25,
+       15,
+       {10, 40}},
+  };
+
+  for (const auto& tc : kCases) {
+    SCOPED_TRACE(tc.name);
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        kUkmFeature, {{"MaxKeptSources", tc.max_kept_sources}});
+    base::test::TaskEnvironment task_environment(
+        base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+
+    TestUkmRecorderImpl impl;
+    impl.EnableRecording();
+    impl.UpdateRecording({MSBB});
+
+    int elapsed_sec = 0;
+    for (const auto& src : tc.sources) {
+      ASSERT_GE(src.created_at_sec, elapsed_sec);
+      if (src.created_at_sec > elapsed_sec) {
+        task_environment.FastForwardBy(
+            base::Seconds(src.created_at_sec - elapsed_sec));
+        elapsed_sec = src.created_at_sec;
+      }
+      impl.UpdateSourceURL(
+          ConvertToSourceId(src.raw_id, SourceIdType::NAVIGATION_ID), kUrl);
+    }
+    ASSERT_GE(tc.flush_at_sec, elapsed_sec);
+    if (tc.flush_at_sec > elapsed_sec) {
+      task_environment.FastForwardBy(
+          base::Seconds(tc.flush_at_sec - elapsed_sec));
+    }
+
+    Report report;
+    impl.StoreRecordingsInReport(&report);
+
+    EXPECT_EQ(static_cast<int>(tc.sources.size()), report.sources_size());
+    EXPECT_EQ(static_cast<int>(tc.expected_kept_raw_ids.size()),
+              report.source_counts().deferred_sources());
+    EXPECT_EQ(tc.expected_age_sec,
+              report.source_counts().pruned_sources_age_seconds());
+    std::vector<SourceId> expected_kept_ids;
+    for (int64_t raw_id : tc.expected_kept_raw_ids) {
+      expected_kept_ids.push_back(
+          ConvertToSourceId(raw_id, SourceIdType::NAVIGATION_ID));
+    }
+    std::vector<SourceId> actual_kept_ids;
+    for (const auto& [id, _] : impl.sources_for_testing()) {
+      actual_kept_ids.push_back(id);
+    }
+    EXPECT_EQ(expected_kept_ids, actual_kept_ids);
+  }
+}
+
+TEST(UkmRecorderImplTest,
+     PruneOldSourcesNegativeMaxKeptSourcesFallsBackToDefault) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeatureWithParameters(kUkmFeature,
+                                                  {{"MaxKeptSources", "-1"}});
+  base::test::TaskEnvironment task_environment(
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+
+  TestUkmRecorderImpl impl;
+  impl.EnableRecording();
+  impl.UpdateRecording({MSBB});
+
+  const GURL kUrl("https://example.com/");
+  for (int i = 1; i <= 105; ++i) {
+    impl.UpdateSourceURL(ConvertToSourceId(i, SourceIdType::NAVIGATION_ID),
+                         kUrl);
+    task_environment.FastForwardBy(base::Seconds(1));
+  }
+
+  // Negative MaxKeptSources is rejected by FeatureParam<size_t>, falling back
+  // to the default of 100 (evicting the 5 oldest; newest pruned is #5 at t=4s,
+  // flush at t=105s -> age 101s).
+  Report report;
+  impl.StoreRecordingsInReport(&report);
+  EXPECT_EQ(100, report.source_counts().deferred_sources());
+  EXPECT_EQ(101, report.source_counts().pruned_sources_age_seconds());
+  EXPECT_EQ(100u, impl.sources_for_testing().size());
+  EXPECT_FALSE(impl.sources_for_testing().contains(
+      ConvertToSourceId(5, SourceIdType::NAVIGATION_ID)));
+  EXPECT_TRUE(impl.sources_for_testing().contains(
+      ConvertToSourceId(6, SourceIdType::NAVIGATION_ID)));
+}
+
+TEST(UkmRecorderImplTest, SerializedCountFCPHistogram) {
+  base::test::TaskEnvironment task_environment;
+  base::HistogramTester histogram_tester;
+
+  TestUkmRecorderImpl impl;
+  impl.EnableRecording();
+  impl.UpdateRecording({MSBB});
+  impl.SetSamplingForTesting(1);
+
+  const SourceId source_id = ConvertToSourceId(1, SourceIdType::NAVIGATION_ID);
+  impl.UpdateSourceURL(source_id, GURL("https://example.com/"));
+
+  auto add_entry = [&](SourceId id, uint64_t event_hash, uint64_t metric_hash,
+                       int64_t value) {
+    auto entry = mojom::UkmEntry::New();
+    entry->source_id = id;
+    entry->event_hash = event_hash;
+    entry->metrics[metric_hash] = value;
+    impl.AddEntry(std::move(entry));
+  };
+
+  // Two PageLoad entries with FCP, one without FCP.
+  add_entry(
+      source_id, builders::PageLoad::kEntryNameHash,
+      builders::PageLoad::kPaintTiming_NavigationToFirstContentfulPaintNameHash,
+      100);
+  add_entry(
+      source_id, builders::PageLoad::kEntryNameHash,
+      builders::PageLoad::kPaintTiming_NavigationToFirstContentfulPaintNameHash,
+      101);
+  add_entry(source_id, builders::PageLoad::kEntryNameHash,
+            builders::PageLoad::kNet_CacheBytes2NameHash, 512);
+  // DocumentCreated entry (not serialized) and non-PageLoad entry.
+  add_entry(ConvertToSourceId(2, SourceIdType::NAVIGATION_ID),
+            builders::DocumentCreated::kEntryNameHash,
+            builders::DocumentCreated::kNavigationSourceIdNameHash, source_id);
+  add_entry(source_id, builders::Memory_Experimental::kEntryNameHash,
+            builders::Memory_Experimental::kArrayBufferNameHash, 64);
+
+  Report report;
+  impl.StoreRecordingsInReport(&report);
+
+  EXPECT_EQ(4, report.entries_size());
+  histogram_tester.ExpectUniqueSample("UKM.Entries.SerializedCountFCP", 2, 1);
+}
+
+TEST(UkmRecorderImplTest, RecordNavigationDropsSourceWhenFinalUrlUnsupported) {
+  base::test::TaskEnvironment task_environment;
+  TestUkmRecorderImpl impl;
+  TestUkmObserver observer(&impl);
+  impl.EnableRecording();
+  impl.UpdateRecording({MSBB});
+
+  base::HistogramTester histogram_tester;
+  SourceId source_id = ConvertToSourceId(1, SourceIdType::NAVIGATION_ID);
+  UkmSource::NavigationData data;
+  data.urls = {GURL("https://www.a.com/"), GURL("https://www.b.com/"),
+               GURL("file:///secret.html")};
+
+  impl.RecordNavigation(source_id, data);
+  observer.WaitUpdateSourceURLCallback(source_id, data.urls);
+
+  EXPECT_FALSE(impl.sources_for_testing().contains(source_id));
+  histogram_tester.ExpectUniqueSample(
+      "UKM.Sources.Dropped",
+      static_cast<int>(DroppedDataReason::UNSUPPORTED_URL_SCHEME), 1);
+}
+
+TEST(UkmRecorderImplTest,
+     RecordNavigationDropsSourceWhenFinalUrlIsDisallowedExtension) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(
+      metrics::features::kRestructureMetricsConsentSettings);
+
+  TestUkmRecorderImpl impl;
+  impl.EnableRecording();
+  impl.UpdateRecording({MSBB});
+
+  UkmSource::NavigationData data;
+  data.urls = {GURL("https://www.a.com/"),
+               GURL("chrome-extension://abc/page.html")};
+
+  {
+    base::HistogramTester histogram_tester;
+    SourceId source_id = ConvertToSourceId(1, SourceIdType::NAVIGATION_ID);
+    impl.RecordNavigation(source_id, data);
+
+    EXPECT_FALSE(impl.sources_for_testing().contains(source_id));
+    histogram_tester.ExpectUniqueSample(
+        "UKM.Sources.Dropped",
+        static_cast<int>(DroppedDataReason::EXTENSION_URLS_DISABLED), 1);
+  }
+
+  impl.UpdateRecording({MSBB, EXTENSIONS});
+  impl.SetIsWebstoreExtensionCallback(
+      base::BindRepeating([](std::string_view) { return false; }));
+
+  {
+    base::HistogramTester histogram_tester;
+    SourceId source_id = ConvertToSourceId(2, SourceIdType::NAVIGATION_ID);
+    impl.RecordNavigation(source_id, data);
+
+    EXPECT_FALSE(impl.sources_for_testing().contains(source_id));
+    histogram_tester.ExpectUniqueSample(
+        "UKM.Sources.Dropped",
+        static_cast<int>(DroppedDataReason::EXTENSION_NOT_SYNCED), 1);
+  }
+}
+
+TEST(UkmRecorderImplTest, RecordNavigationFiltersUnsupportedIntermediateUrls) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(
+      metrics::features::kRestructureMetricsConsentSettings);
+
+  TestUkmRecorderImpl impl;
+  impl.EnableRecording();
+  impl.UpdateRecording({MSBB});
+
+  base::HistogramTester histogram_tester;
+  SourceId source_id = ConvertToSourceId(1, SourceIdType::NAVIGATION_ID);
+  GURL allowed_hop("https://www.a.com/");
+  GURL final_url("https://www.b.com/");
+  UkmSource::NavigationData data;
+  // Unsupported scheme, disallowed extension URL (MSBB-only), and empty URL
+  // hops should be stripped without incrementing `UKM.Sources.Dropped`.
+  data.urls = {GURL("file:///local.html"),
+               GURL("chrome-extension://abc/redirect.html"), GURL(),
+               allowed_hop, final_url};
+
+  impl.RecordNavigation(source_id, data);
+
+  ASSERT_TRUE(impl.sources_for_testing().contains(source_id));
+  const UkmSource* source = impl.sources_for_testing().at(source_id).get();
+  EXPECT_THAT(source->urls(), testing::ElementsAre(allowed_hop, final_url));
+  EXPECT_EQ(final_url, source->url());
+  histogram_tester.ExpectTotalCount("UKM.Sources.Dropped", 0);
+}
+
+TEST(UkmRecorderImplTest, RecordNavigationEmptyUrls) {
+  base::test::TaskEnvironment task_environment;
+  TestUkmRecorderImpl impl;
+  TestUkmObserver observer(&impl);
+  impl.EnableRecording();
+  impl.UpdateRecording({MSBB});
+
+  base::HistogramTester histogram_tester;
+  SourceId source_id = ConvertToSourceId(1, SourceIdType::NAVIGATION_ID);
+  UkmSource::NavigationData data;
+
+  impl.RecordNavigation(source_id, data);
+  observer.WaitUpdateSourceURLCallback(source_id, {});
+
+  EXPECT_FALSE(impl.sources_for_testing().contains(source_id));
+  histogram_tester.ExpectTotalCount("UKM.Sources.Dropped", 0);
+}
+
+TEST(UkmRecorderImplTest, RecordNavigationDisabledRecordsDroppedOnce) {
+  TestUkmRecorderImpl impl;
+  impl.DisableRecording();
+
+  base::HistogramTester histogram_tester;
+  SourceId source_id = ConvertToSourceId(1, SourceIdType::NAVIGATION_ID);
+  UkmSource::NavigationData data;
+  data.urls = {GURL("https://www.a.com/"), GURL("https://www.b.com/"),
+               GURL("https://www.c.com/")};
+
+  impl.RecordNavigation(source_id, data);
+
+  EXPECT_FALSE(impl.sources_for_testing().contains(source_id));
+  histogram_tester.ExpectUniqueSample(
+      "UKM.Sources.Dropped",
+      static_cast<int>(DroppedDataReason::RECORDING_DISABLED), 1);
 }
 }  // namespace ukm

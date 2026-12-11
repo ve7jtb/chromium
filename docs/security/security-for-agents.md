@@ -114,14 +114,21 @@ meant to be exposed to Javascript.
 There are a few different possible build configurations of Chromium or of V8.
 The three that are most relevant for security purposes are:
 
-* "Release", which means `is_asan=false is_debug=false` in args.gn
+* "Release", which means `is_asan=false is_debug=false dcheck_always_on=false`
+  in args.gn
 * "DCHECK", which means
   `is_asan=false is_debug=false dcheck_always_on=false v8_dcheck_always_on=true`
   in args.gn
-* "ASAN", which means `is_asan=true is_debug=false` in args.gn
+* "ASAN", which means `is_asan=true is_debug=false dcheck_always_on=false` in
+  args.gn
 
-We do not build `chrome` or `d8` with `is_debug=true`; do not use or require
-`is_debug=true` in your reports.
+Always set `dcheck_always_on=false` yourself. In a build that is not an official
+build it defaults to `true`, which turns on DCHECKs in both Chromium and V8.
+
+We do not build `chrome` or `d8` with `is_debug=true`, and we do not build ASAN
+with DCHECKs on. Do not use or require either in your reports. A DCHECK failure
+that you only see on an ASAN build or an `is_debug=true` build cannot be
+reproduced automatically; reproduce it on the DCHECK build first.
 
 There are several different ways that invariants in Chromium and V8 are
 enforced. The CHECK macro enforces an invariant even in release builds, and the
@@ -355,6 +362,8 @@ the suggested fix or one detail of the report.
 
 ## Forbidden Command-Line Flags
 
+### Flags that turn off the sandbox
+
 Never use a flag that turns off the Chromium sandbox, for all processes or for
 only some of them, when you look for, reproduce, or report a bug. These flags
 are not allowed:
@@ -378,8 +387,23 @@ sandbox on before you report it.
 A vulnerability report that uses any of these flags is either closed
 automatically as "Won't Fix" or gets a much lower priority.
 
+### Flags that select SwiftShader
+
+Never use a flag that makes Chromium render with SwiftShader when you look for,
+reproduce, or report a bug. These flags are not allowed:
+
+* `--use-angle=swiftshader`
+* `--use-angle=swiftshader-webgl`
+* `--use-vulkan=swiftshader`
+* `--enable-unsafe-swiftshader`
+
+If you believe the bug is real, remove the flag and reproduce the bug without
+SwiftShader before you report it.
+
+### Checking your flags
+
 The [`vuln-report-check`](../../agents/skills/vuln-report-check/SKILL.md) skill
-fails a `repro.json` whose `flags` list contains any of these flags.
+fails a `repro.json` whose `flags` list contains any flag in this section.
 
 ## Reporting Bugs
 

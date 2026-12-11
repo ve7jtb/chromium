@@ -1414,7 +1414,7 @@ chromium-metrics-reviews@google.com.
 
     Note: The SRP judgement was changed to `google_util::IsGoogleSearchUrl()` in
     2026-09, so that this histogram is comparable with
-    PreloadServingMetrics.*.SRP. It was
+    PreloadServingMetrics.UsedInstantLoad.*.ToSRP. It was
     `page_load_metrics::IsGoogleSearchResultUrl()` before, which uses slightly
     different criteria. The data is not comparable across the boundary.
   </summary>
@@ -3245,7 +3245,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Navigation.{TracedMethod}" units="ms"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>rakina@chromium.org</owner>
   <owner>chrome-security-architecture@google.com</owner>
   <summary>

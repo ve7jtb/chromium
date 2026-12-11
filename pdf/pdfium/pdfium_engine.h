@@ -53,6 +53,7 @@
 #include "third_party/pdfium/public/fpdfview.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/core/SkColor.h"
+#include "ui/base/mojom/window_open_disposition.mojom-forward.h"
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/point_f.h"
@@ -164,19 +165,25 @@ class PDFiumEngine : public DocumentLoader::Client,
   // Exposed for testing.
   enum class FocusElementType { kNone, kDocument, kPage };
 
-  // A word in the document's text and where it is drawn on screen.
-  struct WordInfo {
-    std::u16string text;
-
-    // The PostScript name of the font the word starts in, without a subset
-    // tag. Can be empty, and need not name a font this system has.
+  // The font that some of the document's text starts in, and where that text
+  // starts on screen.
+  struct TextPlacement {
+    // The PostScript name of the font, without a subset tag. Can be empty, and
+    // need not name a font this system has.
     std::string font_name;
 
     // The size of that font on screen, in device pixels.
     float font_size = 0;
 
-    // The left end of the word's baseline, in device coordinates.
+    // The left end of the baseline of the text's first line, in device
+    // coordinates.
     gfx::PointF baseline_origin;
+  };
+
+  // Some of the document's text and where it is drawn on screen.
+  struct TextInfo {
+    std::u16string text;
+    TextPlacement placement;
   };
 
   // Named destination in a document.
@@ -329,7 +336,12 @@ class PDFiumEngine : public DocumentLoader::Client,
   // no word there. This is the word that a double click at `point` selects,
   // but this does not change the selection. `point` must be in device
   // coordinates. Virtual to support testing.
-  virtual std::optional<WordInfo> GetWordAtPoint(const gfx::PointF& point);
+  virtual std::optional<TextInfo> GetWordAtPoint(const gfx::PointF& point);
+
+  // Returns the placement of the start of the selected text, or nullopt if no
+  // text is selected or there is no non-empty screen rect for it. Virtual to
+  // support testing.
+  virtual std::optional<TextPlacement> GetSelectionPlacement();
 
   // Checks the permissions associated with this document.
   virtual bool HasPermission(DocumentPermission permission) const;
@@ -420,6 +432,20 @@ class PDFiumEngine : public DocumentLoader::Client,
   void MoveRangeSelectionExtent(const gfx::Point& extent);
 
   void SetSelectionBase(const gfx::Point& base);
+
+  // Highlights the text between `start` and `end` in the selection color,
+  // without changing the selection, and replaces any previous block highlight.
+  // The highlight includes the character at the earlier index, but not the
+  // character at the later one. If `start` comes after `end`, the result is
+  // the same as if they were swapped. If `start` equals `end`, clears the block
+  // highlight, like `ClearBlockHighlight()`. Does nothing if either index is
+  // out of bounds. Used by Reading mode to show the whole blocks (e.g.
+  // paragraphs) that contain the selection when a PDF is translated.
+  virtual void SetBlockHighlight(const PageCharacterIndex& start,
+                                 const PageCharacterIndex& end);
+
+  // Removes the block highlight, if any.
+  virtual void ClearBlockHighlight();
 
   std::optional<Selection> GetSelection() const;
 
@@ -794,7 +820,7 @@ class PDFiumEngine : public DocumentLoader::Client,
     std::vector<gfx::Rect> GetVisibleChangeRects() const override;
   };
 
-  // Tracks and invalidates text fragment highlight changes.
+  // Tracks and invalidates text fragment and block highlight changes.
   class HighlightChangeInvalidator : public ChangeInvalidator {
    public:
     explicit HighlightChangeInvalidator(PDFiumEngine* engine);
@@ -1002,6 +1028,10 @@ class PDFiumEngine : public DocumentLoader::Client,
 
   bool ExtendSelection(const PointData& point_data);
 
+  // Returns the placement of the start of `range`, or nullopt if there is no
+  // non-empty screen rect for `range`.
+  std::optional<TextPlacement> GetTextPlacement(const PDFiumRange& range);
+
   // Returns whether the text selection was extended to `index`.
   bool ExtendSelectionByChar(const PageCharacterIndex& index);
 
@@ -1196,7 +1226,7 @@ class PDFiumEngine : public DocumentLoader::Client,
   // Returns false if `area` is not a link.
   bool NavigateToLinkDestination(PDFiumPage::Area area,
                                  const PDFiumPage::LinkTarget& target,
-                                 WindowOpenDisposition disposition);
+                                 ui::mojom::WindowOpenDisposition disposition);
 
   // IFSDK_PAUSE callbacks
   static FPDF_BOOL Pause_NeedToPauseNow(IFSDK_PAUSE* param);
@@ -1205,6 +1235,11 @@ class PDFiumEngine : public DocumentLoader::Client,
   // text range in `selection_`.
   void SetSelection(const PageCharacterIndex& selection_start_index,
                     const PageCharacterIndex& selection_end_index);
+
+  // Returns the per-page ranges of the text from `start` to `end`, which may
+  // be in either order. Both indices must be in bounds.
+  std::vector<PDFiumRange> GetRangesBetween(const PageCharacterIndex& start,
+                                            const PageCharacterIndex& end);
 
   void SaveSelection();
   void RestoreSelection();
@@ -1544,6 +1579,11 @@ class PDFiumEngine : public DocumentLoader::Client,
 
   // Text fragments or URL `#search=` matches to highlight on the PDF.
   std::vector<PDFiumRange> text_fragment_highlights_;
+
+  // The text highlighted by `SetBlockHighlight()`, drawn in the selection
+  // color. Where this overlaps `text_fragment_highlights_`, the overlap is
+  // drawn in the selection color, not the text fragment color.
+  std::vector<PDFiumRange> block_highlights_;
 
 #if BUILDFLAG(ENABLE_PDF_INK2)
   // Map of zero-based page indices with Ink edits to page unload preventers.

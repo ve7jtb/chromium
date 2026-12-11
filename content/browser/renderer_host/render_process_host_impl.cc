@@ -102,6 +102,7 @@
 #include "content/browser/code_cache/generated_code_cache_context.h"
 #include "content/browser/compositor/surface_utils.h"
 #include "content/browser/cpu_performance/cpu_performance.h"
+#include "content/browser/devtools/render_frame_devtools_agent_host.h"
 #include "content/browser/field_trial_recorder.h"
 #include "content/browser/field_trial_synchronizer.h"
 #include "content/browser/file_system/file_system_manager_impl.h"
@@ -151,7 +152,6 @@
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/child_process_host.h"
 #include "content/public/browser/content_browser_client.h"
-#include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/gpu_client.h"
 #include "content/public/browser/isolated_context_util.h"
@@ -589,13 +589,13 @@ bool IsBelowReuseResourceThresholds(RenderProcessHost* host,
       [&main_frame_count, &total_frame_count,
        &devtools_attached](RenderFrameHost* render_frame_host) {
         ++total_frame_count;
-        if (static_cast<RenderFrameHostImpl*>(render_frame_host)
-                ->IsOutermostMainFrame()) {
+        auto* rfh_impl = static_cast<RenderFrameHostImpl*>(render_frame_host);
+        if (rfh_impl->IsOutermostMainFrame()) {
           ++main_frame_count;
         }
 
-        if (DevToolsAgentHost::GetForId(
-                render_frame_host->GetDevToolsFrameToken().ToString())) {
+        if (auto* agent_host = RenderFrameDevToolsAgentHost::GetFor(rfh_impl);
+            agent_host && agent_host->IsAttached()) {
           devtools_attached = true;
         }
       });
@@ -2043,6 +2043,12 @@ bool RenderProcessHostImpl::Init() {
     InitializeChannelProxy();
   }
 
+  // Create and send the shared memory regions here rather than when the host
+  // is constructed: hosts that are never launched (e.g. for tabs restored in
+  // the background) would otherwise each hold several file descriptors, which
+  // can exhaust RLIMIT_NOFILE when restoring large sessions.
+  InitializeSharedMemoryRegionsOnceChannelIsUp();
+
   base::TimeTicks gpu_channel_request_start_time;
   if (ShouldSendGpuChannelEarly()) {
     gpu_channel_request_start_time = base::TimeTicks::Now();
@@ -2355,7 +2361,6 @@ void RenderProcessHostImpl::InitializeChannelProxy() {
     pause_channel_on_init_time_ = base::TimeTicks::Now();
     channel_->Pause();
   }
-  InitializeSharedMemoryRegionsOnceChannelIsUp();
 
   // Must register after binding `child_process_`.
   if (!run_renderer_in_process()) {
@@ -2369,25 +2374,35 @@ void RenderProcessHostImpl::InitializeChannelProxy() {
 }
 
 void RenderProcessHostImpl::InitializeSharedMemoryRegionsOnceChannelIsUp() {
-  // It's possible for InitializeChannelProxy() to be called multiple times for
-  // the same host (e.g. from AgentSchedulingGroupHost::RenderProcessExited()).
-  // In that case, we only need to resend the read-only memory region.
+  // Init() can be called multiple times for the same host (e.g. to relaunch
+  // the renderer after a crash). In that case, only the read-only memory region
+  // needs to be resent.
   if (!last_foreground_time_region_.has_value()) {
     last_foreground_time_region_ =
         base::AtomicSharedMemory<base::TimeTicks>::Create(
             applied_priority_.is_background() ? base::TimeTicks()
                                               : base::TimeTicks::Now());
-    // TODO(https://crbug.com/526542975): CHECK-exclusion: Convert to CHECK once
-    // we are sure this isn't hit.
-    DCHECK(last_foreground_time_region_.has_value());
+    if (!last_foreground_time_region_.has_value()) {
+      // Creation can fail when the browser runs out of file descriptors (e.g.
+      // while restoring a very large session). The region is only used to
+      // label renderer metrics as best-effort, and the renderer treats a
+      // missing region as "never backgrounded", so continue without it. The
+      // next Init() tries again.
+      return;
+    }
   }
 
   // The RenderProcessHostImpl can be reused to host a new renderer process
   // (such as when recovering from a renderer crash). Need to transfer
   // duplicates of all handles in case this happens, so that the original
   // handles can be shared again with the new process.
-  renderer_interface_->TransferSharedLastForegroundTime(
-      last_foreground_time_region_->DuplicateReadOnlyRegion());
+  base::ReadOnlySharedMemoryRegion read_only_region =
+      last_foreground_time_region_->DuplicateReadOnlyRegion();
+  // Duplicating the handle can fail for the same reason as above.
+  if (read_only_region.IsValid()) {
+    renderer_interface_->TransferSharedLastForegroundTime(
+        std::move(read_only_region));
+  }
 }
 
 void RenderProcessHostImpl::ResetChannelProxy() {
@@ -3220,6 +3235,9 @@ void RenderProcessHostImpl::RegisterRenderFrameHost(
   rfh->SetPrerenderStateChangedCallback(base::BindRepeating(
       &RenderProcessHostImpl::OnRenderFrameHostPrerenderStateChanged,
       instance_weak_factory_.GetWeakPtr()));
+  rfh->SetPrewarmedSpeculativeStateChangedCallback(base::BindRepeating(
+      &RenderProcessHostImpl::OnRenderFrameHostPrewarmedSpeculativeStateChanged,
+      instance_weak_factory_.GetWeakPtr()));
 }
 
 void RenderProcessHostImpl::UnregisterRenderFrameHost(
@@ -3230,6 +3248,7 @@ void RenderProcessHostImpl::UnregisterRenderFrameHost(
   DCHECK(render_frame_host_id_set_.contains(render_frame_host_id));
   render_frame_host_id_set_.erase(render_frame_host_id);
   prerendering_frame_host_id_set_.erase(render_frame_host_id);
+  prewarmed_speculative_frame_host_id_set_.erase(render_frame_host_id);
   if (is_outermost_main_frame) {
     CHECK_NE(outermost_main_frame_count_, 0u);
     --outermost_main_frame_count_;
@@ -3252,9 +3271,23 @@ void RenderProcessHostImpl::OnRenderFrameHostPrerenderStateChanged(
     bool is_prerendering) {
   CHECK(render_frame_host_id_set_.contains(render_frame_host_id));
   if (is_prerendering) {
+    CHECK(!prewarmed_speculative_frame_host_id_set_.contains(
+        render_frame_host_id));
     prerendering_frame_host_id_set_.insert(render_frame_host_id);
   } else {
     prerendering_frame_host_id_set_.erase(render_frame_host_id);
+  }
+}
+
+void RenderProcessHostImpl::OnRenderFrameHostPrewarmedSpeculativeStateChanged(
+    const GlobalRenderFrameHostId& render_frame_host_id,
+    bool is_prewarmed_speculative) {
+  CHECK(render_frame_host_id_set_.contains(render_frame_host_id));
+  if (is_prewarmed_speculative) {
+    CHECK(!prerendering_frame_host_id_set_.contains(render_frame_host_id));
+    prewarmed_speculative_frame_host_id_set_.insert(render_frame_host_id);
+  } else {
+    prewarmed_speculative_frame_host_id_set_.erase(render_frame_host_id);
   }
 }
 
@@ -3376,10 +3409,11 @@ bool RenderProcessHostImpl::TakeStoredDataForFrameToken(
     int32_t& new_routing_id,
     base::UnguessableToken& devtools_frame_token,
     blink::DocumentToken& document_token,
+    base::UnguessableToken& devtools_navigation_token,
     std::unique_ptr<base::UnguessableToken>& sandbox_origin_token) {
   return widget_helper_->TakeStoredDataForFrameToken(
       frame_token, new_routing_id, devtools_frame_token, document_token,
-      sandbox_origin_token);
+      devtools_navigation_token, sandbox_origin_token);
 }
 
 void RenderProcessHostImpl::AddObserver(RenderProcessHostObserver* observer) {
@@ -5278,6 +5312,29 @@ bool RenderProcessHostImpl::HasWarmLockedProcess(
 }
 
 // static
+bool RenderProcessHostImpl::IsReusableWarmLockedProcess(
+    RenderProcessHost* host,
+    const IsolationContext& isolation_context,
+    const SiteInfo& site_info,
+    ProcessReusePolicy process_reuse_policy) {
+  CHECK(host);
+  if (!ShouldTrackProcessForSite(site_info) ||
+      !SiteProcessCountTracker::IsLockedProcessEligibleForReuse(
+          host, isolation_context, site_info, process_reuse_policy)) {
+    return false;
+  }
+
+  for (SiteProcessCountTracker* tracker : GetWarmProcessTrackers(
+           host->GetBrowserContext(), process_reuse_policy)) {
+    if (tracker->Contains(site_info, host->GetID())) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+// static
 bool RenderProcessHostImpl::ShouldDelayProcessShutdown() {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   return true;
@@ -5863,6 +5920,8 @@ void RenderProcessHostImpl::ProcessDied(
 
   child_process_launcher_.reset();
   renderer_process_security_state_.reset();
+  metrics_memory_region_.reset();
+  metrics_allocator_.reset();
   is_dead_ = true;
   // Make sure no IPCs or mojo calls from the old process get dispatched after
   // it has died.
@@ -6250,13 +6309,17 @@ void RenderProcessHostImpl::UpdateControllerServiceWorkerProcessPriority() {
 }
 
 void RenderProcessHostImpl::SendProcessStateToRenderer() {
-  // `std::memory_order_relaxed` is sufficient as the recipient only reads the
-  // latest TimeTicks value it sees and doesn't depend on it reflecting anything
-  // about the state of other memory.
-  last_foreground_time_region_->WritableRef().store(
-      applied_priority_.is_background() ? base::TimeTicks()
-                                        : base::TimeTicks::Now(),
-      std::memory_order_relaxed);
+  // The region is created in Init(), so it may not exist yet when the renderer
+  // runs in-process, or at all if creating it failed.
+  if (last_foreground_time_region_.has_value()) {
+    // `std::memory_order_relaxed` is sufficient as the recipient only reads the
+    // latest TimeTicks value it sees and doesn't depend on it reflecting
+    // anything about the state of other memory.
+    last_foreground_time_region_->WritableRef().store(
+        applied_priority_.is_background() ? base::TimeTicks()
+                                          : base::TimeTicks::Now(),
+        std::memory_order_relaxed);
+  }
 
   base::Process::Priority priority = applied_priority_.GetProcessPriority();
   mojom::RenderProcessVisibleState visible_state =
@@ -6695,12 +6758,16 @@ void RenderProcessHostImpl::GetBoundInterfacesForTesting(
 }
 
 bool RenderProcessHostImpl::IsOnlyHostingPrerenderedFramesOrEmpty() {
-  return prerendering_frame_host_id_set_.size() ==
+  return prerendering_frame_host_id_set_.size() +
+             prewarmed_speculative_frame_host_id_set_.size() ==
          render_frame_host_id_set_.size();
 }
 
 bool RenderProcessHostImpl::HasLoadingFrames() const {
   for (const auto& rfh_id : render_frame_host_id_set_) {
+    if (prewarmed_speculative_frame_host_id_set_.contains(rfh_id)) {
+      continue;
+    }
     RenderFrameHostImpl* rfh = RenderFrameHostImpl::FromID(rfh_id);
     if (rfh && ((rfh->IsOutermostMainFrame() &&
                  !rfh->has_committed_any_navigation()) ||

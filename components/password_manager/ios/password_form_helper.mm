@@ -6,11 +6,15 @@
 
 #import <stddef.h>
 
+#import <optional>
+#import <string>
+
 #import "base/debug/crash_logging.h"
 #import "base/debug/dump_without_crashing.h"
 #import "base/feature_list.h"
 #import "base/functional/bind.h"
 #import "base/memory/raw_ptr.h"
+#import "base/memory/weak_ptr.h"
 #import "base/metrics/histogram_functions.h"
 #import "base/metrics/histogram_macros.h"
 #import "base/strings/string_number_conversions.h"
@@ -24,6 +28,7 @@
 #import "components/autofill/ios/browser/autofill_util.h"
 #import "components/autofill/ios/common/features.h"
 #import "components/autofill/ios/common/field_data_manager_factory_ios.h"
+#import "components/password_manager/core/browser/password_manager_interface.h"
 #import "components/password_manager/ios/account_select_fill_data.h"
 #import "components/password_manager/ios/ios_password_manager_driver.h"
 #import "components/password_manager/ios/ios_password_manager_driver_factory.h"
@@ -52,6 +57,44 @@ namespace password_manager {
 const char kHostFrameKey[] = "host_frame";
 
 }  // namespace password_manager
+
+namespace {
+
+// Parses the JS result from `passwords.fillPasswordFormWithGeneratedPassword`,
+// updates `field_data_manager` for filled fields, and returns whether the fill
+// succeeded.
+bool HandleGeneratedPasswordFillResult(
+    const base::Value* result,
+    FieldRendererId new_password_identifier,
+    FieldRendererId confirm_password_identifier,
+    NSString* generated_password,
+    autofill::FieldDataManager* field_data_manager) {
+  if (!result || !result->is_dict()) {
+    return false;
+  }
+
+  std::optional<bool> did_fill_new_password =
+      result->GetDict().FindBool("didFillNewPassword");
+  std::optional<bool> did_fill_confirm_password =
+      result->GetDict().FindBool("didFillConfirmPassword");
+  if (!did_fill_new_password || !did_fill_confirm_password ||
+      !*did_fill_new_password || !new_password_identifier) {
+    return false;
+  }
+
+  const std::u16string password = SysNSStringToUTF16(generated_password);
+  field_data_manager->UpdateFieldDataMap(
+      new_password_identifier, password,
+      FieldPropertiesFlags::kAutofilledOnUserTrigger);
+  if (*did_fill_confirm_password && confirm_password_identifier) {
+    field_data_manager->UpdateFieldDataMap(
+        confirm_password_identifier, password,
+        FieldPropertiesFlags::kAutofilledOnUserTrigger);
+  }
+  return true;
+}
+
+}  // namespace
 
 @interface PasswordFormHelper ()
 
@@ -188,28 +231,37 @@ const char kHostFrameKey[] = "host_frame";
 - (void)findPasswordFormsInFrame:(web::WebFrame*)frame
                completionHandler:
                    (void (^)(const std::vector<FormData>&))completionHandler {
-  if (!_webState) {
-    completionHandler({});
+  if (!_webState || !frame) {
+    if (completionHandler) {
+      completionHandler({});
+    }
     return;
   }
 
   std::optional<GURL> pageURL = _webState->GetLastCommittedURLIfTrusted();
   if (!pageURL) {
-    completionHandler({});
+    if (completionHandler) {
+      completionHandler({});
+    }
     return;
   }
 
   __weak PasswordFormHelper* weakSelf = self;
+  base::WeakPtr<web::WebFrame> weakFrame = frame->AsWeakPtr();
   password_manager::PasswordManagerJavaScriptFeature::GetInstance()
-      ->FindPasswordFormsInFrame(
-          frame, base::BindOnce(^(NSString* JSONString) {
-            std::vector<FormData> forms;
-            [weakSelf getPasswordForms:&forms
-                              fromJSON:JSONString
-                               pageURL:*pageURL
-                                 frame:frame];
-            completionHandler(forms);
-          }));
+      ->FindPasswordFormsInFrame(frame, base::BindOnce(^(NSString* JSONString) {
+                                   std::vector<FormData> forms;
+                                   if (weakFrame && JSONString) {
+                                     [weakSelf
+                                         getPasswordForms:&forms
+                                                 fromJSON:JSONString
+                                                  pageURL:*pageURL
+                                                    frame:weakFrame.get()];
+                                   }
+                                   if (completionHandler) {
+                                     completionHandler(forms);
+                                   }
+                                 }));
 }
 
 - (void)fillPasswordForm:(FormRendererId)formIdentifier
@@ -226,22 +278,14 @@ const char kHostFrameKey[] = "host_frame";
       ->FillPasswordForm(
           frame, formIdentifier, newPasswordIdentifier,
           confirmPasswordIdentifier, generatedPassword,
-          base::BindOnce(
-              ^(BOOL success) {
-                if (success) {
-                  fieldDataManager->UpdateFieldDataMap(
-                      newPasswordIdentifier,
-                      SysNSStringToUTF16(generatedPassword),
-                      FieldPropertiesFlags::kAutofilledOnUserTrigger);
-                  fieldDataManager->UpdateFieldDataMap(
-                      confirmPasswordIdentifier,
-                      SysNSStringToUTF16(generatedPassword),
-                      FieldPropertiesFlags::kAutofilledOnUserTrigger);
-                }
-                if (completionHandler) {
-                  completionHandler(success);
-                }
-              }));
+          base::BindOnce(^(const base::Value* result) {
+            const bool success = HandleGeneratedPasswordFillResult(
+                result, newPasswordIdentifier, confirmPasswordIdentifier,
+                generatedPassword, fieldDataManager.get());
+            if (completionHandler) {
+              completionHandler(success);
+            }
+          }));
 }
 
 // Handles the result from filling with fill data. Returns YES if the fill
@@ -275,13 +319,15 @@ const char kHostFrameKey[] = "host_frame";
   // are false to avoid skewing the PasswordManager.FillingAssistance histogram.
   // This is the status quo with how the field data used to be updated, before
   // crrev.com/c/5494354.
+  password_manager::PasswordManagerInterface* passwordManager =
+      driver ? driver->GetPasswordManager() : nullptr;
   if (fillData.username_element_id && success) {
     manager->UpdateFieldDataMap(fillData.username_element_id,
                                 fillData.username_value,
                                 FieldPropertiesFlags::kAutofilledOnUserTrigger);
 
-    if (*did_fill_username) {
-      driver->GetPasswordManager()->UpdateStateOnUserInput(
+    if (*did_fill_username && passwordManager) {
+      passwordManager->UpdateStateOnUserInput(
           driver, *manager, fillData.form_id, fillData.username_element_id,
           fillData.username_value);
     }
@@ -290,8 +336,8 @@ const char kHostFrameKey[] = "host_frame";
     manager->UpdateFieldDataMap(fillData.password_element_id,
                                 fillData.password_value,
                                 FieldPropertiesFlags::kAutofilledOnUserTrigger);
-    if (*did_fill_password) {
-      driver->GetPasswordManager()->UpdateStateOnUserInput(
+    if (*did_fill_password && passwordManager) {
+      passwordManager->UpdateStateOnUserInput(
           driver, *manager, fillData.form_id, fillData.password_element_id,
           fillData.password_value);
     }
@@ -349,26 +395,32 @@ const char kHostFrameKey[] = "host_frame";
     return;
   }
 
+  if (!frame) {
+    completionHandler(NO, FormData());
+    return;
+  }
+
   std::optional<GURL> pageURL = _webState->GetLastCommittedURLIfTrusted();
   if (!pageURL) {
     completionHandler(NO, FormData());
     return;
   }
 
-  url::Origin frame_origin = frame->GetSecurityOrigin();
-
-  const scoped_refptr<autofill::FieldDataManager> fieldDataManager =
-      autofill::FieldDataManagerFactoryIOS::GetRetainable(frame);
-
-  std::string frame_id = frame->GetFrameId();
+  base::WeakPtr<web::WebFrame> weakFrame = frame->AsWeakPtr();
   password_manager::PasswordManagerJavaScriptFeature::GetInstance()
       ->ExtractForm(
           frame, formIdentifier, base::BindOnce(^(NSString* jsonString) {
-            if (std::optional<FormData> formData = JsonStringToFormData(
-                    jsonString, *pageURL, frame_origin, frame->GetUrl(),
-                    *fieldDataManager, frame_id)) {
-              completionHandler(YES, *formData);
-              return;
+            if (weakFrame && jsonString) {
+              autofill::FieldDataManager* fieldDataManager =
+                  autofill::FieldDataManagerFactoryIOS::FromWebFrame(
+                      weakFrame.get());
+              if (std::optional<FormData> formData = JsonStringToFormData(
+                      jsonString, *pageURL, weakFrame->GetSecurityOrigin(),
+                      weakFrame->GetUrl(), *fieldDataManager,
+                      weakFrame->GetFrameId())) {
+                completionHandler(YES, *formData);
+                return;
+              }
             }
             completionHandler(NO, FormData());
           }));
@@ -377,6 +429,10 @@ const char kHostFrameKey[] = "host_frame";
 - (void)updateFieldDataOnUserInput:(autofill::FieldRendererId)field_id
                            inFrame:(web::WebFrame*)frame
                         inputValue:(NSString*)value {
+  if (!frame) {
+    return;
+  }
+
   autofill::FieldDataManager* fieldDataManager =
       autofill::FieldDataManagerFactoryIOS::FromWebFrame(frame);
 

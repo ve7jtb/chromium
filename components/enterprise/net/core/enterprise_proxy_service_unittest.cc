@@ -4,13 +4,16 @@
 
 #include "components/enterprise/net/core/enterprise_proxy_service.h"
 
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/scoped_observation.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
@@ -21,6 +24,7 @@
 #include "base/test/task_environment.h"
 #include "base/test/test_future.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "components/enterprise/browser/identifiers/profile_id_service.h"
 #include "components/enterprise/net/core/auth_scope_metadata.h"
 #include "components/enterprise/net/core/enterprise_network_auth_service.h"
@@ -31,6 +35,7 @@
 #include "components/language/core/browser/pref_names.h"
 #include "components/policy/core/common/policy_logger.h"
 #include "components/prefs/pref_registry_simple.h"
+#include "components/prefs/scoped_user_pref_update.h"
 #include "components/prefs/testing_pref_service.h"
 #include "components/proxy_config/dynamic_routing_overlay_provider.h"
 #include "components/signin/public/identity_manager/identity_test_environment.h"
@@ -215,7 +220,8 @@ class EnterpriseProxyServiceTest : public testing::Test {
     identity_test_env_.WaitForRefreshTokensLoaded();
     auth_service_ = std::make_unique<EnterpriseNetworkAuthService>(
         identity_test_env_.identity_manager(), &pref_service_,
-        &profile_id_service_, version_info::Channel::UNKNOWN);
+        &profile_id_service_, version_info::Channel::UNKNOWN,
+        base::NullCallback(), is_isolated_mode_);
   }
 
   void TearDown() override {
@@ -231,12 +237,13 @@ class EnterpriseProxyServiceTest : public testing::Test {
     return future.Take();
   }
 
-  void SetUpPrimaryAccount(const std::string& email = "user@managed.com") {
+  void SetUpPrimaryAccount(const std::string& email = "user@managed.com",
+                           const std::string& hosted_domain = "managed.com") {
     AccountInfo account_info = identity_test_env_.MakePrimaryAccountAvailable(
         email, signin::ConsentLevel::kSignin);
     identity_test_env_.SimulateSuccessfulFetchOfAccountInfo(
         account_info.GetAccountId(), account_info.GetEmail(),
-        account_info.GetGaiaId(), "managed.com", "Full Name", "Given Name",
+        account_info.GetGaiaId(), hosted_domain, "Full Name", "Given Name",
         "en-US", "picture_url");
   }
 
@@ -264,6 +271,45 @@ class EnterpriseProxyServiceTest : public testing::Test {
     pref_service_.SetList(kProxyProvisioningDomains, std::move(policy_domains));
   }
 
+  void SimulatePvdResponsesAndWait(
+      std::initializer_list<std::pair<std::string_view, std::string_view>>
+          domain_responses) {
+    ASSERT_TRUE(base::test::RunUntil(
+        [&]() { return service_->IsRefreshInProgress(); }));
+    for (const auto& [domain, json] : domain_responses) {
+      ASSERT_TRUE(test_url_loader_factory_.SimulateResponseForPendingRequest(
+          "https://" + std::string(domain) + "/.well-known/pvd",
+          std::string(json)));
+    }
+    ASSERT_TRUE(base::test::RunUntil(
+        [&]() { return !service_->IsRefreshInProgress(); }));
+  }
+
+  void SeedCachedConfigForDomain(const std::string& domain_id,
+                                 const std::string& pvd_json,
+                                 bool use_oauth = true) {
+    std::optional<ProvisioningDomainConfig> parsed_policy =
+        ParseProxyProvisioningDomainPolicy(
+            CreateDomainPolicyEntry(domain_id, use_oauth));
+    ASSERT_TRUE(parsed_policy.has_value());
+    const std::string policy_hash = ComputePolicyHash(*parsed_policy);
+    ASSERT_FALSE(policy_hash.empty());
+
+    std::optional<ProvisioningDomainProxyConfig> parsed_config =
+        ParseProvisioningDomainConfig(pvd_json);
+    ASSERT_TRUE(parsed_config.has_value());
+
+    base::DictValue cached_domain_dict;
+    cached_domain_dict.Set("policy_hash", policy_hash);
+    cached_domain_dict.Set("policy",
+                           ProvisioningDomainConfigToDict(*parsed_policy));
+    cached_domain_dict.Set("fetched_config",
+                           ProvisioningDomainProxyConfigToDict(*parsed_config));
+    ScopedDictPrefUpdate update(&pref_service_,
+                                kProvisioningDomainProxyConfigs);
+    update->Set(policy_hash, std::move(cached_domain_dict));
+  }
+
   base::test::TaskEnvironment task_environment_;
   net::RecordingNetLogObserver net_log_observer_;
   std::unique_ptr<net::test::MockNetworkChangeNotifier>
@@ -278,6 +324,8 @@ class EnterpriseProxyServiceTest : public testing::Test {
   std::unique_ptr<ScopedExtraAllowedDomainsForTesting> scoped_allowed_domains_;
   // User agent passed to the service by `CreateService()`.
   std::optional<std::string> user_agent_;
+  // Whether the service represents an enterprise isolated mode profile.
+  bool is_isolated_mode_ = false;
 };
 
 TEST_F(EnterpriseProxyServiceTest, InitializesAndRegistersPrefs) {
@@ -804,6 +852,162 @@ TEST_F(EnterpriseProxyServiceTest,
   EXPECT_FALSE(service_->IsRefreshInProgress());
   EXPECT_FALSE(service_->GetDynamicRoutingConfig().is_update_in_progress);
   EXPECT_EQ(1u, service_->GetDynamicRoutingConfig().routing_rules.size());
+}
+
+TEST_F(EnterpriseProxyServiceTest,
+       HasDomainsPendingInitialRulesTracksMultiDomainProgress) {
+  CreateService();
+  EXPECT_FALSE(service_->HasDomainsPendingInitialRules());
+
+  // Seed cached rules for `kTestDomain1` only.
+  SetPolicyDomains({kTestDomain1});
+  EXPECT_TRUE(service_->HasDomainsPendingInitialRules());
+  ASSERT_EQ(1, test_url_loader_factory_.NumPending());
+  ASSERT_TRUE(test_url_loader_factory_.SimulateResponseForPendingRequest(
+      "https://domain1.example.com/.well-known/pvd", kValidPvdJson1));
+  ASSERT_FALSE(service_->IsRefreshInProgress());
+  EXPECT_FALSE(service_->HasDomainsPendingInitialRules());
+
+  // Restart with only `kTestDomain1` (all active domains have cached rules).
+  service_.reset();
+  CreateService();
+  EXPECT_TRUE(service_->IsRefreshInProgress());
+  EXPECT_FALSE(service_->HasDomainsPendingInitialRules());
+  ASSERT_EQ(1, test_url_loader_factory_.NumPending());
+  ASSERT_TRUE(test_url_loader_factory_.SimulateResponseForPendingRequest(
+      "https://domain1.example.com/.well-known/pvd", kValidPvdJson1));
+
+  // Add `kTestDomain2` alongside cached `kTestDomain1` and restart:
+  // `kTestDomain1` restores cached rules, while `kTestDomain2` has no cached
+  // rules.
+  service_.reset();
+  SetPolicyDomains({kTestDomain1, kTestDomain2});
+  CreateService();
+  EXPECT_TRUE(service_->IsRefreshInProgress());
+  EXPECT_EQ(1u, service_->GetDynamicRoutingConfig().routing_rules.size());
+  EXPECT_TRUE(service_->HasDomainsPendingInitialRules());
+
+  ASSERT_EQ(2, test_url_loader_factory_.NumPending());
+  ASSERT_TRUE(test_url_loader_factory_.SimulateResponseForPendingRequest(
+      "https://domain1.example.com/.well-known/pvd", kValidPvdJson1));
+  EXPECT_TRUE(service_->HasDomainsPendingInitialRules());
+
+  // `kTestDomain2` fails transiently (HTTP 403): `IsRefreshInProgress()`
+  // becomes false, yet `kTestDomain2` still lacks rules in `kFailedTransient`.
+  ASSERT_TRUE(test_url_loader_factory_.SimulateResponseForPendingRequest(
+      "https://domain2.example.com/.well-known/pvd", "", net::HTTP_FORBIDDEN));
+  EXPECT_FALSE(service_->IsRefreshInProgress());
+  EXPECT_TRUE(service_->HasDomainsPendingInitialRules());
+
+  // Manual refresh where `kTestDomain2` hits a permanent/blocking 404 clears
+  // the pending state even though `kTestDomain2` has no rules.
+  service_->ForceRefreshAllConfigs();
+  ASSERT_EQ(2, test_url_loader_factory_.NumPending());
+  ASSERT_TRUE(test_url_loader_factory_.SimulateResponseForPendingRequest(
+      "https://domain1.example.com/.well-known/pvd", kValidPvdJson1));
+  ASSERT_TRUE(test_url_loader_factory_.SimulateResponseForPendingRequest(
+      "https://domain2.example.com/.well-known/pvd", "", net::HTTP_NOT_FOUND));
+  EXPECT_FALSE(service_->IsRefreshInProgress());
+  EXPECT_FALSE(service_->HasDomainsPendingInitialRules());
+}
+
+TEST_F(EnterpriseProxyServiceTest,
+       HasDomainsPendingInitialRulesClearedWhenPolicyRemoved) {
+  CreateService();
+  MockObserver observer;
+  service_->AddObserver(&observer);
+  MockDynamicRoutingOverlayObserver overlay_observer(service_.get());
+
+  // Policy removed while the initial fetch is in progress, which changes the
+  // routing config by ending its update, so the overlay observers are notified
+  // too.
+  EXPECT_CALL(observer, OnDynamicProxyConfigsStatusChanged())
+      .Times(testing::AnyNumber());
+  EXPECT_CALL(overlay_observer, OnDynamicRoutingOverlayChanged())
+      .Times(testing::AnyNumber());
+  SetPolicyDomains({kTestDomain1});
+  ASSERT_TRUE(service_->IsRefreshInProgress());
+  ASSERT_TRUE(service_->HasDomainsPendingInitialRules());
+  testing::Mock::VerifyAndClearExpectations(&observer);
+  testing::Mock::VerifyAndClearExpectations(&overlay_observer);
+
+  EXPECT_CALL(observer, OnDynamicProxyConfigsStatusChanged());
+  EXPECT_CALL(overlay_observer, OnDynamicRoutingOverlayChanged());
+  SetPolicyDomains({});
+  EXPECT_FALSE(service_->HasDomainsPendingInitialRules());
+  testing::Mock::VerifyAndClearExpectations(&observer);
+  testing::Mock::VerifyAndClearExpectations(&overlay_observer);
+
+  // Policy removed while waiting in `kFailedTransient` for a retry, which
+  // leaves the empty routing config unchanged, so only the `Observer`s, which
+  // track the domains pending their initial rules, are notified.
+  EXPECT_CALL(observer, OnDynamicProxyConfigsStatusChanged())
+      .Times(testing::AnyNumber());
+  EXPECT_CALL(overlay_observer, OnDynamicRoutingOverlayChanged())
+      .Times(testing::AnyNumber());
+  SetPolicyDomains({kTestDomain1});
+  ASSERT_EQ(1, test_url_loader_factory_.NumPending());
+  ASSERT_TRUE(test_url_loader_factory_.SimulateResponseForPendingRequest(
+      "https://domain1.example.com/.well-known/pvd", "", net::HTTP_FORBIDDEN));
+  ASSERT_FALSE(service_->IsRefreshInProgress());
+  ASSERT_TRUE(service_->HasDomainsPendingInitialRules());
+  testing::Mock::VerifyAndClearExpectations(&observer);
+  testing::Mock::VerifyAndClearExpectations(&overlay_observer);
+
+  EXPECT_CALL(observer, OnDynamicProxyConfigsStatusChanged());
+  EXPECT_CALL(overlay_observer, OnDynamicRoutingOverlayChanged()).Times(0);
+  SetPolicyDomains({});
+  EXPECT_FALSE(service_->HasDomainsPendingInitialRules());
+  testing::Mock::VerifyAndClearExpectations(&observer);
+  testing::Mock::VerifyAndClearExpectations(&overlay_observer);
+
+  service_->RemoveObserver(&observer);
+}
+
+// Tests that `Observer`s, but not the overlay observers, are notified when the
+// last domain without cached rules gets them while a domain with cached rules
+// still refreshes.
+TEST_F(EnterpriseProxyServiceTest,
+       HasDomainsPendingInitialRulesClearedDuringRefresh) {
+  // Seed cached rules for `kTestDomain1` only.
+  CreateService();
+  SetPolicyDomains({kTestDomain1});
+  ASSERT_EQ(1, test_url_loader_factory_.NumPending());
+  ASSERT_TRUE(test_url_loader_factory_.SimulateResponseForPendingRequest(
+      "https://domain1.example.com/.well-known/pvd", kValidPvdJson1));
+  ASSERT_FALSE(service_->IsRefreshInProgress());
+
+  // Restart with `kTestDomain2`, which has no cached rules, alongside cached
+  // `kTestDomain1`.
+  service_.reset();
+  SetPolicyDomains({kTestDomain1, kTestDomain2});
+  CreateService();
+  ASSERT_TRUE(service_->IsRefreshInProgress());
+  ASSERT_TRUE(service_->HasDomainsPendingInitialRules());
+  ASSERT_EQ(2, test_url_loader_factory_.NumPending());
+  MockObserver observer;
+  service_->AddObserver(&observer);
+  MockDynamicRoutingOverlayObserver overlay_observer(service_.get());
+
+  EXPECT_CALL(observer, OnDynamicProxyConfigsStatusChanged());
+  EXPECT_CALL(overlay_observer, OnDynamicRoutingOverlayChanged()).Times(0);
+  ASSERT_TRUE(test_url_loader_factory_.SimulateResponseForPendingRequest(
+      "https://domain2.example.com/.well-known/pvd", kValidPvdJson2));
+  EXPECT_TRUE(service_->IsRefreshInProgress());
+  EXPECT_FALSE(service_->HasDomainsPendingInitialRules());
+  testing::Mock::VerifyAndClearExpectations(&observer);
+  testing::Mock::VerifyAndClearExpectations(&overlay_observer);
+
+  // The end of the refresh notifies both kinds of observers.
+  EXPECT_CALL(observer, OnDynamicProxyConfigsStatusChanged());
+  EXPECT_CALL(overlay_observer, OnDynamicRoutingOverlayChanged());
+  ASSERT_TRUE(test_url_loader_factory_.SimulateResponseForPendingRequest(
+      "https://domain1.example.com/.well-known/pvd", kValidPvdJson1));
+  EXPECT_FALSE(service_->IsRefreshInProgress());
+  testing::Mock::VerifyAndClearExpectations(&observer);
+  testing::Mock::VerifyAndClearExpectations(&overlay_observer);
+
+  service_->RemoveObserver(&observer);
 }
 
 TEST_F(EnterpriseProxyServiceTest, NetworkChangeTriggersRefresh) {
@@ -2125,6 +2329,232 @@ TEST_F(EnterpriseProxyServiceTest,
   EXPECT_FALSE(service_observer.IsObserving());
   EXPECT_EQ(1, overlay_observer.destroyed_count());
   EXPECT_FALSE(overlay_observer.IsObserving());
+}
+
+class EnterpriseProxyServiceIsolatedModeTest
+    : public EnterpriseProxyServiceAuthChallengeTest,
+      public testing::WithParamInterface<bool> {
+ protected:
+  EnterpriseProxyServiceIsolatedModeTest() { is_isolated_mode_ = GetParam(); }
+};
+
+TEST_P(EnterpriseProxyServiceIsolatedModeTest,
+       PvdFetchExpandsIsIsolatedModePlaceholder) {
+  base::ListValue extra_headers;
+  extra_headers.Append(base::DictValue()
+                           .Set("key", "x-is-isolated-mode")
+                           .Set("value", "${is_isolated_mode}"));
+
+  base::ListValue policy_domains;
+  policy_domains.Append(CreateDomainPolicyEntry(
+      kTestDomain2, "profile_bearer_token", "cloud_secure_gateway",
+      std::move(extra_headers)));
+  pref_service_.SetList(kProxyProvisioningDomains, std::move(policy_domains));
+
+  identity_test_env_.WaitForAccessTokenRequestIfNecessaryAndRespondWithToken(
+      "bearer_token_abc", base::Time::Max());
+
+  ASSERT_EQ(1, test_url_loader_factory_.NumPending());
+  const network::ResourceRequest& request =
+      test_url_loader_factory_.GetPendingRequest(0)->request;
+  EXPECT_EQ(GetParam() ? "true" : "false",
+            request.headers.GetHeader("x-is-isolated-mode").value_or(""));
+
+  ASSERT_TRUE(test_url_loader_factory_.SimulateResponseForPendingRequest(
+      "https://domain2.example.com/.well-known/pvd", kValidPvdJson2));
+  ASSERT_FALSE(service_->IsRefreshInProgress());
+  ASSERT_EQ(1u, service_->GetProvisioningDomainConfigs().size());
+  EXPECT_EQ(ProvisioningDomainProxyConfig::State::kValid,
+            service_->GetProvisioningDomainConfigs()[0].state);
+}
+
+TEST_P(EnterpriseProxyServiceIsolatedModeTest,
+       CredentialsExpandIsIsolatedModePlaceholder) {
+  constexpr char kPvdIsolatedModeJson[] = R"({
+    "identifier": "domain2.example.com",
+    "proxies": [
+      {
+        "protocol": "https-connect",
+        "identity": "proxy2",
+        "proxy": "proxy2.example.com:443",
+        "google_chrome": {
+          "auth": {
+            "type": "profile_bearer_token",
+            "scope": "cloud_secure_gateway"
+          },
+          "extra_headers": [
+            {
+              "key": "x-is-isolated-mode",
+              "value": "${is_isolated_mode}",
+              "type": "variable"
+            }
+          ]
+        }
+      }
+    ],
+    "proxy-match": [
+      {
+        "proxies": ["proxy2"],
+        "domains": ["*.example.com"]
+      }
+    ]
+  })";
+
+  SetUpDomainAndSimulateResponse(kTestDomain2, kPvdIsolatedModeJson);
+  EnterpriseProxyService::ProxyAuthChallengeMatch match =
+      Classify(CreateProxyAuthChallengeInfo("proxy2.example.com"),
+               GURL("https://foo.example.com/test"));
+  ASSERT_EQ(Decision::kNeedsCredentials, match.decision);
+
+  AuthChallengeFuture future;
+  service_->FetchProxyAuthCredentials(std::move(match), future.GetCallback());
+  identity_test_env_.WaitForAccessTokenRequestIfNecessaryAndRespondWithToken(
+      "access_token", base::Time::Max());
+
+  ASSERT_TRUE(future.Get<1>().has_value());
+  EXPECT_EQ(
+      GetParam() ? u"x-is-isolated-mode=true" : u"x-is-isolated-mode=false",
+      future.Get<1>()->username());
+}
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         EnterpriseProxyServiceIsolatedModeTest,
+                         testing::Bool());
+
+TEST_F(EnterpriseProxyServiceTest, IsolatedModeSkipsPrefCacheReadAndWrite) {
+  // First, populate the pref cache from a regular profile.
+  CreateService();
+  SetPolicyDomains({kTestDomain1});
+  ASSERT_TRUE(
+      base::test::RunUntil([&]() { return service_->IsRefreshInProgress(); }));
+  ASSERT_TRUE(test_url_loader_factory_.SimulateResponseForPendingRequest(
+      "https://domain1.example.com/.well-known/pvd", kValidPvdJson1));
+  ASSERT_FALSE(service_->IsRefreshInProgress());
+  ASSERT_FALSE(service_->GetDynamicRoutingConfig().routing_rules.empty());
+
+  const base::DictValue regular_cache =
+      pref_service_.GetDict(kProvisioningDomainProxyConfigs).Clone();
+  ASSERT_EQ(1u, regular_cache.size());
+
+  // Tear down the regular service and spin up an Isolated Mode service sharing
+  // the same PrefService (simulating OTR OverlayUserPrefStore fallthrough).
+  service_.reset();
+  auth_service_ = std::make_unique<EnterpriseNetworkAuthService>(
+      identity_test_env_.identity_manager(), &pref_service_,
+      &profile_id_service_, version_info::Channel::UNKNOWN,
+      base::NullCallback(), /*is_isolated_mode=*/true);
+  CreateService();
+
+  // Even before the fetch completes, Isolated Mode must not restore the
+  // regular profile's cached routing rules.
+  EXPECT_TRUE(service_->GetDynamicRoutingConfig().routing_rules.empty());
+
+  ASSERT_TRUE(
+      base::test::RunUntil([&]() { return service_->IsRefreshInProgress(); }));
+  ASSERT_TRUE(test_url_loader_factory_.SimulateResponseForPendingRequest(
+      "https://domain1.example.com/.well-known/pvd", "", net::HTTP_FORBIDDEN));
+  ASSERT_FALSE(service_->IsRefreshInProgress());
+
+  // After a failed initial fetch, Isolated Mode still has no routing rules and
+  // has not modified the pref cache.
+  EXPECT_TRUE(service_->GetDynamicRoutingConfig().routing_rules.empty());
+  EXPECT_EQ(regular_cache,
+            pref_service_.GetDict(kProvisioningDomainProxyConfigs));
+
+  // Changing policy to a different domain and completing a valid fetch must
+  // neither prune the existing entry nor write the new entry to the cache.
+  SetPolicyDomains({kTestDomain2});
+  ASSERT_TRUE(
+      base::test::RunUntil([&]() { return service_->IsRefreshInProgress(); }));
+  ASSERT_TRUE(test_url_loader_factory_.SimulateResponseForPendingRequest(
+      "https://domain2.example.com/.well-known/pvd", kValidPvdJson2));
+  ASSERT_FALSE(service_->IsRefreshInProgress());
+
+  ASSERT_EQ(1u, service_->GetProvisioningDomainConfigs().size());
+  EXPECT_EQ(ProvisioningDomainProxyConfig::State::kValid,
+            service_->GetProvisioningDomainConfigs()[0].state);
+  EXPECT_FALSE(service_->GetDynamicRoutingConfig().routing_rules.empty());
+  EXPECT_EQ(regular_cache,
+            pref_service_.GetDict(kProvisioningDomainProxyConfigs));
+}
+
+TEST_F(EnterpriseProxyServiceTest,
+       EvictsStaleRoutesAndPrefCacheOnUnauthorizedAccount) {
+#if !BUILDFLAG(IS_CHROMEOS)
+  // 1. Live sign-out clears active routes, evicts the persisted pref cache, and
+  // leaves zero routes on subsequent service startup.
+  SetUpPrimaryAccount();
+  CreateService();
+  SetPolicyDomains({kTestDomain1}, /*use_oauth=*/true);
+
+  ASSERT_TRUE(
+      base::test::RunUntil([&]() { return service_->IsRefreshInProgress(); }));
+  identity_test_env_.WaitForAccessTokenRequestIfNecessaryAndRespondWithToken(
+      "token_user_1", base::Time::Max());
+  SimulatePvdResponsesAndWait({{kTestDomain1, kValidPvdJson1}});
+  EXPECT_EQ(1u, service_->GetDynamicRoutingConfig().routing_rules.size());
+  EXPECT_EQ(1u, pref_service_.GetDict(kProvisioningDomainProxyConfigs).size());
+
+  identity_test_env_.ClearPrimaryAccount();
+
+  EXPECT_FALSE(service_->IsRefreshInProgress());
+  EXPECT_TRUE(service_->GetDynamicRoutingConfig().routing_rules.empty());
+  ASSERT_EQ(1u, service_->GetProvisioningDomainConfigs().size());
+  EXPECT_EQ(ProvisioningDomainProxyConfig::State::kFailedBlocked,
+            service_->GetProvisioningDomainConfigs()[0].state);
+  EXPECT_TRUE(pref_service_.GetDict(kProvisioningDomainProxyConfigs).empty());
+
+  service_.reset();
+  CreateService();
+  EXPECT_TRUE(service_->GetDynamicRoutingConfig().routing_rules.empty());
+  service_.reset();
+#endif  // !BUILDFLAG(IS_CHROMEOS)
+
+  SetPolicyDomains({kTestDomain1}, /*use_oauth=*/true);
+  auto verify_startup_evicts_cache = [&]() {
+    service_.reset();
+    SeedCachedConfigForDomain(kTestDomain1, kValidPvdJson1, /*use_oauth=*/true);
+    CreateService();
+    EXPECT_EQ(1u, service_->GetDynamicRoutingConfig().routing_rules.size());
+    EXPECT_TRUE(service_->IsRefreshInProgress());
+    ASSERT_TRUE(base::test::RunUntil(
+        [&]() { return !service_->IsRefreshInProgress(); }));
+    EXPECT_TRUE(service_->GetDynamicRoutingConfig().routing_rules.empty());
+    EXPECT_TRUE(pref_service_.GetDict(kProvisioningDomainProxyConfigs).empty());
+  };
+
+  // 2. Signed-out startup with leftover disk cache clears stale routes and
+  // evicts the pref cache entry.
+  verify_startup_evicts_cache();
+
+  // 3. Startup with an unmanaged consumer account similarly evicts leftover
+  // cached routes.
+  SetUpPrimaryAccount("user@gmail.com", /*hosted_domain=*/"");
+  verify_startup_evicts_cache();
+}
+
+TEST_F(EnterpriseProxyServiceTest,
+       EvictsStaleRoutesAndPrefCacheOnPermanentFailure) {
+  SetPolicyDomains({kTestDomain1}, /*use_oauth=*/false);
+  SeedCachedConfigForDomain(kTestDomain1, kValidPvdJson1, /*use_oauth=*/false);
+  CreateService();
+  EXPECT_EQ(1u, service_->GetDynamicRoutingConfig().routing_rules.size());
+  EXPECT_EQ(1u, pref_service_.GetDict(kProvisioningDomainProxyConfigs).size());
+  ASSERT_TRUE(
+      base::test::RunUntil([&]() { return service_->IsRefreshInProgress(); }));
+
+  ASSERT_TRUE(test_url_loader_factory_.SimulateResponseForPendingRequest(
+      GURL("https://" + std::string(kTestDomain1) + "/.well-known/pvd"),
+      network::URLLoaderCompletionStatus(net::ERR_INVALID_URL),
+      network::mojom::URLResponseHead::New(), ""));
+  ASSERT_TRUE(
+      base::test::RunUntil([&]() { return !service_->IsRefreshInProgress(); }));
+
+  ASSERT_EQ(1u, service_->GetProvisioningDomainConfigs().size());
+  EXPECT_EQ(ProvisioningDomainProxyConfig::State::kFailedPermanent,
+            service_->GetProvisioningDomainConfigs()[0].state);
+  EXPECT_TRUE(service_->GetDynamicRoutingConfig().routing_rules.empty());
+  EXPECT_TRUE(pref_service_.GetDict(kProvisioningDomainProxyConfigs).empty());
 }
 
 }  // namespace

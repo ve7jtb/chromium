@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/byte_size.h"
@@ -346,6 +347,10 @@ class NET_EXPORT_PRIVATE HttpNetworkTransaction
   };
   static std::optional<RetryReason> GetRetryReasonForIOError(int error);
 
+  // Returns the suffix of the TimeBeforeRetry histograms for `retry_reason`.
+  static std::string_view RetryReasonToHistogramSuffix(
+      RetryReason retry_reason);
+
   // Resets the connection and the request headers for resend.  Called when
   // ShouldResendRequest() is true.
   void ResetConnectionAndRequestForResend(RetryReason retry_reason);
@@ -358,16 +363,30 @@ class NET_EXPORT_PRIVATE HttpNetworkTransaction
   // ResetStateForRestart.  Sets |next_state_| appropriately.
   void DidDrainBodyForAuthRestart(bool keep_alive);
 
-  // Resets the members of the transaction so it can be restarted.
+  // Resets the members of the transaction so it can be restarted. `stream_`
+  // must already be null.
   void ResetStateForRestart();
 
   // Resets the members of the transaction, except |stream_|, which needs
   // to be maintained for multi-round auth.
   void ResetStateForAuthRestart();
 
-  // Caches network error details from the stream if available
-  // and resets the stream.
-  void CacheNetErrorDetailsAndResetStream();
+  // Replaces `stream_` with `new_stream`, which may be null. `stream_` must
+  // only be deleted or set using this method.
+  //
+  // If there's an existing stream, caches its network error details, and then
+  // closes it. The connection is only reused if the stream says it's reusable,
+  // `next_state_` is STATE_NONE, and CloseConnectionOnDestruction() hasn't been
+  // called. Note that DoLoop() sets `next_state_` to STATE_NONE before running
+  // each state's handler, so the `next_state_` check only has an effect when
+  // called from outside of DoLoop(). When called from within DoLoop(), whether
+  // the connection is reused depends only on the stream.
+  //
+  // If the connection is otherwise reusable but the response body hasn't been
+  // fully received, drains the body instead. Callers that need the connection
+  // to not be reused should close the stream with Close(true) first. Does not
+  // update byte counts, which callers must do themselves if needed.
+  void SetStream(std::unique_ptr<HttpStream> new_stream);
 
   // Returns true if we should try to add a Proxy-Authorization header
   bool ShouldApplyProxyAuth() const;
@@ -406,6 +425,10 @@ class NET_EXPORT_PRIVATE HttpNetworkTransaction
 
   void RecordStreamRequestResult(int result);
 
+  // Records how long a main frame navigation took from `Start()` to its first
+  // final response headers. Records at most once per transaction.
+  void MaybeRecordTimeToResponseHeaders();
+
   // Called from DoCreateStreamComplete() to add trace event parameters.
   void AddTraceParamsForStreamRequestResult(perfetto::EventContext ctx,
                                             int result);
@@ -442,6 +465,14 @@ class NET_EXPORT_PRIVATE HttpNetworkTransaction
   NetLogWithSource net_log_;
 
   base::TimeTicks start_timeticks_;
+
+  // The time `Start()` was called. Unlike `start_timeticks_`, this is never
+  // reset, so it covers attempts that were abandoned for a resend or restart.
+  base::TimeTicks first_start_timeticks_;
+
+  // The time the current attempt started: `Start()`, a `Restart*()` call, or
+  // the latest resend.
+  base::TimeTicks attempt_start_timeticks_;
 
   // Reset to null at the start of the Read state machine.
   raw_ptr<const HttpRequestInfo> request_ = nullptr;
@@ -602,6 +633,13 @@ class NET_EXPORT_PRIVATE HttpNetworkTransaction
 
   // Number of times the transaction was restarted via a RestartWith* call.
   size_t num_restarts_ = 0;
+
+  // True once the request was resent for any `RetryReason`. The retry
+  // counters above do not cover every reason.
+  bool has_resent_request_ = false;
+
+  // True once `MaybeRecordTimeToResponseHeaders()` recorded a sample.
+  bool recorded_time_to_response_headers_ = false;
 
   bool close_connection_on_destruction_ = false;
 

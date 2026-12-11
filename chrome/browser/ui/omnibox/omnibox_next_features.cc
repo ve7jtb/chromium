@@ -28,7 +28,6 @@
 #include "components/omnibox/browser/omnibox_field_trial.h"
 #include "components/omnibox/common/omnibox_features.h"
 #include "components/prefs/pref_service.h"
-#include "components/search/search.h"
 #include "third_party/blink/public/common/features_generated.h"
 #include "ui/accessibility/platform/ax_platform.h"
 #include "ui/base/l10n/l10n_util.h"
@@ -486,12 +485,7 @@ bool IsOmniboxEverywhereEligible(Profile* profile) {
     return false;
   }
 
-  if (!base::FeatureList::IsEnabled(kOmniboxEverywhere)) {
-    return false;
-  }
-
-  return search::DefaultSearchProviderIsGoogle(
-      TemplateURLServiceFactory::GetForProfile(profile));
+  return base::FeatureList::IsEnabled(kOmniboxEverywhere);
 #else
   return false;
 #endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
@@ -517,36 +511,6 @@ bool IsContentSharingEnabled(
     return false;
   }
   return session_handle->CheckSearchContentSharingSettings(profile->GetPrefs());
-}
-
-bool IsCreateImagesEnabled(Profile* profile) {
-  if (!profile) {
-    return false;
-  }
-
-  if (!IsAimPopupFeatureEnabled()) {
-    return false;
-  }
-
-  AimEligibilityService* aim_eligibility_service =
-      AimEligibilityServiceFactory::GetForProfile(profile);
-  return kShowToolsAndModels.Get() && aim_eligibility_service &&
-         aim_eligibility_service->IsCreateImagesEligible();
-}
-
-bool IsDeepSearchEnabled(Profile* profile) {
-  if (!profile) {
-    return false;
-  }
-
-  if (!IsAimPopupFeatureEnabled()) {
-    return false;
-  }
-
-  AimEligibilityService* aim_eligibility_service =
-      AimEligibilityServiceFactory::GetForProfile(profile);
-  return kShowToolsAndModels.Get() && aim_eligibility_service &&
-         aim_eligibility_service->IsDeepSearchEligible();
 }
 
 bool AreContextualTasksEligible(Profile* profile) {
@@ -605,10 +569,6 @@ const base::FeatureParam<bool> kShowLensSearchChip(
 const base::FeatureParam<bool> kShowSmartCompose(
     &internal::kWebUIOmniboxAimPopup,
     "Omnibox_ShowSmartCompose",
-    true);
-const base::FeatureParam<bool> kShowToolsAndModels(
-    &internal::kWebUIOmniboxAimPopup,
-    "Omnibox_ShowToolsAndModels",
     true);
 const base::FeatureParam<bool> kShowContextMenuHeaders(
     &internal::kWebUIOmniboxAimPopup,

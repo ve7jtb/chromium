@@ -38,6 +38,14 @@ BASE_FEATURE(kWebViewObserveAccessibilityState,
 // Kill switch for Profile.addQuicHints.
 BASE_FEATURE(kWebViewAddQuicHints, base::FEATURE_ENABLED_BY_DEFAULT);
 
+// Enables kAvoidUnnecessaryBeforeUnloadCheckSync on Android WebView, allowing
+// navigations without beforeunload handlers to continue synchronously. Note
+// that this will only take effect iff both this feature flag and the
+// kAvoidUnnecessaryBeforeUnloadCheckSync flag are enabled
+// (https://crbug.com/512745436).
+BASE_FEATURE(kWebViewAvoidUnnecessaryBeforeUnloadCheckSync,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 // Preloads expensive classes that will be used by WebView on a background
 // thread.
 BASE_FEATURE(kWebViewAwClassPreloader, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -488,6 +496,12 @@ BASE_FEATURE(kWebViewSaveStateIncludeHeaders, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kWebViewSetDownloadFaviconsEnabled,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
+// Kill switch for not logging WebViewCachedFlags reads to
+// Variations.FeatureAccessEarly. This is itself a cached flag, so disabling it
+// takes effect on the next WebView launch.
+BASE_FEATURE(kWebViewSkipCachedFlagsEarlyAccessLogging,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 // Whether to skip shouldInterceptRequest and other checks for prefetch
 // requests.
 BASE_FEATURE(kWebViewSkipInterceptsForPrefetch,
@@ -503,6 +517,10 @@ BASE_FEATURE(kWebViewStaticMethodsNotTriggerStartup,
 // https://crrev.com/c/8159020 in ~5 months (~January 2027).
 BASE_FEATURE(kWebViewSubFrameCreatedDoNotUpdateClientMap,
              base::FEATURE_ENABLED_BY_DEFAULT);
+
+// When enabled out of process subframes get the same process importance as the
+// main frame instead of NORMAL priority.
+BASE_FEATURE(kWebViewSubframeImportance, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Uses SurfaceControl transaction completion callbacks and present fences to
 // compute accurate presentation timestamps in WebView.

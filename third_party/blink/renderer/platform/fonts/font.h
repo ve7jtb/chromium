@@ -25,7 +25,10 @@
 #ifndef THIRD_PARTY_BLINK_RENDERER_PLATFORM_FONTS_FONT_H_
 #define THIRD_PARTY_BLINK_RENDERER_PLATFORM_FONTS_FONT_H_
 
+#include "base/gtest_prod_util.h"
+#include "base/notreached.h"
 #include "cc/paint/node_id.h"
+#include "third_party/blink/renderer/platform/fonts/font_data_lookup.h"
 #include "third_party/blink/renderer/platform/fonts/font_description.h"
 #include "third_party/blink/renderer/platform/fonts/font_fallback_iterator.h"
 #include "third_party/blink/renderer/platform/fonts/font_fallback_list.h"
@@ -131,7 +134,6 @@ class PLATFORM_EXPORT Font : public GarbageCollected<Font> {
   float TabWidth(const TabSize& tab_size, float position) const {
     return TabWidth(PrimaryFont(), tab_size, position);
   }
-  LayoutUnit TabWidth(const TabSize&, LayoutUnit position) const;
 
   LayoutUnit EmphasisMarkAscent(const AtomicString&) const;
   LayoutUnit EmphasisMarkDescent(const AtomicString&) const;
@@ -142,9 +144,10 @@ class PLATFORM_EXPORT Font : public GarbageCollected<Font> {
   float TextAutoSpaceInlineSize() const;
 
   // This may fail and return a nullptr in case the last resort font cannot be
-  // loaded. This *should* not happen but in reality it does ever now and then
-  // when, for whatever reason, the last resort font cannot be loaded.
-  const SimpleFontData* PrimaryFont() const;
+  // loaded (when `lookup` is `kLoadIfNeeded`), or when `lookup` is
+  // `kCachedOnly` and font data is not cached.
+  const SimpleFontData* PrimaryFont(
+      FontDataLookup lookup = FontDataLookup::kLoadIfNeeded) const;
 
   // Returns the primary font that contains the digit zero glyph.
   const SimpleFontData* PrimaryFontWithDigitZero() const;
@@ -185,7 +188,13 @@ class PLATFORM_EXPORT Font : public GarbageCollected<Font> {
   void ReportNotDefGlyph() const;
 
  private:
+  FRIEND_TEST_ALL_PREFIXES(FontTest, TabWidthNegativePosition);
+  FRIEND_TEST_ALL_PREFIXES(FontTest, TabWidthZero);
+  FRIEND_TEST_ALL_PREFIXES(FontTest, TabWidthWithSpacing);
+
   GlyphData GetEmphasisMarkGlyphData(const AtomicString&) const;
+
+  LayoutUnit TabWidth(const TabSize&, LayoutUnit position) const;
 
   std::pair<float, bool> TabWidthInternal(const SimpleFontData* font_data,
                                           const TabSize& tab_size) const;
@@ -227,9 +236,18 @@ class PLATFORM_EXPORT Font : public GarbageCollected<Font> {
 };
 
 // Uses space as lookup character.
-inline const SimpleFontData* Font::PrimaryFont() const {
-  return EnsureFontFallbackList()->PrimarySimpleFontDataWithSpace(
-      font_description_);
+inline const SimpleFontData* Font::PrimaryFont(FontDataLookup lookup) const {
+  switch (lookup) {
+    case FontDataLookup::kCachedOnly:
+      if (!font_fallback_list_ || !font_fallback_list_->IsValid()) {
+        return nullptr;
+      }
+      return font_fallback_list_->CachedPrimarySimpleFontDataWithSpace();
+    case FontDataLookup::kLoadIfNeeded:
+      return EnsureFontFallbackList()->PrimarySimpleFontDataWithSpace(
+          font_description_);
+  }
+  NOTREACHED();
 }
 
 // Uses digit zero as lookup character.

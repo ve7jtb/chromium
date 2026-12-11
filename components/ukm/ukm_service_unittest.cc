@@ -14,17 +14,14 @@
 #include <vector>
 
 #include "base/containers/flat_map.h"
-#include "base/containers/flat_set.h"
 #include "base/containers/to_vector.h"
 #include "base/functional/bind.h"
 #include "base/hash/hash.h"
 #include "base/metrics/metrics_hashes.h"
-#include "base/run_loop.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/scoped_feature_list.h"
-#include "base/test/task_environment.h"
 #include "base/test/test_simple_task_runner.h"
 #include "base/threading/platform_thread.h"
 #include "base/time/time.h"
@@ -35,25 +32,21 @@
 #include "components/metrics/metrics_log_uploader.h"
 #include "components/metrics/metrics_pref_names.h"
 #include "components/metrics/metrics_reporting_choice_service.h"
+#include "components/metrics/metrics_service_observer.h"
 #include "components/metrics/test/test_metrics_provider.h"
 #include "components/metrics/test/test_metrics_service_client.h"
 #include "components/metrics/ukm_demographic_metrics_provider.h"
 #include "components/metrics/unsent_log_store.h"
 #include "components/prefs/testing_pref_service.h"
 #include "components/ukm/observers/ukm_consent_state_observer.h"
-#include "components/ukm/test_ukm_recorder.h"
 #include "components/ukm/ukm_pref_names.h"
 #include "components/ukm/ukm_recorder_impl.h"
-#include "components/ukm/ukm_recorder_observer.h"
 #include "components/ukm/unsent_log_store_metrics_impl.h"
-#include "services/metrics/public/cpp/mojo_ukm_recorder.h"
 #include "services/metrics/public/cpp/test_recording_helper.h"
 #include "services/metrics/public/cpp/ukm_builders.h"
-#include "services/metrics/public/cpp/ukm_entry_builder.h"
 #include "services/metrics/public/cpp/ukm_recorder.h"
 #include "services/metrics/public/cpp/ukm_source.h"
 #include "services/metrics/public/cpp/ukm_source_id.h"
-#include "services/metrics/ukm_recorder_factory_impl.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/metrics_proto/ukm/report.pb.h"
@@ -278,32 +271,6 @@ class UkmServiceTest : public testing::Test {
       task_runner_current_default_handle_;
 };
 
-class UkmReduceAddEntryIpcTest : public testing::Test {
- public:
-  UkmReduceAddEntryIpcTest() {
-    UkmService::RegisterPrefs(prefs_.registry());
-    ClearPrefs();
-    scoped_feature_list_.InitAndEnableFeature(ukm::kUkmReduceAddEntryIPC);
-  }
-
-  UkmReduceAddEntryIpcTest(const UkmReduceAddEntryIpcTest&) = delete;
-  UkmReduceAddEntryIpcTest& operator=(const UkmReduceAddEntryIpcTest&) = delete;
-
-  void ClearPrefs() {
-    prefs_.ClearPref(prefs::kUkmClientId);
-    prefs_.ClearPref(prefs::kUkmSessionId);
-    prefs_.ClearPref(prefs::kUkmUnsentLogStore);
-  }
-
- protected:
-  TestingPrefServiceSimple prefs_;
-  metrics::TestMetricsServiceClient client_;
-  base::test::ScopedFeatureList scoped_feature_list_;
-
- private:
-  base::test::TaskEnvironment task_environment;
-};
-
 struct UrlTruncationTestCase {
   std::string name;
   std::string url;
@@ -407,6 +374,9 @@ TEST_F(UkmServiceTest, EnableDisableSchedule) {
 TEST_F(UkmServiceTest, PersistAndPurge) {
   UkmService service(&prefs_, &client_,
                      std::make_unique<MockDemographicMetricsProvider>());
+  metrics::MetricsServiceObserver logs_observer(
+      metrics::MetricsServiceObserver::MetricsServiceType::UKM);
+  service.AddLogsObserver(&logs_observer);
   TestRecordingHelper recorder(&service);
   EXPECT_EQ(GetPersistedLogCount(), 0);
   service.Initialize();
@@ -423,8 +393,11 @@ TEST_F(UkmServiceTest, PersistAndPurge) {
   TestEvent1(id).Record(&service);
   service.Flush(metrics::MetricsLogsEventManager::CreateReason::kUnknown);
   EXPECT_EQ(GetPersistedLogCount(), 2);
+  EXPECT_EQ(logs_observer.logs_for_testing()->size(), 2U);
   service.Purge();
   EXPECT_EQ(GetPersistedLogCount(), 0);
+  EXPECT_TRUE(logs_observer.logs_for_testing()->empty());
+  service.RemoveLogsObserver(&logs_observer);
 }
 
 TEST_F(UkmServiceTest, Purge) {
@@ -451,6 +424,9 @@ TEST_F(UkmServiceTest, Purge) {
 TEST_F(UkmServiceTest, PurgeExtensionDataFromUnsentLogStore) {
   UkmService service(&prefs_, &client_,
                      std::make_unique<MockDemographicMetricsProvider>());
+  metrics::MetricsServiceObserver logs_observer(
+      metrics::MetricsServiceObserver::MetricsServiceType::UKM);
+  service.AddLogsObserver(&logs_observer);
   auto* unsent_log_store = service.reporting_service_.ukm_log_store();
 
   // Initialize a Report to be saved to the log store.
@@ -497,9 +473,11 @@ TEST_F(UkmServiceTest, PurgeExtensionDataFromUnsentLogStore) {
   unsent_log_store->StoreLog(
       serialized_log, log_metadata,
       metrics::MetricsLogsEventManager::CreateReason::kUnknown);
+  EXPECT_EQ(logs_observer.logs_for_testing()->size(), 1U);
 
   // Do extension purging.
   service.PurgeExtensionsData();
+  EXPECT_TRUE(logs_observer.logs_for_testing()->empty());
 
   // Get the Report in the log store and verify extension-related data have been
   // filtered.
@@ -528,6 +506,7 @@ TEST_F(UkmServiceTest, PurgeExtensionDataFromUnsentLogStore) {
   // filtered out due to being associated with an extension source).
   EXPECT_EQ(1, filtered_report.web_features_size());
   EXPECT_EQ(source_id_1, filtered_report.web_features(0).source_id());
+  service.RemoveLogsObserver(&logs_observer);
 }
 
 TEST_F(UkmServiceTest, PurgeExtensionDataFromUnsentLogStoreWithVersionChange) {
@@ -616,6 +595,9 @@ TEST_F(UkmServiceTest, PurgeExtensionDataFromUnsentLogStoreWithVersionChange) {
 TEST_F(UkmServiceTest, PurgeAppDataFromUnsentLogStore) {
   UkmService service(&prefs_, &client_,
                      std::make_unique<MockDemographicMetricsProvider>());
+  metrics::MetricsServiceObserver logs_observer(
+      metrics::MetricsServiceObserver::MetricsServiceType::UKM);
+  service.AddLogsObserver(&logs_observer);
   auto* unsent_log_store = service.reporting_service_.ukm_log_store();
 
   // Initialize a Report to be saved to the log store.
@@ -675,9 +657,11 @@ TEST_F(UkmServiceTest, PurgeAppDataFromUnsentLogStore) {
   unsent_log_store->StoreLog(
       serialized_log, log_metadata,
       metrics::MetricsLogsEventManager::CreateReason::kUnknown);
+  EXPECT_EQ(logs_observer.logs_for_testing()->size(), 1U);
 
   // Do app data purging.
   service.PurgeAppsData();
+  EXPECT_TRUE(logs_observer.logs_for_testing()->empty());
 
   // Get the Report in the log store and verify app-related data have been
   // filtered.
@@ -696,11 +680,15 @@ TEST_F(UkmServiceTest, PurgeAppDataFromUnsentLogStore) {
   // Only entry_2 from the non-app source is kept.
   EXPECT_EQ(1, filtered_report.entries_size());
   EXPECT_EQ(source_id_1, filtered_report.entries(0).source_id());
+  service.RemoveLogsObserver(&logs_observer);
 }
 
 TEST_F(UkmServiceTest, PurgeMsbbDataFromUnsentLogStore) {
   UkmService service(&prefs_, &client_,
                      std::make_unique<MockDemographicMetricsProvider>());
+  metrics::MetricsServiceObserver logs_observer(
+      metrics::MetricsServiceObserver::MetricsServiceType::UKM);
+  service.AddLogsObserver(&logs_observer);
   auto* unsent_log_store = service.reporting_service_.ukm_log_store();
 
   // Initialize a Report to be saved to the log store.
@@ -767,9 +755,11 @@ TEST_F(UkmServiceTest, PurgeMsbbDataFromUnsentLogStore) {
   unsent_log_store->StoreLog(
       serialized_log, log_metadata,
       metrics::MetricsLogsEventManager::CreateReason::kUnknown);
+  EXPECT_EQ(logs_observer.logs_for_testing()->size(), 1U);
 
   // Purge MSBB data.
   service.PurgeMsbbData();
+  EXPECT_TRUE(logs_observer.logs_for_testing()->empty());
 
   // Get the Report in the log store and verify non-app-related data have been
   // filtered.
@@ -792,6 +782,7 @@ TEST_F(UkmServiceTest, PurgeMsbbDataFromUnsentLogStore) {
   EXPECT_EQ(2, filtered_report.entries_size());
   EXPECT_EQ(source_id_4, filtered_report.entries(0).source_id());
   EXPECT_EQ(source_id_3, filtered_report.entries(1).source_id());
+  service.RemoveLogsObserver(&logs_observer);
 }
 
 TEST_F(UkmServiceTest, PurgeAppDataLogMetadataUpdate) {
@@ -2059,6 +2050,9 @@ TEST_F(UkmServiceTest, PurgeLogsOnClonedInstallDetected) {
   TestMetricsServiceClientWithClonedInstallDetector client;
   UkmService service(&prefs_, &client,
                      std::make_unique<MockDemographicMetricsProvider>());
+  metrics::MetricsServiceObserver logs_observer(
+      metrics::MetricsServiceObserver::MetricsServiceType::UKM);
+  service.AddLogsObserver(&logs_observer);
   service.Initialize();
 
   // Store various logs.
@@ -2073,6 +2067,7 @@ TEST_F(UkmServiceTest, PurgeLogsOnClonedInstallDetected) {
       metrics::MetricsLogsEventManager::CreateReason::kUnknown);
   EXPECT_TRUE(test_log_store->has_staged_log());
   EXPECT_TRUE(test_log_store->has_unsent_logs());
+  EXPECT_EQ(logs_observer.logs_for_testing()->size(), 2U);
 
   metrics::ClonedInstallDetector* cloned_install_detector =
       client.cloned_install_detector();
@@ -2088,13 +2083,17 @@ TEST_F(UkmServiceTest, PurgeLogsOnClonedInstallDetected) {
   // Verify that the logs are still present.
   EXPECT_TRUE(test_log_store->has_staged_log());
   EXPECT_TRUE(test_log_store->has_unsent_logs());
+  EXPECT_EQ(logs_observer.logs_for_testing()->size(), 2U);
 
   // Save a machine id that will cause a clone to be detected.
   prefs_.SetInteger(metrics::prefs::kMetricsMachineId, kTestHashedId + 1);
   cloned_install_detector->SaveMachineIdForTesting(&prefs_, kTestRawId);
-  // Verify that the logs were purged.
+  // Verify that the logs were purged and log observers were notified.
   EXPECT_FALSE(test_log_store->has_staged_log());
   EXPECT_FALSE(test_log_store->has_unsent_logs());
+  EXPECT_TRUE(logs_observer.logs_for_testing()->empty());
+
+  service.RemoveLogsObserver(&logs_observer);
 }
 
 TEST_F(UkmServiceTest, WebDXFeatures) {
@@ -2357,245 +2356,4 @@ INSTANTIATE_TEST_SUITE_P(
 
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
-class MockUkmRecorder : public ukm::UkmRecorder {
- public:
-  MockUkmRecorder() = default;
-  ~MockUkmRecorder() override = default;
-
-  MOCK_METHOD(void, AddEntry, (mojom::UkmEntryPtr entry), (override));
-  MOCK_METHOD(void,
-              RecordWebDXFeatures,
-              (SourceId source_id,
-               const std::set<int32_t>& features,
-               const size_t max_feature_value),
-              (override));
-  MOCK_METHOD(void,
-              UpdateSourceURL,
-              (SourceId source_id, const GURL& url),
-              (override));
-
-  MOCK_METHOD(void,
-              UpdateAppURL,
-              (SourceId source_id, const GURL& url, const AppType app_type),
-              (override));
-
-  MOCK_METHOD(void,
-              RecordNavigation,
-              (SourceId source_id,
-               const UkmSource::NavigationData& navigation_data),
-              (override));
-
-  MOCK_METHOD(void,
-              MarkSourceForDeletion,
-              (ukm::SourceId source_id),
-              (override));
-};
-
-TEST_F(UkmReduceAddEntryIpcTest, RecordingEnabled) {
-  ASSERT_TRUE(base::FeatureList::IsEnabled(ukm::kUkmReduceAddEntryIPC));
-
-  base::RunLoop run_loop;
-  UkmService service(&prefs_, &client_,
-                     std::make_unique<MockDemographicMetricsProvider>());
-  // Initialize UkmService.
-  service.Initialize();
-
-  ukm::UkmEntryBuilder builder(ukm::NoURLSourceId(),
-                               "Event.ScrollUpdate.Touch");
-  builder.SetMetric("TimeToScrollUpdateSwapBegin", 17);
-
-  // Custom UkmRecorder to intercept messages to and from UkmService to clients.
-  MockUkmRecorder mock_recorder;
-  mojo::Remote<ukm::mojom::UkmRecorderFactory> factory;
-  metrics::UkmRecorderFactoryImpl::Create(&mock_recorder,
-                                          factory.BindNewPipeAndPassReceiver());
-
-  // MojoUkmRecorder (client).
-  auto mojo_recorder = MojoUkmRecorder::Create(*factory);
-
-  service.EnableRecording();
-  run_loop.RunUntilIdle();
-
-  // Since UkmObservers list is empty, the final decision regarding sending the
-  // AddEntry IPC from clients to UkmService depends on recording being
-  // enabled/disabled.
-  EXPECT_CALL(mock_recorder, AddEntry).Times(1);
-
-  builder.Record(mojo_recorder.get());
-  run_loop.RunUntilIdle();
-}
-
-TEST_F(UkmReduceAddEntryIpcTest, RecordingDisabled) {
-  ASSERT_TRUE(base::FeatureList::IsEnabled(ukm::kUkmReduceAddEntryIPC));
-
-  base::RunLoop run_loop;
-  ukm::UkmEntryBuilder builder(ukm::NoURLSourceId(),
-                               "Event.ScrollUpdate.Touch");
-  builder.SetMetric("TimeToScrollUpdateSwapBegin", 17);
-
-  UkmService service(&prefs_, &client_,
-                     std::make_unique<MockDemographicMetricsProvider>());
-  // Initialize UkmService.
-  service.Initialize();
-
-  // Custom UkmRecorder to intercept messages to and from UkmService to clients.
-  MockUkmRecorder mock_recorder;
-  mojo::Remote<ukm::mojom::UkmRecorderFactory> factory;
-  metrics::UkmRecorderFactoryImpl::Create(&mock_recorder,
-                                          factory.BindNewPipeAndPassReceiver());
-
-  // MojoUkmRecorder (client).
-  auto mojo_recorder = MojoUkmRecorder::Create(*factory);
-
-  service.DisableRecording();
-  run_loop.RunUntilIdle();
-
-  // Since UkmObservers list is empty, the final decision regarding sending the
-  // AddEntry IPC from clients to UkmService depends on recording being
-  // enabled/disabled.
-  EXPECT_CALL(mock_recorder, AddEntry).Times(0);
-
-  builder.Record(mojo_recorder.get());
-  run_loop.RunUntilIdle();
-}
-
-TEST_F(UkmReduceAddEntryIpcTest, AddRemoveUkmObserver) {
-  ASSERT_TRUE(base::FeatureList::IsEnabled(ukm::kUkmReduceAddEntryIPC));
-
-  base::RunLoop run_loop;
-  UkmService service(&prefs_, &client_,
-                     std::make_unique<MockDemographicMetricsProvider>());
-  // Initialize UkmService.
-  service.Initialize();
-
-  // Custom UkmRecorder to intercept messages to and from UkmService to clients.
-  MockUkmRecorder mock_recorder;
-  mojo::Remote<ukm::mojom::UkmRecorderFactory> factory;
-  metrics::UkmRecorderFactoryImpl::Create(&mock_recorder,
-                                          factory.BindNewPipeAndPassReceiver());
-
-  // MojoUkmRecorder (client).
-  auto mojo_recorder = MojoUkmRecorder::Create(*factory);
-
-  // Recording Disabled.
-  service.DisableRecording();
-  run_loop.RunUntilIdle();
-
-  mojom::UkmEntryPtr observed_ukm_entry;
-
-  // UkmRecorderObservers with different event hashes. If an entry is seen at
-  // client where event_hash matches with one from observers, we need to send
-  // AddEntry IPC even if recording is disabled.
-  UkmRecorderObserver obs1, obs2;
-  base::flat_set<uint64_t> events1 = {
-      base::HashMetricName("Event.ScrollUpdate.Touch")};
-  service.AddUkmRecorderObserver(events1, &obs1);
-  base::flat_set<uint64_t> events2 = {
-      base::HashMetricName("Event.ScrollBegin.Wheel")};
-  service.AddUkmRecorderObserver(events2, &obs2);
-  run_loop.RunUntilIdle();
-
-  {
-    // This event is being observed by UkmRecorderObserver obs1. Hence, even
-    // when UKM recording has been disabled, the event needs to be sent to
-    // browser process.
-    ukm::UkmEntryBuilder builder(ukm::NoURLSourceId(),
-                                 "Event.ScrollUpdate.Touch");
-    builder.SetMetric("TimeToScrollUpdateSwapBegin", 17);
-    builder.SetMetric("IsMainThread", 21);
-    auto expected_ukm_entry = builder.GetEntryForTesting();
-    // We expect this event will not be filtered at client,i.e., MojoUkmRecorder
-    // and the mock method AddEntry would be called once.
-    EXPECT_CALL(mock_recorder, AddEntry)
-        .Times(1)
-        .WillOnce([&](mojom::UkmEntryPtr entry) {
-          observed_ukm_entry = std::move(entry);
-        });
-
-    builder.Record(mojo_recorder.get());
-    run_loop.RunUntilIdle();
-    // Expects the UkmEntry seen at both sent(MojoUkmRecorder) and
-    // receive(MockUkmRecorder) to be same.
-    EXPECT_EQ(expected_ukm_entry, observed_ukm_entry);
-  }
-  {
-    // This event is not being observed by any of UkmRecorderObservers and since
-    // UKM recording has been disabled, the event will not be sent to browser
-    // process.
-    ukm::UkmEntryBuilder builder2(ukm::NoURLSourceId(), "Download.Interrupted");
-    builder2.SetMetric("BytesWasted", 10);
-    // Expect 0 calls to MockUkmRecorer::AddEntry since the UKM event will be
-    // filtered out at the client.
-    EXPECT_CALL(mock_recorder, AddEntry).Times(0);
-    builder2.Record(mojo_recorder.get());
-    run_loop.RunUntilIdle();
-  }
-  {
-    // This event is being observed by UkmRecorderObserver obs2. Hence, even
-    // when UKM recording has been disabled, the event needs to be sent to
-    // browser process.
-    ukm::UkmEntryBuilder builder3(ukm::NoURLSourceId(),
-                                  "Event.ScrollBegin.Wheel");
-    builder3.SetMetric("TimeToScrollUpdateSwapBegin", 25);
-    auto expected_ukm_entry = builder3.GetEntryForTesting();
-
-    EXPECT_CALL(mock_recorder, AddEntry)
-        .Times(1)
-        .WillOnce([&](mojom::UkmEntryPtr entry) {
-          observed_ukm_entry = std::move(entry);
-        });
-    builder3.Record(mojo_recorder.get());
-    run_loop.RunUntilIdle();
-    EXPECT_EQ(expected_ukm_entry, observed_ukm_entry);
-  }
-  // Remove UkmRecorderObserver obs1.
-  service.RemoveUkmRecorderObserver(&obs1);
-  run_loop.RunUntilIdle();
-  {
-    // This event is not being observed by any of the UkmRecorderObservers now,
-    // and since UKM recording is disabled, it will be filtered out.
-    ukm::UkmEntryBuilder builder4(ukm::NoURLSourceId(),
-                                  "Event.ScrollUpdate.Touch");
-    builder4.SetMetric("TimeToScrollUpdateSwapBegin", 17);
-    // Expect 0 calls to MockUkmRecorer::AddEntry since the UKM event will be
-    // filtered out at the client, because of UKM recording being disabled.
-    EXPECT_CALL(mock_recorder, AddEntry).Times(0);
-    builder4.Record(mojo_recorder.get());
-    run_loop.RunUntilIdle();
-  }
-}
-
-TEST_F(UkmReduceAddEntryIpcTest, MultipleDelegates) {
-  ASSERT_TRUE(base::FeatureList::IsEnabled(ukm::kUkmReduceAddEntryIPC));
-
-  base::RunLoop run_loop;
-  ukm::UkmEntryBuilder builder(ukm::NoURLSourceId(),
-                               "Event.ScrollUpdate.Touch");
-  builder.SetMetric("TimeToScrollUpdateSwapBegin", 17);
-
-  UkmService service(&prefs_, &client_,
-                     std::make_unique<MockDemographicMetricsProvider>());
-  // Initialize UkmService.
-  service.Initialize();
-  MockUkmRecorder mock_recorder;
-  mojo::Remote<ukm::mojom::UkmRecorderFactory> factory;
-  metrics::UkmRecorderFactoryImpl::Create(&mock_recorder,
-                                          factory.BindNewPipeAndPassReceiver());
-
-  // MojoUkmRecorder (client).
-  auto mojo_recorder = MojoUkmRecorder::Create(*factory);
-
-  // Disabled recording but having multiple delegates will default clients
-  // sending all AddEntry IPCs to the browser.
-  service.DisableRecording();
-  run_loop.RunUntilIdle();
-
-  ukm::TestAutoSetUkmRecorder test_recorder;
-  run_loop.RunUntilIdle();
-
-  EXPECT_CALL(mock_recorder, AddEntry).Times(1);
-
-  builder.Record(mojo_recorder.get());
-  run_loop.RunUntilIdle();
-}
 }  // namespace ukm

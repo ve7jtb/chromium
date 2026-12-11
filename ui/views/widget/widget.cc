@@ -677,11 +677,9 @@ void Widget::Init(InitParams params) {
       saved_show_state_ = ui::mojom::WindowShowState::kMinimized;
     }
 
-#if BUILDFLAG(IS_CHROMEOS)
-    // In ChromeOS, rounding window can involve rounding its client view and the
-    // contents. Therefore, wait till the contents are set.
-    // Since on ChromeOS, window can be square or rounded based on the window
-    // state, wait till window is maximized or minimized.
+#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX)
+    // Rounding a window can involve rounding its client view and contents, so
+    // wait until contents are set and initial window state is applied.
     non_client_view_->frame_view()->UpdateWindowRoundedCorners();
 #endif
   } else if (delegate) {
@@ -1227,8 +1225,17 @@ void Widget::ShowInactive() {
     CHECK(weak_this);
     saved_show_state_ = ui::mojom::WindowShowState::kNormal;
   }
-  native_widget_->Show(ui::mojom::WindowShowState::kInactive, gfx::Rect());
+  // Honor the initial minimized state. Some platforms activate the window
+  // when showing it minimized, as Show() does.
+  const bool minimized =
+      saved_show_state_ == ui::mojom::WindowShowState::kMinimized;
+  native_widget_->Show(minimized ? ui::mojom::WindowShowState::kMinimized
+                                 : ui::mojom::WindowShowState::kInactive,
+                       gfx::Rect());
   CHECK(weak_this);
+  if (minimized) {
+    saved_show_state_ = ui::mojom::WindowShowState::kNormal;
+  }
 
   HandleShowRequested();
 }
@@ -2413,9 +2420,9 @@ void Widget::OnNativeWidgetSizeChanged(const gfx::Size& new_size) {
 
 #if BUILDFLAG(IS_WIN)
   ui::mojom::WindowShowState show_state = GetShowState(this);
-  if (saved_show_state_ != show_state) {
+  if (last_show_state_ != show_state) {
     OnNativeWidgetWindowShowStateChanged();
-    saved_show_state_ = show_state;
+    last_show_state_ = show_state;
   }
 #endif
 }
@@ -3283,9 +3290,6 @@ void Widget::HandleWidgetDestroying() {
   }
   ClearFocusManagerFromWidget();
   observers_.Notify(&WidgetObserver::OnWidgetDestroying, this);
-  if (non_client_view_) {
-    non_client_view_->WindowClosing();
-  }
   if (widget_delegate_) {
     widget_delegate_->WindowClosing();
   }

@@ -24,10 +24,10 @@ import org.chromium.base.supplier.SettableMonotonicObservableSupplier;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
-import org.chromium.chrome.browser.IntentHandler;
 import org.chromium.chrome.browser.app.tabwindow.TabWindowManagerSingleton;
 import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
 import org.chromium.chrome.browser.history.BrowsingHistoryBridge;
+import org.chromium.chrome.browser.intents.BrowserIntentUtils;
 import org.chromium.chrome.browser.multiwindow.SessionStartupPref;
 import org.chromium.chrome.browser.multiwindow.TabbedStartupCoordinator;
 import org.chromium.chrome.browser.preferences.Pref;
@@ -144,7 +144,7 @@ public class OnStartupSettingsFragment extends ChromeBaseSettingsFragment {
         if (mPrefChangeRegistrar != null) {
             mPrefChangeRegistrar.destroy();
         }
-        mPrefChangeRegistrar = new PrefChangeRegistrar(prefService);
+        mPrefChangeRegistrar = prefService.createPrefChangeRegistrar();
         mPrefChangeRegistrar.addObserver(
                 Pref.RESTORE_ON_STARTUP,
                 () -> {
@@ -261,7 +261,7 @@ public class OnStartupSettingsFragment extends ChromeBaseSettingsFragment {
         int windowId =
                 IntentUtils.safeGetIntExtra(
                         activity.getIntent(),
-                        IntentHandler.EXTRA_WINDOW_ID,
+                        BrowserIntentUtils.EXTRA_WINDOW_ID,
                         TabWindowManager.INVALID_WINDOW_ID);
         if (windowId == TabWindowManager.INVALID_WINDOW_ID) {
             windowId = tabWindowManager.getIdForWindow(activity);

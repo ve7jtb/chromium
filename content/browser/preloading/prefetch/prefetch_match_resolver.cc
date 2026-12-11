@@ -234,6 +234,9 @@ std::ostream& operator<<(
     case PrefetchPotentialCandidateCollectResult::
         kUnavailablePrefetchStatusNotUsedCookiesChanged:
       return ostream << "kUnavailablePrefetchStatusNotUsedCookiesChanged";
+    case PrefetchPotentialCandidateCollectResult::
+        kUnavailablePrefetchShouldBypassDataPipeTee:
+      return ostream << "kUnavailablePrefetchShouldBypassDataPipeTee";
   }
 }
 
@@ -711,9 +714,6 @@ void PrefetchMatchResolver::OnDeterminedHead(
 }
 
 void PrefetchMatchResolver::OnPrefetchCompletedOrFailed(
-    const PrefetchContainer& prefetch_container) {}
-
-void PrefetchMatchResolver::OnPrefetchStale(
     const PrefetchContainer& prefetch_container) {}
 
 void PrefetchMatchResolver::OnTimeout(PrefetchKey prefetch_key) {

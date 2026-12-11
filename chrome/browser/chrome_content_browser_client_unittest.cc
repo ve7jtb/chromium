@@ -25,6 +25,7 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/json/values_util.h"
+#include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/metrics/field_trial.h"
 #include "base/metrics/field_trial_params.h"
@@ -129,17 +130,20 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_delegate.h"
 #include "content/public/browser/web_ui_controller.h"
+#include "content/public/browser/webui_config.h"
 #include "content/public/common/alternative_error_page_override_info.mojom.h"
 #include "content/public/common/buildflags.h"
 #include "content/public/common/child_process_id.h"
 #include "content/public/common/content_features.h"
 #include "content/public/common/content_switches.h"
+#include "content/public/common/url_constants.h"
 #include "content/public/test/browser_task_environment.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/mock_navigation_handle.h"
 #include "content/public/test/mock_navigation_throttle_registry.h"
 #include "content/public/test/mock_render_process_host.h"
 #include "content/public/test/navigation_simulator.h"
+#include "content/public/test/scoped_web_ui_controller_factory_registration.h"
 #include "content/public/test/test_renderer_host.h"
 #include "content/public/test/test_web_contents_factory.h"
 #include "content/public/test/test_web_ui.h"
@@ -264,12 +268,13 @@
 #include "chromeos/ash/components/dbus/debug_daemon/debug_daemon_client.h"
 #include "chromeos/components/kiosk/kiosk_test_utils.h"
 #include "chromeos/components/kiosk/kiosk_utils.h"
+#include "components/account_id/account_id.h"
 #include "components/metrics/metrics_state_manager.h"
 #include "components/metrics/startup_visibility.h"
 #include "components/metrics/test/test_enabled_state_provider.h"
+#include "components/user_manager/fake_user_manager.h"
 #include "components/user_manager/scoped_user_manager.h"
 #include "components/variations/service/test_variations_service.h"
-#include "content/public/test/scoped_web_ui_controller_factory_registration.h"
 #include "google_apis/api_key_cache.h"
 #include "google_apis/default_api_keys.h"
 #include "google_apis/google_api_keys.h"
@@ -304,10 +309,18 @@
 #include "content/public/test/mock_navigation_handle.h"
 #endif  // BUILDFLAG(ENABLE_PDF)
 
+#if BUILDFLAG(ENABLE_LIBRARY_CDMS)
+#include "mojo/public/cpp/bindings/generic_pending_receiver.h"
+#include "mojo/public/cpp/bindings/remote.h"
+#include "services/metrics/public/mojom/ukm_interface.mojom.h"
+#endif  // BUILDFLAG(ENABLE_LIBRARY_CDMS)
+
 using ::content::BrowsingDataFilterBuilder;
 using ::testing::_;
+using ::testing::IsEmpty;
 using ::testing::IsFalse;
 using ::testing::IsTrue;
+using ::testing::Not;
 using ::testing::NotNull;
 
 #if BUILDFLAG(ENABLE_PDF)
@@ -1239,6 +1252,58 @@ TEST_F(ChromeContentSettingsRedirectTest, RedirectDebugURL) {
   dest_url = debug_url;
   test_content_browser_client.HandleWebUI(&dest_url, &profile_);
   EXPECT_EQ(debug_url, dest_url);
+}
+
+// Verifies that `ShouldSkipBeforeUnloadDialog()` preserves the beforeunload
+// warning on `chrome://metrics-internals` except in ChromeOS multi-user
+// sessions, while continuing to skip it on `chrome://ukm`.
+TEST_F(ChromeContentBrowserClientTest,
+       ShouldSkipBeforeUnloadDialogForMetricsInternals) {
+  // `chrome://ukm` is an internal-only WebUI.
+  TestingBrowserProcess::GetGlobal()->local_state()->SetBoolean(
+      chrome_urls::kInternalOnlyUisEnabled, true);
+  const GURL metrics_internals_url("chrome://metrics-internals/");
+  const GURL structured_url("chrome://metrics-internals/structured");
+  // Unregister `MetricsInternalsUIConfig` so `NavigateAndCommit()` does not
+  // instantiate `MetricsInternalsUI` against unset metrics/variations services
+  // in `TestingBrowserProcess`.
+  content::ScopedWebUIConfigRegistration remove_metrics_internals_config(
+      metrics_internals_url);
+  content::RenderViewHostTestEnabler rvh_enabler;
+  std::unique_ptr<content::WebContents> web_contents =
+      content::WebContentsTester::CreateTestWebContents(&profile_, nullptr);
+  ChromeContentBrowserClient client;
+
+  auto should_skip = [&](const GURL& url) {
+    content::WebContentsTester::For(web_contents.get())->NavigateAndCommit(url);
+    EXPECT_EQ(web_contents->GetPrimaryMainFrame()->GetLastCommittedURL(), url);
+    return client.ShouldSkipBeforeUnloadDialog(
+        web_contents->GetPrimaryMainFrame());
+  };
+
+  EXPECT_TRUE(should_skip(GURL("chrome://ukm/")));
+  EXPECT_FALSE(should_skip(metrics_internals_url));
+  EXPECT_FALSE(should_skip(structured_url));
+
+#if BUILDFLAG(IS_CHROMEOS)
+  user_manager::TypedScopedUserManager<user_manager::FakeUserManager>
+      fake_user_manager(std::make_unique<user_manager::FakeUserManager>(
+          TestingBrowserProcess::GetGlobal()->local_state()));
+  const AccountId user1 =
+      AccountId::FromUserEmailGaiaId("user1@example.com", GaiaId("1"));
+  fake_user_manager->AddGaiaUser(user1, user_manager::UserType::kRegular);
+  fake_user_manager->UserLoggedIn(user1, "user1_hash");
+  EXPECT_FALSE(should_skip(metrics_internals_url));
+
+  const AccountId user2 =
+      AccountId::FromUserEmailGaiaId("user2@example.com", GaiaId("2"));
+  fake_user_manager->AddGaiaUser(user2, user_manager::UserType::kRegular);
+  fake_user_manager->UserLoggedIn(user2, "user2_hash");
+  EXPECT_TRUE(should_skip(metrics_internals_url));
+  EXPECT_TRUE(should_skip(structured_url));
+#endif  // BUILDFLAG(IS_CHROMEOS)
+
+  EXPECT_FALSE(should_skip(GURL("https://example.com/")));
 }
 
 // chrome://omnibox is the former name of chrome://omnibox-internals.
@@ -2461,6 +2526,96 @@ TEST_F(ChromeContentBrowserClientTest,
   client.OverrideWebPreferences(web_contents, *web_contents->GetSiteInstance(),
                                 &web_prefs);
   EXPECT_TRUE(web_prefs.dom_paste_enabled);
+}
+
+// Tests that `OverrideWebPreferences()` clears generic font family maps based
+// on `WebContents::IsForInitialWebUI()`, rather than the `SiteInstance` URL, so
+// regular tabs navigated to an initial WebUI URL keep their font maps.
+TEST_F(ChromeContentBrowserClientTest,
+       InitialWebUIOverrideWebPreferencesClearsFontMaps) {
+  base::test::ScopedFeatureList feature_list(features::kInitialWebUI);
+
+  class TestInitialWebUIConfig
+      : public content::DefaultWebUIConfig<content::WebUIController> {
+   public:
+    TestInitialWebUIConfig()
+        : DefaultWebUIConfig(content::kChromeUIScheme, "test-initial-webui") {}
+
+    // content::WebUIConfig:
+    bool SupportsInProcessResourceLoadingV2() const override { return true; }
+    bool IsInitialWebUI() const override { return true; }
+  };
+  content::ScopedWebUIConfigRegistration registration(
+      std::make_unique<TestInitialWebUIConfig>());
+
+  content::RenderViewHostTestEnabler rvh_enabler;
+  const GURL initial_webui_url("chrome://test-initial-webui/");
+  auto make_populated_prefs = []() {
+    blink::web_pref::WebPreferences prefs;
+    prefs.standard_font_family_map[blink::web_pref::kCommonScript] = u"Std";
+    prefs.fixed_font_family_map[blink::web_pref::kCommonScript] = u"Fixed";
+    prefs.serif_font_family_map[blink::web_pref::kCommonScript] = u"Serif";
+    prefs.sans_serif_font_family_map[blink::web_pref::kCommonScript] = u"Sans";
+    prefs.cursive_font_family_map[blink::web_pref::kCommonScript] = u"Cursive";
+    prefs.fantasy_font_family_map[blink::web_pref::kCommonScript] = u"Fantasy";
+    prefs.math_font_family_map[blink::web_pref::kCommonScript] = u"Math";
+    return prefs;
+  };
+
+  ChromeContentBrowserClient client;
+
+#if !BUILDFLAG(IS_ANDROID) || BUILDFLAG(ENABLE_DESKTOP_ANDROID_EXTENSIONS)
+  profile()->GetPrefs()->SetString(prefs::kWebKitStandardFontFamily,
+                                   "TestStandardFont");
+#endif
+
+  // Initial WebUI `WebContents` clears all generic font family maps and skips
+  // `FontFamilyCache::FillFontFamilyMap()`.
+  content::WebContents::CreateParams initial_params(
+      profile(),
+      content::SiteInstance::CreateForURL(profile(), initial_webui_url));
+  initial_params.is_for_initial_webui = true;
+  std::unique_ptr<content::WebContents> initial_contents = base::WrapUnique(
+      content::WebContentsTester::CreateTestWebContents(initial_params));
+  ASSERT_TRUE(initial_contents->IsForInitialWebUI());
+
+  blink::web_pref::WebPreferences initial_prefs = make_populated_prefs();
+  client.OverrideWebPreferences(initial_contents.get(),
+                                *initial_contents->GetSiteInstance(),
+                                &initial_prefs);
+  EXPECT_THAT(initial_prefs.standard_font_family_map, IsEmpty());
+  EXPECT_THAT(initial_prefs.fixed_font_family_map, IsEmpty());
+  EXPECT_THAT(initial_prefs.serif_font_family_map, IsEmpty());
+  EXPECT_THAT(initial_prefs.sans_serif_font_family_map, IsEmpty());
+  EXPECT_THAT(initial_prefs.cursive_font_family_map, IsEmpty());
+  EXPECT_THAT(initial_prefs.fantasy_font_family_map, IsEmpty());
+  EXPECT_THAT(initial_prefs.math_font_family_map, IsEmpty());
+
+  // A regular `WebContents` with an initial WebUI `SiteInstance` keeps its
+  // generic font family maps.
+  content::WebContents::CreateParams regular_params(
+      profile(),
+      content::SiteInstance::CreateForURL(profile(), initial_webui_url));
+  std::unique_ptr<content::WebContents> regular_contents = base::WrapUnique(
+      content::WebContentsTester::CreateTestWebContents(regular_params));
+  ASSERT_FALSE(regular_contents->IsForInitialWebUI());
+
+  blink::web_pref::WebPreferences regular_prefs = make_populated_prefs();
+  client.OverrideWebPreferences(regular_contents.get(),
+                                *regular_contents->GetSiteInstance(),
+                                &regular_prefs);
+  EXPECT_THAT(regular_prefs.standard_font_family_map, Not(IsEmpty()));
+#if !BUILDFLAG(IS_ANDROID) || BUILDFLAG(ENABLE_DESKTOP_ANDROID_EXTENSIONS)
+  EXPECT_EQ(
+      u"TestStandardFont",
+      regular_prefs.standard_font_family_map[blink::web_pref::kCommonScript]);
+#endif
+  EXPECT_THAT(regular_prefs.fixed_font_family_map, Not(IsEmpty()));
+  EXPECT_THAT(regular_prefs.serif_font_family_map, Not(IsEmpty()));
+  EXPECT_THAT(regular_prefs.sans_serif_font_family_map, Not(IsEmpty()));
+  EXPECT_THAT(regular_prefs.cursive_font_family_map, Not(IsEmpty()));
+  EXPECT_THAT(regular_prefs.fantasy_font_family_map, Not(IsEmpty()));
+  EXPECT_THAT(regular_prefs.math_font_family_map, Not(IsEmpty()));
 }
 
 // ChromeContentBrowserClientWebUiPart, which recomputes font preferences after
@@ -4840,3 +4995,33 @@ TEST_F(ChromeContentBrowserClientDiskCacheDirTest,
   EXPECT_EQ(GetNetworkContextsCacheDirForManagedPref(user_data_sub_cache),
             user_data_sub_cache);
 }
+
+#if BUILDFLAG(ENABLE_LIBRARY_CDMS)
+TEST_F(ChromeContentBrowserClientTestWithWebContents,
+       BindMediaServiceReceiverUkmRecorderFactory) {
+  ChromeContentBrowserClient client;
+
+  auto is_ukm_factory_bound = [&](content::RenderFrameHost* rfh) {
+    mojo::Remote<ukm::mojom::UkmRecorderFactory> factory;
+    client.BindMediaServiceReceiver(
+        rfh,
+        mojo::GenericPendingReceiver(factory.BindNewPipeAndPassReceiver()));
+    factory.FlushForTesting();
+    return factory.is_connected();
+  };
+
+  EXPECT_TRUE(is_ukm_factory_bound(main_rfh()));
+
+  for (Profile* otr_profile : {
+           profile()->GetPrimaryOTRProfile(/*create_if_needed=*/true),
+           profile()->GetOffTheRecordProfile(
+               Profile::OTRProfileID::CreateUniqueForTesting(),
+               /*create_if_needed=*/true),
+       }) {
+    SCOPED_TRACE(otr_profile->GetOTRProfileID());
+    auto otr_contents =
+        content::WebContentsTester::CreateTestWebContents(otr_profile, nullptr);
+    EXPECT_FALSE(is_ukm_factory_bound(otr_contents->GetPrimaryMainFrame()));
+  }
+}
+#endif  // BUILDFLAG(ENABLE_LIBRARY_CDMS)

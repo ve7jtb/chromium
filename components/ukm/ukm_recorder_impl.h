@@ -30,7 +30,6 @@
 #include "services/metrics/public/cpp/ukm_source_id.h"
 #include "services/metrics/public/mojom/ukm_interface.mojom-forward.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
-#include "ukm_consent_state.h"
 #include "url/gurl.h"
 
 namespace metrics {
@@ -188,12 +187,6 @@ class COMPONENT_EXPORT(UKM_RECORDER) UkmRecorderImpl : public UkmRecorder {
   // Writes recordings into a report proto, and clears recordings.
   void StoreRecordingsInReport(Report* report);
 
-  // Prunes data after storing records in the report. Returns the time elapsed
-  // in seconds from the moment the newest truncated source was created to the
-  // moment it was discarded from memory, if pruning happened  due to number
-  // of sources exceeding the max threshold.
-  int PruneData(std::set<SourceId>& source_ids_seen);
-
   // Deletes Sources, Events and Web Features with these source_ids.
   void PurgeDataBySourceIds(const std::unordered_set<SourceId>& source_ids);
 
@@ -213,12 +206,10 @@ class COMPONENT_EXPORT(UKM_RECORDER) UkmRecorderImpl : public UkmRecorder {
     return recordings_.webdx_features;
   }
 
-  // Keep only newest |max_kept_sources| sources when the number of sources
-  // in recordings_ exceeds this threshold. We only consider the set of ids
-  // contained in |pruning_set|. Returns the age of newest truncated
-  // source in seconds.
-  int PruneOldSources(size_t max_kept_sources,
-                      const std::set<SourceId>& pruning_set);
+  // Keep only the newest |max_kept_sources| sources when the number of sources
+  // in |recordings_.sources| exceeds this threshold. Returns the age of the
+  // newest truncated source in seconds, or 0 if no sources were pruned.
+  int PruneOldSources(size_t max_kept_sources);
 
   // UkmRecorder:
   void AddEntry(mojom::UkmEntryPtr entry) override;
@@ -237,16 +228,6 @@ class COMPONENT_EXPORT(UKM_RECORDER) UkmRecorderImpl : public UkmRecorder {
   // Get the UkmConsentType associated for a given SourceIdType.
   static UkmConsentType GetConsentType(SourceIdType type);
 
- protected:
-  // Get the set of hashes of event types that are observed by any of the
-  // |observers_|. These observers_ need to be notified of a new UKM event with
-  // event_hash in set of observed event_hashes even when UKM recording is
-  // disabled.
-  std::set<uint64_t> GetObservedEventHashes();
-  // Update the MojoUkmRecorder clients about any update in parameters. This
-  // method can be called on any thread.
-  virtual void OnRecorderParametersChanged() {}
-
  private:
   friend ::metrics::UkmBrowserTestBase;
   friend ::ukm::debug::UkmDebugDataExtractor;
@@ -262,6 +243,7 @@ class COMPONENT_EXPORT(UKM_RECORDER) UkmRecorderImpl : public UkmRecorder {
                            ObserverNotifiedWhenNotRecording);
   FRIEND_TEST_ALL_PREFIXES(UkmRecorderImplTest, WebDXFeaturesConsent);
   FRIEND_TEST_ALL_PREFIXES(UkmRecorderImplTest, WebDXFeaturesSampling);
+  FRIEND_TEST_ALL_PREFIXES(UkmRecorderImplTest, WebDXFeaturesMaxLimit);
   FRIEND_TEST_ALL_PREFIXES(UkmRecorderImplTest, GetDocumentToNavigationUrlsMap);
   FRIEND_TEST_ALL_PREFIXES(
       UkmRecorderImplTest,
@@ -278,6 +260,8 @@ class COMPONENT_EXPORT(UKM_RECORDER) UkmRecorderImpl : public UkmRecorder {
 
   struct EventAggregate {
     EventAggregate();
+    EventAggregate(EventAggregate&&) noexcept;
+    EventAggregate& operator=(EventAggregate&&) noexcept;
     ~EventAggregate();
 
     // Fills the proto message from the struct.
@@ -293,14 +277,20 @@ class COMPONENT_EXPORT(UKM_RECORDER) UkmRecorderImpl : public UkmRecorder {
   // Marks for deletion if the |source_id| is of a certain type.
   void MaybeMarkForDeletion(SourceId source_id);
 
-  // Checks if the given |sanitized_extension_url| should be dropped because of
+  // Checks if the given `sanitized_extension_url` should be dropped because of
   // invalid scheme, extension URL recording consent, or whether it's a webstore
-  // extension, and records the dropped reason if so.
+  // extension, and records the dropped reason if `record_dropped_reason` is
+  // true.
   bool ShouldDropExtensionUrl(const GURL& sanitized_extension_url,
-                              bool has_recorded_reason) const;
+                              bool record_dropped_reason) const;
 
-  // Returns the result whether |sanitized_url| should be recorded.
-  bool ShouldRecordUrl(SourceId source_id, const GURL& sanitized_url) const;
+  // Returns whether `sanitized_url` should be recorded. When
+  // `record_dropped_reason` is false, dropped-source UMA histograms are
+  // suppressed (used when filtering intermediate redirect URLs for an
+  // otherwise-recorded navigation source).
+  bool ShouldRecordUrl(SourceId source_id,
+                       const GURL& sanitized_url,
+                       bool record_dropped_reason = true) const;
 
   void RecordSource(std::unique_ptr<UkmSource> source);
 
@@ -388,7 +378,7 @@ class COMPONENT_EXPORT(UKM_RECORDER) UkmRecorderImpl : public UkmRecorder {
     std::unordered_set<std::string> carryover_urls_allowlist;
 
     // Aggregate information for collected event metrics.
-    std::map<uint64_t, EventAggregate> event_aggregations;
+    absl::flat_hash_map<uint64_t, EventAggregate> event_aggregations;
 
     // Aggregated counters about Sources recorded in the current log.
     struct SourceCounts {
@@ -410,7 +400,7 @@ class COMPONENT_EXPORT(UKM_RECORDER) UkmRecorderImpl : public UkmRecorder {
   Recordings recordings_;
 
   // The maximum number of Sources we'll keep in memory before discarding any
-  // new ones being added.
+  // new ones being added. Also caps `recordings_.webdx_features`.
   size_t max_sources_ = 500;
 
   // The maximum number of Sources we can keep in memory at the end of the

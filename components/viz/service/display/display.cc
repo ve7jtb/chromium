@@ -212,8 +212,7 @@ void Display::PresentationGroupTiming::OnDraw(
     base::TimeTicks frame_time,
     base::TimeDelta interval,
     base::TimeTicks draw_start_timestamp,
-    base::flat_set<base::PlatformThreadId> animation_thread_ids,
-    base::flat_set<base::PlatformThreadId> renderer_main_thread_ids,
+    base::flat_set<base::PlatformThreadId> thread_ids,
     base::flat_set<base::PlatformThreadId> excluded_renderer_main_thread_ids,
     HintSession::BoostType boost_type,
     int64_t choreographer_vsync_id,
@@ -222,8 +221,7 @@ void Display::PresentationGroupTiming::OnDraw(
   frame_time_ = frame_time;
   interval_ = interval;
   draw_start_timestamp_ = draw_start_timestamp;
-  animation_thread_ids_ = std::move(animation_thread_ids);
-  renderer_main_thread_ids_ = std::move(renderer_main_thread_ids);
+  thread_ids_ = std::move(thread_ids);
   excluded_renderer_main_thread_ids_ =
       std::move(excluded_renderer_main_thread_ids);
   boost_type_ = boost_type;
@@ -247,8 +245,7 @@ void Display::PresentationGroupTiming::OnSwap(gfx::SwapTimings timings,
   }
   // Can be nullptr in unittests.
   if (scheduler) {
-    scheduler->ReportFrameTime(frame_latency, std::move(animation_thread_ids_),
-                               std::move(renderer_main_thread_ids_),
+    scheduler->ReportFrameTime(frame_latency, std::move(thread_ids_),
                                std::move(excluded_renderer_main_thread_ids_),
                                draw_start_timestamp_, boost_type_);
   }
@@ -458,6 +455,9 @@ void Display::Resize(const gfx::Size& size) {
   current_surface_size_ = clamped_size_px;
 
   damage_tracker_->DisplayResized();
+  if (scheduler_) {
+    scheduler_->SetPassiveVideoInterval(std::nullopt);
+  }
 }
 
 void Display::SetOutputSurfaceClipRect(const gfx::Rect& clip_rect) {
@@ -889,6 +889,7 @@ bool Display::DrawAndSwap(const DrawAndSwapParams& params) {
     // Aggregation needs to happen before generating hit test for the unified
     // desktop display. After this point skip drawing anything for real.
     client_->DisplayWillDrawAndSwap(false, &frame.render_pass_list);
+    last_draw_skipped_swap_ = true;
     return true;
   }
 
@@ -975,6 +976,7 @@ bool Display::DrawAndSwap(const DrawAndSwapParams& params) {
   }
 
   bool should_swap = !disable_swap_until_resize_ && should_draw && size_matches;
+  last_draw_skipped_swap_ = !should_swap;
   if (should_swap) {
     PresentationGroupTiming& presentation_group_timing =
         pending_presentation_group_timings_.emplace_back();
@@ -992,8 +994,9 @@ bool Display::DrawAndSwap(const DrawAndSwapParams& params) {
       }
     }
 
+    const bool is_scroll = IsScroll(frame.latency_info);
     const bool exclude_renderer_main_for_scrolls =
-        IsScroll(frame.latency_info) &&
+        is_scroll &&
         base::FeatureList::IsEnabled(features::kEnableADPFScrollNoRendererMain);
     const bool keep_renderer_main_for_main_thread_scrolls =
         exclude_renderer_main_for_scrolls &&
@@ -1002,8 +1005,7 @@ bool Display::DrawAndSwap(const DrawAndSwapParams& params) {
         exclude_renderer_main_for_scrolls &&
         features::kADPFScrollNoRendererMainRestoreOnWakeUp.Get();
 
-    base::flat_set<base::PlatformThreadId> animation_thread_ids;
-    base::flat_set<base::PlatformThreadId> renderer_main_thread_ids;
+    base::flat_set<base::PlatformThreadId> thread_ids;
     base::flat_set<base::PlatformThreadId> excluded_renderer_main_thread_ids;
     for (const auto& surface_id : aggregator_->previous_contained_surfaces()) {
       surface = surface_manager_->GetSurfaceForId(surface_id);
@@ -1041,12 +1043,12 @@ bool Display::DrawAndSwap(const DrawAndSwapParams& params) {
           if (thread.type == Thread::Type::kMain &&
               surface_id != current_surface_id_) {
             if (include_renderer_main) {
-              renderer_main_thread_ids.insert(thread.id);
+              thread_ids.insert(thread.id);
             } else if (restore_renderer_main_on_wake_up) {
               excluded_renderer_main_thread_ids.insert(thread.id);
             }
           } else {
-            animation_thread_ids.insert(thread.id);
+            thread_ids.insert(thread.id);
           }
         }
       }
@@ -1055,17 +1057,36 @@ bool Display::DrawAndSwap(const DrawAndSwapParams& params) {
     // Added after the scroll exclusion on purpose: a navigation may commit
     // while the previous page is still being scrolled, and the committing
     // Renderer's main thread is on the page load critical path.
+    bool has_pending_renderer_main = false;
     if (pending_renderer_main_threads_callback_) {
       const base::flat_set<base::PlatformThreadId> pending_threads =
           pending_renderer_main_threads_callback_.Run();
-      renderer_main_thread_ids.insert(pending_threads.begin(),
-                                      pending_threads.end());
+      has_pending_renderer_main = !pending_threads.empty();
+      thread_ids.insert(pending_threads.begin(), pending_threads.end());
+    }
+
+    if (scheduler_ && base::FeatureList::IsEnabled(
+                          features::kAdpfRelaxFrameDeadlineOnFullscreenVideo)) {
+      // `page_fullscreen_mode` is set whenever any child SurfaceDrawQuad in the
+      // root render pass matches `output_rect` within 8 px, so this covers both
+      // HTML5 fullscreen video and inline video with hidden browser controls.
+      // `ExtractPassiveVideoInterval` ensures only a single passive video is
+      // updating with no input.
+      // TODO(crbug.com/591897957): Consider dropping the `page_fullscreen_mode`
+      // gate in a follow-up to also cover inline video while browser controls
+      // are shown.
+      const bool is_passive_fullscreen =
+          frame.page_fullscreen_mode && !has_interactive_surface &&
+          !has_pending_renderer_main && !is_scroll;
+      scheduler_->SetPassiveVideoInterval(
+          is_passive_fullscreen
+              ? frame_interval_decider_->passive_video_interval()
+              : std::nullopt);
     }
 
     presentation_group_timing.OnDraw(
         params.begin_frame_args.frame_time, params.begin_frame_args.interval,
-        draw_timer->start_time(), std::move(animation_thread_ids),
-        std::move(renderer_main_thread_ids),
+        draw_timer->start_time(), std::move(thread_ids),
         std::move(excluded_renderer_main_thread_ids),
         /*boost_type=*/HintSession::BoostType::kDefault,
         params.choreographer_vsync_id.value_or(0), display_trace_id,
@@ -1425,6 +1446,11 @@ void Display::AddChildWindowToBrowser(gpu::SurfaceHandle child_window) {
 
 void Display::DidFinishFrame(const BeginFrameId& frame_id,
                              DisplaySchedulerDrawResult result) {
+  // A draw that did not swap presents nothing, so it is not a drawn frame.
+  const bool skipped_swap = std::exchange(last_draw_skipped_swap_, false);
+  if (result == DisplaySchedulerDrawResult::kDrawn && skipped_swap) {
+    result = DisplaySchedulerDrawResult::kDidNotDraw;
+  }
   for (auto& observer : observers_)
     observer.OnDisplayDidFinishFrame(frame_id, result);
 

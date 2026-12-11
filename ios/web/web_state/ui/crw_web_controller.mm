@@ -17,12 +17,14 @@
 #import "base/ios/block_types.h"
 #import "base/ios/ios_util.h"
 #import "base/json/string_escape.h"
+#import "base/location.h"
 #import "base/memory/weak_ptr.h"
 #import "base/metrics/histogram_functions.h"
 #import "base/metrics/user_metrics.h"
 #import "base/metrics/user_metrics_action.h"
 #import "base/notreached.h"
 #import "base/strings/sys_string_conversions.h"
+#import "base/task/sequenced_task_runner.h"
 #import "base/trace_event/trace_event.h"
 #import "build/branding_buildflags.h"
 #import "build/config/ios/buildflags.h"
@@ -823,6 +825,13 @@ JavaScriptCompletionBlock WrapCompletionBlock(
       backForwardNavigationType:(web::BackForwardNavigationType)navigationType
        navigationInitiationType:(web::NavigationInitiationType)initiationType
                  hasUserGesture:(BOOL)hasUserGesture {
+  // Following an Universal Link does not insert an entry in the back/forward
+  // stack so navigating in the back/forward stack should not follow Universal
+  // links either (even if there is now an application that handle this link).
+  // This ensures that using the back/forward stack does not switch app which
+  // could be surprising for the user.
+  self.navigationHandler.blockUniversalLinksOnNextDecidePolicy = YES;
+
   // Save the URL of the target item.
   const GURL URL = net::GURLWithNSURL(wk_item.URL);
 
@@ -1728,6 +1737,33 @@ CrFullscreenState CrFullscreenStateFromWKFullscreenState(
 // Called when WKWebView certificateChain or hasOnlySecureContent property has
 // changed.
 - (void)webViewSecurityFeaturesDidChange {
+  if (!base::FeatureList::IsEnabled(
+          web::features::kDeferSSLStatusUpdateOnSecurityFeaturesChange)) {
+    [self updateSSLStatusAfterSecurityFeaturesChangeForWebView:self.webView];
+    return;
+  }
+
+  // WebKit notifies these changes for a new main frame document before calling
+  // `webView:didCommitNavigation:`, while the last committed item and
+  // `_documentURL` still belong to the previous document. Updating on the next
+  // run loop iteration applies the new security state to the item committed
+  // for that document. The update is dropped if the web view changed in the
+  // meantime, as the notification was about the previous web view.
+  __weak CRWWebController* weakSelf = self;
+  __weak WKWebView* webView = self.webView;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(^{
+        [weakSelf updateSSLStatusAfterSecurityFeaturesChangeForWebView:webView];
+      }));
+}
+
+// Updates the SSL status of the last committed item after a change of the
+// WKWebView security features, if `webView` is still the current web view.
+- (void)updateSSLStatusAfterSecurityFeaturesChangeForWebView:
+    (WKWebView*)webView {
+  if (!webView || self.webView != webView) {
+    return;
+  }
   if (self.navigationHandler.navigationState ==
       web::WKNavigationState::REQUESTED) {
     // Do not update SSL Status for pending load. It will be updated in

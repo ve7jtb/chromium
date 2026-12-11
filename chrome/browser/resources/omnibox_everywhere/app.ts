@@ -10,6 +10,7 @@ import '/strings.m.js';
 import '//resources/cr_components/composebox/composebox_voice_search.js';
 import '//resources/cr_components/most_visited/most_visited.js';
 import '//resources/cr_components/search/animated_glow.js';
+import '//resources/cr_components/searchbox/searchbox_icon.js';
 import '//resources/cr_elements/cr_icon/cr_icon.js';
 import '//resources/cr_elements/icons.html.js';
 
@@ -33,7 +34,8 @@ import {ModelMode, ToolMode} from '//resources/mojo/components/omnibox/composebo
 import {getCss} from './app.css.js';
 import {getHtml} from './app.html.js';
 import type {OmniboxEverywhereComposeboxElement} from './composebox.js';
-import type {ShowHotkeyDropdownDetail} from './fre_chin.js';
+import type {ShowHotkeyDropdownDetail} from './fre_shortcut_shared.js';
+import {getSearchEngineIconPath} from './omnibox.js';
 import type {OmniboxEverywhereOmniboxElement} from './omnibox.js';
 import {browserProxyFactory} from './omnibox_everywhere.mojom-webui.js';
 import type {ComposeboxInitialState} from './omnibox_everywhere.mojom-webui.js';
@@ -102,8 +104,10 @@ export class OmniboxEverywhereAppElement extends
   static override get properties() {
     return {
       isComposeboxMode_: {type: Boolean},
+      isFuseboxEnabled_: {type: Boolean},
       searchboxLayoutMode_: {type: String},
       searchEngineInfo_: {type: Object},
+      isDarkMode_: {type: Boolean},
       showVoiceSearchOverlay_: {
         type: Boolean,
         reflect: true,
@@ -137,6 +141,7 @@ export class OmniboxEverywhereAppElement extends
         attribute: 'small-font',
       },
       freStage_: {type: Number},
+      isGoogleDse_: {type: Boolean},
       hotkeyTokens_: {type: Array},
       isHotkeyDropdownOpen_: {type: Boolean},
       isActive_: {
@@ -153,6 +158,8 @@ export class OmniboxEverywhereAppElement extends
   protected accessor isActive_: boolean = true;
   private accessor isExpanded_: boolean = true;
   protected accessor isComposeboxMode_: boolean = false;
+  protected accessor isFuseboxEnabled_: boolean =
+      loadTimeData.getBoolean('isFuseboxEnabled');
   protected accessor isPendingContextUpload_: boolean = false;
   protected accessor searchboxLayoutMode_: string =
       loadTimeData.getString('searchboxLayoutMode');
@@ -165,6 +172,7 @@ export class OmniboxEverywhereAppElement extends
   // because the omnibox element is re-created on every mode switch.
   protected accessor searchEngineInfo_: SearchEngineInfo|null|undefined =
       getInitialSearchEngineInfo();
+  protected accessor isDarkMode_: boolean = false;
   protected accessor showVoiceSearchOverlay_: boolean = false;
   protected accessor hasVoiceSearchError_: boolean = false;
   protected accessor voiceSearchTranscript_: string = '';
@@ -190,6 +198,10 @@ export class OmniboxEverywhereAppElement extends
       (loadTimeData.valueExists('initialFreStage') ?
            loadTimeData.getInteger('initialFreStage') :
            FreStage.kNone) as FreStage;
+  protected accessor isGoogleDse_: boolean =
+      loadTimeData.valueExists('initialFreIsGoogleDse') ?
+      loadTimeData.getBoolean('initialFreIsGoogleDse') :
+      true;
   protected accessor hotkeyTokens_: string[] =
       loadTimeData.valueExists('initialHotkeyTokens') ?
       loadTimeData.getValue('initialHotkeyTokens') :
@@ -204,6 +216,8 @@ export class OmniboxEverywhereAppElement extends
   // return the view back to the Searchbox instead of leaving an empty
   // Composebox open.
   private contextUploadOriginWasSearchbox_: boolean = false;
+  private darkModeMediaQuery_: MediaQueryList =
+      window.matchMedia('(prefers-color-scheme: dark)');
   private eventTracker_ = new EventTracker();
   private mostVisitedListenerId_: number|null = null;
   private searchboxListenerIds_: number[] = [];
@@ -221,6 +235,9 @@ export class OmniboxEverywhereAppElement extends
   override connectedCallback() {
     super.connectedCallback();
     ColorChangeUpdater.forDocument().refreshColorsCss();
+    this.updateDarkMode_();
+    this.eventTracker_.add(
+        this.darkModeMediaQuery_, 'change', () => this.updateDarkMode_());
     this.isActive_ = !this.isPersistentMode_ || document.hasFocus();
     this.eventTracker_.add(window, 'focus', this.onWindowFocus_.bind(this));
     this.eventTracker_.add(window, 'blur', this.onWindowBlur_.bind(this));
@@ -331,12 +348,15 @@ export class OmniboxEverywhereAppElement extends
 
     this.searchboxListenerIds_.push(
         this.callbackRouter_.setFreState.addListener((state: FreState) => {
-          if (this.freStage_ !== state.stage) {
+          if (this.freStage_ !== state.stage ||
+              (state.stage === FreStage.kIntroModal && !this.isGoogleDse_ &&
+               state.isGoogleDse)) {
             this.impressionRecordedForSession_ = false;
             this.pendingFreDismissal_ = null;
           }
           this.freStage_ = state.stage;
           this.hotkeyTokens_ = state.currentHotkeyTokens;
+          this.isGoogleDse_ = state.isGoogleDse;
           const freElement =
               this.shadowRoot?.querySelector('fre-modal, fre-chin');
           if (freElement) {
@@ -345,6 +365,7 @@ export class OmniboxEverywhereAppElement extends
         }),
         this.callbackRouter_.updateAimPopupEligibility.addListener(
             (aiModePrefEnabled: boolean) => {
+              this.isFuseboxEnabled_ = aiModePrefEnabled;
               if (!aiModePrefEnabled && this.isComposeboxMode_) {
                 this.onCloseComposebox_();
               }
@@ -352,6 +373,10 @@ export class OmniboxEverywhereAppElement extends
         this.callbackRouter_.setSearchEngineInfo.addListener(
             (info: SearchEngineInfo|null) => {
               this.searchEngineInfo_ = info;
+              if (info === null && !this.isComposeboxMode_ &&
+                  this.showVoiceSearchOverlay_) {
+                this.onVoiceSearchOverlayClose_();
+              }
             }),
     );
 
@@ -643,6 +668,9 @@ export class OmniboxEverywhereAppElement extends
   protected async onCloseComposebox_() {
     this.isPendingContextUpload_ = false;
     this.contextUploadOriginWasSearchbox_ = false;
+    if (this.showVoiceSearchOverlay_) {
+      this.onVoiceSearchOverlayClose_();
+    }
     this.setIsComposebox_(false);
     await this.updateComplete;
     if (!this.isResting_()) {
@@ -848,6 +876,14 @@ export class OmniboxEverywhereAppElement extends
     this.focusActiveInput_();
   }
 
+  protected voiceSearchIcon_(): string {
+    return getSearchEngineIconPath(this.searchEngineInfo_, this.isDarkMode_);
+  }
+
+  private updateDarkMode_() {
+    this.isDarkMode_ = this.darkModeMediaQuery_.matches;
+  }
+
   // TODO(b/540973063): Extract common voice search lifecycle handling into
   // SearchboxMixin.
   protected async onOpenVoiceSearch_() {
@@ -870,7 +906,18 @@ export class OmniboxEverywhereAppElement extends
     }
   }
 
-  protected onVoiceSearchOverlayClose_() {
+  protected onVoiceSearchDialogClose_(e: Event) {
+    const dialog =
+        this.shadowRoot?.querySelector<HTMLDialogElement>('#voiceSearchDialog');
+    // `dialog.close()` dispatches `close` asynchronously; ignore stale events
+    // from a previously closed or detached dialog after reopening.
+    if (!dialog || e.currentTarget !== dialog || dialog.open) {
+      return;
+    }
+    this.onVoiceSearchOverlayClose_();
+  }
+
+  private onVoiceSearchOverlayClose_() {
     const dialog =
         this.shadowRoot?.querySelector<HTMLDialogElement>('#voiceSearchDialog');
     if (dialog && dialog.open) {

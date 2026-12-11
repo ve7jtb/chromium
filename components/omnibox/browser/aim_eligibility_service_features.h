@@ -39,6 +39,10 @@ BASE_DECLARE_FEATURE(kAimServerEligibilitySendFullVersionListEnabled);
 // Eligibility Service requests.
 BASE_DECLARE_FEATURE(kAimServerEligibilitySendSearchCapabilitiesHeaderEnabled);
 
+// If enabled, allows non-off-the-record AIM Eligibility Service requests that
+// include credentials to save response cookies.
+BASE_DECLARE_FEATURE(kAimServerEligibilitySaveCookiesEnabled);
+
 // If enabled, uses a custom retry policy for the server request.
 BASE_DECLARE_FEATURE(kAimServerEligibilityCustomRetryPolicyEnabled);
 
@@ -57,10 +61,6 @@ BASE_DECLARE_FEATURE(kAimServerRequestOnIdentityChangeEnabled);
 // primary account changes. Only one of these should be true.
 extern const base::FeatureParam<bool> kRequestOnCookieJarChanges;
 extern const base::FeatureParam<bool> kRequestOnPrimaryAccountChanges;
-
-// If enabled, all composebox context menus will use the `SearchboxConfig` aka
-// PEC API response in the AIM eligibility response.
-BASE_DECLARE_FEATURE(kAimUsePecApi);
 
 // If enabled, searchbox context menus will use the dynamic icon IDs provided in
 // `SearchboxConfig` rather than legacy hardcoded client mappings.

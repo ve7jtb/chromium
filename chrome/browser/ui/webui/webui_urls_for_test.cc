@@ -37,6 +37,7 @@ base::span<const std::string_view> GetChromeUrlsForTest() {
       "chrome://actor-internals",
       "chrome://actor-overlay",
       "chrome://actor-task-side-panel.top-chrome",
+      "chrome://agent-permission-prompt",
       "chrome://agents-flyout.top-chrome",
       "chrome://autofill-ml-internals",
       "chrome://autofill-internals",
@@ -105,7 +106,6 @@ base::span<const std::string_view> GetChromeUrlsForTest() {
       "chrome://history",
       "chrome://history-clusters-internals",
       "chrome://history-clusters-side-panel.top-chrome",
-      "chrome://history-side-panel.top-chrome",
       "chrome://indexeddb-internals",
       "chrome://infobar-internals",
 #if !BUILDFLAG(IS_ANDROID)

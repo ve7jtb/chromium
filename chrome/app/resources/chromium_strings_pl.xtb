@@ -346,7 +346,6 @@
 <translation id="4673710618874938871">Zalogowano jako <ph name="USER_NAME" />, subskrypcja. Otwórz menu konta</translation>
 <translation id="4677944499843243528">Wygląda na to, że profil jest używany przez inny proces Chromium (<ph name="PROCESS_ID" />) na innym komputerze (<ph name="HOST_NAME" />). Chromium zablokowało profil, by zapobiec jego uszkodzeniu. Jeśli masz pewność, że żadne inne procesy nie używają tego profilu, możesz go odblokować i ponownie uruchomić Chromium.</translation>
 <translation id="4680828127924988555">Anuluj instalację</translation>
-<translation id="469259825538636168">Niektóre dane z Chromium nie zostały jeszcze zapisane na Twoim koncie Google. Odczekaj kilka minut, zanim się wylogujesz. Jeśli wylogujesz się teraz, te dane zostaną usunięte.</translation>
 <translation id="4708193446201257833">Po zalogowaniu się w Chromium możesz używać haseł i innych danych z konta Google. Aby zmienić swoje ustawienia usług Google, możesz nacisnąć <ph name="SHORTCUT" />.</translation>
 <translation id="4708774505295300557">Ktoś zalogował się wcześniej w Chromium na tym komputerze jako <ph name="ACCOUNT_EMAIL_LAST" />. Utwórz nowego użytkownika Chromium, by Twoje informacje były przechowywane oddzielnie.</translation>
 <translation id="4724676981607797757">Instalacja się nie udała z powodu błędu nieobsługiwanego protokołu.</translation>
@@ -487,7 +486,7 @@ Jeśli ta strona nie działa zgodnie z oczekiwaniami, spróbuj zezwolić na opt
 <translation id="6232046770428574552">Chromium zaktualizuje się, gdy nie będziesz korzystać z ekranu</translation>
 <translation id="6245734527075554892">Sprawdza, czy URL jest na liście niebezpiecznych stron zapisanej w Chromium.</translation>
 <translation id="6248213926982192922">Ustaw Chromium jako domyślną przeglądarkę</translation>
-<translation id="6248988683584659830">Ustawienia wyszukiwania</translation>
+<translation id="6248988683584659830">Wyszukaj w ustawieniach</translation>
 <translation id="6251986571402453005">Chromium automatycznie pobiera i aktualizuje te modele AI</translation>
 <translation id="6268381023930128611">Wylogować z Chromium?</translation>
 <translation id="6270547683008298381">Te karty wykorzystują dodatkowe zasoby. Aby zwiększyć wydajność, pozwól Chromium je dezaktywować.</translation>
@@ -701,7 +700,7 @@ Chromium nie może odzyskać ustawień.</translation>
 <translation id="8164014945047474187">Dodatkowe warunki korzystania z Chromium</translation>
 <translation id="8172503648109091906">{COUNT,plural, =1{Administrator wymaga ponownego uruchomienia Chromium, aby przeglądarka mogła zainstalować aktualizację. Masz otwarte okno incognito lub przeglądania prywatnego. Nie otworzy się po ponownym uruchomieniu przeglądarki.}few{Administrator wymaga ponownego uruchomienia Chromium, aby przeglądarka mogła zainstalować aktualizację. W profilach są otwarte # okna incognito lub przeglądania prywatnego. Nie otworzą się po ponownym uruchomieniu przeglądarki.}many{Administrator wymaga ponownego uruchomienia Chromium, aby przeglądarka mogła zainstalować aktualizację. W profilach jest otwartych # okien incognito lub przeglądania prywatnego. Nie otworzą się po ponownym uruchomieniu przeglądarki.}other{Administrator wymaga ponownego uruchomienia Chromium, aby przeglądarka mogła zainstalować aktualizację. W profilach jest otwarte # okna incognito lub przeglądania prywatnego. Nie otworzy się po ponownym uruchomieniu przeglądarki.}}</translation>
 <translation id="81770708095080097">Ten plik jest niebezpieczny, dlatego został zablokowany przez Chromium.</translation>
-<translation id="8177354974561647890">Aby używać tego profilu w wyszukiwarce Chromium, otwórz Chromium i zaloguj się</translation>
+<translation id="8177354974561647890">Aby używać tego profilu w funkcji Wyszukaj w Chromium, otwórz Chromium i zaloguj się</translation>
 <translation id="8177472873527554730">Nie można znaleźć treści na stronie</translation>
 <translation id="8200109504272824693">Wpisz hasło, aby móc zapisywać dane z Chromium na koncie <ph name="USER_EMAIL" /> i ich używać</translation>
 <translation id="820759916613250543">Wyszukaj ten obraz za pomocą wyszukiwania obrazów</translation>

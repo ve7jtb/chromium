@@ -61,6 +61,7 @@
 #include "cc/input/browser_controls_offset_manager.h"
 #include "cc/input/browser_controls_offset_manager_cib.h"
 #include "cc/input/browser_controls_offset_manager_interface.h"
+#include "cc/input/browser_controls_offset_manager_synchronous.h"
 #include "cc/input/browser_controls_offset_tag_modifications.h"
 #include "cc/input/browser_controls_snap_hint.h"
 #include "cc/input/page_scale_animation.h"
@@ -148,6 +149,7 @@
 #include "gpu/command_buffer/client/shared_image_interface.h"
 #include "gpu/command_buffer/common/shared_image_capabilities.h"
 #include "gpu/command_buffer/common/shared_image_usage.h"
+#include "gpu/config/gpu_driver_bug_workaround_type.h"
 #include "gpu/config/gpu_feature_info.h"
 #include "gpu/ipc/client/client_shared_image_interface.h"
 #include "third_party/perfetto/include/perfetto/tracing/track.h"
@@ -531,6 +533,27 @@ const RenderSurfaceImpl* FindDrawnUnboundedRenderTarget(
   return surface;
 }
 
+// Rebases `pass`'s `transform_to_root_target` into `unbounded_target`'s
+// coordinate space by composing each surface's `draw_transform()` up the
+// `render_target()` chain to `unbounded_target`, flattening at each
+// intermediate render pass boundary to match how Viz draws nested
+// `RenderPassDrawQuad`s from the unbounded root pass.
+void RebaseTransformToUnboundedRoot(viz::CompositorRenderPass& pass,
+                                    const RenderSurfaceImpl& render_surface,
+                                    const RenderSurfaceImpl& unbounded_target) {
+  gfx::Transform transform_to_unbounded_root;
+  for (const RenderSurfaceImpl* surface = &render_surface;
+       surface != &unbounded_target;) {
+    transform_to_unbounded_root.Flatten();
+    transform_to_unbounded_root.PostConcat(surface->draw_transform());
+    const RenderSurfaceImpl* target = surface->render_target();
+    CHECK(target);
+    CHECK_NE(target, surface);
+    surface = target;
+  }
+  pass.transform_to_root_target = transform_to_unbounded_root;
+}
+
 // Kill-swtich to remove RGBA4444 which is only used on low-end <=512 MiB
 // devices. Remove once M160 reaches stable.
 BASE_FEATURE(kUseRGBA4444, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -756,7 +779,8 @@ LayerTreeHostImpl::LayerTreeHostImpl(
           base::BindRepeating(&LayerTreeHostImpl::ResetHasInputForFrameInterval,
                               base::Unretained(this)),
           kHasInputResetDelay),
-      contains_srgb_cache_(kContainsSrgbCacheSize) {
+      contains_srgb_cache_(kContainsSrgbCacheSize),
+      low_latency_decider_(settings_.trees_in_viz_in_viz_process) {
   if (!settings_.trees_in_viz_in_viz_process) {
     image_animation_controller_ = std::make_unique<ImageAnimationController>(
         GetTaskRunner(), this, settings_.enable_image_animation_resync);
@@ -831,8 +855,11 @@ LayerTreeHostImpl::LayerTreeHostImpl(
   // Browser UI trees (ui::Compositor) have no browser controls, and the Android
   // browser compositor does not use LayerTreeHostImpl, so this only selects the
   // manager for the renderer compositor and its Viz display tree.
-  if (!settings.is_layer_tree_for_ui &&
-      base::FeatureList::IsEnabled(features::kControlsInBrowser)) {
+  if (settings.using_synchronous_renderer_compositor) {
+    browser_controls_offset_manager_ =
+        std::make_unique<BrowserControlsOffsetManagerSynchronous>(this);
+  } else if (!settings.is_layer_tree_for_ui &&
+             base::FeatureList::IsEnabled(features::kControlsInBrowser)) {
     browser_controls_offset_manager_ =
         std::make_unique<BrowserControlsOffsetManagerCib>(this);
   } else {
@@ -1096,6 +1123,7 @@ void LayerTreeHostImpl::NotifyInputEvent(bool is_fling) {
   has_input_for_frame_interval_ = true;
   has_input_resetter_.Schedule();
   has_non_fling_input_since_last_frame_ |= (!is_fling);
+  low_latency_decider_.OnInputEvent();
   delegate_->NotifyInputEvent();
 }
 
@@ -1385,21 +1413,31 @@ DrawResult LayerTreeHostImpl::CalculateRenderPasses(FrameData* frame,
       // A render surface whose render target chain reaches an unbounded
       // element's surface draws into the unbounded frame, so its render pass
       // goes there with its RenderPassDrawQuad.
-      auto& target_list =
-          FindDrawnUnboundedRenderTarget(*render_surface, settings_)
-              ? frame->unbounded_render_passes
-              : frame->render_passes;
+      const RenderSurfaceImpl* unbounded_target =
+          FindDrawnUnboundedRenderTarget(*render_surface, settings_);
+      auto& target_list = unbounded_target ? frame->unbounded_render_passes
+                                           : frame->render_passes;
 
       // Create a capture render pass if we're in the capture phase for this
       // render surface.
       if (render_surface->has_view_transition_capture_contributions()) {
-        target_list.push_back(
+        auto capture_pass =
             render_surface->CreateViewTransitionCaptureRenderPass(
-                capture_view_transition_tokens));
+                capture_view_transition_tokens);
+        if (unbounded_target) {
+          RebaseTransformToUnboundedRoot(*capture_pass, *render_surface,
+                                         *unbounded_target);
+        }
+        target_list.push_back(std::move(capture_pass));
       }
 
-      target_list.push_back(
-          render_surface->CreateRenderPass(capture_view_transition_tokens));
+      auto render_pass =
+          render_surface->CreateRenderPass(capture_view_transition_tokens);
+      if (unbounded_target) {
+        RebaseTransformToUnboundedRoot(*render_pass, *render_surface,
+                                       *unbounded_target);
+      }
+      target_list.push_back(std::move(render_pass));
     }
     if (view_transition_element_resource_id.IsValid()) {
       known_resource_ids.insert(view_transition_element_resource_id);
@@ -2698,6 +2736,7 @@ viz::CompositorFrameMetadata LayerTreeHostImpl::MakeCompositorFrameMetadata(
       active_tree_->TakeSuccessfulPresentationCallbacks());
 
   metadata.is_handling_interaction = IsHandlingInteraction();
+  metadata.prefers_low_latency = UpdateAndQueryPrefersLowLatency();
 
   auto active_types = FrameSequenceTrackerActiveTypes();
   metadata.is_handling_animation = HasMainThreadAnimation(active_types) ||
@@ -3689,8 +3728,14 @@ void LayerTreeHostImpl::UpdateRasterCapabilities() {
   // GPU compositing + rasterization is enabled if we get this far.
   raster_caps_.use_gpu_rasterization = true;
 
-  raster_caps_.can_use_msaa =
-      !context_caps.msaa_is_slow && !context_caps.avoid_stencil_buffers;
+  // The Mali-G720 MSAA driver bug reproduces with both of Ganesh's backends
+  // (GLES and Vulkan), so only exempt Graphite.
+  const bool ganesh_msaa_disabled =
+      !is_graphite_enabled &&
+      gpu_feature_info.IsWorkaroundEnabled(gpu::DISABLE_GANESH_MSAA);
+  raster_caps_.can_use_msaa = !ganesh_msaa_disabled &&
+                              !context_caps.msaa_is_slow &&
+                              !context_caps.avoid_stencil_buffers;
 
   raster_caps_.tile_format =
       use_rgba_4444
@@ -3977,6 +4022,21 @@ bool LayerTreeHostImpl::IsHandlingInteraction() const {
   }
 
   return false;
+}
+
+void LayerTreeHostImpl::SetLowLatencyDeadlineState(
+    scoped_refptr<LowLatencyDeadlineState> deadline_state) {
+  low_latency_decider_.SetDeadlineState(std::move(deadline_state));
+}
+
+std::optional<base::TimeTicks>
+LayerTreeHostImpl::UpdateAndQueryLowLatencyUntil() {
+  return low_latency_decider_.UpdateAndQueryLowLatencyUntil(
+      GetActivelyScrollingType() != ActivelyScrollingType::kNone);
+}
+
+bool LayerTreeHostImpl::UpdateAndQueryPrefersLowLatency() {
+  return UpdateAndQueryLowLatencyUntil().has_value();
 }
 
 bool LayerTreeHostImpl::IsCurrentScrollMainRepainted() const {
@@ -4873,9 +4933,6 @@ void LayerTreeHostImpl::DidScrollContent(ElementId element_id,
   // interacting with content, but this needs to be evaluated only for direct
   // user scrolls, not for programmatic scrolls.
   if (input_delegate_->IsCurrentlyScrolling()) {
-    if (!settings().single_thread_proxy_scheduler) {
-      delegate_->SetWaitingForScrollEvent(false);
-    }
     // If checkerboarding is going to happen, we want to renew the tree priority
     // to avoid smoothness and give the frame more time to paint the missing
     // content.
@@ -4939,6 +4996,12 @@ void LayerTreeHostImpl::DidScrollContent(ElementId element_id,
       }
     }
     RenewTreePriority();
+    // Clear waiting-for-scroll-event after renewing tree priority so any
+    // scheduled actions triggered by ending the scroll deadline observe the
+    // updated priority.
+    if (!settings().single_thread_proxy_scheduler) {
+      delegate_->SetWaitingForScrollEvent(false);
+    }
   }
 
   if (!animated) {
@@ -5258,6 +5321,11 @@ bool LayerTreeHostImpl::AnimateBrowserControls(base::TimeTicks time) {
     SetNeedsOneBeginImplFrame();
   }
 
+  return CounterScrollForBrowserControls(scroll_delta);
+}
+
+bool LayerTreeHostImpl::CounterScrollForBrowserControls(
+    const gfx::Vector2dF& scroll_delta) {
   if (active_tree_->TotalScrollOffset().y() == 0.f ||
       OnlyExpandTopControlsAtPageTop()) {
     return false;
@@ -5283,7 +5351,47 @@ bool LayerTreeHostImpl::AnimateBrowserControls(base::TimeTicks time) {
 
   SetNeedsCommit();
   RenewTreePriority();
+  // Tell the synchronous input handler where the page ended up.
+  if (input_delegate_) {
+    input_delegate_->RootLayerStateMayHaveChanged();
+  }
   return true;
+}
+
+void LayerTreeHostImpl::SetTopControlsVisibleHeight(int height) {
+  const float old_shown_ratio = active_tree_->CurrentTopControlsShownRatio();
+  const gfx::PointF old_scroll_offset = active_tree_->TotalScrollOffset();
+  gfx::Vector2dF scroll_delta =
+      browser_controls_offset_manager_->SetTopControlsVisibleHeight(height);
+  if (scroll_delta.y() < 0.0f) {
+    // Updating the shown ratio calls `UpdateViewportContainerSizes()`, which
+    // may already have clamped the scroll offset up when the viewport grew
+    // near the page bottom. Subtract that physical-pixel clamp so
+    // `CounterScrollForBrowserControls()` does not apply it a second time.
+    const float clamped_physical_delta_y =
+        (active_tree_->TotalScrollOffset().y() - old_scroll_offset.y()) *
+        active_tree_->page_scale_factor_for_scroll();
+    if (clamped_physical_delta_y < 0.0f) {
+      scroll_delta.set_y(
+          std::min(0.0f, scroll_delta.y() - clamped_physical_delta_y));
+    }
+  }
+  if (CounterScrollForBrowserControls(scroll_delta)) {
+    SetNeedsRedraw(/*animation_only=*/false, /*skip_if_inside_draw=*/false);
+    return;
+  }
+
+  // The main thread reads the shown ratio too, and a ratio change without a
+  // counter-scroll still updates viewport container sizes (and thus
+  // `TotalMaxScrollOffset()` / clamped scroll offset). A counter-scroll
+  // notifies `input_delegate_` and requests a commit above; handle the
+  // non-counter-scroll case here.
+  if (active_tree_->CurrentTopControlsShownRatio() != old_shown_ratio) {
+    if (input_delegate_) {
+      input_delegate_->RootLayerStateMayHaveChanged();
+    }
+    SetNeedsCommit();
+  }
 }
 
 bool LayerTreeHostImpl::AnimateScrollbars(base::TimeTicks monotonic_time) {
@@ -5370,14 +5478,15 @@ void LayerTreeHostImpl::ActivateAnimations() {
 
 void LayerTreeHostImpl::RegisterScrollbarAnimationController(
     ElementId scroll_element_id,
-    float scrollbar_opacity) {
+    float scrollbar_opacity,
+    LayerTreeSettings::ScrollbarAnimator animator) {
   if (ScrollbarAnimationControllerForElementId(scroll_element_id)) {
     return;
   }
 
   scrollbar_animation_controllers_[scroll_element_id] =
-      active_tree_->CreateScrollbarAnimationController(scroll_element_id,
-                                                       scrollbar_opacity);
+      active_tree_->CreateScrollbarAnimationController(
+          scroll_element_id, scrollbar_opacity, animator);
   // There mustn't be a scrollbar for this element id that has been flashed.
   if (settings().scrollbar_flash_once_visible_on_viewport) {
     CHECK(flashed_scrollbars_.find(scroll_element_id) ==

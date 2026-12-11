@@ -78,6 +78,10 @@ IN_PROC_BROWSER_TEST_F(CrElementsTest, CrUrlListItem) {
 IN_PROC_BROWSER_TEST_F(CrElementsTest, AsyncMapDirective) {
   RunTest("cr_elements/async_map_directive_test.js", "mocha.run()");
 }
+
+IN_PROC_BROWSER_TEST_F(CrElementsTest, CrSegmentedButton) {
+  RunTest("cr_elements/cr_segmented_button_test.js", "mocha.run()");
+}
 #endif  // !BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_DESKTOP_ANDROID)
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -190,10 +194,6 @@ IN_PROC_BROWSER_TEST_F(CrElementsTest, CrLoadingGradient) {
 
 IN_PROC_BROWSER_TEST_F(CrElementsTest, CrFeedbackButtons) {
   RunTest("cr_elements/cr_feedback_buttons_test.js", "mocha.run()");
-}
-
-IN_PROC_BROWSER_TEST_F(CrElementsTest, DomIf) {
-  RunTest("cr_elements/dom_if_test.js", "mocha.run()");
 }
 
 #endif  // !BUILDFLAG(IS_ANDROID)

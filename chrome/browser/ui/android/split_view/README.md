@@ -542,7 +542,7 @@ However, one key conceptual detail is worth highlighting here:
   * Foreground tabs are all tabs that are visible, but at most one of them is the active/current tab.
 * The corresponding APIs will be:
   * `TabModelSelector#getCurrentTab()`
-  * `TabModelSelector#getForegroundTabs()`
+  * `TabModelSelector#getForegroundTabsSupplier()`
   * `TabModel#getCurrentTabSupplier()`
   * `TabModel#getForegroundTabsSupplier()`
 * The "foreground tabs vs active tab" distinction will keep all features relying on the active tab working, such as Omnibox, back/forward navigation, tab-scoped side panels, etc.
@@ -559,7 +559,7 @@ The following table summarizes equivalent concepts in cross-platform code, WML, 
 | `TabInterface` CRUD APIs (C++) | `TabModel` (C++) | C++:<br>`TabAndroid`<br><br>Java:<br>`Tab`<br>`TabImpl` |
 | `TabInterface` observation APIs (C++):<br>`RegisterDidActivate()` `RegisterDidBecomeVisible()` `RegisterDidInsert()` … | `TabModel` (C++) implements them. | `TabAndroid` (C++) implements the cross-platform observation APIs.<br><br>Additionally, there is a Java `TabObserver`. |
 | `TabListInterfaceObserver` (C++) | `TabStripModelObserver` (C++) | C++:<br>`TabModelObserverJniBridge`<br><br>Java:<br>`TabModelObserver` |
-| `SplitTabId` (C++) | — | `Token` (Java)<br><br>From Calder Kitagawa: “*We should consider aliasing this so it doesn't get confused with [TabGroupId](https://source.chromium.org/chromium/chromium/src/+/main:chrome/browser/tab/java/src/org/chromium/chrome/browser/tab/TabGroupCollectionData.java;l=43;drc=706f79336961dca0261b13c9d582500207079040).*”<br><br>The Java `Token` is final, so one way is to create a wrapper class as an alias:<br><br>`public final class SplitTabId { public final Token mToken; }`<br><br>`public final class TabGroupId { public final Token mToken; }` |
+| `SplitTabId` (C++) | — | `SplitTabId` (new Java class extending `TokenId`, mirroring `TabGroupId extends TokenId` in `org.chromium.components.tab_groups`) |
 | `SplitTabLayout` (C++) | — | `@SplitTabLayout` (Java enum generated from C++) |
 | `SplitTabVisualData` (C++) | — | `SplitTabVisualData` (new Java class) |
 
@@ -1115,7 +1115,7 @@ flowchart TB
     CVH -- "owns" --> CV_J
   end
 
-  TMS["TabModelSelector (Java)<br/><br/><b>New: getForegroundTabs() -><br/>[Tab 0] or [Tab 0, Tab 1]</b>"]
+  TMS["TabModelSelector (Java)<br/><br/><b>New: getForegroundTabsSupplier() -><br/>[Tab 0] or [Tab 0, Tab 1]</b>"]
 
   subgraph LayoutManagement["Layout Management (Java)"]
     LM["LayoutManagerImpl"]

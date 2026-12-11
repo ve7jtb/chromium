@@ -25,7 +25,9 @@
 #include "base/strings/to_string.h"
 #include "base/time/time.h"
 #include "base/types/expected.h"
+#include "base/values.h"
 #include "components/actor/core/journal_details_builder.h"
+#include "components/actor/core/tool_declaration.h"
 #include "components/optimization_guide/core/feature_registry/feature_keys.h"
 #include "components/optimization_guide/core/model_execution/optimization_guide_model_execution_error.h"
 #include "components/optimization_guide/proto/features/wire/tool_declaration.pb.h"
@@ -256,6 +258,7 @@ void TtcMesClient::Connect(Observer* observer) {
     return;
   }
 
+  current_turn_parse_failed_ = false;
   observer_ = observer;
 
   if (!model_executor_) {
@@ -440,6 +443,9 @@ void TtcMesClient::HandleServerFrame(
     const auto& update = frame.model_turn_state_update();
     if (std::optional<ModelTurnStateUpdate> state =
             ToModelTurnStateUpdate(update.state())) {
+      if (*state == ModelTurnStateUpdate::kTurnStarted) {
+        current_turn_parse_failed_ = false;
+      }
       observer_->OnModelTurnStateUpdate(*state, update.generation_id());
     }
   }
@@ -485,15 +491,7 @@ void TtcMesClient::SendToolSetUpdate(const std::vector<ToolDefinition>& tools) {
   auto* update = frame.mutable_toolset_update();
   for (const ToolDefinition& tool_def : tools) {
     auto* proto_tool = update->add_active_tools();
-    auto* decl = proto_tool->mutable_tool_declaration();
-    decl->set_name(tool_def.name);
-    decl->set_description(tool_def.description);
-    if (!tool_def.parameters_json_schema.empty()) {
-      std::optional<std::string> params_json =
-          base::WriteJson(tool_def.parameters_json_schema);
-      CHECK(params_json);
-      decl->set_parameters_json_schema(std::move(*params_json));
-    }
+    *proto_tool->mutable_tool_declaration() = tool_def.declaration.ToProto();
     proto_tool->set_behavior(ToProtoBehavior(tool_def.behavior));
     proto_tool->set_verbalization(ToProtoVerbalization(tool_def.verbalization));
   }
@@ -505,8 +503,18 @@ void TtcMesClient::HandleToolCallBatch(
   if (!observer_) {
     return;
   }
-  // A call that can't be converted fails the batch like any other failure:
-  // the calls after it aren't passed on, but are answered with an error.
+  if (current_turn_parse_failed_) {
+    for (const auto& tool_call : batch.tool_calls()) {
+      OnToolExecutionComplete(
+          tool_call.call_id(), tool_call.name(),
+          ToolResponse::Error(
+              actor::mojom::ActionResultCode::kActionsCancelled));
+    }
+    return;
+  }
+  // A call that can't be converted fails the batch (and the remainder of the
+  // current model turn): the calls after it aren't passed on, and are
+  // answered with errors.
   std::vector<PendingToolCall> tool_calls;
   bool aborted = false;
   for (const auto& tool_call : batch.tool_calls()) {
@@ -523,6 +531,7 @@ void TtcMesClient::HandleToolCallBatch(
       OnToolExecutionComplete(tool_call.call_id(), tool_call.name(),
                               std::move(tool_request).error());
       aborted = true;
+      current_turn_parse_failed_ = true;
       continue;
     }
     tool_calls.emplace_back(
@@ -566,6 +575,14 @@ void TtcMesClient::SendAudioChunk(base::span<const int16_t> audio_data) {
   base::span<const uint8_t> audio_bytes = base::as_byte_span(audio_data);
   chunk->set_audio_data(audio_bytes.data(), audio_bytes.size());
   chunk->set_timestamp_ms(base::Time::Now().InMillisecondsSinceUnixEpoch());
+  SendFrame(frame);
+}
+
+void TtcMesClient::SendAudioStreamEnd() {
+  optimization_guide::proto::TtcClientFrame frame;
+  frame.set_client_timestamp_ms(
+      base::Time::Now().InMillisecondsSinceUnixEpoch());
+  frame.mutable_audio_stream_end();
   SendFrame(frame);
 }
 
@@ -712,6 +729,9 @@ void TtcMesClient::ReportClientFrameToDebugSink(
     case Frame::kCloseRequest:
       debug_sink_->OnClientFrame(
           DebugSink::CloseRequest{.reason = frame.close_request().reason()});
+      break;
+    case Frame::kAudioStreamEnd:
+      debug_sink_->OnClientFrame(DebugSink::AudioStreamEnd());
       break;
     case Frame::FRAME_NOT_SET:
       break;
@@ -877,6 +897,18 @@ void TtcMesClient::LogClientFrame(
                  EnumToString(tool.verbalization(),
                               &optimization_guide::proto::
                                   ToolDefinition_VerbalizationBehavior_Name));
+        if (!decl.resolved_arguments().empty()) {
+          base::DictValue resolved_args;
+          for (const auto& [param, resolution] : decl.resolved_arguments()) {
+            resolved_args.Set(
+                param,
+                EnumToString(resolution,
+                             &optimization_guide::proto::
+                                 ToolDeclaration_ArgumentResolution_Name));
+          }
+          details.Add(base::StrCat({prefix, "resolved_arguments"}),
+                      base::WriteJson(resolved_args).value_or(""));
+        }
       }
       break;
     }
@@ -907,6 +939,9 @@ void TtcMesClient::LogClientFrame(
     case optimization_guide::proto::TtcClientFrame::kCloseRequest:
       event_name = "CloseSessionRequest";
       details.Add("reason", frame.close_request().reason());
+      break;
+    case optimization_guide::proto::TtcClientFrame::kAudioStreamEnd:
+      event_name = "AudioStreamEnd";
       break;
     case optimization_guide::proto::TtcClientFrame::FRAME_NOT_SET:
       break;
@@ -1052,6 +1087,7 @@ void TtcMesClient::Close() {
   }
   observer_ = nullptr;
   is_transport_connected_ = false;
+  current_turn_parse_failed_ = false;
   session_id_.clear();
 }
 

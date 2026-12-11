@@ -499,7 +499,6 @@ void WaylandWindow::Show(bool inactive) {
   // Initially send the window geometry. After this, we only update window
   // geometry when the value in latched_state_ updates.
   SetWindowGeometry(latched_state_);
-  frame_manager_->OnWindowVisibilityChanged();
   frame_manager_->MaybeProcessPendingFrame();
 }
 
@@ -1198,11 +1197,6 @@ bool WaylandWindow::Initialize(PlatformWindowInitProperties properties) {
 
   connection_->Flush();
 
-  // The window starts hidden with no shell role; evaluate swap acking once so
-  // frames recorded before the first Show() are not held for a configure
-  // event that cannot arrive. Not done in the ctor: IsVisible() is virtual.
-  frame_manager_->OnWindowVisibilityChanged();
-
   return true;
 }
 
@@ -1221,26 +1215,6 @@ WaylandWindow* WaylandWindow::GetRootParentWindow() {
 
 const WaylandWindow* WaylandWindow::GetRootParentWindow() const {
   return parent_window_ ? parent_window_->GetRootParentWindow() : this;
-}
-
-void WaylandWindow::OnEnteredOutput() {
-  // Wayland does weird things for menus so instead of tracking outputs that
-  // we entered or left, we take that from the parent window and ignore this
-  // event.
-  if (AsWaylandPopup()) {
-    return;
-  }
-  OnEnteredOutputScaleChanged();
-}
-
-void WaylandWindow::OnLeftOutput() {
-  // Wayland does weird things for menus so instead of tracking outputs that
-  // we entered or left, we take that from the parent window and ignore this
-  // event.
-  if (AsWaylandPopup()) {
-    return;
-  }
-  OnEnteredOutputScaleChanged();
 }
 
 WaylandWindow* WaylandWindow::GetTopMostChildWindow() {
@@ -1558,6 +1532,9 @@ void WaylandWindow::ProcessPendingConfigureState(uint32_t serial) {
   }
   if (pending_configure_state_.tiled_edges.has_value()) {
     state.tiled_edges = pending_configure_state_.tiled_edges.value();
+  }
+  if (pending_configure_state_.wm_capabilities.has_value()) {
+    state.wm_capabilities = pending_configure_state_.wm_capabilities.value();
   }
 
   if (state.bounds_dip.IsEmpty() &&

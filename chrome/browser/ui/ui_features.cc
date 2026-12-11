@@ -348,10 +348,6 @@ BASE_FEATURE(kWebuiBrowserVirtualFocusNavigation,
 
 BASE_FEATURE(kTabCopyLinks, base::FEATURE_DISABLED_BY_DEFAULT);
 
-#if !BUILDFLAG(IS_ANDROID)
-BASE_FEATURE(kNewTabButtonContextMenu, base::FEATURE_ENABLED_BY_DEFAULT);
-#endif  // !BUILDFLAG(IS_ANDROID)
-
 // Enables preview images in tab-hover cards.
 // https://crbug.com/41439486
 BASE_FEATURE(kTabHoverCardImages,
@@ -393,10 +389,6 @@ BASE_FEATURE(kMigrateManagementPageToWebUIOnMobile,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_MAC)
-BASE_FEATURE(kViewsJSAppModalDialog, base::FEATURE_DISABLED_BY_DEFAULT);
-#endif
-
-#if BUILDFLAG(IS_MAC)
 BASE_FEATURE(kMacDeferInputContextUntilFirstPaint,
              base::FEATURE_DISABLED_BY_DEFAULT);
 #endif
@@ -422,8 +414,6 @@ BASE_FEATURE(kPageActionsElevatedToolbar, base::FEATURE_DISABLED_BY_DEFAULT);
 bool IsPageActionsElevatedToolbarEnabled() {
   return base::FeatureList::IsEnabled(kPageActionsElevatedToolbar);
 }
-
-BASE_FEATURE(kByDateHistoryInSidePanel, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kTabsFromOtherDevicesSidePanel, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -522,6 +512,11 @@ bool IsWebUIPerformanceInterventionButtonEnabled() {
 }
 
 bool IsWebUILocationBarEnabled() {
+  // TODO(crbug.com/593046030): Agent toolbar buttons do not support the WebUI
+  // location bar yet.
+  if (base::FeatureList::IsEnabled(features::kAgents)) {
+    return false;
+  }
   return base::FeatureList::IsEnabled(features::kInitialWebUI) &&
          (base::FeatureList::IsEnabled(features::kWebUIToolbar) ||
           base::FeatureList::IsEnabled(features::kWebUILocationBar));
@@ -545,7 +540,7 @@ bool IsWebUIToolbarEnabled() {
 bool IsWebUIToolbarFullyEnabled() {
   // The first block is an optimization, and is not needed for correctness.
   return (base::FeatureList::IsEnabled(features::kWebUIToolbar) &&
-          base::FeatureList::IsEnabled(features::kInitialWebUI)) ||
+          IsWebUILocationBarEnabled()) ||
          (IsWebUIReloadButtonEnabled() && IsWebUISplitTabsButtonEnabled() &&
           IsWebUIHomeButtonEnabled() && IsWebUILocationBarEnabled() &&
           IsWebUIBackForwardButtonEnabled() &&

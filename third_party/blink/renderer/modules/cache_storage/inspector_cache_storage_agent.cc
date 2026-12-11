@@ -346,7 +346,9 @@ class ResponsesAccumulator : public RefCounted<ResponsesAccumulator> {
               });
     size_t returned_entries_count = responses_.size();
     if (params_.skip_count > 0) {
-      responses_.EraseAt(0, params_.skip_count);
+      responses_.EraseAt(0,
+                         std::min(static_cast<wtf_size_t>(params_.skip_count),
+                                  responses_.size()));
     }
     if (params_.page_size != -1 &&
         static_cast<size_t>(params_.page_size) < responses_.size()) {
@@ -580,10 +582,14 @@ InspectorCacheStorageAgent::GetCacheStorageRemote(
             script_state, storage_bucket_name.value());
     if (storage_bucket) {
       DummyExceptionStateForTesting exception_state;
-      return storage_bucket->caches(exception_state)
-          ->GetRemoteForDevtools(blink::BindOnce(
-              std::move(on_failure_callback),
-              ProtocolResponse::ServerError("Couldn't retreive caches")));
+      CacheStorage* cache_storage = storage_bucket->caches(exception_state);
+      if (!cache_storage) {
+        return base::unexpected(
+            ProtocolResponse::ServerError("Couldn't retrieve caches"));
+      }
+      return cache_storage->GetRemoteForDevtools(blink::BindOnce(
+          std::move(on_failure_callback),
+          ProtocolResponse::ServerError("Couldn't retrieve caches")));
     }
     return base::unexpected(
         ProtocolResponse::ServerError("Couldn't retrieve bucket"));
@@ -732,6 +738,12 @@ void InspectorCacheStorageAgent::requestEntries(
 
   auto callback_wrapper =
       RequestCallbackWrapper<RequestEntriesCallback>::Wrap(std::move(callback));
+
+  if (skip_count.value_or(0) < 0) {
+    callback_wrapper->SendFailure(
+        ProtocolResponse::InvalidParams("skipCount must be non-negative"));
+    return;
+  }
 
   String cache_name;
   auto cache_storage = GetCacheStorageRemoteForId(

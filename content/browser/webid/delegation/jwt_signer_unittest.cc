@@ -4,6 +4,10 @@
 
 #include "content/browser/webid/delegation/jwt_signer.h"
 
+#include <cstdint>
+#include <optional>
+#include <utility>
+
 #include "base/base64url.h"
 #include "base/containers/span.h"
 #include "base/functional/callback.h"
@@ -99,20 +103,20 @@ TEST_F(JwtSignerTest, ExportPublicKeyRs256) {
   auto private_key = crypto::keypair::PrivateKey::GenerateRsa2048();
   auto jwk = ExportPublicKey(private_key);
   ASSERT_TRUE(jwk);
-  EXPECT_EQ(jwk->kty, "RSA");
-  EXPECT_EQ(jwk->alg, "RS256");
-  EXPECT_TRUE(jwk->crv.empty());
-  EXPECT_FALSE(jwk->n.empty());
-  EXPECT_FALSE(jwk->e.empty());
+  EXPECT_EQ(jwk->GetKty(), "RSA");
+  EXPECT_EQ(jwk->GetAlg(), "RS256");
+  EXPECT_EQ(jwk->GetCrv(), std::nullopt);
+  ASSERT_TRUE(jwk->GetN());
+  EXPECT_FALSE(jwk->GetN()->empty());
+  ASSERT_TRUE(jwk->GetE());
+  EXPECT_FALSE(jwk->GetE()->empty());
 }
 
 TEST_F(JwtSignerTest, CreateJwt) {
   auto private_key = crypto::keypair::PrivateKey::GenerateEcP256();
   std::vector<uint8_t> public_key = private_key.ToSubjectPublicKeyInfo();
 
-  Header header;
-  header.typ = "jwt";
-  header.alg = "ES256";
+  Header header("ES256", "jwt");
 
   Payload payload;
   payload.iss = "https://issuer.example";
@@ -144,11 +148,13 @@ TEST_F(JwtSignerTest, ExportPublicKeyEc256) {
   auto private_key = crypto::keypair::PrivateKey::GenerateEcP256();
   auto jwk = ExportPublicKey(private_key);
   ASSERT_TRUE(jwk);
-  EXPECT_EQ(jwk->kty, "EC");
-  EXPECT_EQ(jwk->alg, "ES256");
-  EXPECT_EQ(jwk->crv, "P-256");
-  EXPECT_FALSE(jwk->x.empty());
-  EXPECT_FALSE(jwk->y.empty());
+  EXPECT_EQ(jwk->GetKty(), "EC");
+  EXPECT_EQ(jwk->GetAlg(), "ES256");
+  EXPECT_EQ(jwk->GetCrv(), "P-256");
+  ASSERT_TRUE(jwk->GetX());
+  EXPECT_FALSE(jwk->GetX()->empty());
+  ASSERT_TRUE(jwk->GetY());
+  EXPECT_FALSE(jwk->GetY()->empty());
 }
 
 TEST_F(JwtSignerTest, CreateSdJwtKb) {
@@ -157,9 +163,7 @@ TEST_F(JwtSignerTest, CreateSdJwtKb) {
 
   auto issuer_private_key = crypto::keypair::PrivateKey::GenerateEcP256();
 
-  Header header;
-  header.typ = "jwt";
-  header.alg = "ES256";
+  Header header("ES256", "jwt");
 
   Payload payload;
   payload.iss = "https://issuer.example";
@@ -171,9 +175,7 @@ TEST_F(JwtSignerTest, CreateSdJwtKb) {
 
   payload._sd = {*name.Digest(base::BindRepeating(TestSha256))};
 
-  ConfirmationKey confirmation;
-  confirmation.jwk = *jwk;
-  payload.cnf = confirmation;
+  payload.cnf = ConfirmationKey(std::move(*jwk));
 
   auto issuer_json = ExportPublicKey(issuer_private_key);
 
@@ -271,8 +273,7 @@ TEST_F(JwtSignerTest, JwtVerifierEdDsa) {
 
   ASSERT_TRUE(signature);
 
-  Header header;
-  header.alg = "EdDSA";
+  Header header("EdDSA", "jwt");
   auto verifier = CreateJwtVerifier(*jwk, header);
   EXPECT_TRUE(std::move(verifier).Run(message, base::as_byte_span(*signature)));
 }
@@ -288,8 +289,7 @@ TEST_F(JwtSignerTest, JwtVerifierEs256) {
 
   ASSERT_TRUE(signature);
 
-  Header header;
-  header.alg = "ES256";
+  Header header("ES256", "jwt");
   auto verifier = CreateJwtVerifier(*jwk, header);
   EXPECT_TRUE(std::move(verifier).Run(message, base::as_byte_span(*signature)));
 }
@@ -305,24 +305,22 @@ TEST_F(JwtSignerTest, JwtVerifierRs256) {
 
   ASSERT_TRUE(signature);
 
-  Header header;
-  header.alg = "RS256";
+  Header header("RS256", "jwt");
   auto verifier = CreateJwtVerifier(*jwk, header);
   EXPECT_TRUE(std::move(verifier).Run(message, base::as_byte_span(*signature)));
 }
 
 TEST_F(JwtSignerTest, JwtVerificationUnsupported) {
-  Jwk jwk;
-  jwk.kty = "unknown";
+  auto jwk = ExportPublicKey(crypto::keypair::PrivateKey::GenerateEd25519());
+  ASSERT_TRUE(jwk);
 
   Jwt token;
   token.header = JSONString("header");
   token.payload = JSONString("payload");
   token.signature = Base64String("signature");
 
-  Header header;
-  header.alg = "unknown";
-  auto verifier = CreateJwtVerifier(jwk, header);
+  Header header("unknown", "jwt");
+  auto verifier = CreateJwtVerifier(*jwk, header);
   EXPECT_FALSE(token.Verify(std::move(verifier)));
 }
 
@@ -332,17 +330,18 @@ TEST_F(JwtSignerTest, ExportPublicKeyEdDsa) {
   std::optional<Jwk> jwk = ExportPublicKey(private_key);
 
   ASSERT_TRUE(jwk.has_value());
-  EXPECT_EQ(jwk->kty, "OKP");
-  EXPECT_EQ(jwk->crv, "Ed25519");
+  EXPECT_EQ(jwk->GetKty(), "OKP");
+  EXPECT_EQ(jwk->GetCrv(), "Ed25519");
   // Fully specified per RFC 9864, not the deprecated polymorphic "EdDSA".
   // Callers emit this verbatim into Signature-Key and the KB-JWT header.
-  EXPECT_EQ(jwk->alg, "Ed25519");
-  EXPECT_FALSE(jwk->x.empty());
+  EXPECT_EQ(jwk->GetAlg(), "Ed25519");
+  ASSERT_TRUE(jwk->GetX());
+  EXPECT_FALSE(jwk->GetX()->empty());
 
   std::array<uint8_t, 32> public_key_raw = private_key.ToEd25519PublicKey();
   std::string expected_x = base::Base64UrlEncode(
       public_key_raw, base::Base64UrlEncodePolicy::OMIT_PADDING);
-  EXPECT_EQ(jwk->x, expected_x);
+  EXPECT_EQ(jwk->GetX(), expected_x);
 }
 
 // RFC 9864 deprecated the polymorphic "EdDSA" identifier. Ed25519 signatures
@@ -358,8 +357,7 @@ TEST_F(JwtSignerTest, JwtVerifierFullySpecifiedEd25519) {
 
   ASSERT_TRUE(signature);
 
-  Header header;
-  header.alg = "Ed25519";
+  Header header("Ed25519", "jwt");
   auto verifier = CreateJwtVerifier(*jwk, header);
   EXPECT_TRUE(std::move(verifier).Run(message, base::as_byte_span(*signature)));
 }
@@ -370,35 +368,35 @@ TEST_F(JwtSignerTest, ExportedKeysCarryFullySpecifiedAlg) {
   auto ed25519 =
       ExportPublicKey(crypto::keypair::PrivateKey::GenerateEd25519());
   ASSERT_TRUE(ed25519);
-  EXPECT_EQ(ed25519->alg, "Ed25519");
+  EXPECT_EQ(ed25519->GetAlg(), "Ed25519");
 
   auto p256 = ExportPublicKey(crypto::keypair::PrivateKey::GenerateEcP256());
   ASSERT_TRUE(p256);
-  EXPECT_EQ(p256->alg, "ES256");
+  EXPECT_EQ(p256->GetAlg(), "ES256");
 
   auto rsa = ExportPublicKey(crypto::keypair::PrivateKey::GenerateRsa2048());
   ASSERT_TRUE(rsa);
-  EXPECT_EQ(rsa->alg, "RS256");
+  EXPECT_EQ(rsa->GetAlg(), "RS256");
 
   auto mldsa44 =
       ExportPublicKey(crypto::keypair::PrivateKey::GenerateMldsa44());
   ASSERT_TRUE(mldsa44);
-  EXPECT_EQ(mldsa44->alg, "ML-DSA-44");
+  EXPECT_EQ(mldsa44->GetAlg(), "ML-DSA-44");
 
   auto mldsa65 =
       ExportPublicKey(crypto::keypair::PrivateKey::GenerateMldsa65());
   ASSERT_TRUE(mldsa65);
-  EXPECT_EQ(mldsa65->alg, "ML-DSA-65");
+  EXPECT_EQ(mldsa65->GetAlg(), "ML-DSA-65");
 
   auto mldsa87 =
       ExportPublicKey(crypto::keypair::PrivateKey::GenerateMldsa87());
   ASSERT_TRUE(mldsa87);
-  EXPECT_EQ(mldsa87->alg, "ML-DSA-87");
+  EXPECT_EQ(mldsa87->GetAlg(), "ML-DSA-87");
 
   // None of them is the polymorphic identifier RFC 9864 deprecated.
   for (const auto* jwk :
        {&*ed25519, &*p256, &*rsa, &*mldsa44, &*mldsa65, &*mldsa87}) {
-    EXPECT_NE(jwk->alg, "EdDSA");
+    EXPECT_NE(jwk->GetAlg(), "EdDSA");
   }
 }
 
@@ -454,16 +452,14 @@ TEST_F(JwtSignerTest, JwtVerifierEnforcesAlgMatchesKey) {
 
     for (const std::string& alg : test_case.accepted) {
       SCOPED_TRACE(alg);
-      Header header;
-      header.alg = alg;
+      Header header(alg, "jwt");
       EXPECT_TRUE(CreateJwtVerifier(*jwk, header)
                       .Run(message, base::as_byte_span(*signature)));
     }
 
     for (const std::string& alg : test_case.rejected) {
       SCOPED_TRACE(alg);
-      Header header;
-      header.alg = alg;
+      Header header(alg, "jwt");
       EXPECT_FALSE(CreateJwtVerifier(*jwk, header)
                        .Run(message, base::as_byte_span(*signature)));
     }
@@ -478,16 +474,17 @@ TEST_F(JwtSignerTest, ExportSignAndVerifyMldsa) {
     crypto::sign::SignatureKind kind;
     crypto::keypair::PrivateKey (*generate)();
     std::vector<uint8_t> (crypto::keypair::PrivateKey::*export_raw)() const;
+    Jwk (*make_jwk)(base::span<const uint8_t>);
   } kCases[] = {
       {"ML-DSA-44", crypto::sign::SignatureKind::MLDSA_44,
        &crypto::keypair::PrivateKey::GenerateMldsa44,
-       &crypto::keypair::PrivateKey::ToMldsa44PublicKey},
+       &crypto::keypair::PrivateKey::ToMldsa44PublicKey, &Jwk::Mldsa44},
       {"ML-DSA-65", crypto::sign::SignatureKind::MLDSA_65,
        &crypto::keypair::PrivateKey::GenerateMldsa65,
-       &crypto::keypair::PrivateKey::ToMldsa65PublicKey},
+       &crypto::keypair::PrivateKey::ToMldsa65PublicKey, &Jwk::Mldsa65},
       {"ML-DSA-87", crypto::sign::SignatureKind::MLDSA_87,
        &crypto::keypair::PrivateKey::GenerateMldsa87,
-       &crypto::keypair::PrivateKey::ToMldsa87PublicKey},
+       &crypto::keypair::PrivateKey::ToMldsa87PublicKey, &Jwk::Mldsa87},
   };
 
   for (const auto& test_case : kCases) {
@@ -496,9 +493,9 @@ TEST_F(JwtSignerTest, ExportSignAndVerifyMldsa) {
     crypto::keypair::PrivateKey private_key = test_case.generate();
     std::optional<Jwk> jwk = ExportPublicKey(private_key);
     ASSERT_TRUE(jwk);
-    EXPECT_EQ(jwk->kty, "AKP");
-    EXPECT_EQ(jwk->alg, test_case.alg);
-    EXPECT_EQ(jwk->pub,
+    EXPECT_EQ(jwk->GetKty(), "AKP");
+    EXPECT_EQ(jwk->GetAlg(), test_case.alg);
+    EXPECT_EQ(jwk->GetPub(),
               base::Base64UrlEncode((private_key.*test_case.export_raw)(),
                                     base::Base64UrlEncodePolicy::OMIT_PADDING));
 
@@ -508,8 +505,7 @@ TEST_F(JwtSignerTest, ExportSignAndVerifyMldsa) {
     EXPECT_TRUE(crypto::sign::Verify(test_case.kind, public_key,
                                      base::as_byte_span(message), *signature));
 
-    Header header;
-    header.alg = test_case.alg;
+    Header header(test_case.alg, "jwt");
     EXPECT_TRUE(CreateJwtVerifier(*jwk, header).Run(message, *signature));
 
     // Corrupting the signature or key material must fail verification.
@@ -517,8 +513,7 @@ TEST_F(JwtSignerTest, ExportSignAndVerifyMldsa) {
     bad_signature[0] ^= 0xff;
     EXPECT_FALSE(CreateJwtVerifier(*jwk, header).Run(message, bad_signature));
 
-    Jwk truncated_jwk = *jwk;
-    truncated_jwk.pub = "AAAA";
+    Jwk truncated_jwk = test_case.make_jwk(base::byte_span_from_cstring("AAA"));
     EXPECT_FALSE(
         CreateJwtVerifier(truncated_jwk, header).Run(message, *signature));
   }

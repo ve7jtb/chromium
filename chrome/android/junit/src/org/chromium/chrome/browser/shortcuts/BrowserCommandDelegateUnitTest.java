@@ -311,6 +311,16 @@ public class BrowserCommandDelegateUnitTest {
     }
 
     @Test
+    public void testDuplicateTab() {
+        assertTrue(mTabbedDelegate.executeCommand(ChromeCommandIds.DUPLICATE_TAB));
+        verify(mController).onMenuOrKeyboardAction(eq(R.id.duplicate_tab_menu_id), eq(false));
+
+        assertFalse(mCustomTabDelegate.isCommandEnabled(ChromeCommandIds.DUPLICATE_TAB));
+        mIsCurrentTabVisible = false;
+        assertFalse(mTabbedDelegate.isCommandEnabled(ChromeCommandIds.DUPLICATE_TAB));
+    }
+
+    @Test
     @EnableFeatures(ChromeFeatureList.ANDROID_ZOOM_IMMERSIVE)
     public void testFullscreen_EnabledWhenFeatureOnAndTabVisible() {
         assertTrue(mTabbedDelegate.isCommandEnabled(ChromeCommandIds.FULLSCREEN));
@@ -328,5 +338,17 @@ public class BrowserCommandDelegateUnitTest {
         assertFalse(mTabbedDelegate.isCommandEnabled(ChromeCommandIds.FULLSCREEN));
         assertFalse(mTabbedDelegate.executeCommand(ChromeCommandIds.FULLSCREEN));
         verify(mController, never()).onMenuOrKeyboardAction(anyInt(), anyBoolean());
+    }
+
+    @Test
+    public void testFindCommands() {
+        assertTrue(mTabbedDelegate.executeCommand(ChromeCommandIds.FIND));
+        verify(mController).onMenuOrKeyboardAction(eq(R.id.find_in_page_id), eq(false));
+
+        assertTrue(mTabbedDelegate.executeCommand(ChromeCommandIds.FIND_NEXT));
+        verify(mController).onMenuOrKeyboardAction(eq(R.id.find_next_id), eq(false));
+
+        assertTrue(mTabbedDelegate.executeCommand(ChromeCommandIds.FIND_PREVIOUS));
+        verify(mController).onMenuOrKeyboardAction(eq(R.id.find_previous_id), eq(false));
     }
 }

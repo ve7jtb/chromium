@@ -5,6 +5,8 @@
 #ifndef CONTENT_BROWSER_RENDERER_HOST_MEDIA_MEDIA_STREAM_DISPATCHER_HOST_H_
 #define CONTENT_BROWSER_RENDERER_HOST_MEDIA_MEDIA_STREAM_DISPATCHER_HOST_H_
 
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -26,6 +28,7 @@
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "third_party/blink/public/common/mediastream/media_stream_controls.h"
+#include "third_party/blink/public/common/tokens/tokens.h"
 #include "third_party/blink/public/mojom/mediastream/media_devices.mojom.h"
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
 
@@ -34,13 +37,17 @@ namespace content {
 class MediaStreamManager;
 
 // MediaStreamDispatcherHost is a delegate for Media Stream API messages used by
-// MediaStreamImpl.  There is one MediaStreamDispatcherHost per
-// RenderFrameHost, the former owned by the latter.
+// MediaStreamImpl. Instances live on the IO thread and are owned by
+// `MediaStreamManager`. A host is destroyed when its Mojo pipe disconnects, or
+// when `DocumentMediaStreamHostTracker` (on the UI thread) tells
+// `MediaStreamManager` to close the hosts of the document it was created for.
 class CONTENT_EXPORT MediaStreamDispatcherHost
     : public blink::mojom::MediaStreamDispatcherHost {
  public:
-  MediaStreamDispatcherHost(GlobalRenderFrameHostId render_frame_host_id,
-                            MediaStreamManager* media_stream_manager);
+  MediaStreamDispatcherHost(
+      GlobalRenderFrameHostId render_frame_host_id,
+      MediaStreamManager* media_stream_manager,
+      std::optional<blink::DocumentToken> document_token = std::nullopt);
 
   MediaStreamDispatcherHost(const MediaStreamDispatcherHost&) = delete;
   MediaStreamDispatcherHost& operator=(const MediaStreamDispatcherHost&) =
@@ -50,6 +57,17 @@ class CONTENT_EXPORT MediaStreamDispatcherHost
   static void Create(
       GlobalRenderFrameHostId render_frame_host_id,
       MediaStreamManager* media_stream_manager,
+      mojo::PendingReceiver<blink::mojom::MediaStreamDispatcherHost> receiver);
+
+  // Creates a host registered under `document_token`, so that
+  // `MediaStreamManager::CloseHostsAndRequestsForDocument()` and
+  // `CancelAllRequestsForDocument()` apply to it. Production code goes through
+  // `DocumentMediaStreamHostTracker`, which makes those calls when the document
+  // goes away or becomes inactive.
+  static void CreateForDocument(
+      GlobalRenderFrameHostId render_frame_host_id,
+      MediaStreamManager* media_stream_manager,
+      const blink::DocumentToken& document_token,
       mojo::PendingReceiver<blink::mojom::MediaStreamDispatcherHost> receiver);
 
   void OnWebContentsFocused();
@@ -75,7 +93,7 @@ class CONTENT_EXPORT MediaStreamDispatcherHost
   FRIEND_TEST_ALL_PREFIXES(MediaStreamDispatcherHostMultiCaptureTest,
                            NotIsolatedContextMultiCaptureNotAllowed);
 
-  using GenerateStreamsUIThreadCheckResult =
+  using UIThreadCheckResult =
       ::base::expected<::content::MediaDeviceSaltAndOrigin,
                        ::blink::mojom::MediaStreamRequestResult>;
 
@@ -84,29 +102,36 @@ class CONTENT_EXPORT MediaStreamDispatcherHost
       base::circular_deque<std::unique_ptr<PendingAccessRequest>>;
   RequestsQueue pending_requests_;
 
-  // Performs checks / computations that need to be done on the UI
-  // thread (i.e. if a select all screens request is permitted and
-  // the computation of the device salt and origin).
-  static void GenerateStreamsChecksOnUIThread(
+  // Hands `host` over to its `MediaStreamManager`, which owns it until
+  // `receiver` is disconnected or
+  // `MediaStreamManager::CloseHostsAndRequestsForDocument()` is called for the
+  // document of `host`.
+  static void Register(
+      std::unique_ptr<MediaStreamDispatcherHost> host,
+      mojo::PendingReceiver<blink::mojom::MediaStreamDispatcherHost> receiver);
+
+  // Performs UI-thread checks and salt/origin computation for
+  // `GenerateStreams()` and `GetOpenDevice()` (`request_all_screens` is always
+  // false for `GetOpenDevice()`). Rejects the request if the frame is not
+  // active or (when `document_token` is set) no longer hosts `document_token`.
+  static void RunRequestChecksOnUIThread(
       GlobalRenderFrameHostId render_frame_host_id,
+      std::optional<blink::DocumentToken> document_token,
       bool request_all_screens,
       base::OnceCallback<void(MediaDeviceSaltAndOriginCallback)>
           get_salt_and_origin_cb,
-      base::OnceCallback<void(GenerateStreamsUIThreadCheckResult)>
-          result_callback);
+      base::OnceCallback<void(UIThreadCheckResult)> result_callback);
 
   static void CheckRequestAllScreensAllowed(
       base::OnceCallback<void(MediaDeviceSaltAndOriginCallback)>
           get_salt_and_origin_cb,
-      base::OnceCallback<void(GenerateStreamsUIThreadCheckResult)>
-          result_callback,
+      base::OnceCallback<void(UIThreadCheckResult)> result_callback,
       RenderFrameHost* render_frame_host);
 
   static void CheckStreamsPermissionResultReceived(
       base::OnceCallback<void(MediaDeviceSaltAndOriginCallback)>
           get_salt_and_origin_cb,
-      base::OnceCallback<void(GenerateStreamsUIThreadCheckResult)>
-          result_callback);
+      base::OnceCallback<void(UIThreadCheckResult)> result_callback);
 
   // Binds the renderer-side observer if not yet bound. Safe to call repeatedly.
   void EnsureMediaStreamDeviceObserverBound();
@@ -176,14 +201,16 @@ class CONTENT_EXPORT MediaStreamDispatcherHost
                        const base::UnguessableToken& session_id,
                        const base::UnguessableToken& transfer_id,
                        GetOpenDeviceCallback callback,
-                       const MediaDeviceSaltAndOrigin& salt_and_origin);
+                       uint64_t cancel_generation,
+                       UIThreadCheckResult ui_check_result);
   void DoGenerateStreams(
       int32_t request_id,
       const blink::StreamControls& controls,
       bool user_gesture,
       blink::mojom::StreamSelectionInfoPtr audio_stream_selection_info_ptr,
       GenerateStreamsCallback callback,
-      GenerateStreamsUIThreadCheckResult ui_check_result);
+      uint64_t cancel_generation,
+      UIThreadCheckResult ui_check_result);
 
   void OnDeviceStopped(const std::string& label,
                        const blink::MediaStreamDevice& device);
@@ -222,6 +249,7 @@ class CONTENT_EXPORT MediaStreamDispatcherHost
   static int next_requester_id_;
 
   const GlobalRenderFrameHostId render_frame_host_id_;
+  const std::optional<blink::DocumentToken> document_token_;
   const int requester_id_;
   raw_ptr<MediaStreamManager> media_stream_manager_;
   mojo::Remote<blink::mojom::MediaStreamDeviceObserver>
@@ -234,6 +262,11 @@ class CONTENT_EXPORT MediaStreamDispatcherHost
 
   base::RepeatingCallback<void(ChildProcessId, bad_message::BadMessageReason)>
       bad_message_callback_for_testing_;
+
+  // Incremented by `CancelAllRequests()` so that in-flight UI-thread requests
+  // started before a cancellation fail when they return to the IO thread
+  // instead of proceeding while the host's receiver stays connected.
+  uint64_t cancel_generation_ = 0;
 
   base::WeakPtrFactory<MediaStreamDispatcherHost> weak_factory_{this};
 };

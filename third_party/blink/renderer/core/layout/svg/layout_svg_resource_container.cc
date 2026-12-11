@@ -205,10 +205,14 @@ void LayoutSVGResourceContainer::StyleDidChange(
   NOT_DESTROYED();
   LayoutSVGHiddenContainer::StyleDidChange(diff, old_style, new_style,
                                            style_change_context);
-  if (old_style)
-    return;
-  // The resource has been attached.
-  InvalidateClientsIfActiveResource();
+  if (!old_style ||
+      old_style->IsInCanvasSubtree() != new_style.IsInCanvasSubtree()) {
+    // The resource has been attached, or moved into or out of a canvas subtree.
+    if (old_style) {
+      RemoveAllClientsFromCache();
+    }
+    InvalidateClientsIfActiveResource();
+  }
 }
 
 bool LayoutSVGResourceContainer::FindCycle() const {
@@ -247,7 +251,7 @@ bool LayoutSVGResourceContainer::FindCycleInResources(
   if (!layout_object.IsSVG() || layout_object.IsText())
     return false;
   // Without an associated client, we will not reference any resources.
-  if (SVGResourceClient* client = SVGResources::GetClient(layout_object)) {
+  if (auto* client = SVGElementResourceClient::From(layout_object)) {
     // Fetch all the referenced resources.
     HeapVector<Member<SVGResource>> resources = CollectResources(layout_object);
     // This performs a depth-first search for a back-edge in all the

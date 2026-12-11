@@ -7,13 +7,33 @@
 #include <stddef.h>
 
 #include <algorithm>
+#include <vector>
 
 #include "base/logging.h"
+#include "base/memory/raw_ref.h"
 #include "components/zucchini/algorithm.h"
+#include "components/zucchini/buffer_view.h"
+#include "components/zucchini/image_utils.h"
 
 namespace zucchini {
 
+namespace {
+
+// Returns whether `offset` lies before the start of `section`.
+bool IsBeforeSection(offset_t offset, const SectionDimensionsElf& section) {
+  return offset < section.region.offset;
+}
+
+}  // namespace
+
 /******** SectionDimensionsElf ********/
+
+// static
+bool SectionDimensionsElf::SortsBefore(const SectionDimensionsElf& a,
+                                       const SectionDimensionsElf& b) {
+  return a.region.offset != b.region.offset ? a.region.offset < b.region.offset
+                                            : a.region.size > b.region.size;
+}
 
 // static
 void SectionDimensionsElf::ResolveOverlaps(
@@ -50,10 +70,12 @@ RelocReaderElf::RelocReaderElf(
   DCHECK(bitness_ == kBit32 || bitness_ == kBit64);
 
   // Find the relocation section at or right before |lo|.
-  cur_section_dimensions_ = std::upper_bound(
-      reloc_section_dimensions_->begin(), reloc_section_dimensions_->end(), lo);
-  if (cur_section_dimensions_ != reloc_section_dimensions_->begin())
+  cur_section_dimensions_ =
+      std::upper_bound(reloc_section_dimensions_->begin(),
+                       reloc_section_dimensions_->end(), lo, IsBeforeSection);
+  if (cur_section_dimensions_ != reloc_section_dimensions_->begin()) {
     --cur_section_dimensions_;
+  }
 
   // |lo| and |hi_| do not cut across a reloc reference (e.g.,
   // Elf_Rel::r_offset), but may cut across a reloc struct (e.g. Elf_Rel)!
@@ -67,12 +89,14 @@ RelocReaderElf::RelocReaderElf(
   //   that |hi_| may cut across.
   cursor_ =
       base::checked_cast<offset_t>(cur_section_dimensions_->region.offset);
-  if (cursor_ < lo)
+  if (cursor_ < lo) {
     cursor_ +=
         AlignCeil<offset_t>(lo - cursor_, cur_section_dimensions_->entry_size);
+  }
 
-  auto end_section = std::upper_bound(reloc_section_dimensions_->begin(),
-                                      reloc_section_dimensions_->end(), hi_);
+  auto end_section =
+      std::upper_bound(reloc_section_dimensions_->begin(),
+                       reloc_section_dimensions_->end(), hi_, IsBeforeSection);
   if (end_section != reloc_section_dimensions_->begin()) {
     --end_section;
     if (hi_ - end_section->region.offset < end_section->region.size) {
@@ -90,8 +114,9 @@ rva_t RelocReaderElf::GetRelocationTarget(elf::Elf32_Rel rel) const {
   // The least significant byte of |rel.r_info| is the type. The other 3 bytes
   // store the symbol, which we ignore.
   uint32_t type = static_cast<uint32_t>(rel.r_info & 0xFF);
-  if (type == rel_type_)
+  if (type == rel_type_) {
     return rel.r_offset;
+  }
   return kInvalidRva;
 }
 
@@ -101,8 +126,9 @@ rva_t RelocReaderElf::GetRelocationTarget(elf::Elf64_Rel rel) const {
   uint32_t type = static_cast<uint32_t>(rel.r_info & 0xFFFFFFFF);
   if (type == rel_type_) {
     // Assume |rel.r_offset| fits within 32-bit integer.
-    if ((rel.r_offset & 0xFFFFFFFF) == rel.r_offset)
+    if ((rel.r_offset & 0xFFFFFFFF) == rel.r_offset) {
       return static_cast<rva_t>(rel.r_offset);
+    }
     // Otherwise output warning.
     LOG(WARNING) << "Warning: Skipping r_offset whose value exceeds 32-bits.";
   }
@@ -117,13 +143,15 @@ std::optional<Reference> RelocReaderElf::GetNext() {
   for (; cursor_ + cur_entry_size <= hi_; cursor_ += cur_entry_size) {
     while (cursor_ >= cur_section_dimensions_end) {
       ++cur_section_dimensions_;
-      if (cur_section_dimensions_ == reloc_section_dimensions_->end())
+      if (cur_section_dimensions_ == reloc_section_dimensions_->end()) {
         return std::nullopt;
+      }
       cur_entry_size = cur_section_dimensions_->entry_size;
       cursor_ =
           base::checked_cast<offset_t>(cur_section_dimensions_->region.offset);
-      if (cursor_ + cur_entry_size > hi_)
+      if (cursor_ + cur_entry_size > hi_) {
         return std::nullopt;
+      }
       cur_section_dimensions_end =
           base::checked_cast<offset_t>(cur_section_dimensions_->region.hi());
     }
@@ -137,17 +165,20 @@ std::optional<Reference> RelocReaderElf::GetNext() {
         target_rva = GetRelocationTarget(image_.read<elf::Elf64_Rel>(cursor_));
         break;
     }
-    if (target_rva == kInvalidRva)
+    if (target_rva == kInvalidRva) {
       continue;
+    }
     // TODO(huangs): Make the check more strict: The reference body should not
     // straddle section boundary.
     offset_t target = target_rva_to_offset_.Convert(target_rva);
-    if (target == kInvalidOffset)
+    if (target == kInvalidOffset) {
       continue;
+    }
     // |target| will be used to obtain abs32 references, so we must ensure that
     // it lies inside |image_|.
-    if (!image_.covers({target, WidthOf(bitness_)}))
+    if (!image_.covers({target, WidthOf(bitness_)})) {
       continue;
+    }
     offset_t location = cursor_;
     cursor_ += cur_entry_size;
     return Reference{location, target};

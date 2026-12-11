@@ -39,6 +39,17 @@ source_set("library_support") {
   assert_no_deps = assert_no_deps_on_rust_api_from_cpp
 }
 
+# Used by Cronet and //components/metrics to drop expired histograms without
+# pulling in the full metrics library.
+source_set("expired_histograms_checker") {
+  public = [ "expired_histograms_checker.h" ]
+  sources = [ "expired_histograms_checker.cc" ]
+
+  configs += [ "//build/config/compiler:wglobal_constructors" ]
+
+  public_deps = [ "//base" ]
+}
+
 if (!is_cronet_build && is_android) {
   generate_jni("jni_headers") {
     sources = [
@@ -154,6 +165,7 @@ if (!is_cronet_build || is_ios) {
 
   source_set("metrics") {
     sources = [
+      "birth_year_offset_state.cc",
       "cached_metrics_provider.cc",
       "call_stacks/call_stack_profile_metrics_provider.cc",
       "child_histogram_fetcher_impl.cc",
@@ -170,7 +182,6 @@ if (!is_cronet_build || is_ios) {
       "entropy_state_provider.cc",
       "environment_recorder.cc",
       "expired_histogram_util.cc",
-      "expired_histograms_checker.cc",
       "field_trials_provider.cc",
       "file_metrics_provider.cc",
       "install_date_provider.cc",
@@ -215,6 +226,7 @@ if (!is_cronet_build || is_ios) {
     # Headers that are exposed to other targets. Headers used by tests should
     # also be included here.
     public = [
+      "birth_year_offset_state.h",
       "cached_metrics_provider.h",
       "call_stacks/call_stack_profile_metrics_provider.h",
       "call_stacks/stack_sampling_recorder.h",
@@ -233,7 +245,6 @@ if (!is_cronet_build || is_ios) {
       "entropy_state_provider.h",
       "environment_recorder.h",
       "expired_histogram_util.h",
-      "expired_histograms_checker.h",
       "field_trials_provider.h",
       "file_metrics_provider.h",
       "install_date_provider.h",
@@ -281,6 +292,7 @@ if (!is_cronet_build || is_ios) {
     configs += [ "//build/config/compiler:wglobal_constructors" ]
 
     public_deps = [
+      ":expired_histograms_checker",
       ":metrics_component",
       "//components/country_codes",
       "//components/metrics:client_info",
@@ -587,6 +599,7 @@ if (!is_cronet_build) {
     testonly = true
     sources = [
       "android_metrics_helper_unittest.cc",
+      "birth_year_offset_state_unittest.cc",
       "cached_metrics_provider_unittest.cc",
       "call_stacks/call_stack_profile_builder_unittest.cc",
       "call_stacks/call_stack_profile_metadata_unittest.cc",

@@ -15,6 +15,10 @@
 #include "chrome/browser/reader_mode/reader_mode_service_factory.h"
 #include "ui/accessibility/accessibility_features.h"
 
+#if !BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/signin/identity_manager_factory.h"
+#endif
+
 namespace readaloud {
 
 namespace {
@@ -58,17 +62,15 @@ ReadAloudServiceFactory* ReadAloudServiceFactory::GetInstance() {
 }
 
 ReadAloudServiceFactory::ReadAloudServiceFactory()
-    : ProfileKeyedServiceFactory(
-          "ReadAloudService",
-          ProfileSelections::Builder()
-              .WithRegular(ProfileSelection::kOriginalOnly)
-              .WithGuest(ProfileSelection::kOriginalOnly)
-              .WithSystem(ProfileSelection::kNone)
-              .WithAshInternals(ProfileSelection::kNone)
-              .Build()) {
+    : ProfileKeyedServiceFactory("ReadAloudService",
+                                 ProfileSelections::BuildForRegularProfile()) {
   DependsOn(reader_mode::ReaderModeServiceFactory::GetInstance());
   DependsOn(feedback::FeedbackUploaderFactoryChrome::GetInstance());
   DependsOn(OptimizationGuideKeyedServiceFactory::GetInstance());
+#if !BUILDFLAG(IS_ANDROID)
+  // chrome::CanSubmitFeedback() queries IdentityManagerFactory on desktop.
+  DependsOn(IdentityManagerFactory::GetInstance());
+#endif
 }
 
 ReadAloudServiceFactory::~ReadAloudServiceFactory() = default;
@@ -80,12 +82,8 @@ ReadAloudServiceFactory::BuildServiceInstanceForBrowserContext(
     return nullptr;
   }
 
-  Profile* profile = Profile::FromBrowserContext(context);
-  if (!profile || profile->IsOffTheRecord()) {
-    return nullptr;
-  }
-
-  return std::make_unique<ReadAloudService>(profile);
+  return std::make_unique<ReadAloudService>(
+      Profile::FromBrowserContext(context));
 }
 
 }  // namespace readaloud

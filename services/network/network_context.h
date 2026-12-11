@@ -289,6 +289,9 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) NetworkContext
       mojo::PendingReceiver<mojom::URLLoaderFactory> receiver,
       mojom::URLLoaderFactoryParamsPtr params) override;
   void ResetURLLoaderFactories() override;
+  void CancelKeepaliveRequests(
+      const std::vector<base::UnguessableToken>& tokens,
+      CancelKeepaliveRequestsCallback callback) override;
   void GetViaObliviousHttp(
       mojom::ObliviousHttpRequestPtr request,
       mojo::PendingRemote<mojom::ObliviousHttpClient> client) override;
@@ -375,7 +378,8 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) NetworkContext
   void SetNetworkConditions(
       const base::UnguessableToken& throttling_profile_id,
       const base::UnguessableToken& throttling_client_id,
-      std::vector<mojom::MatchedNetworkConditionsPtr> conditions) override;
+      std::vector<mojom::MatchedNetworkConditionsPtr> conditions,
+      bool block_p2p) override;
 
   void SetSocketLayerNetworkConditions(
       const base::UnguessableToken& throttling_profile_id,

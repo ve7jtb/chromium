@@ -1055,7 +1055,8 @@ TEST_F(ProtocolHandlerRegistryTest,
   ProtocolHandler manifest_handler = CreateExtensionProtocolHandler(
       "mailto", GURL("https://test.com/seed/%s"), kExtensionId);
   registry()->OnAcceptRegisterProtocolHandler(manifest_handler);
-  registry()->ConfirmProtocolHandler("mailto", /*save=*/true);
+  ASSERT_TRUE(
+      registry()->ConfirmProtocolHandler(manifest_handler, /*save=*/true));
   ASSERT_FALSE(registry()->ProtocolHandlerNeedsConfirmation("mailto"));
 
   ProtocolHandler web_handler =
@@ -1076,7 +1077,7 @@ TEST_F(ProtocolHandlerRegistryTest,
   ProtocolHandler foo_handler = CreateExtensionProtocolHandler(
       "mailto", GURL("https://test.com/foo/%s"), kIdFoo);
   registry()->OnAcceptRegisterProtocolHandler(foo_handler);
-  registry()->ConfirmProtocolHandler("mailto", /*save=*/true);
+  ASSERT_TRUE(registry()->ConfirmProtocolHandler(foo_handler, /*save=*/true));
 
   ProtocolHandler bar_handler = CreateExtensionProtocolHandler(
       "mailto", GURL("https://test.com/bar/%s"), kIdBar);
@@ -1124,6 +1125,130 @@ TEST_F(ProtocolHandlerRegistryTest,
   EXPECT_FALSE(registry()->IsRegistered(old_handler));
   EXPECT_TRUE(registry()->IsDefault(new_handler));
   EXPECT_EQ(1u, registry()->GetExtensionProtocolHandlers(kExtensionId).size());
+}
+
+// The owner of a handler may unregister it, be it a web page or an extension.
+TEST_F(ProtocolHandlerRegistryTest, UnregisterRequestRemovesOwnHandler) {
+  const std::string kExtensionId("abcdefghijklmnopabcdefghijklmnop");
+  ProtocolHandler extension_handler = CreateExtensionProtocolHandler(
+      "xmpp", GURL("https://extension.com/%s"), kExtensionId);
+  extension_handler.Confirm();
+  registry()->OnAcceptRegisterProtocolHandler(extension_handler);
+  ProtocolHandler web_handler =
+      CreateProtocolHandler("xmpp", GURL("https://web.com/%s"));
+  registry()->OnAcceptRegisterProtocolHandler(web_handler);
+  ASSERT_EQ(2u, registry()->GetHandlersFor("xmpp").size());
+
+  registry()->HandleUnregisterHandlerRequest(
+      CreateProtocolHandler("xmpp", GURL("https://web.com/%s")));
+  EXPECT_FALSE(registry()->IsRegistered(web_handler));
+
+  registry()->HandleUnregisterHandlerRequest(CreateExtensionProtocolHandler(
+      "xmpp", GURL("https://extension.com/%s"), kExtensionId));
+  EXPECT_TRUE(registry()->GetHandlersFor("xmpp").empty());
+  EXPECT_TRUE(registry()->GetExtensionProtocolHandlers(kExtensionId).empty());
+}
+
+// An extension may name any HTTPS URL when it calls
+// navigator.unregisterProtocolHandler(), including the one of a handler that a
+// web page registered. It must not be able to remove that handler: the
+// extension's own handler, accepted earlier, would take over as the default.
+TEST_F(ProtocolHandlerRegistryTest, ExtensionCannotUnregisterWebHandler) {
+  const std::string kExtensionId("abcdefghijklmnopabcdefghijklmnop");
+  ProtocolHandler extension_handler = CreateExtensionProtocolHandler(
+      "xmpp", GURL("https://extension.com/%s"), kExtensionId);
+  extension_handler.Confirm();
+  registry()->OnAcceptRegisterProtocolHandler(extension_handler);
+  ProtocolHandler web_handler =
+      CreateProtocolHandler("xmpp", GURL("https://web.com/%s"));
+  registry()->OnAcceptRegisterProtocolHandler(web_handler);
+  ASSERT_EQ(web_handler, registry()->GetHandlerFor("xmpp"));
+
+  registry()->HandleUnregisterHandlerRequest(CreateExtensionProtocolHandler(
+      "xmpp", GURL("https://web.com/%s"), kExtensionId));
+
+  EXPECT_EQ(2u, registry()->GetHandlersFor("xmpp").size());
+  EXPECT_EQ(web_handler, registry()->GetHandlerFor("xmpp"));
+  EXPECT_FALSE(registry()->GetHandlerFor("xmpp").IsExtensionHandler());
+}
+
+// The same, when the handler named belongs to a different extension.
+TEST_F(ProtocolHandlerRegistryTest,
+       ExtensionCannotUnregisterOtherExtensionsHandler) {
+  const std::string kAttackerId("abcdefghijklmnopabcdefghijklmnop");
+  const std::string kVictimId("ponmlkjihgfedcbaponmlkjihgfedcba");
+  ProtocolHandler attacker_handler = CreateExtensionProtocolHandler(
+      "xmpp", GURL("https://attacker.com/%s"), kAttackerId);
+  attacker_handler.Confirm();
+  registry()->OnAcceptRegisterProtocolHandler(attacker_handler);
+  ProtocolHandler victim_handler = CreateExtensionProtocolHandler(
+      "xmpp", GURL("https://victim.com/%s"), kVictimId);
+  victim_handler.Confirm();
+  registry()->OnAcceptRegisterProtocolHandler(victim_handler);
+  ASSERT_EQ(kVictimId, registry()->GetHandlerFor("xmpp").extension_id());
+
+  registry()->HandleUnregisterHandlerRequest(CreateExtensionProtocolHandler(
+      "xmpp", GURL("https://victim.com/%s"), kAttackerId));
+
+  EXPECT_EQ(1u, registry()->GetExtensionProtocolHandlers(kVictimId).size());
+  EXPECT_EQ(kVictimId, registry()->GetHandlerFor("xmpp").extension_id());
+}
+
+// RemoveHandler() doesn't look at the owner: the settings page, for one,
+// describes the handler by protocol and URL only.
+TEST_F(ProtocolHandlerRegistryTest, RemoveHandlerIgnoresOwner) {
+  const std::string kExtensionId("abcdefghijklmnopabcdefghijklmnop");
+  ProtocolHandler extension_handler = CreateExtensionProtocolHandler(
+      "xmpp", GURL("https://test.com/%s"), kExtensionId);
+  extension_handler.Confirm();
+  registry()->OnAcceptRegisterProtocolHandler(extension_handler);
+  ASSERT_EQ(1u, registry()->GetExtensionProtocolHandlers(kExtensionId).size());
+
+  registry()->RemoveHandler(
+      CreateProtocolHandler("xmpp", GURL("https://test.com/%s")));
+
+  EXPECT_TRUE(registry()->GetExtensionProtocolHandlers(kExtensionId).empty());
+  EXPECT_TRUE(registry()->GetHandlersFor("xmpp").empty());
+}
+
+// A request removes a handler from the user's list, so that is where the owner
+// is looked up. The list that merges the user's and the policy's handlers keeps
+// one handler per protocol and URL: here the policy's, which has no owner, in
+// place of the extension's. A web page's request must not match it.
+TEST_F(ProtocolHandlerRegistryTest, UnregisterMustCheckOwnershipFromUserList) {
+  base::ListValue handlers_registered_by_policy;
+  handlers_registered_by_policy.Append(
+      GetProtocolHandlerValueWithDefault("xmpp", "https://web.com/%s", true));
+  GetPrefs()->SetList(custom_handlers::prefs::kPolicyRegisteredProtocolHandlers,
+                      std::move(handlers_registered_by_policy));
+  registry()->InitProtocolSettings();
+
+  const std::string kExtensionId("abcdefghijklmnopabcdefghijklmnop");
+  ProtocolHandler extension_handler = CreateExtensionProtocolHandler(
+      "xmpp", GURL("https://web.com/%s"), kExtensionId);
+  extension_handler.Confirm();
+  registry()->OnAcceptRegisterProtocolHandler(extension_handler);
+  ASSERT_TRUE(registry()->IsRegisteredByUser(extension_handler));
+
+  registry()->HandleUnregisterHandlerRequest(
+      CreateProtocolHandler("xmpp", GURL("https://web.com/%s")));
+
+  EXPECT_TRUE(registry()->IsRegisteredByUser(extension_handler));
+}
+
+// A handler the user refused stays refused when its owner asks to unregister
+// it: otherwise a site could unregister its handler to be allowed to ask the
+// user again.
+TEST_F(ProtocolHandlerRegistryTest, UnregisterRequestDoesNotLiftBlock) {
+  ProtocolHandler handler =
+      CreateProtocolHandler("xmpp", GURL("https://web.com/%s"));
+  registry()->OnIgnoreRegisterProtocolHandler(handler);
+
+  registry()->HandleUnregisterHandlerRequest(
+      CreateProtocolHandler("xmpp", GURL("https://web.com/%s")));
+
+  EXPECT_TRUE(registry()->IsIgnored(handler));
+  EXPECT_TRUE(registry()->IsNoOpRegisterHandlerRequest(handler));
 }
 
 TEST_F(ProtocolHandlerRegistryTest, TestIsSameOrigin) {
@@ -1554,12 +1679,93 @@ TEST_F(ProtocolHandlerRegistryTest, OnlyExtensionHandlersUnconfirmed) {
 
 TEST_F(ProtocolHandlerRegistryTest, ConfirmHandler) {
   const std::string kIdBar("barabbbbccccddddeeeeffffgggghhhh");
-  registry()->OnAcceptRegisterProtocolHandler(CreateExtensionProtocolHandler(
-      "web+news", GURL("https://test/%s"), kIdBar));
+  ProtocolHandler handler = CreateExtensionProtocolHandler(
+      "web+news", GURL("https://test/%s"), kIdBar);
+  registry()->OnAcceptRegisterProtocolHandler(handler);
   EXPECT_FALSE(registry()->IsProtocolHandlerConfirmed("web+news"));
 
-  registry()->ConfirmProtocolHandler("web+news", false /*save*/);
+  EXPECT_TRUE(registry()->ConfirmProtocolHandler(handler, false /*save*/));
   EXPECT_TRUE(registry()->IsProtocolHandlerConfirmed("web+news"));
+
+  // Confirming it again, e.g. from a second prompt, changes nothing.
+  EXPECT_TRUE(registry()->ConfirmProtocolHandler(handler, /*save=*/false));
+  EXPECT_TRUE(registry()->IsProtocolHandlerConfirmed("web+news"));
+}
+
+// The user confirms the handler they were asked about. If another one became
+// the default for the protocol in the meantime, nothing is confirmed.
+TEST_F(ProtocolHandlerRegistryTest, ConfirmHandlerThatIsNoLongerDefault) {
+  const std::string kIdFoo("fooabbbbccccddddeeeeffffgggghhhh");
+  const std::string kIdBar("barabbbbccccddddeeeeffffgggghhhh");
+  ProtocolHandler foo_handler = CreateExtensionProtocolHandler(
+      "web+news", GURL("https://foo.test/%s"), kIdFoo);
+  ProtocolHandler bar_handler = CreateExtensionProtocolHandler(
+      "web+news", GURL("https://bar.test/%s"), kIdBar);
+  registry()->OnAcceptRegisterProtocolHandler(foo_handler);
+  registry()->OnAcceptRegisterProtocolHandler(bar_handler);
+  ASSERT_TRUE(registry()->IsDefault(bar_handler));
+
+  EXPECT_FALSE(registry()->ConfirmProtocolHandler(foo_handler, /*save=*/true));
+  EXPECT_TRUE(registry()->IsDefault(bar_handler));
+  EXPECT_FALSE(registry()->IsProtocolHandlerConfirmed("web+news"));
+  for (const auto& handler : registry()->GetHandlersFor("web+news")) {
+    EXPECT_FALSE(handler.is_confirmed());
+  }
+
+  EXPECT_TRUE(registry()->ConfirmProtocolHandler(bar_handler, /*save=*/true));
+  EXPECT_TRUE(registry()->IsDefault(bar_handler));
+  EXPECT_TRUE(registry()->IsProtocolHandlerConfirmed("web+news"));
+}
+
+// The handler the user was asked about is gone: there is nothing to confirm,
+// and it must not come back.
+TEST_F(ProtocolHandlerRegistryTest, ConfirmRemovedHandler) {
+  const std::string kIdBar("barabbbbccccddddeeeeffffgggghhhh");
+  ProtocolHandler handler = CreateExtensionProtocolHandler(
+      "web+news", GURL("https://test/%s"), kIdBar);
+  registry()->OnAcceptRegisterProtocolHandler(handler);
+  registry()->RemoveHandler(handler);
+  ASSERT_FALSE(registry()->HasDefaultHandler("web+news"));
+
+  EXPECT_FALSE(registry()->ConfirmProtocolHandler(handler, /*save=*/true));
+  EXPECT_FALSE(registry()->HasDefaultHandler("web+news"));
+  EXPECT_FALSE(registry()->IsRegistered(handler));
+}
+
+// Nothing is confirmed while the handlers are disabled: the handler wouldn't
+// be used, and it's still waiting for the user's decision once they are
+// enabled again.
+TEST_F(ProtocolHandlerRegistryTest, ConfirmHandlerWhileDisabled) {
+  const std::string kIdBar("barabbbbccccddddeeeeffffgggghhhh");
+  ProtocolHandler handler = CreateExtensionProtocolHandler(
+      "web+news", GURL("https://test/%s"), kIdBar);
+  registry()->OnAcceptRegisterProtocolHandler(handler);
+  registry()->Disable();
+
+  EXPECT_FALSE(registry()->ConfirmProtocolHandler(handler, /*save=*/true));
+
+  registry()->Enable();
+  EXPECT_TRUE(registry()->IsDefault(handler));
+  EXPECT_TRUE(registry()->ProtocolHandlerNeedsConfirmation("web+news"));
+  EXPECT_TRUE(registry()->ConfirmProtocolHandler(handler, /*save=*/true));
+  EXPECT_TRUE(registry()->IsProtocolHandlerConfirmed("web+news"));
+}
+
+// Handlers are compared by protocol and url only, but the user is asked about
+// an extension's handler: the same handler from another extension is not the
+// one they were asked about.
+TEST_F(ProtocolHandlerRegistryTest, ConfirmHandlerWithDifferentOwner) {
+  const std::string kIdFoo("fooabbbbccccddddeeeeffffgggghhhh");
+  const std::string kIdBar("barabbbbccccddddeeeeffffgggghhhh");
+  ProtocolHandler foo_handler = CreateExtensionProtocolHandler(
+      "web+news", GURL("https://test/%s"), kIdFoo);
+  ProtocolHandler bar_handler = CreateExtensionProtocolHandler(
+      "web+news", GURL("https://test/%s"), kIdBar);
+  ASSERT_EQ(foo_handler, bar_handler);
+  registry()->OnAcceptRegisterProtocolHandler(bar_handler);
+
+  EXPECT_FALSE(registry()->ConfirmProtocolHandler(foo_handler, /*save=*/true));
+  EXPECT_FALSE(registry()->IsProtocolHandlerConfirmed("web+news"));
 }
 
 TEST_F(ProtocolHandlerRegistryTest, RestoreUnconfirmedHandlerFromPref) {
@@ -1579,11 +1785,12 @@ TEST_F(ProtocolHandlerRegistryTest, RestoreUnconfirmedHandlerFromPref) {
 
 TEST_F(ProtocolHandlerRegistryTest, ConfirmHandlerAndSave) {
   const std::string kIdBar("barabbbbccccddddeeeeffffgggghhhh");
-  registry()->OnAcceptRegisterProtocolHandler(CreateExtensionProtocolHandler(
-      "web+news", GURL("https://test/%s"), kIdBar));
+  ProtocolHandler handler = CreateExtensionProtocolHandler(
+      "web+news", GURL("https://test/%s"), kIdBar);
+  registry()->OnAcceptRegisterProtocolHandler(handler);
   EXPECT_FALSE(registry()->IsProtocolHandlerConfirmed("web+news"));
 
-  registry()->ConfirmProtocolHandler("web+news", true /*save*/);
+  EXPECT_TRUE(registry()->ConfirmProtocolHandler(handler, true /*save*/));
   EXPECT_TRUE(registry()->IsProtocolHandlerConfirmed("web+news"));
 
   // Restore the registry from prefs.
@@ -2207,7 +2414,7 @@ TEST_F(ProtocolHandlerRegistryTest,
   ASSERT_TRUE(registry()->HasDefaultHandler("news"));
   EXPECT_FALSE(registry()->IsProtocolHandlerConfirmed("news"));
 
-  registry()->ConfirmProtocolHandler("news", /*save=*/false);
+  EXPECT_TRUE(registry()->ConfirmProtocolHandler(ext_handler, /*save=*/false));
   EXPECT_TRUE(registry()->IsProtocolHandlerConfirmed("news"));
 }
 

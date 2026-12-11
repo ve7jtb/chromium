@@ -143,6 +143,7 @@ source_set("tab_management_tool") {
     ":actor_tool_interface",
     "//base",
     "//components/optimization_guide/proto:optimization_guide_proto",
+    "//ios/chrome/browser/intelligence/actor/model:tab_helper",
     "//ios/chrome/browser/intelligence/actor/tools/public",
     "//ios/chrome/browser/intelligence/actor/tools/utils:actor_browser_utils",
     "//ios/chrome/browser/intelligence/actor/tools/utils:profile_context_resolver",
@@ -547,13 +548,13 @@ source_set("page_stability") {
     "page_stability_monitor.mm",
   ]
   public_deps = [
+    "//base",
     "//ios/chrome/browser/intelligence/actor/tools/public",
     "//ios/web/public",
     "//ios/web/public/js_messaging",
   ]
   deps = [
     ":java_script_features",
-    "//base",
     "//components/actor/core",
     "//components/actor/core:journal",
     "//components/autofill/core/browser",
@@ -572,12 +573,13 @@ source_set("tool_controller") {
     "tool_controller.h",
     "tool_controller.mm",
   ]
+  public_deps = [ "//base" ]
   deps = [
     ":actor_tool_factory",
     ":actor_tool_interface",
     ":page_stability",
-    "//base",
     "//components/actor/core:journal",
+    "//ios/chrome/browser/intelligence/actor/model:tab_helper",
     "//ios/chrome/browser/intelligence/actor/public:actor_types",
     "//ios/chrome/browser/intelligence/actor/tools/public",
     "//ios/chrome/browser/intelligence/actor/tools/utils:logging_util",
@@ -704,6 +706,7 @@ source_set("unit_tests") {
     "//components/tab_groups",
     "//ios/chrome/browser/favicon/model",
     "//ios/chrome/browser/favicon/model:test_support",
+    "//ios/chrome/browser/intelligence/actor/model:tab_helper",
     "//ios/chrome/browser/intelligence/actor/public:actor_task_ui_protocols",
     "//ios/chrome/browser/intelligence/actor/public:actor_types",
     "//ios/chrome/browser/intelligence/actor/test:test_support",

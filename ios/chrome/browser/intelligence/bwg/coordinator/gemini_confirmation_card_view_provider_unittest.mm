@@ -10,6 +10,7 @@
 
 #import "base/apple/foundation_util.h"
 #import "ios/chrome/browser/intelligence/actor/ui/actuation_task_card_view.h"
+#import "ios/chrome/browser/intelligence/bwg/model/bwg_link_opening_delegate.h"
 #import "ios/chrome/browser/intelligence/bwg/model/fake_gemini_block_data_types.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_block_data_types.h"
 #import "ios/chrome/browser/intelligence/bwg/utils/gemini_constants.h"
@@ -21,6 +22,8 @@
 #import "testing/gtest/include/gtest/gtest.h"
 #import "testing/gtest_mac.h"
 #import "testing/platform_test.h"
+#import "third_party/ocmock/OCMock/OCMock.h"
+#import "third_party/ocmock/gtest_support.h"
 #import "ui/base/l10n/l10n_util_mac.h"
 
 namespace ios::provider {
@@ -75,6 +78,22 @@ class GeminiConfirmationCardViewProviderTest : public PlatformTest {
         sendActionsForControlEvents:UIControlEventTouchUpInside];
   }
 
+  // Returns a mock text item for a link to `url`.
+  UITextItem* MakeLinkTextItem(NSString* url) {
+    UITextItem* text_item = OCMClassMock([UITextItem class]);
+    OCMStub([text_item contentType]).andReturn(UITextItemContentTypeLink);
+    OCMStub([text_item link]).andReturn([NSURL URLWithString:url]);
+    return text_item;
+  }
+
+  // Returns the action `subtitle` performs when `text_item` is tapped.
+  UIAction* PrimaryAction(UITextView* subtitle, UITextItem* text_item) {
+    return [subtitle.delegate textView:subtitle
+              primaryActionForTextItem:text_item
+                         defaultAction:[UIAction actionWithHandler:^(UIAction*){
+                                       }]];
+  }
+
   GeminiConfirmationCardViewProvider* provider_;
   FakeGeminiBlockNode* block_;
   FakeGeminiBlockContext* context_;
@@ -108,7 +127,8 @@ TEST_F(GeminiConfirmationCardViewProviderTest,
               card_view.accessibilityIdentifier);
   EXPECT_NSEQ(l10n_util::GetNSString(IDS_IOS_GEMINI_CONFIRMATION_CARD_TITLE),
               card_view.title);
-  EXPECT_NSEQ(l10n_util::GetNSString(IDS_IOS_GEMINI_CONFIRMATION_CARD_BUTTON),
+  EXPECT_NSEQ(l10n_util::GetNSString(
+                  IDS_IOS_GEMINI_CONFIRMATION_CARD_APPROVE_PLAN_BUTTON),
               card_view.buttonTitle);
   EXPECT_NSEQ(kTask, card_view.subtitle);
   EXPECT_FALSE(card_view.collapsible);
@@ -117,10 +137,21 @@ TEST_F(GeminiConfirmationCardViewProviderTest,
   EXPECT_EQ(nil, ios::provider::GetLastUpdatePromptActionPrompt());
 }
 
+// Tests that the card shows its header icon and disclaimer.
+TEST_F(GeminiConfirmationCardViewProviderTest, ShowsIconAndDisclaimer) {
+  ActuationTaskCardView* card_view = RequestCardView(nil);
+
+  EXPECT_TRUE(card_view.headerIcon);
+  EXPECT_NSEQ(
+      l10n_util::GetNSString(IDS_IOS_GEMINI_CONFIRMATION_CARD_DISCLAIMER),
+      card_view.attributedFootnote.string);
+}
+
 // Tests that a Markdown task is shown as formatted text, without its syntax, in
-// the subheadline font and primary text color.
+// the subheadline font and primary text color, and keeps its links.
 TEST_F(GeminiConfirmationCardViewProviderTest, ShowsMarkdownTaskAsText) {
-  block_.browserActuationConfirmationCard.task = @"Go to **cvs.com**.";
+  block_.browserActuationConfirmationCard.task =
+      @"Go to [cvs.com](https://www.cvs.com).";
 
   NSAttributedString* subtitle = RequestCardView(nil).attributedSubtitle;
   EXPECT_NSEQ(@"Go to cvs.com.", subtitle.string);
@@ -132,6 +163,61 @@ TEST_F(GeminiConfirmationCardViewProviderTest, ShowsMarkdownTaskAsText) {
               [subtitle attribute:NSForegroundColorAttributeName
                           atIndex:0
                    effectiveRange:nullptr]);
+  EXPECT_NSEQ(
+      [NSURL URLWithString:@"https://www.cvs.com"],
+      [subtitle attribute:NSLinkAttributeName
+                  atIndex:[subtitle.string rangeOfString:@"cvs.com"].location
+           effectiveRange:nullptr]);
+}
+
+// Tests that a tapped web link opens in a new tab.
+TEST_F(GeminiConfirmationCardViewProviderTest, OpensTappedLinkInNewTab) {
+  id link_opening_handler =
+      OCMStrictProtocolMock(@protocol(BWGLinkOpeningDelegate));
+  provider_.linkOpeningHandler = link_opening_handler;
+  ActuationTaskCardView* card_view = RequestCardView(nil);
+  UITextView* subtitle =
+      chrome_test_util::FindViewByClass<UITextView>(card_view);
+  ASSERT_TRUE(subtitle);
+  UITextItem* text_item = MakeLinkTextItem(@"https://www.cvs.com");
+  OCMExpect([link_opening_handler openURLInNewTab:@"https://www.cvs.com"]);
+
+  UIAction* action = PrimaryAction(subtitle, text_item);
+  ASSERT_TRUE(action);
+  [action performWithSender:nil target:nil];
+
+  EXPECT_OCMOCK_VERIFY(link_opening_handler);
+}
+
+// Tests that the warning appears on the reused view when the sites arrive after
+// the task, and is removed with them.
+TEST_F(GeminiConfirmationCardViewProviderTest, UpdatesWarningInPlace) {
+  context_.responseState = GeminiResponseState::kStreaming;
+  ActuationTaskCardView* card_view = RequestCardView(nil);
+  NSString* disclaimer =
+      l10n_util::GetNSString(IDS_IOS_GEMINI_CONFIRMATION_CARD_DISCLAIMER);
+  EXPECT_NSEQ(disclaimer, card_view.attributedFootnote.string);
+
+  block_.browserActuationConfirmationCard.sensitiveSites = @[ @"chase.com" ];
+  EXPECT_EQ(card_view, RequestCardView(card_view));
+  EXPECT_NSEQ(
+      ([NSString
+          stringWithFormat:
+              @"%@\n%@",
+              l10n_util::GetNSString(
+                  IDS_IOS_GEMINI_CONFIRMATION_CARD_SENSITIVE_SITES_WARNING),
+              disclaimer]),
+      card_view.attributedFootnote.string);
+  UIFont* warning_font =
+      [card_view.attributedFootnote attribute:NSFontAttributeName
+                                      atIndex:0
+                               effectiveRange:nullptr];
+  EXPECT_TRUE(warning_font.fontDescriptor.symbolicTraits &
+              UIFontDescriptorTraitBold);
+
+  block_.browserActuationConfirmationCard.sensitiveSites = @[];
+  EXPECT_EQ(card_view, RequestCardView(card_view));
+  EXPECT_NSEQ(disclaimer, card_view.attributedFootnote.string);
 }
 
 // Tests that the reusable view is updated in place across streaming,
@@ -179,7 +265,8 @@ TEST_F(GeminiConfirmationCardViewProviderTest, TapStartsTaskOnceWhenEnabled) {
   EXPECT_FALSE(card_view.enabled);
   EXPECT_THAT(ios::provider::GetLastUpdatePromptActionInputType(),
               testing::Optional(gemini::InputType::kText));
-  EXPECT_NSEQ(l10n_util::GetNSString(IDS_IOS_GEMINI_CONFIRMATION_CARD_BUTTON),
+  EXPECT_NSEQ(l10n_util::GetNSString(
+                  IDS_IOS_GEMINI_CONFIRMATION_CARD_START_TASK_PROMPT),
               ios::provider::GetLastUpdatePromptActionPrompt());
   EXPECT_TRUE(ios::provider::GetLastUpdatePromptActionShouldAutoSubmit());
 
@@ -212,7 +299,8 @@ TEST_F(GeminiConfirmationCardViewProviderTest,
   provider_ = [[GeminiConfirmationCardViewProvider alloc] init];
   EXPECT_EQ(second_card, RequestCardView(second_card));
   TapActionButton(second_card);
-  EXPECT_NSEQ(l10n_util::GetNSString(IDS_IOS_GEMINI_CONFIRMATION_CARD_BUTTON),
+  EXPECT_NSEQ(l10n_util::GetNSString(
+                  IDS_IOS_GEMINI_CONFIRMATION_CARD_START_TASK_PROMPT),
               ios::provider::GetLastUpdatePromptActionPrompt());
 }
 

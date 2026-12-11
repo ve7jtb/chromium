@@ -29,12 +29,12 @@ import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 
 import org.chromium.base.Callback;
-import org.chromium.base.Token;
 import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.SettableMonotonicObservableSupplier;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
+import org.chromium.base.test.util.UserActionTester;
 import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.incognito.IncognitoUtils;
@@ -53,6 +53,8 @@ import org.chromium.ui.listmenu.ListMenuItemProperties;
 import org.chromium.ui.listmenu.ListSectionDividerProperties;
 import org.chromium.ui.modelutil.MVCListAdapter.ListItem;
 import org.chromium.ui.modelutil.MVCListAdapter.ModelList;
+
+import java.util.List;
 
 /** Unit tests for {@link TabSwitcherActionMenuCoordinator}. */
 @RunWith(BaseRobolectricTestRunner.class)
@@ -114,27 +116,35 @@ public class TabSwitcherActionMenuCoordinatorUnitTest {
 
     @Test
     public void testCreateOnLongClickListener() {
-        OnLongClickListener listener =
-                TabSwitcherActionMenuCoordinator.createOnLongClickListener(
-                        mOnItemClickedCallback,
-                        mProfile,
-                        mTabModelSelectorSupplier,
-                        mTabGroupExistenceChecker);
-        assertNotNull(listener);
+        UserActionTester userActionTester = new UserActionTester();
+        try {
+            OnLongClickListener listener =
+                    TabSwitcherActionMenuCoordinator.createOnLongClickListener(
+                            mOnItemClickedCallback,
+                            mProfile,
+                            mTabModelSelectorSupplier,
+                            mTabGroupExistenceChecker);
+            assertNotNull(listener);
 
-        mCoordinator = spy(mCoordinator);
-        ModelList modelList = new ModelList();
-        doReturn(modelList).when(mCoordinator).buildMenuItems();
+            mCoordinator = spy(mCoordinator);
+            ModelList modelList = new ModelList();
+            doReturn(modelList).when(mCoordinator).buildMenuItems();
 
-        listener =
-                TabSwitcherActionMenuCoordinator.createOnLongClickListener(
-                        mCoordinator, mProfile, mOnItemClickedCallback);
-        assertTrue(listener.onLongClick(mAnchorView));
+            listener =
+                    TabSwitcherActionMenuCoordinator.createOnLongClickListener(
+                            mCoordinator, mProfile, mOnItemClickedCallback);
+            assertTrue(listener.onLongClick(mAnchorView));
 
-        verify(mCoordinator).buildMenuItems();
-        verify(mCoordinator)
-                .displayMenu(eq(mAnchorView.getContext()), eq(mAnchorView), eq(modelList), any());
-        verify(mTracker).notifyEvent("tab_switcher_button_long_clicked");
+            verify(mCoordinator).buildMenuItems();
+            verify(mCoordinator)
+                    .displayMenu(
+                            eq(mAnchorView.getContext()), eq(mAnchorView), eq(modelList), any());
+            verify(mTracker).notifyEvent("tab_switcher_button_long_clicked");
+            assertEquals(
+                    List.of("MobileToolbarTabSwitcherLongPress"), userActionTester.getActions());
+        } finally {
+            userActionTester.tearDown();
+        }
     }
 
     @Test
@@ -280,8 +290,8 @@ public class TabSwitcherActionMenuCoordinatorUnitTest {
     @Test
     @DisableFeatures(ChromeFeatureList.ANDROID_OPEN_INCOGNITO_AS_WINDOW)
     public void testBuildMenuItems_HasOtherTabGroupsTrue_TabInGroup_MovesTabToGroup() {
-        Token groupId = Token.createRandom();
-        when(mTab.getTabGroupId()).thenReturn(TabGroupId.fromOptionalToken(groupId));
+        TabGroupId groupId = TabGroupId.generateNew();
+        when(mTab.getTabGroupId()).thenReturn(groupId);
         when(mTabModelSelector.isIncognitoBrandedModelSelected()).thenReturn(false);
         when(mTabModelSelector.isTabStateInitialized()).thenReturn(true);
         when(mIncognitoTabModel.getCount()).thenReturn(0);
@@ -302,8 +312,8 @@ public class TabSwitcherActionMenuCoordinatorUnitTest {
     @Test
     @DisableFeatures(ChromeFeatureList.ANDROID_OPEN_INCOGNITO_AS_WINDOW)
     public void testBuildMenuItems_SingleGroup_TabInGroup_HasOtherTabGroupsFalse_AddsToNewGroup() {
-        Token groupId = Token.createRandom();
-        when(mTab.getTabGroupId()).thenReturn(TabGroupId.fromOptionalToken(groupId));
+        TabGroupId groupId = TabGroupId.generateNew();
+        when(mTab.getTabGroupId()).thenReturn(groupId);
         when(mTabModelSelector.isIncognitoBrandedModelSelected()).thenReturn(false);
         when(mTabModelSelector.isTabStateInitialized()).thenReturn(true);
         when(mIncognitoTabModel.getCount()).thenReturn(0);

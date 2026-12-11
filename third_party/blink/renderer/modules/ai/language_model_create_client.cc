@@ -5,10 +5,13 @@
 #include "third_party/blink/renderer/modules/ai/language_model_create_client.h"
 
 #include <optional>
+#include <string>
 
+#include "base/check_deref.h"
 #include "base/feature_list.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/values.h"
+#include "services/on_device_model/public/cpp/tool_validation.h"
 #include "third_party/blink/public/platform/platform.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_language_model_message.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_language_model_message_content.h"
@@ -25,7 +28,6 @@
 #include "third_party/blink/renderer/modules/ai/ai_interface_proxy.h"
 #include "third_party/blink/renderer/modules/ai/ai_utils.h"
 #include "third_party/blink/renderer/modules/ai/language_model_prompt_builder.h"
-#include "third_party/blink/renderer/platform/wtf/hash_set.h"
 #include "third_party/blink/renderer/platform/wtf/text/strcat.h"
 
 namespace blink {
@@ -76,31 +78,54 @@ ValidationResult ValidateAndConvertToolDeclarations(
     return result;
   }
 
+  if (tools.size() > on_device_model::kMaxToolCount) {
+    result.error_message =
+        StrCat({"Tool count exceeds maximum of ",
+                String::Number(on_device_model::kMaxToolCount), "."});
+    return result;
+  }
+
   v8::Isolate* isolate = script_state->GetIsolate();
   v8::Local<v8::Context> context = script_state->GetContext();
 
-  HashSet<String> tool_names;
+  on_device_model::ToolDeclarationValidator validator;
 
   for (const auto& tool : tools) {
-    // Validate name is not empty.
-    if (tool->name().empty()) {
+    // Fail fast on name and description limits before serializing V8 schemas.
+    const std::string name_utf8 = tool->name().Utf8();
+    if (name_utf8.empty()) {
       result.error_message = "Tool name cannot be empty.";
       return result;
     }
+    if (!on_device_model::IsValidToolName(name_utf8)) {
+      if (name_utf8.size() > on_device_model::kMaxToolNameLength) {
+        result.error_message = StrCat(
+            {"Tool name exceeds maximum length of ",
+             String::Number(on_device_model::kMaxToolNameLength), " bytes."});
+      } else {
+        result.error_message =
+            "Tool name must match ^[a-zA-Z_][a-zA-Z0-9_.-]*$.";
+      }
+      return result;
+    }
 
-    // Validate description is not empty.
-    if (tool->description().empty()) {
+    const std::string description_utf8 = tool->description().Utf8();
+    if (description_utf8.empty()) {
       result.error_message =
           StrCat({"Tool description cannot be empty for tool: ", tool->name()});
       return result;
     }
-
-    // Check for duplicate names.
-    if (tool_names.Contains(tool->name())) {
-      result.error_message = StrCat({"Duplicate tool name: ", tool->name()});
+    if (description_utf8.size() > on_device_model::kMaxToolDescriptionLength) {
+      result.error_message =
+          StrCat({"Tool description exceeds maximum length of ",
+                  String::Number(on_device_model::kMaxToolDescriptionLength),
+                  " bytes."});
       return result;
     }
-    tool_names.insert(tool->name());
+    if (description_utf8.find('\0') != std::string::npos) {
+      result.error_message = "Tool description must not contain NUL bytes.";
+      return result;
+    }
 
     // Validate inputSchema is an object and not null.
     const ScriptObject& input_schema_obj = tool->inputSchema();
@@ -204,11 +229,29 @@ ValidationResult ValidateAndConvertToolDeclarations(
       return result;
     }
 
+    base::DictValue input_schema = std::move(*converted_value).TakeDict();
+    // Re-check `type` on the converted dictionary so stateful getters/Proxies
+    // cannot pass the V8 check above and then produce a non-"object" schema.
+    const std::string* converted_type = input_schema.FindString("type");
+    if (!converted_type || *converted_type != "object") {
+      result.error_message =
+          StrCat({"Tool inputSchema 'type' must be 'object' for tool: ",
+                  tool->name()});
+      return result;
+    }
+
+    if (auto validation =
+            validator.Add(name_utf8, description_utf8, input_schema);
+        !validation.has_value()) {
+      result.error_message = String::FromUtf8(validation.error());
+      return result;
+    }
+
     // Conversion: Create mojo tool declaration.
     auto mojo_tool = mojom::blink::AILanguageModelToolDeclaration::New();
     mojo_tool->name = tool->name();
     mojo_tool->description = tool->description();
-    mojo_tool->input_schema = std::move(*converted_value).TakeDict();
+    mojo_tool->input_schema = std::move(input_schema);
     result.mojo_tools.push_back(std::move(mojo_tool));
   }
 
@@ -241,6 +284,7 @@ LanguageModelCreateClient::LanguageModelCreateClient(
   HeapMojoRemote<mojom::blink::AIManager>& ai_manager_remote =
       AIInterfaceProxy::GetAIManagerRemote(GetExecutionContext());
 
+  InitCreateMetrics(AIMetrics::AISessionType::kLanguageModel);
   if (!InitializeMonitor(options, task_runner_)) {
     return;
   }
@@ -267,8 +311,12 @@ void LanguageModelCreateClient::Create(
   }
 
   Availability availability = ConvertModelAvailabilityCheckResult(result);
+  const AISessionCreateResult availability_result =
+      CHECK_DEREF(GetCreateRecorder()).ObserveModelAvailability(result);
   if (availability == Availability::kUnavailable) {
+    CHECK_DEREF(GetCreateRecorder()).RecordFailure(availability_result);
     RejectPromiseWithModelNotAvailable(GetResolver(), result);
+    Cleanup();
     return;
   }
 
@@ -280,11 +328,20 @@ void LanguageModelCreateClient::Create(
   // as they lack the ability to do so.
   if (window && RequiresUserActivation(availability) &&
       !MeetsUserActivationRequirements(window)) {
+    CHECK_DEREF(GetCreateRecorder())
+        .RecordFailure(AISessionCreateResult::kMissingUserActivation);
     GetResolver()->RejectWithDOMException(
         DOMExceptionCode::kNotAllowedError,
         kExceptionMessageUserActivationRequired);
+    Cleanup();
     return;
   }
+
+  const auto record_invalid_options_and_cleanup = [this]() {
+    CHECK_DEREF(GetCreateRecorder())
+        .RecordFailure(AISessionCreateResult::kInvalidOptions);
+    Cleanup();
+  };
 
   // TODO(crbug.com/476192657): Process initialPrompts after getting real info.
   auto info = blink::mojom::blink::AILanguageModelInstanceInfo::New();
@@ -306,6 +363,7 @@ void LanguageModelCreateClient::Create(
         GetResolver()->Reject(DOMException::Create(
             kExceptionMessageUnableToCreateSession,
             DOMException::GetErrorName(DOMExceptionCode::kNotSupportedError)));
+        record_invalid_options_and_cleanup();
         return;
       }
       // Reject multimodal types when feature is not enabled.
@@ -316,6 +374,7 @@ void LanguageModelCreateClient::Create(
         GetResolver()->Reject(DOMException::Create(
             kExceptionMessageUnableToCreateSession,
             DOMException::GetErrorName(DOMExceptionCode::kNotSupportedError)));
+        record_invalid_options_and_cleanup();
         return;
       }
       // TODO(crbug.com/417817645): Check model capabilities before conversion.
@@ -338,6 +397,7 @@ void LanguageModelCreateClient::Create(
         GetResolver()->Reject(DOMException::Create(
             kExceptionMessageUnableToCreateSession,
             DOMException::GetErrorName(DOMExceptionCode::kNotSupportedError)));
+        record_invalid_options_and_cleanup();
         return;
       }
       // Reject other non-text output types (currently unsupported).
@@ -347,6 +407,7 @@ void LanguageModelCreateClient::Create(
         GetResolver()->Reject(DOMException::Create(
             kExceptionMessageUnableToCreateSession,
             DOMException::GetErrorName(DOMExceptionCode::kNotSupportedError)));
+        record_invalid_options_and_cleanup();
         return;
       }
       // Track if "tool-call" type is present.
@@ -368,6 +429,7 @@ void LanguageModelCreateClient::Create(
       GetResolver()->Reject(DOMException::Create(
           "Tool use feature is not enabled",
           DOMException::GetErrorName(DOMExceptionCode::kNotSupportedError)));
+      record_invalid_options_and_cleanup();
       return;
     }
 
@@ -385,11 +447,13 @@ void LanguageModelCreateClient::Create(
     }
     if (!validation_result.exception.IsEmpty()) {
       GetResolver()->Reject(validation_result.exception);
+      record_invalid_options_and_cleanup();
       return;
     }
 
     if (!validation_result.error_message.empty()) {
       GetResolver()->RejectWithTypeError(validation_result.error_message);
+      record_invalid_options_and_cleanup();
       return;
     }
 
@@ -408,12 +472,14 @@ void LanguageModelCreateClient::Create(
       // Only the first prompt supports the `system` role.
       GetResolver()->RejectWithTypeError(
           kExceptionMessagePromptWithSystemRoleIsNotTheFirst);
+      record_invalid_options_and_cleanup();
       return;
     }
     if (message->prefix()) {
       GetResolver()->Reject(DOMException::Create(
           "initialPrompts cannot specify an assistant response prefix.",
           DOMException::GetErrorName(DOMExceptionCode::kSyntaxError)));
+      record_invalid_options_and_cleanup();
       return;
     }
   }
@@ -441,6 +507,9 @@ void LanguageModelCreateClient::OnResult(
     if (!CompleteDownloadProgress()) {
       return;
     }
+    if (GetCreateRecorder()) {
+      GetCreateRecorder()->RecordSuccess();
+    }
     info->sampling_mode = sampling_mode_;
     if (!info->thinking_effort) {
       info->thinking_effort = thinking_effort_;
@@ -453,6 +522,10 @@ void LanguageModelCreateClient::OnResult(
     language_model->MaybeWarnNonBalancedSamplingForThinking();
     GetResolver()->Resolve(language_model);
   } else {
+    if (GetCreateRecorder()) {
+      GetCreateRecorder()->RecordFailure(
+          AISessionCreateResult::kUnableToCreateSession);
+    }
     GetResolver()->RejectWithDOMException(
         DOMExceptionCode::kInvalidStateError,
         kExceptionMessageUnableToCreateSession);
@@ -465,6 +538,11 @@ void LanguageModelCreateClient::OnError(
     mojom::blink::QuotaErrorInfoPtr quota_error_info) {
   if (!GetResolver()) {
     return;
+  }
+
+  if (GetCreateRecorder()) {
+    GetCreateRecorder()->RecordFailure(
+        AISessionCreateRecorder::ToSessionCreateResult(error));
   }
 
   using mojom::blink::AIManagerCreateClientError;
@@ -525,9 +603,16 @@ void LanguageModelCreateClient::OnInitialPromptsResolved(
 
 void LanguageModelCreateClient::OnInitialPromptsRejected(
     const ScriptValue& error) {
+  if (GetCreateRecorder()) {
+    GetCreateRecorder()->RecordFailure(
+        (GetAbortSignal() && GetAbortSignal()->aborted())
+            ? AISessionCreateResult::kAbortedOrContextDestroyed
+            : AISessionCreateResult::kInvalidOptions);
+  }
   if (GetResolver()) {
     GetResolver()->Reject(error);
   }
+  Cleanup();
 }
 
 }  // namespace blink

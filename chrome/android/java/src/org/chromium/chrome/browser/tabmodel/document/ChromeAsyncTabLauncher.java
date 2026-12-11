@@ -10,6 +10,7 @@ import android.content.Intent;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.IntentHandler;
+import org.chromium.chrome.browser.intents.BrowserIntentUtils;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceOrchestrator;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabId;
@@ -60,20 +61,10 @@ public class ChromeAsyncTabLauncher implements AsyncTabLauncher {
         launchNewTab(asyncParams, type, parent == null ? Tab.INVALID_TAB_ID : parent.getId());
     }
 
-    /**
-     * Launches a Tab to host the given WebContents asynchronously.
-     *
-     * @param asyncParams Parameters to create the Tab with, including the URL.
-     * @param type Information about how the tab was launched.
-     * @param parentId ID of the parent tab, if it exists.
-     */
+    @Override
     public void launchNewTab(
             AsyncTabCreationParams asyncParams, @TabLaunchType int type, @TabId int parentId) {
         assert asyncParams != null;
-
-        // Tabs shouldn't be launched in affiliated mode when a webcontents exists.
-        assert !(type == TabLaunchType.FROM_LONGPRESS_BACKGROUND
-                && asyncParams.getWebContents() != null);
 
         Intent intent =
                 IntentHandler.createAsyncNewTabIntent(asyncParams, parentId, type, mIsIncognito);
@@ -94,12 +85,7 @@ public class ChromeAsyncTabLauncher implements AsyncTabLauncher {
     private void startActivityForTrustedIntent(Intent intent) {
         // Start from the originating Activity when available. Starting from the ApplicationContext
         // can pick up a stale launchDisplayId for a removed secondary display (b/576289739).
-        Activity activity = mActivityRef.get();
-        if (activity != null) {
-            IntentHandler.startActivityForTrustedIntent(activity, intent);
-        } else {
-            IntentHandler.startActivityForTrustedIntent(intent);
-        }
+        BrowserIntentUtils.startActivityForTrustedIntent(mActivityRef.get(), intent);
     }
 
     WeakReference<@Nullable Activity> getActivityRefForTesting() {

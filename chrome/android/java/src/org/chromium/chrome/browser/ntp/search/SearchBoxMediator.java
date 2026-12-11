@@ -20,6 +20,7 @@ import android.view.View.OnDragListener;
 import android.view.animation.Interpolator;
 
 import androidx.annotation.ColorInt;
+import androidx.annotation.IntDef;
 import androidx.annotation.StyleRes;
 import androidx.annotation.VisibleForTesting;
 import androidx.core.view.animation.PathInterpolatorCompat;
@@ -27,12 +28,14 @@ import androidx.core.view.animation.PathInterpolatorCompat;
 import org.chromium.base.CallbackController;
 import org.chromium.base.MathUtils;
 import org.chromium.base.ResettersForTesting;
+import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.composeplate.ComposeplateUtils;
 import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
 import org.chromium.chrome.browser.feed.FeedSurfaceScrollDelegate;
+import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.lens.LensController;
 import org.chromium.chrome.browser.lens.LensEntryPoint;
 import org.chromium.chrome.browser.lens.LensIntentParams;
@@ -64,6 +67,8 @@ import org.chromium.ui.modelutil.PropertyModelAnimatorFactory;
 import org.chromium.ui.modelutil.PropertyModelChangeProcessor;
 import org.chromium.url.GURL;
 
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
@@ -71,6 +76,27 @@ import java.util.function.Supplier;
 
 @NullMarked
 class SearchBoxMediator implements DestroyObserver {
+    @VisibleForTesting
+    static final String HINT_ANIMATION_EVENT_HISTOGRAM =
+            "NewTabPage.FakeSearchBox.HintAnimation.Event";
+
+    // These values are persisted to logs. Entries should not be renumbered and
+    // numeric values should never be reused.
+    // LINT.IfChange(HintAnimationEvent)
+    @IntDef({
+        HintAnimationEvent.SHOWN,
+        HintAnimationEvent.PLUS_BUTTON_CLICKED,
+        HintAnimationEvent.COUNT
+    })
+    @Retention(RetentionPolicy.SOURCE)
+    @interface HintAnimationEvent {
+        int SHOWN = 0;
+        int PLUS_BUTTON_CLICKED = 1;
+        int COUNT = 2;
+    }
+
+    // LINT.ThenChange(//tools/metrics/histograms/metadata/new_tab_page/enums.xml:NtpFakeSearchBoxHintAnimationEvent)
+
     private static final long PLUS_ROTATION_DURATION_MS = 800;
     private static final long INITIAL_HINT_DELAY_MS = 300;
     private static final long HINT_HOLD_DURATION_MS = 2500;
@@ -103,6 +129,7 @@ class SearchBoxMediator implements DestroyObserver {
     private @Nullable StatusIconResource mSearchEngineIcon;
     private @Nullable AnimatorSet mHintAnimator;
     private @Nullable CallbackController mCallbackController = new CallbackController();
+    private boolean mHintAnimationConversionPending;
 
     SearchBoxMediator(
             Context context,
@@ -141,6 +168,7 @@ class SearchBoxMediator implements DestroyObserver {
         mModel.set(SearchBoxProperties.LENS_CLICK_CALLBACK, this::onLensClick);
         mModel.set(SearchBoxProperties.AI_CHIP_CLICK_CALLBACK, this::onAiChipClick);
         mModel.set(SearchBoxProperties.APPLY_ELEVATION, OmniboxCapabilities.isDesktopPlatform());
+        mModel.set(SearchBoxProperties.ALPHA, 1f);
         mModel.set(SearchBoxProperties.PLUS_BUTTON_ALPHA, 1f);
         mModel.set(SearchBoxProperties.PLUS_BUTTON_ROTATION, 0f);
         mModel.set(SearchBoxProperties.PLUS_BUTTON_SCALE, 1f);
@@ -193,6 +221,13 @@ class SearchBoxMediator implements DestroyObserver {
     }
 
     private void onPlusButtonClick(View v) {
+        if (mHintAnimationConversionPending) {
+            mHintAnimationConversionPending = false;
+            RecordHistogram.recordEnumeratedHistogram(
+                    HINT_ANIMATION_EVENT_HISTOGRAM,
+                    HintAnimationEvent.PLUS_BUTTON_CLICKED,
+                    HintAnimationEvent.COUNT);
+        }
         mNewTabPageManager.focusSearchBox(
                 /* beginVoiceSearch= */ false,
                 AutocompleteRequestType.SEARCH,
@@ -524,6 +559,8 @@ class SearchBoxMediator implements DestroyObserver {
     }
 
     private AnimatorSet createHintAnimation(Tracker tracker) {
+        boolean animateHintText =
+                ChromeFeatureList.sIphNtpFuseboxAnimationAnimateHintText.getValue();
         String initialHint = mModel.get(SearchBoxProperties.SEARCH_BOX_HINT_TEXT);
         ColorStateList initialTint =
                 assumeNonNull(mModel.get(SearchBoxProperties.PLUS_BUTTON_TINT));
@@ -534,8 +571,6 @@ class SearchBoxMediator implements DestroyObserver {
                         mModel.get(SearchBoxProperties.APPLY_WHITE_BACKGROUND_AND_SHADOW)
                                 ? R.color.default_icon_color_blue_dark
                                 : R.color.default_icon_color_accent1_baseline);
-        String makeAPlanHint = mContext.getString(R.string.ntp_search_box_hint_make_a_plan);
-        String askAboutTabHint = mContext.getString(R.string.ntp_search_box_hint_ask_about_tab);
 
         Interpolator plusSpinInterpolator = PathInterpolatorCompat.create(0f, 0f, 0.08f, 1f);
         ObjectAnimator spin =
@@ -543,6 +578,18 @@ class SearchBoxMediator implements DestroyObserver {
                                 mModel, SearchBoxProperties.PLUS_BUTTON_ROTATION, 90f)
                         .setDuration(PLUS_ROTATION_DURATION_MS);
         spin.setInterpolator(plusSpinInterpolator);
+        spin.addListener(
+                new AnimatorListenerAdapter() {
+                    @Override
+                    public void onAnimationStart(Animator animation) {
+                        if (mModel.get(SearchBoxProperties.ALPHA) == 0f) return;
+                        mHintAnimationConversionPending = true;
+                        RecordHistogram.recordEnumeratedHistogram(
+                                HINT_ANIMATION_EVENT_HISTOGRAM,
+                                HintAnimationEvent.SHOWN,
+                                HintAnimationEvent.COUNT);
+                    }
+                });
 
         Animator scalePulse = createScalePulseAnimator();
         Animator alphaPulse = createAlphaPulseAnimator();
@@ -562,9 +609,13 @@ class SearchBoxMediator implements DestroyObserver {
         List<Animator> sequence = new ArrayList<>();
         sequence.add(spin);
         sequence.add(tintOut);
-        addHintCrossfade(sequence, makeAPlanHint, INITIAL_HINT_DELAY_MS);
-        addHintCrossfade(sequence, askAboutTabHint, HINT_HOLD_DURATION_MS);
-        addHintCrossfade(sequence, initialHint, HINT_HOLD_DURATION_MS);
+        if (animateHintText) {
+            String makeAPlanHint = mContext.getString(R.string.ntp_search_box_hint_make_a_plan);
+            String askAboutTabHint = mContext.getString(R.string.ntp_search_box_hint_ask_about_tab);
+            addHintCrossfade(sequence, makeAPlanHint, INITIAL_HINT_DELAY_MS);
+            addHintCrossfade(sequence, askAboutTabHint, HINT_HOLD_DURATION_MS);
+            addHintCrossfade(sequence, initialHint, HINT_HOLD_DURATION_MS);
+        }
 
         AnimatorSet animator = new AnimatorSet();
         animator.setStartDelay(HINT_ANIMATION_START_DELAY_MS);
@@ -581,8 +632,10 @@ class SearchBoxMediator implements DestroyObserver {
                         mModel.set(SearchBoxProperties.PLUS_BUTTON_ROTATION, 0f);
                         mModel.set(SearchBoxProperties.PLUS_BUTTON_SCALE, 1f);
                         mModel.set(SearchBoxProperties.PLUS_BUTTON_TINT, initialTint);
-                        mModel.set(SearchBoxProperties.HINT_TEXT_ALPHA, 1f);
-                        mModel.set(SearchBoxProperties.SEARCH_BOX_HINT_TEXT, initialHint);
+                        if (animateHintText) {
+                            mModel.set(SearchBoxProperties.HINT_TEXT_ALPHA, 1f);
+                            mModel.set(SearchBoxProperties.SEARCH_BOX_HINT_TEXT, initialHint);
+                        }
                         tracker.dismissed(FeatureConstants.NTP_FUSEBOX_ANIMATION_FEATURE);
                     }
                 });

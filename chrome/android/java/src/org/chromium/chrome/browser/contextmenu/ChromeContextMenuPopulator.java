@@ -44,7 +44,6 @@ import org.chromium.base.Log;
 import org.chromium.base.ResettersForTesting;
 import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.base.metrics.RecordUserAction;
-import org.chromium.base.shared_preferences.SharedPreferencesManager;
 import org.chromium.blink_public.common.BlinkFeatures;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
@@ -61,6 +60,7 @@ import org.chromium.chrome.browser.ephemeraltab.EphemeralTabCoordinator;
 import org.chromium.chrome.browser.firstrun.FirstRunStatus;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.glic.GlicContextMenuUtils;
+import org.chromium.chrome.browser.glic.GlicContextMenuUtils.LinkMenuPosition;
 import org.chromium.chrome.browser.glic.GlicKeyedService.GlicInvocationSource;
 import org.chromium.chrome.browser.glic.GlicKeyedServiceHandler;
 import org.chromium.chrome.browser.glic.GlicMetrics;
@@ -75,6 +75,7 @@ import org.chromium.chrome.browser.locale.LocaleManager;
 import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
 import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
 import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
+import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
 import org.chromium.chrome.browser.share.ChromeShareExtras;
@@ -82,6 +83,7 @@ import org.chromium.chrome.browser.share.ShareDelegate;
 import org.chromium.chrome.browser.share.ShareDelegate.ShareOrigin;
 import org.chromium.chrome.browser.share.ShareHelper;
 import org.chromium.chrome.browser.share.ShareUtils;
+import org.chromium.chrome.browser.share.link_to_text.LinkToTextBridge;
 import org.chromium.chrome.browser.share.link_to_text.LinkToTextHelper;
 import org.chromium.chrome.browser.share.qrcode.QrCodeCoordinator;
 import org.chromium.chrome.browser.share.send_tab_to_self.SendTabToSelfAndroidBridge;
@@ -108,6 +110,7 @@ import org.chromium.components.embedder_support.util.UrlUtilities;
 import org.chromium.components.search_engines.TemplateUrlService;
 import org.chromium.components.ukm.UkmRecorder;
 import org.chromium.components.url_formatter.UrlFormatter;
+import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.components.web_distiller.core.WebDistillerUrlUtils;
 import org.chromium.content_public.browser.BrowserStartupController;
 import org.chromium.content_public.browser.ContentFeatureMap;
@@ -231,7 +234,6 @@ public class ChromeContextMenuPopulator implements ContextMenuPopulator {
             Action.OPEN_IMAGE,
             Action.OPEN_IMAGE_IN_NEW_TAB,
             Action.SEARCH_BY_IMAGE,
-            Action.LOAD_ORIGINAL_IMAGE,
             Action.SAVE_VIDEO,
             Action.SHARE_IMAGE,
             Action.OPEN_IN_OTHER_WINDOW,
@@ -252,7 +254,6 @@ public class ChromeContextMenuPopulator implements ContextMenuPopulator {
             Action.DIRECT_SHARE_IMAGE,
             Action.SEARCH_WITH_GOOGLE_LENS,
             Action.COPY_IMAGE,
-            Action.SHOP_IMAGE_WITH_GOOGLE_LENS,
             Action.READ_LATER,
             Action.SHOP_WITH_GOOGLE_LENS_CHIP,
             Action.TRANSLATE_WITH_GOOGLE_LENS_CHIP,
@@ -282,6 +283,7 @@ public class ChromeContextMenuPopulator implements ContextMenuPopulator {
             Action.ASK_GEMINI_IMAGE,
             Action.ASK_GOOGLE_ABOUT_PAGE,
             Action.ASK_GOOGLE_ABOUT_IMAGE,
+            Action.SEARCH_TAB_WITH_GOOGLE_LENS,
         })
         @Retention(RetentionPolicy.SOURCE)
         public @interface Action {
@@ -295,7 +297,7 @@ public class ChromeContextMenuPopulator implements ContextMenuPopulator {
             int OPEN_IMAGE = 7;
             int OPEN_IMAGE_IN_NEW_TAB = 8;
             int SEARCH_BY_IMAGE = 9;
-            int LOAD_ORIGINAL_IMAGE = 10;
+            // int LOAD_ORIGINAL_IMAGE = 10;  // Deprecated.
             int SAVE_VIDEO = 11;
             int SHARE_IMAGE = 12;
             int OPEN_IN_OTHER_WINDOW = 13;
@@ -316,7 +318,7 @@ public class ChromeContextMenuPopulator implements ContextMenuPopulator {
             int SEARCH_WITH_GOOGLE_LENS = 28;
             int COPY_IMAGE = 29;
             // int SHOP_SIMILAR_PRODUCTS = 30;  Deprecated since 06/2021.
-            int SHOP_IMAGE_WITH_GOOGLE_LENS = 31;
+            // int SHOP_IMAGE_WITH_GOOGLE_LENS = 31;  // Deprecated.
             // int SEARCH_SIMILAR_PRODUCTS = 32;  // Deprecated since 06/2021.
             int READ_LATER = 33;
             int SHOP_WITH_GOOGLE_LENS_CHIP = 34;
@@ -348,7 +350,8 @@ public class ChromeContextMenuPopulator implements ContextMenuPopulator {
             int ASK_GEMINI_IMAGE = 60;
             int ASK_GOOGLE_ABOUT_PAGE = 61;
             int ASK_GOOGLE_ABOUT_IMAGE = 62;
-            int NUM_ENTRIES = 63;
+            int SEARCH_TAB_WITH_GOOGLE_LENS = 63;
+            int NUM_ENTRIES = 64;
         }
 
         // LINT.ThenChange(//tools/metrics/histograms/metadata/android/enums.xml:ContextMenuOptionAndroid)
@@ -534,18 +537,21 @@ public class ChromeContextMenuPopulator implements ContextMenuPopulator {
 
     @VisibleForTesting
     boolean shouldShowAskGeminiForLink() {
-        return UrlUtilities.isHttpOrHttps(mParams.getLinkUrl())
+        return mMode == ContextMenuMode.NORMAL
+                && UrlUtilities.isHttpOrHttps(mParams.getLinkUrl())
                 && GlicContextMenuUtils.shouldShowAskGeminiForLink(getProfile(), mContext);
     }
 
     @VisibleForTesting
     boolean shouldShowAskGeminiForPage() {
-        return GlicContextMenuUtils.shouldShowAskGeminiForPage(getProfile(), mContext);
+        return mMode == ContextMenuMode.NORMAL
+                && GlicContextMenuUtils.shouldShowAskGeminiForPage(getProfile(), mContext);
     }
 
     @VisibleForTesting
     boolean shouldShowAskGeminiForImage() {
-        return GlicContextMenuUtils.shouldShowAskGeminiForImage(getProfile());
+        return mMode == ContextMenuMode.NORMAL
+                && GlicContextMenuUtils.shouldShowAskGeminiForImage(getProfile());
     }
 
     /** Returns the Glic invocation source of the "Ask Gemini" item for this menu's target. */
@@ -553,6 +559,24 @@ public class ChromeContextMenuPopulator implements ContextMenuPopulator {
         return mParams.isAnchor()
                 ? GlicInvocationSource.WEB_CONTENTS_CONTEXT_MENU_LINK
                 : GlicInvocationSource.WEB_CONTENTS_CONTEXT_MENU_PAGE;
+    }
+
+    private void addAskGeminiToLinkGroup(
+            ModelList linkGroup, int defaultIndex, int afterCopyIndex) {
+        ListItem item = createListItem(Item.ASK_GEMINI);
+        switch (GlicContextMenuUtils.getAskGeminiLinkMenuPosition()) {
+            case LinkMenuPosition.AFTER_COPY:
+                linkGroup.add(afterCopyIndex, item);
+                break;
+            case LinkMenuPosition.BOTTOM:
+                linkGroup.add(item);
+                break;
+            case LinkMenuPosition.DEFAULT:
+            default:
+                linkGroup.add(defaultIndex, item);
+                break;
+        }
+        mShownGlicSources.add(getAskGeminiInvocationSource());
     }
 
     private static void recordGlicEntryPointClick(
@@ -671,6 +695,8 @@ public class ChromeContextMenuPopulator implements ContextMenuPopulator {
         }
         if (mParams.isAnchor()) {
             ModelList linkGroup = new ModelList();
+            boolean showAskGeminiForLink = false;
+            int askGeminiDefaultIndex = 0;
             if (areMandatoryFlowsCompleted(getProfile())
                     && !isEmptyUrl(mParams.getUrl())
                     && UrlUtilities.isAcceptedScheme(mParams.getUrl())) {
@@ -746,8 +772,8 @@ public class ChromeContextMenuPopulator implements ContextMenuPopulator {
                     }
                 }
                 if (shouldShowAskGeminiForLink()) {
-                    linkGroup.add(createListItem(Item.ASK_GEMINI));
-                    mShownGlicSources.add(getAskGeminiInvocationSource());
+                    showAskGeminiForLink = true;
+                    askGeminiDefaultIndex = linkGroup.size();
                 }
             }
             if (!MailTo.isMailTo(mParams.getLinkUrl().getSpec())
@@ -759,6 +785,7 @@ public class ChromeContextMenuPopulator implements ContextMenuPopulator {
                     linkGroup.add(createListItem(Item.COPY_LINK_TEXT));
                 }
             }
+            int askGeminiAfterCopyIndex = linkGroup.size();
             if (areMandatoryFlowsCompleted(getProfile())) {
                 if (!mItemDelegate.isIncognito()
                         && UrlUtilities.isDownloadableScheme(mParams.getLinkUrl())
@@ -823,6 +850,9 @@ public class ChromeContextMenuPopulator implements ContextMenuPopulator {
                             && !TextUtils.isEmpty(
                                     MailTo.parse(mParams.getLinkUrl().getSpec()).getTo()))) {
                 linkGroup.add(createListItem(Item.COPY));
+            }
+            if (showAskGeminiForLink) {
+                addAskGeminiToLinkGroup(linkGroup, askGeminiDefaultIndex, askGeminiAfterCopyIndex);
             }
             if (!linkGroup.isEmpty()) {
                 groupedItems.add(linkGroup);
@@ -998,7 +1028,7 @@ public class ChromeContextMenuPopulator implements ContextMenuPopulator {
 
         if (mParams.getOpenedFromHighlight()) {
             ModelList sharedHighlightingGroup = new ModelList();
-            if (mMode == ContextMenuMode.NORMAL) {
+            if (mMode == ContextMenuMode.NORMAL && shouldOfferShareHighlight()) {
                 sharedHighlightingGroup.add(createListItem(Item.SHARE_HIGHLIGHT));
             }
             sharedHighlightingGroup.add(createListItem(Item.REMOVE_HIGHLIGHT));
@@ -1283,16 +1313,15 @@ public class ChromeContextMenuPopulator implements ContextMenuPopulator {
             recordContextMenuSelection(ContextMenuUma.Action.PRINT_PAGE);
             mItemDelegate.startPrint();
         } else if (itemId == R.id.contextmenu_search_tab_with_google_lens) {
-            // TODO(b/510385469): Add a new Action enum for Lens Overlay.
-            recordContextMenuSelection(ContextMenuUma.Action.SEARCH_WITH_GOOGLE_LENS);
+            recordContextMenuSelection(ContextMenuUma.Action.SEARCH_TAB_WITH_GOOGLE_LENS);
             Tab tab = getTab();
             if (tab != null) {
                 LensOverlayCoordinator.getOrCreateForTab(tab)
                         .start(LensOverlayInvocationSource.CONTEXT_MENU);
             }
-            SharedPreferencesManager prefManager = ChromeSharedPreferences.getInstance();
-            prefManager.writeBoolean(
-                    ChromePreferenceKeys.CONTEXT_MENU_SEARCH_TAB_WITH_GOOGLE_LENS_CLICKED, true);
+            // Shared with incognito, so it is stored in the original profile.
+            UserPrefs.get(getProfile().getOriginalProfile())
+                    .setBoolean(Pref.CONTEXT_MENU_SEARCH_TAB_WITH_GOOGLE_LENS_CLICKED, true);
         } else if (itemId == R.id.contextmenu_ask_google_about_page) {
             recordContextMenuSelection(ContextMenuUma.Action.ASK_GOOGLE_ABOUT_PAGE);
             ContextualTasksUtils.openAskGoogleAboutThisPage(
@@ -1632,10 +1661,22 @@ public class ChromeContextMenuPopulator implements ContextMenuPopulator {
                 });
     }
 
+    private boolean shouldOfferShareHighlight() {
+        // Link-to-text URLs only target the outermost main frame on navigation; offering re-share
+        // in subframes or fenced frames would attach the embedder's URL to subframe text instead.
+        if (!LinkToTextHelper.isOutermostMainFrame(
+                mItemDelegate.getWebContents(), mNativeDelegate.getRenderFrameHost())) {
+            return false;
+        }
+        return LinkToTextBridge.shouldOfferLinkToText(mParams.getPageUrl());
+    }
+
     private void shareHighlighting() {
+        // TODO(crbug.com/592802825): Extract highlight text before calling ShareDelegate.share()
+        // so ShareParams carries complete text (and triggers text data-protection policy checks).
         ShareParams linkShareParams =
                 new ShareParams.Builder(
-                                getWindow(), /* title= */ "", /* url= */ mParams.getUrl().getSpec())
+                                getWindow(), /* title= */ "", mParams.getPageUrl().getSpec())
                         .build();
 
         assumeNonNull(mShareDelegateSupplier.get())

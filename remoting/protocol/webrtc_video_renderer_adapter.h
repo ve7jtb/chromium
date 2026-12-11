@@ -5,8 +5,10 @@
 #ifndef REMOTING_PROTOCOL_WEBRTC_VIDEO_RENDERER_ADAPTER_H_
 #define REMOTING_PROTOCOL_WEBRTC_VIDEO_RENDERER_ADAPTER_H_
 
+#include <cstdint>
 #include <list>
 #include <memory>
+#include <string>
 
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
@@ -53,7 +55,8 @@ class WebrtcVideoRendererAdapter
 
   void SetMediaStream(
       webrtc::scoped_refptr<webrtc::MediaStreamInterface> media_stream);
-  void SetVideoStatsChannel(std::unique_ptr<MessagePipe> message_pipe);
+  void SetVideoStatsChannel(const std::string& stream_name,
+                            std::unique_ptr<MessagePipe> message_pipe);
 
   // webrtc::VideoSinkInterface implementation.
   void OnFrame(const webrtc::VideoFrame& frame) override;
@@ -75,8 +78,13 @@ class WebrtcVideoRendererAdapter
                  std::unique_ptr<webrtc::DesktopFrame> frame);
   void FrameRendered(uint32_t frame_id,
                      std::unique_ptr<ClientFrameStats> stats);
+  uint64_t MakeTraceFlowId(uint32_t rtp_timestamp) const;
 
   std::string label_;
+  // Unique upper-32-bit prefix scoping per-frame Perfetto flows to this adapter
+  // so concurrent multi-monitor streams with overlapping 32-bit RTP timestamps
+  // do not collide.
+  const uint64_t trace_flow_id_prefix_;
 
   webrtc::scoped_refptr<webrtc::VideoTrackInterface> video_track_;
   raw_ptr<VideoRenderer> video_renderer_;

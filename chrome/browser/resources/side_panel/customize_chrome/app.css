@@ -34,6 +34,53 @@
   --customize-chrome-grid-gap: calc(var(--sp-card-inline-padding) / 2);
 }
 
+:host([side-panel-header-enabled_]) {
+  /* Keeps #header in place above #container, which scrolls. */
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+/* Sized like the Android side panel's own header, which this one replaces. */
+#header {
+  align-items: center;
+  display: flex;
+  flex-shrink: 0;
+  min-height: 44px;
+}
+
+#headerIcon {
+  --cr-icon-color: var(--cr-primary-text-color);
+  /* 20px glyph inside a 24px box, matching the Android refresh spec. */
+  --cr-icon-size: 20px;
+  height: 24px;
+  /* 24px + 2 * 12px = 48px, like #backButton, so the title does not shift on
+   * subpages. */
+  margin: 0 12px;
+  width: 24px;
+}
+
+#header h1 {
+  color: var(--cr-primary-text-color);
+  flex: 1;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 24px;
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#header cr-icon-button {
+  --cr-icon-button-fill-color: var(--cr-primary-text-color);
+  --cr-icon-button-icon-size: 24px;
+  --cr-icon-button-size: 44px;
+  /* Makes the button take up 48px, with 12px on each side of its icon. */
+  margin: 0 2px;
+}
+
 #container {
   box-sizing: border-box;
   color: var(--cr-primary-text-color);
@@ -41,6 +88,19 @@
   height: 100%;
   padding: var(--sp-body-padding) 0;
   position: relative;
+}
+
+:host([side-panel-header-enabled_]) #container {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+  /* Spacing between the header and the content in the Android spec. */
+  padding-block-start: 16px;
+}
+
+/* Matches the padding above, overriding .sp-scroller-top-of-page. */
+:host([side-panel-header-enabled_]) #container::-webkit-scrollbar-track {
+  margin-block-start: 16px;
 }
 
 .section {

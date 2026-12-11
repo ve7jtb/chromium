@@ -26,6 +26,13 @@ POLICY_EXPORT BASE_DECLARE_FEATURE(
 // Enables the addition of new security fields for SecOps.
 POLICY_EXPORT BASE_DECLARE_FEATURE(kEnhancedSecurityEventFields);
 
+// When enabled, `CloudPolicyClient::UploadSecurityEvent()` waits up to
+// `kWaitForNetworkNameRefreshTimeout` for an in-flight `NetworkNameCache`
+// refresh to finish before building the device payload. Used as a kill switch.
+POLICY_EXPORT BASE_DECLARE_FEATURE(kWaitForNetworkNameRefreshOnUpload);
+POLICY_EXPORT BASE_DECLARE_FEATURE_PARAM(base::TimeDelta,
+                                         kWaitForNetworkNameRefreshTimeout);
+
 // Controls if we can use the cec flag in PolicyData.
 POLICY_EXPORT BASE_DECLARE_FEATURE(kUseCECFlagInPolicyData);
 
@@ -36,6 +43,12 @@ POLICY_EXPORT BASE_DECLARE_FEATURE(kUseCECFlagInPolicyData);
 // FeatureList is initialized, so they always use a 20 MiB limit.
 POLICY_EXPORT BASE_DECLARE_FEATURE(kUserPolicyCacheSizeLimit);
 POLICY_EXPORT extern const base::FeatureParam<int> kUserPolicyCacheSizeLimitMb;
+
+// When enabled, user policy fetched while no policy cache is installed yet
+// (e.g. the initial fetch after registration) is validated against the DM
+// token and client ID of the registered `CloudPolicyClient`. Kill switch for
+// crbug.com/585358690; when disabled, validation behaves as before.
+POLICY_EXPORT BASE_DECLARE_FEATURE(kValidateRegistrationOnInitialPolicyFetch);
 
 #if BUILDFLAG(IS_ANDROID)
 // Enables policy initialization for signed-in users in new entry points.
@@ -129,6 +142,23 @@ POLICY_EXPORT BASE_DECLARE_FEATURE(kCbcmRequireErrorDetailForUnenrollment);
 // TODO(crbug.com/591898752): Remove once this has been enabled on Stable for a
 // milestone without issues.
 POLICY_EXPORT BASE_DECLARE_FEATURE(kRemoteCommandsRetryOnPolicyKeyChange);
+
+// When enabled, `CloudPolicyCore::RefreshPolicy()` routes immediate refreshes
+// through `CloudPolicyRefreshScheduler::RefreshNow()` when a scheduler is
+// running so scheduled startup refreshes are deduplicated and refresh timers
+// are updated. Enabled by default except on ChromeOS, where device and user
+// policy refresh flows are scoped out of the initial rollout.
+// TODO(crbug.com/429640825): Roll out on ChromeOS or remove this kill switch
+// once enabled on Stable for a milestone without issues.
+POLICY_EXPORT BASE_DECLARE_FEATURE(kCentralizeCloudPolicyRefreshes);
+
+// When enabled, serializes scoped DMServer requests per browser or profile
+// scope in `DeviceManagementService` using a priority queue with a bounded slot
+// lease.
+// TODO(crbug.com/590865466): Remove once launched and verified on Stable.
+POLICY_EXPORT BASE_DECLARE_FEATURE(kQueueContendingDMServerRequests);
+POLICY_EXPORT extern const base::FeatureParam<base::TimeDelta>
+    kDMServerRequestQueueSlotTimeout;
 
 }  // namespace policy::features
 

@@ -157,11 +157,9 @@ source_set("impl") {
 
   deps = [
     "//chrome/browser:browser_process",
-    "//chrome/browser/devtools",
     "//chrome/browser/glic",
     "//chrome/browser/history",
     "//chrome/browser/memory",
-    "//chrome/browser/preloading/prefetch/no_state_prefetch",
     "//chrome/browser/profiles",
     "//chrome/browser/profiles:profile_manager",
     "//chrome/browser/resource_coordinator",
@@ -175,7 +173,6 @@ source_set("impl") {
     "//components/favicon/content",
     "//components/guest_view/browser",
     "//components/guest_view/buildflags",
-    "//components/no_state_prefetch/browser",
     "//components/performance_manager",
     "//components/performance_manager/memory_ballast",
     "//components/permissions",
@@ -200,7 +197,7 @@ source_set("impl") {
       "//chrome/browser/android:tabs_public",
       "//chrome/browser/flags:flags_android",
       "//chrome/browser/ui/android/tab_model",
-      "//chrome/browser/ui/webui:webui_url_utils",
+      "//chrome/browser/ui/webui/top_chrome",
     ]
     if (enable_guest_view && !enable_extensions_core) {
       deps += [ "//components/guest_view/browser/slim_web_view" ]
@@ -417,6 +414,7 @@ source_set("unit_tests") {
       "//chrome/browser/content_settings:content_settings_factory",
       "//chrome/browser/flags:flags_android",
       "//chrome/browser/ui/android/tab_model:test_support",
+      "//chrome/browser/ui/webui/top_chrome",
       "//chrome/common",
     ]
     if (enable_guest_view && !enable_extensions_core) {
@@ -508,6 +506,25 @@ source_set("browser_tests") {
 
     if (is_win) {
       sources += [ "mechanisms/termination_target_setter_browsertest.cc" ]
+    }
+
+    if (is_win || is_mac || is_linux) {
+      sources += [ "policies/enterprise_memory_limit_browsertest.cc" ]
+      deps += [
+        "//chrome/browser:browser_process",
+        "//chrome/browser/memory",
+        "//chrome/browser/policy:test_support",
+        "//chrome/browser/resource_coordinator",
+        "//chrome/browser/ui/tabs:tab_strip",
+        "//chrome/common:constants",
+        "//components/memory_pressure",
+        "//components/performance_manager",
+        "//components/performance_manager/test_support",
+        "//components/policy:generated",
+        "//components/policy/core/common",
+        "//components/prefs",
+        "//net:test_support",
+      ]
     }
   }
 }

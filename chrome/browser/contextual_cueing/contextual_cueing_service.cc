@@ -4,7 +4,17 @@
 
 #include "chrome/browser/contextual_cueing/contextual_cueing_service.h"
 
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+#include "base/feature_list.h"
+#include "base/functional/bind.h"
+#include "base/numerics/clamped_math.h"
+#include "base/rand_util.h"
 #include "base/strings/string_util.h"
+#include "base/time/time.h"
+#include "chrome/browser/contextual_cueing/cue_target.h"
 #include "chrome/browser/contextual_cueing/features.h"
 #include "chrome/browser/contextual_cueing/prefs.h"
 #include "components/contextual_cueing/contextual_cueing_enums.h"
@@ -17,7 +27,20 @@
 #endif
 
 namespace {
+
 const contextual_cueing::TargetStats kEmptyStats;
+
+contextual_cueing::UCBHyperparameters GetUcbHyperparameters() {
+  return contextual_cueing::UCBHyperparameters{
+      .c = contextual_cueing::kUcbExplorationWeight.Get(),
+      .alpha = contextual_cueing::kUcbAlpha.Get(),
+      .beta = contextual_cueing::kUcbBeta.Get(),
+      .gamma = contextual_cueing::kUcbGamma.Get(),
+      .max_explore_impressions =
+          contextual_cueing::kUcbMaxExploreImpressions.Get(),
+  };
+}
+
 }  // namespace
 
 namespace contextual_cueing {
@@ -28,8 +51,7 @@ ContextualCueSurveyCategory GetSurveyCategory(CueTargetType cue_type,
     return ContextualCueSurveyCategory::kIndigo;
   }
 
-  if (cue_type == CueTargetType::kGlic ||
-      cue_type == CueTargetType::kContextualSearch) {
+  if (cue_type == CueTargetType::kGlic) {
     std::string cuj_upper = base::ToUpperASCII(cuj);
     if (cuj_upper.find("SHOP") != std::string::npos) {
       return ContextualCueSurveyCategory::kShopping;
@@ -37,6 +59,9 @@ ContextualCueSurveyCategory GetSurveyCategory(CueTargetType cue_type,
     if (cuj_upper.find("LEARN") != std::string::npos ||
         cuj_upper.find("QUIZ") != std::string::npos) {
       return ContextualCueSurveyCategory::kEducation;
+    }
+    if (cuj_upper.find("TRAVEL") != std::string::npos) {
+      return ContextualCueSurveyCategory::kTravel;
     }
   }
 
@@ -53,28 +78,29 @@ std::string GetSurveyCujName(const std::string& cuj) {
 ContextualCueingService::ContextualCueingService(PrefService* profile_prefs)
     : recent_nudge_tracker_(kCueCapCount.Get(), kCueCapTime.Get()),
       recent_visited_origins_(kVisitedOriginsLimit.Get()),
+      rand_double_generator_(base::BindRepeating(&base::RandDouble)),
       profile_prefs_(profile_prefs) {
   CHECK(profile_prefs_);
   // Restore per-target UCB stats from the persisted prefs so UCB scoring
   // carries historical signal across browser restarts.
-  for (int i = 0; i <= static_cast<int>(CueTargetType::kMaxValue); ++i) {
-    CueTargetType type = static_cast<CueTargetType>(i);
-    TargetStats stats = prefs::GetTargetStatsFromPrefs(profile_prefs_, type);
+  for (int i = 0; i <= static_cast<int>(UcbTargetKey::kMaxValue); ++i) {
+    UcbTargetKey key = static_cast<UcbTargetKey>(i);
+    TargetStats stats = prefs::GetTargetStatsFromPrefs(profile_prefs_, key);
     // Only store stats if there has been some activity, to save memory.
     if (stats.impressions > 0 || stats.clicks > 0 || stats.dismissals > 0) {
-      target_stats_[type] = stats;
+      target_stats_[key] = stats;
     }
   }
 }
 ContextualCueingService::~ContextualCueingService() = default;
 
-void ContextualCueingService::WriteStatsToPref(CueTargetType type) {
-  auto it = target_stats_.find(type);
+void ContextualCueingService::WriteStatsToPref(UcbTargetKey key) {
+  auto it = target_stats_.find(key);
   CHECK(it != target_stats_.end(), base::NotFatalUntil::M161);
   if (it == target_stats_.end()) {
     return;
   }
-  prefs::SetTargetStatsInPrefs(profile_prefs_, type, it->second);
+  prefs::SetTargetStatsInPrefs(profile_prefs_, key, it->second);
 }
 
 void ContextualCueingService::ReportPageLoad() {
@@ -84,33 +110,37 @@ void ContextualCueingService::ReportPageLoad() {
   }
 }
 
-void ContextualCueingService::OnCueClicked(CueTargetType type,
+void ContextualCueingService::OnCueClicked(UcbTargetKey key,
                                            bool record_ucb_stats) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   click_backoff_end_time_ = base::TimeTicks::Now() + kClickBackoffTime.Get();
   dismiss_count_ = 0;
   if (record_ucb_stats) {
-    target_stats_[type].clicks++;
-    WriteStatsToPref(type);
+    target_stats_[key].clicks = base::ClampAdd(target_stats_[key].clicks, 1);
+    WriteStatsToPref(key);
   }
 }
 
-void ContextualCueingService::OnCueDismissed(CueTargetType type,
+void ContextualCueingService::OnCueDismissed(UcbTargetKey key,
                                              bool record_ucb_stats) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  base::TimeDelta backoff_duration =
-      kDismissBackoffTime.Get() *
-      pow(kDismissBackoffMultiplierBase.Get(), dismiss_count_);
+  const base::TimeDelta max_backoff = kMaxDismissBackoffTime.Get();
+  const base::TimeDelta base_backoff = kDismissBackoffTime.Get();
+  const double multiplier = std::pow(
+      std::max(0.0, kDismissBackoffMultiplierBase.Get()), dismiss_count_);
+  const base::TimeDelta backoff_duration = std::max(
+      base::TimeDelta(), std::min(base_backoff * multiplier, max_backoff));
   dismiss_backoff_end_time_ = base::TimeTicks::Now() + backoff_duration;
-  ++dismiss_count_;
+  dismiss_count_ = base::ClampAdd(dismiss_count_, 1);
   if (record_ucb_stats) {
-    target_stats_[type].dismissals++;
-    WriteStatsToPref(type);
+    target_stats_[key].dismissals =
+        base::ClampAdd(target_stats_[key].dismissals, 1);
+    WriteStatsToPref(key);
   }
 }
 
 void ContextualCueingService::OnCueShown(const GURL& url,
-                                         CueTargetType type,
+                                         UcbTargetKey key,
                                          bool record_ucb_stats,
                                          CueIntrusiveness intrusiveness) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
@@ -135,8 +165,9 @@ void ContextualCueingService::OnCueShown(const GURL& url,
   }
 
   if (record_ucb_stats) {
-    target_stats_[type].impressions++;
-    WriteStatsToPref(type);
+    target_stats_[key].impressions =
+        base::ClampAdd(target_stats_[key].impressions, 1);
+    WriteStatsToPref(key);
   }
 }
 
@@ -211,9 +242,9 @@ ContextualCueingService::GetAllowedIntrusiveness(const GURL& url) const {
 }
 
 const TargetStats& ContextualCueingService::GetStatsForTarget(
-    CueTargetType type) const {
+    UcbTargetKey key) const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  auto it = target_stats_.find(type);
+  auto it = target_stats_.find(key);
   if (it == target_stats_.end()) {
     return kEmptyStats;
   }
@@ -223,23 +254,72 @@ const TargetStats& ContextualCueingService::GetStatsForTarget(
 int ContextualCueingService::GetTotalImpressions() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   int total = 0;
-  for (const auto& [type, stats] : target_stats_) {
-    total += stats.impressions;
+  for (const auto& [key, stats] : target_stats_) {
+    total = base::ClampAdd(total, stats.impressions);
   }
   return total;
 }
 
-double ContextualCueingService::GetUcbScore(CueTargetType type) const {
+double ContextualCueingService::GetUcbScore(UcbTargetKey key) const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  UCBHyperparameters params{
-      .c = kUcbExplorationWeight.Get(),
-      .alpha = kUcbAlpha.Get(),
-      .beta = kUcbBeta.Get(),
-      .gamma = kUcbGamma.Get(),
-      .max_explore_impressions = kUcbMaxExploreImpressions.Get(),
-  };
-  return CalculateUCBScore(GetStatsForTarget(type), GetTotalImpressions(),
-                           params);
+  return CalculateUCBScore(GetStatsForTarget(key), GetTotalImpressions(),
+                           GetUcbHyperparameters());
+}
+
+std::optional<ContextualCueingService::UcbSelectionResult>
+ContextualCueingService::SelectUcbWinner(
+    base::span<const UcbTargetKey> candidates) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (candidates.empty()) {
+    return std::nullopt;
+  }
+
+  const UCBHyperparameters params = GetUcbHyperparameters();
+  const int total_impressions = GetTotalImpressions();
+
+  size_t best_index = 0;
+  double best_score = CalculateUCBScore(GetStatsForTarget(candidates[0]),
+                                        total_impressions, params);
+  for (size_t i = 1; i < candidates.size(); ++i) {
+    const double score = CalculateUCBScore(GetStatsForTarget(candidates[i]),
+                                           total_impressions, params);
+    if (score > best_score) {
+      best_score = score;
+      best_index = i;
+    }
+  }
+
+  if (!base::FeatureList::IsEnabled(kContextualCueingV2UcbControlArm)) {
+    return UcbSelectionResult{.candidate_index = best_index,
+                              .score = best_score};
+  }
+
+  const double baseline_threshold = kUcbControlArmBaselineThreshold.Get();
+  if (best_score >= baseline_threshold) {
+    return UcbSelectionResult{.candidate_index = best_index,
+                              .score = best_score};
+  }
+
+  const double reexplore_probability = kUcbControlArmReexploreProbability.Get();
+  if (reexplore_probability <= 0.0) {
+    return std::nullopt;
+  }
+  if (reexplore_probability >= 1.0 ||
+      rand_double_generator_.Run() < reexplore_probability) {
+    return UcbSelectionResult{.candidate_index = best_index,
+                              .score = best_score,
+                              .is_reexploration = true};
+  }
+  return std::nullopt;
+}
+
+base::AutoReset<base::RepeatingCallback<double()>>
+ContextualCueingService::SetRandDoubleGeneratorForTesting(
+    base::RepeatingCallback<double()> generator) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  CHECK(generator);
+  return base::AutoReset<base::RepeatingCallback<double()>>(
+      &rand_double_generator_, std::move(generator));
 }
 
 }  // namespace contextual_cueing

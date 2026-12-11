@@ -38,6 +38,8 @@ class CORE_EXPORT DisplayLockDocumentState final
   void AddDisplayLockContext(DisplayLockContext*);
   void RemoveDisplayLockContext(DisplayLockContext*);
   int DisplayLockCount() const;
+  int FocusedDisplayLockCount() const;
+  int DescendantIsViewTransitionElementDisplayLockCount() const;
 
   // Bookkeeping: the count of all locked display locks.
   void AddLockedDisplayLock();
@@ -66,15 +68,20 @@ class CORE_EXPORT DisplayLockDocumentState final
   bool ActivatableDisplayLocksForced(bool is_auto) const;
 
   // Notifications for elements entering/exiting top layer, or updating
-  // top-layer ancestor locks after flat-tree moves.
+  // ancestor locks after node moves.
   void ElementAddedToTopLayer(Element*);
   void ElementRemovedFromTopLayer(Element*);
   void UpdateTopLayerElementAncestorLocks();
+  void UpdateFocusInclusiveAncestorLocks();
 
-  // Returns true if flat-tree traversal for top-layer display-lock updates
-  // must be deferred because slot assignment recalc is already in progress or
+  // Returns true if node moves need to update display-lock ancestor state
+  // (for top-layer elements, focus, or active view transitions).
+  bool NeedsNodeMoveUpdate() const;
+
+  // Returns true if flat-tree traversal for display-lock updates must be
+  // deferred because slot assignment recalc is already in progress or
   // forbidden while dirty.
-  bool ShouldDeferTopLayerCheck() const;
+  bool ShouldDeferFlatTreeTraversal() const;
 
   // Suppresses re-entrant ElementRemovedFromTopLayer() handling while
   // detaching top-layer layout trees (which clears ::backdrop pseudos before
@@ -127,10 +134,6 @@ class CORE_EXPORT DisplayLockDocumentState final
   // Notify the display locks that view transition pseudo-elements have
   // changed.
   void NotifyViewTransitionPseudoTreeChanged();
-
-  // Updates only the ancestor locks of the view transition elements. This is an
-  // optimization to be used by the display lock context.
-  void UpdateViewTransitionElementAncestorLocks();
 
   // This is called when the forced scope is created or destroyed in
   // |ScopedForcedUpdate::Impl|. This is used to ensure that we can create new
@@ -230,6 +233,20 @@ class CORE_EXPORT DisplayLockDocumentState final
   void IssueForcedRenderWarning(Element*);
 
  private:
+  friend class DisplayLockContext;
+
+  // Bookkeeping for display lock contexts whose `SubtreeHasFocus()` or
+  // `DescendantIsViewTransitionElement()` is true. Restricted to
+  // `DisplayLockContext` so membership stays in lockstep with
+  // `RenderAffectingState`.
+  void AddFocusedDisplayLockContext(DisplayLockContext*);
+  void RemoveFocusedDisplayLockContext(DisplayLockContext*);
+  void AddViewTransitionDisplayLockContext(DisplayLockContext*);
+  void RemoveViewTransitionDisplayLockContext(DisplayLockContext*);
+#if DCHECK_IS_ON()
+  void VerifyDisplayLockContextBookkeeping() const;
+#endif
+
   IntersectionObserver& EnsureIntersectionObserver();
 
   void ProcessDisplayLockActivationObservation(
@@ -239,9 +256,7 @@ class CORE_EXPORT DisplayLockDocumentState final
 
   // Mark element's ancestor contexts as having a top layer element. If
   // `contexts_with_top_layer` is non-null, inserts each marked ancestor
-  // context into it. If at least one of the contexts skips its descendants
-  // (excluding a locked element's own ::backdrop), this returns true.
-  // Otherwise, it returns false.
+  // context into it. Returns true if at least one ancestor context is locked.
   bool MarkAncestorContextsHaveTopLayerElement(
       Element*,
       HeapHashSet<Member<DisplayLockContext>>* contexts_with_top_layer =
@@ -251,6 +266,18 @@ class CORE_EXPORT DisplayLockDocumentState final
 
   Member<IntersectionObserver> intersection_observer_ = nullptr;
   HeapHashSet<WeakMember<DisplayLockContext>> display_lock_contexts_;
+  // Subset of `display_lock_contexts_` containing every live context in this
+  // document whose `SubtreeHasFocus()` is true (regardless of lock state). Both
+  // sets hold `WeakMember` so garbage-collected contexts are removed atomically
+  // from both.
+  HeapHashSet<WeakMember<DisplayLockContext>> focused_display_lock_contexts_;
+  // Subset of `display_lock_contexts_` containing every live context in this
+  // document where a descendant participates in a ViewTransition (i.e.
+  // `kDescendantIsViewTransitionElement` is set, regardless of lock state).
+  // Holds `WeakMember` so garbage-collected contexts are removed atomically
+  // alongside `display_lock_contexts_`.
+  HeapHashSet<WeakMember<DisplayLockContext>>
+      view_transition_display_lock_contexts_;
 
   // Contains all of the currently forced node infos, each of which represents
   // the node that caused the scope to be created.

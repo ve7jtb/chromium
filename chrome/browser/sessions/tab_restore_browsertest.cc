@@ -864,7 +864,7 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoringGroupWhileBrowserIsClosed) {
   // currently open)
   ui_test_utils::BrowserCreatedObserver restored_browser_observer;
   service->RestoreEntryById(nullptr, entries.front()->id,
-                            WindowOpenDisposition::kUnknown);
+                            ui::mojom::WindowOpenDisposition::kUnknown);
   BrowserWindowInterface* const restored_window =
       restored_browser_observer.Wait();
 
@@ -2421,11 +2421,10 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoredWindowHasNewGroupIds) {
       browser_created_observer->Wait();
   ASSERT_EQ(2u, GlobalBrowserCollection::GetInstance()->GetSize());
 
-  // We will opt to open the saved group instead of individually restoring all
-  // of the tabs in the group one at a time. Because of this, RestoreEntryById
-  // will only return one tab as being restored.
+  // RestoreEntryById returns both the ungrouped tab and the tabs belonging to
+  // the reopened saved group.
   ASSERT_TRUE(restored_window_tabs.has_value());
-  ASSERT_EQ(1u, restored_window_tabs->size());
+  ASSERT_EQ(3u, restored_window_tabs->size());
 
   ASSERT_NE(second_browser, third_browser);
   ASSERT_EQ(3, third_browser->GetTabStripModel()->count());
@@ -4069,7 +4068,7 @@ IN_PROC_BROWSER_TEST_F(TabRestoreSavedGroupsTest,
   ui_test_utils::BrowserCreatedObserver restored_browser_observer;
   tab_restore_service->RestoreEntryById(
       BrowserLiveTabContext::From(browser()), entries.front()->id,
-      WindowOpenDisposition::kNewForegroundTab);
+      ui::mojom::WindowOpenDisposition::kNewForegroundTab);
   BrowserWindowInterface* const restored_window =
       restored_browser_observer.Wait();
   ASSERT_EQ(2u, GlobalBrowserCollection::GetInstance()->GetSize());
@@ -4119,7 +4118,7 @@ IN_PROC_BROWSER_TEST_F(TabRestoreSavedGroupsTest,
 
   tab_restore_service->RestoreEntryById(
       BrowserLiveTabContext::From(browser()), entries.front()->id,
-      WindowOpenDisposition::kNewForegroundTab);
+      ui::mojom::WindowOpenDisposition::kNewForegroundTab);
 
   EXPECT_EQ(4, model->count());
   const gfx::Range group_tabs =
@@ -4172,7 +4171,7 @@ IN_PROC_BROWSER_TEST_F(TabRestoreSavedGroupsTest,
 
   tab_restore_service->RestoreEntryById(
       BrowserLiveTabContext::From(browser()), entries.front()->id,
-      WindowOpenDisposition::kNewForegroundTab);
+      ui::mojom::WindowOpenDisposition::kNewForegroundTab);
 
   EXPECT_EQ(3, model->count());
   shrunk_tabs =
@@ -4491,7 +4490,8 @@ IN_PROC_BROWSER_TEST_F(TabRestoreFocusModeTest,
   ASSERT_TRUE(tab_strip_model->group_model()->ListTabGroups().empty());
 
   service->RestoreEntryById(BrowserLiveTabContext::From(browser()),
-                            closed_tab_id, WindowOpenDisposition::kUnknown);
+                            closed_tab_id,
+                            ui::mojom::WindowOpenDisposition::kUnknown);
   ASSERT_EQ(3, tab_strip_model->count());
   ASSERT_EQ(1u, tab_strip_model->group_model()->ListTabGroups().size());
 
@@ -4557,7 +4557,8 @@ IN_PROC_BROWSER_TEST_F(TabRestoreFocusModeTest,
   ASSERT_TRUE(tab_strip_model->group_model()->ListTabGroups().empty());
 
   service->RestoreEntryById(BrowserLiveTabContext::From(browser()),
-                            closed_split_id, WindowOpenDisposition::kUnknown);
+                            closed_split_id,
+                            ui::mojom::WindowOpenDisposition::kUnknown);
   tab_groups::TabGroupSyncService* sync_service =
       tab_groups::TabGroupSyncServiceFactory::GetForProfile(
           browser()->GetProfile());

@@ -109,6 +109,15 @@ enum class AssistantSelection {
 // LINT.ThenChange(//chrome/browser/resources/settings/ai_page/constants.ts:GlicAssistantSelection)
 inline constexpr char kGlicAssistantSelection[] = "glic.assistant_selection";
 
+// Whether the one-time migration of `kGlicAssistantSelection` from `kAuto` to
+// `kEnterprise` is done: it ran for a profile that could switch providers in
+// Settings while the assistant choice prompt was enabled.
+// TODO(b/593092350): Remove 3 milestones after
+// `features::kGeicSidePanelAssistantChoice` is enabled by default, and clear it
+// in `MigrateObsoleteProfilePrefs()`.
+inline constexpr char kGlicAssistantSelectionAutoMigrated[] =
+    "glic.assistant_selection_auto_migrated";
+
 // Values for the "glic.actuation_on_web" pref.
 enum class GlicActuationOnWebPolicyState {
   kMinValue = 0,
@@ -173,9 +182,10 @@ inline constexpr char kGlicUserStatus[] = "glic.user_status";
 // recording usage metrics.
 inline constexpr char kGlicZoomLevel[] = "glic.zoom_level";
 
-// Time pref that records the last time a user dismissed the Glic window.
-inline constexpr char kGlicWindowLastDismissedTime[] =
-    "glic.window.last_dimissed_time";
+// Time pref that records the last time GlicNetworkWarmer successfully warmed
+// the HTTP cache for this profile.
+inline constexpr char kGlicLastNetworkWarmupTime[] =
+    "glic.last_network_warmup_time";
 
 // Integer prefs for the top right corner of the previous window position.
 inline constexpr char kGlicPreviousPositionX[] = "glic.previous_bounds.x";
@@ -286,6 +296,32 @@ inline constexpr char kGlicWayfindingUsedSelfStartedOpen[] =
 inline constexpr char kGlicWayfindingCueCount[] = "glic.wayfinding.cue_count";
 inline constexpr char kGlicWayfindingLastCueTime[] =
     "glic.wayfinding.last_cue_time";
+
+// Whether cues were counted while the cue UI was off, so the user never saw
+// them. The count and last cue time are reset once the UI is on.
+inline constexpr char kGlicWayfindingCuesCountedWithoutUi[] =
+    "glic.wayfinding.cues_counted_without_ui";
+
+#if BUILDFLAG(IS_ANDROID)
+// Boolean that records the outcome of the Glic toolbar button promo: false once
+// the promo has been shown, true once it was accepted (or the Glic toolbar
+// button was auto-pinned). Unset if the promo has not been evaluated yet.
+// Migrated from the Android SharedPreferences key "Chrome.Glic.PromoAccepted".
+inline constexpr char kGlicPromoAccepted[] = "glic.promo_accepted";
+
+// Boolean that is true if the user has enabled the Glic button in the bottom
+// bar. Migrated from the Android SharedPreferences key
+// "Chrome.BottomBar.GlicButtonEnabled".
+inline constexpr char kBottomBarGlicButtonEnabled[] =
+    "bottom_bar.glic_button_enabled";
+
+// Boolean that records the user tapping "Don't allow" in Chrome's camera dialog
+// for Glic, so the next camera request shows a snackbar pointing to the camera
+// setting instead of the dialog. Cleared when the user turns the camera setting
+// on.
+inline constexpr char kGlicCameraPermissionDialogDeclined[] =
+    "glic.camera_permission_dialog_declined";
+#endif  // BUILDFLAG(IS_ANDROID)
 
 #if BUILDFLAG(IS_MAC)
 inline constexpr char kGlicUseAltOSIcon[] = "glic.use_alt_os_icon";

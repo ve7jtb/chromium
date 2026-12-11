@@ -152,27 +152,15 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest, MAYBE_App_History) {
           "runMochaSuite('ContextualTasksAppHistoryTest')");
 }
 
-// TODO(crbug.com/565086795): Flaky on Android.
-#if BUILDFLAG(IS_ANDROID)
-#define MAYBE_App_TracksFinishedTopLevelNavigation \
-  DISABLED_App_TracksFinishedTopLevelNavigation
-#define MAYBE_App_TracksFinishedTopLevelNavigationRace \
-  DISABLED_App_TracksFinishedTopLevelNavigationRace
-#else
-#define MAYBE_App_TracksFinishedTopLevelNavigation \
-  App_TracksFinishedTopLevelNavigation
-#define MAYBE_App_TracksFinishedTopLevelNavigationRace \
-  App_TracksFinishedTopLevelNavigationRace
-#endif
 IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest,
-                       MAYBE_App_TracksFinishedTopLevelNavigation) {
+                       App_TracksFinishedTopLevelNavigation) {
   RunTest("contextual_tasks/app_test.js",
           "runMochaTest('ContextualTasksAppNavigationTest', "
           "'tracks finished top level navigation')");
 }
 
 IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest,
-                       MAYBE_App_TracksFinishedTopLevelNavigationRace) {
+                       App_TracksFinishedTopLevelNavigationRace) {
   RunTest(
       "contextual_tasks/app_test.js",
       "runMochaTest('ContextualTasksAppNavigationTest', "
@@ -1096,19 +1084,7 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest,
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
 
-// TODO(crbug.com/565086795): Flaky on Android.
-#if BUILDFLAG(IS_ANDROID)
-#define MAYBE_PostMessageHandler DISABLED_PostMessageHandler
-#define MAYBE_OverflowMenu DISABLED_OverflowMenu
-#define MAYBE_Toolbar DISABLED_Toolbar
-#define MAYBE_OnboardingTooltip DISABLED_OnboardingTooltip
-#else
-#define MAYBE_PostMessageHandler PostMessageHandler
-#define MAYBE_OverflowMenu OverflowMenu
-#define MAYBE_Toolbar Toolbar
-#define MAYBE_OnboardingTooltip OnboardingTooltip
-#endif
-IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest, MAYBE_PostMessageHandler) {
+IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest, PostMessageHandler) {
   RunTest("contextual_tasks/post_message_handler_test.js", "mocha.run();");
 }
 
@@ -1120,14 +1096,14 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest, ProfileTooltip) {
   RunTest("contextual_tasks/profile_tooltip_test.js", "mocha.run();");
 }
 
-IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest, MAYBE_OverflowMenu) {
+IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest, OverflowMenu) {
   RunTest("contextual_tasks/overflow_menu_test.js", "mocha.run();");
 }
 
-IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest, MAYBE_Toolbar) {
+IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest, Toolbar) {
   RunTest("contextual_tasks/toolbar_test.js", "mocha.run();");
 }
-IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest, MAYBE_OnboardingTooltip) {
+IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest, OnboardingTooltip) {
   RunTest("contextual_tasks/onboarding_tooltip_test.js", "mocha.run();");
 }
 
@@ -1236,24 +1212,14 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksToolbarThemeBrowserTest,
 }
 #endif
 
-// TODO(crbug.com/565086795): Flaky on Android.
-#if BUILDFLAG(IS_ANDROID)
-#define MAYBE_ClipPath DISABLED_ClipPath
-#define MAYBE_WindowManager DISABLED_WindowManager
-#define MAYBE_Utils DISABLED_Utils
-#else
-#define MAYBE_ClipPath ClipPath
-#define MAYBE_WindowManager WindowManager
-#define MAYBE_Utils Utils
-#endif
-IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest, MAYBE_ClipPath) {
+IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest, ClipPath) {
   RunTest("contextual_tasks/utils/clip_path_test.js", "mocha.run();");
 }
 
-IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest, MAYBE_WindowManager) {
+IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest, WindowManager) {
   RunTest("contextual_tasks/window_manager_test.js", "mocha.run();");
 }
 
-IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest, MAYBE_Utils) {
+IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest, Utils) {
   RunTest("contextual_tasks/utils_test.js", "mocha.run();");
 }

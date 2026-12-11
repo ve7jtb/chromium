@@ -84,7 +84,6 @@ import org.chromium.chrome.browser.browserservices.ui.trustedwebactivity.Trusted
 import org.chromium.chrome.browser.browserservices.ui.view.DisclosureNotification;
 import org.chromium.chrome.browser.browserservices.ui.view.DisclosurePersistentSnackbar;
 import org.chromium.chrome.browser.browserservices.ui.view.DisclosureSnackbar;
-import org.chromium.chrome.browser.crypto.CipherFactory;
 import org.chromium.chrome.browser.customtabs.HiddenTabHolder.HiddenTab;
 import org.chromium.chrome.browser.customtabs.content.CustomTabActivityNavigationController;
 import org.chromium.chrome.browser.customtabs.content.CustomTabActivityNavigationController.FinishReason;
@@ -122,6 +121,7 @@ import org.chromium.chrome.browser.profiles.OtrProfileId;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileProvider;
 import org.chromium.chrome.browser.profiles.ProfileTokenUtils;
+import org.chromium.chrome.browser.session_crypto.SessionStateCryptor;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabDestroyStatus;
 import org.chromium.chrome.browser.tab.TabState;
@@ -176,7 +176,7 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
     private static final boolean sPreventTouches =
             Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU;
 
-    private final CipherFactory mCipherFactory = new CipherFactory();
+    private final SessionStateCryptor mSessionStateCryptor = new SessionStateCryptor();
     private @Nullable CustomTabIntentDataHolder mSavedDataHolder;
     private @Nullable OtrProfileId mOtrProfileId;
 
@@ -850,7 +850,7 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
                         this::getSavedInstanceState,
                         windowAndroid,
                         this,
-                        getCipherFactory(),
+                        getSessionStateCryptor(),
                         getLifecycleDispatcher(),
                         mResumeManager);
 
@@ -1318,6 +1318,8 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
         assumeNonNull(mBaseCustomTabRootUiCoordinator);
         boolean isMenuIconAtStart =
                 mIntentDataProvider.getCloseButtonPosition() == CLOSE_BUTTON_POSITION_END;
+        boolean isTabbedCctEnabled = mIntentDataProvider.isTabbedCctEnabled();
+        var rootUiCoordinator = mBaseCustomTabRootUiCoordinator;
         var toolbarManager = assertNonNull(getToolbarManager());
         return new CustomTabAppMenuPropertiesDelegate(
                 this,
@@ -1342,7 +1344,8 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
                 mIntentDataProvider.getClientPackageNameIdentitySharing() != null,
                 mBaseCustomTabRootUiCoordinator.getPageZoomManager(),
                 mBaseCustomTabRootUiCoordinator.getOpenInAppMenuItemProvider(),
-                mBaseCustomTabRootUiCoordinator::getWebAppHeaderLayoutCoordinator);
+                mBaseCustomTabRootUiCoordinator::getWebAppHeaderLayoutCoordinator,
+                () -> isTabbedCctEnabled && !rootUiCoordinator.isTabSwitcherToolbarButtonVisible());
     }
 
     /** Opens the app tab switcher when Tabbed Custom Tabs is enabled. */
@@ -1622,11 +1625,14 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
     public void maybePreconnect() {
         // The ids need to be set early on, this way prewarming will pick them up.
         assumeNonNull(mIntentDataProvider);
-        int[] experimentIds = mIntentDataProvider.getGsaExperimentIds();
-        if (experimentIds != null) {
-            // When ids are set through the intent, we don't want them to override the existing ids.
-            boolean override = false;
-            UmaSessionStats.registerExternalExperiment(experimentIds, override);
+        if (!mIntentDataProvider.isOffTheRecord() && mIntentDataProvider.isTrustedIntent()) {
+            int[] experimentIds = mIntentDataProvider.getGsaExperimentIds();
+            if (experimentIds != null) {
+                // When ids are set through the intent, we don't want them to override the existing
+                // ids.
+                boolean override = false;
+                UmaSessionStats.registerExternalExperiment(experimentIds, override);
+            }
         }
         super.maybePreconnect();
     }
@@ -1667,7 +1673,7 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
     @Override
     public void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-        mCipherFactory.saveToBundle(outState);
+        mSessionStateCryptor.saveToBundle(outState);
         getCustomTabTabPersistencePolicy().saveToBundle(outState);
         if (mOtrProfileId != null) {
             outState.putString(KEY_OTR_PROFILE_ID, OtrProfileId.serialize(mOtrProfileId));
@@ -1721,12 +1727,12 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
         return assertNonNull(mClientPackageNameProvider);
     }
 
-    private CipherFactory getCipherFactory() {
-        return mCipherFactory;
+    private SessionStateCryptor getSessionStateCryptor() {
+        return mSessionStateCryptor;
     }
 
-    public CipherFactory getCipherFactoryForTesting() {
-        return mCipherFactory;
+    public SessionStateCryptor getSessionStateCryptorForTesting() {
+        return mSessionStateCryptor;
     }
 
     private TwaFinishHandler getTwaFinishHandler() {
@@ -1905,7 +1911,7 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
                             this,
                             getTabModelSelectorSupplier(),
                             getCompositorViewHolderSupplier(),
-                            getCipherFactory());
+                            getSessionStateCryptor());
             if (mIntentDataProvider.isTabbedCctEnabled()) {
                 // TODO(crbug.com/586466888): Instantiate CustomTabAppTabModelOrchestrator lazily
                 // upon tab switcher launch instead of eagerly on activity startup, and handle
@@ -2139,6 +2145,6 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
             return null;
         }
 
-        return new CustomTabResumeManager(mIntentDataProvider, getCipherFactory());
+        return new CustomTabResumeManager(mIntentDataProvider, getSessionStateCryptor());
     }
 }

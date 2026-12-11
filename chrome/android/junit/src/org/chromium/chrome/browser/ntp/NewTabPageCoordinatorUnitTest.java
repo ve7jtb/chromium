@@ -150,11 +150,13 @@ import org.chromium.components.omnibox.AutocompleteRequestType;
 import org.chromium.components.omnibox.OmniboxFeatureList;
 import org.chromium.components.omnibox.OmniboxFocusReason;
 import org.chromium.components.omnibox.ToolModeProtoIntDef.ToolMode;
+import org.chromium.components.prefs.PrefService;
 import org.chromium.components.search_engines.AiModeButtonUiConfig;
 import org.chromium.components.search_engines.TemplateUrlService;
 import org.chromium.components.signin.SigninFeatures;
 import org.chromium.components.signin.identitymanager.IdentityManager;
 import org.chromium.components.sync.SyncService;
+import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.content_public.browser.LoadUrlParams;
 import org.chromium.ui.base.ActivityResultTracker;
 import org.chromium.ui.base.WindowAndroid;
@@ -231,6 +233,7 @@ public class NewTabPageCoordinatorUnitTest {
     private NewTabPageCoordinator mCoordinator;
     private BrowserStateBrowserControlsVisibilityDelegate mVisibilityDelegate;
     private EdgeToEdgeStateProvider mEdgeToEdgeStateProvider;
+    private PrefService mUserPrefService;
 
     private final OneshotSupplierImpl<ModuleRegistry> mModuleRegistrySupplier =
             new OneshotSupplierImpl<>();
@@ -249,6 +252,8 @@ public class NewTabPageCoordinatorUnitTest {
         HomeModulesConfigManager.resetProfileMapAfterTestForTesting();
         mActivity = Robolectric.buildActivity(Activity.class).setup().get();
         when(mProfile.getOriginalProfile()).thenReturn(mProfile);
+        mUserPrefService = PrefService.createForTesting();
+        UserPrefs.setPrefServiceForTesting(mProfile, mUserPrefService);
         mActivity.setTheme(R.style.Theme_BrowserUI_DayNight);
         mSearchBoxView = new View(mActivity);
         mRecyclerView = new RecyclerView(mActivity);
@@ -449,12 +454,12 @@ public class NewTabPageCoordinatorUnitTest {
                 mock(NtpCustomizationCoordinator.class);
         when(factory.create(any(), any(), any(), anyInt(), any(), any(), any()))
                 .thenReturn(customizationCoordinator);
-        assertFalse(NtpCustomizationUtils.isThemeTipBottomSheetShownFromSharedPreference());
+        assertFalse(NtpCustomizationUtils.isThemeTipBottomSheetShown(mProfile));
 
         mCoordinator.triggerCustomizationBottomSheet();
 
         verify(customizationCoordinator).showBottomSheet();
-        assertTrue(NtpCustomizationUtils.isThemeTipBottomSheetShownFromSharedPreference());
+        assertTrue(NtpCustomizationUtils.isThemeTipBottomSheetShown(mProfile));
 
         NtpCustomizationUtils.resetSharedPreferenceForTesting();
     }
@@ -503,7 +508,7 @@ public class NewTabPageCoordinatorUnitTest {
         mCoordinator.maybeTriggerCustomizationBottomSheet();
 
         verify(customizationCoordinator).showBottomSheet();
-        assertTrue(NtpCustomizationUtils.isThemeTipBottomSheetShownFromSharedPreference());
+        assertTrue(NtpCustomizationUtils.isThemeTipBottomSheetShown(mProfile));
 
         NtpCustomizationUtils.resetSharedPreferenceForTesting();
     }
@@ -517,7 +522,7 @@ public class NewTabPageCoordinatorUnitTest {
         mCoordinator.maybeTriggerCustomizationBottomSheet();
 
         verify(customizationCoordinator, never()).showBottomSheet();
-        assertFalse(NtpCustomizationUtils.isThemeTipBottomSheetShownFromSharedPreference());
+        assertFalse(NtpCustomizationUtils.isThemeTipBottomSheetShown(mProfile));
     }
 
     @Test
@@ -2930,7 +2935,7 @@ public class NewTabPageCoordinatorUnitTest {
                 mock(NtpCustomizationCoordinator.class);
         when(factory.create(any(), any(), any(), anyInt(), any(), any(), any()))
                 .thenReturn(customizationCoordinator);
-        assertFalse(NtpCustomizationUtils.isThemeTipBottomSheetShownFromSharedPreference());
+        assertFalse(NtpCustomizationUtils.isThemeTipBottomSheetShown(mProfile));
         return customizationCoordinator;
     }
 

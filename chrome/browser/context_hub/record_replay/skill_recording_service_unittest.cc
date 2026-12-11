@@ -22,6 +22,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/bind.h"
+#include "base/test/run_until.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_future.h"
 #include "base/time/time.h"
@@ -117,6 +118,9 @@ page_content_annotations::FetchPageContextResultCallbackArg
 CreateSuccessfulScreenshotResult() {
   auto fetch_result =
       std::make_unique<page_content_annotations::FetchPageContextResult>();
+  fetch_result->annotated_page_content_result =
+      page_content_annotations::PageContentResultWithEndTime(
+          optimization_guide::AIPageContentResult());
   fetch_result->screenshot_result =
       page_content_annotations::ScreenshotResult(/*dimensions=*/{});
   fetch_result->screenshot_result->screenshot_data = {1, 2, 3, 4};
@@ -529,9 +533,13 @@ TEST_F(SkillRecordingServiceTest,
   service_.BindScreenshotCapturedCallbackForTesting(99).Run(
       CreateSuccessfulScreenshotResult());
 
-  // Empty `screenshot_data` or empty `mime_type` must be ignored.
+  // Empty `screenshot_data` or empty `mime_type` must be ignored even when APC
+  // succeeds.
   auto empty_data_result =
       std::make_unique<page_content_annotations::FetchPageContextResult>();
+  empty_data_result->annotated_page_content_result =
+      page_content_annotations::PageContentResultWithEndTime(
+          optimization_guide::AIPageContentResult());
   empty_data_result->screenshot_result =
       page_content_annotations::ScreenshotResult(/*dimensions=*/{});
   empty_data_result->screenshot_result->mime_type = "image/jpeg";
@@ -540,6 +548,9 @@ TEST_F(SkillRecordingServiceTest,
 
   auto empty_mime_result =
       std::make_unique<page_content_annotations::FetchPageContextResult>();
+  empty_mime_result->annotated_page_content_result =
+      page_content_annotations::PageContentResultWithEndTime(
+          optimization_guide::AIPageContentResult());
   empty_mime_result->screenshot_result =
       page_content_annotations::ScreenshotResult(/*dimensions=*/{});
   empty_mime_result->screenshot_result->screenshot_data = {1, 2, 3, 4};
@@ -1162,9 +1173,10 @@ TEST_F(SkillRecordingServiceTest,
   ExpectExecuteModel(HasSubstr("Mouse Clicked at X:10, Y:20"),
                      "1. Click at (10, 20)");
 
-  TestFuture<std::optional<std::string>> action_session_future;
+  TestFuture<std::optional<GeneratedSkill>> action_session_future;
   service_.GenerateSkillFromRecording(action_session_future.GetCallback());
-  EXPECT_EQ(action_session_future.Get(), "1. Click at (10, 20)");
+  EXPECT_EQ(action_session_future.Get(),
+            GeneratedSkill("1. Click at (10, 20)"));
 
   // A session containing only finalized voice transcripts (no actions) must
   // also delegate to `ExecuteModel()` with only the new session's artifacts.
@@ -1178,9 +1190,10 @@ TEST_F(SkillRecordingServiceTest,
                            Not(HasSubstr("Mouse Clicked at X:10, Y:20"))),
                      "1. Open settings");
 
-  TestFuture<std::optional<std::string>> transcript_session_future;
+  TestFuture<std::optional<GeneratedSkill>> transcript_session_future;
   service_.GenerateSkillFromRecording(transcript_session_future.GetCallback());
-  EXPECT_EQ(transcript_session_future.Get(), "1. Open settings");
+  EXPECT_EQ(transcript_session_future.Get(),
+            GeneratedSkill("1. Open settings"));
 }
 
 TEST_F(SkillRecordingServiceTest,
@@ -1203,13 +1216,13 @@ TEST_F(SkillRecordingServiceTest,
           }));
 
   bool cancelled_callback_ran = false;
-  TestFuture<std::optional<std::string>> reentrant_future;
+  TestFuture<std::optional<GeneratedSkill>> reentrant_future;
   // Verify recording state is already updated when `StartRecording()`
   // synchronously invokes the cancelled callback.
   service_.GenerateSkillFromRecording(base::BindLambdaForTesting(
-      [&](std::optional<std::string> skill_instructions) {
+      [&](std::optional<GeneratedSkill> generated_skill) {
         cancelled_callback_ran = true;
-        EXPECT_EQ(skill_instructions, std::nullopt);
+        EXPECT_EQ(generated_skill, std::nullopt);
         EXPECT_TRUE(service_.is_recording());
         EXPECT_TRUE(service_.artifacts().actions.empty());
 
@@ -1253,9 +1266,9 @@ TEST_F(SkillRecordingServiceTest, ShutdownCancelsInFlightSkillGeneration) {
 
   bool cancelled_callback_ran = false;
   service_.GenerateSkillFromRecording(base::BindLambdaForTesting(
-      [&](std::optional<std::string> skill_instructions) {
+      [&](std::optional<GeneratedSkill> generated_skill) {
         cancelled_callback_ran = true;
-        EXPECT_EQ(skill_instructions, std::nullopt);
+        EXPECT_EQ(generated_skill, std::nullopt);
         // Re-entrant `Shutdown()` and `StartRecording()` during `Shutdown()`
         // must be safely ignored.
         service_.Shutdown();
@@ -1279,7 +1292,7 @@ TEST_F(SkillRecordingServiceTest,
        GenerateSkillFromRecording_EmptySessionOrAfterShutdown) {
   EXPECT_CALL(mock_model_executor_, ExecuteModel(_, _, _, _)).Times(0);
 
-  TestFuture<std::optional<std::string>> empty_session_future;
+  TestFuture<std::optional<GeneratedSkill>> empty_session_future;
   service_.GenerateSkillFromRecording(empty_session_future.GetCallback());
   EXPECT_FALSE(empty_session_future.IsReady());
   EXPECT_EQ(empty_session_future.Get(), std::nullopt);
@@ -1290,7 +1303,7 @@ TEST_F(SkillRecordingServiceTest,
 
   // Calling `GenerateSkillFromRecording()` while a recording is still active
   // must fail gracefully without calling `ExecuteModel()`.
-  TestFuture<std::optional<std::string>> active_recording_future;
+  TestFuture<std::optional<GeneratedSkill>> active_recording_future;
   service_.GenerateSkillFromRecording(active_recording_future.GetCallback());
   EXPECT_FALSE(active_recording_future.IsReady());
   EXPECT_EQ(active_recording_future.Get(), std::nullopt);
@@ -1302,7 +1315,7 @@ TEST_F(SkillRecordingServiceTest,
   service_.Shutdown();
   service_.StartRecording();
   EXPECT_FALSE(service_.is_recording());
-  TestFuture<std::optional<std::string>> shutdown_future;
+  TestFuture<std::optional<GeneratedSkill>> shutdown_future;
   service_.GenerateSkillFromRecording(shutdown_future.GetCallback());
   EXPECT_FALSE(shutdown_future.IsReady());
   EXPECT_EQ(shutdown_future.Get(), std::nullopt);
@@ -1315,11 +1328,50 @@ TEST_F(SkillRecordingServiceTest,
   service_without_executor.CaptureAction(SkillRecordingActionType::kLeftClick,
                                          "Mouse Clicked at X:10, Y:20");
   service_without_executor.StopRecording();
-  TestFuture<std::optional<std::string>> no_executor_future;
+  TestFuture<std::optional<GeneratedSkill>> no_executor_future;
   service_without_executor.GenerateSkillFromRecording(
       no_executor_future.GetCallback());
   EXPECT_FALSE(no_executor_future.IsReady());
   EXPECT_EQ(no_executor_future.Get(), std::nullopt);
+}
+
+TEST_F(SkillRecordingServiceTest, ScreenshotFetchOptionsEnableRedactionViaApc) {
+  page_content_annotations::FetchPageContextOptions options;
+  SkillRecordingService::PopulateScreenshotFetchOptionsForTesting(options);
+  ASSERT_TRUE(options.screenshot_options.has_value());
+  EXPECT_FALSE(options.screenshot_options->capture_full_page());
+  EXPECT_FALSE(options.screenshot_options->use_paint_preview());
+  ASSERT_TRUE(options.annotated_page_content_options);
+  EXPECT_TRUE(options.annotated_page_content_options->on_critical_path);
+}
+
+TEST_F(SkillRecordingServiceTest, DropsScreenshotWhenApcExtractionFails) {
+  TestSkillRecordingServiceObserver observer;
+  observer.Observe(&service_);
+
+  service_.StartRecording();
+  service_.CaptureAction(SkillRecordingActionType::kLeftClick,
+                         "Mouse Clicked at X:10, Y:20");
+
+  auto apc_failed_result =
+      std::make_unique<page_content_annotations::FetchPageContextResult>();
+  apc_failed_result->screenshot_result =
+      page_content_annotations::ScreenshotResult(/*dimensions=*/{});
+  apc_failed_result->screenshot_result->screenshot_data = {1, 2, 3, 4};
+  apc_failed_result->screenshot_result->mime_type = "image/jpeg";
+  ASSERT_FALSE(apc_failed_result->annotated_page_content_result.has_value());
+
+  service_.BindScreenshotCapturedCallbackForTesting(0).Run(
+      base::ok(std::move(apc_failed_result)));
+
+  ASSERT_EQ(service_.artifacts().actions.size(), 1u);
+  EXPECT_FALSE(service_.artifacts().actions[0].is_loading_screenshot);
+  EXPECT_TRUE(service_.artifacts().actions[0].screenshot_jpeg_bytes.empty());
+  ASSERT_FALSE(observer.action_updates().empty());
+  EXPECT_FALSE(observer.action_updates().back().is_loading_screenshot);
+  EXPECT_FALSE(observer.action_updates().back().has_screenshot);
+
+  service_.StopRecording();
 }
 
 TEST_F(SkillRecordingServiceTest,
@@ -1337,13 +1389,16 @@ TEST_F(SkillRecordingServiceTest,
   EXPECT_THAT(observer.lifecycle_events(),
               ElementsAre(LifecycleEvent::kRecordingStarted));
 
-  // In unit tests without a compositor frame, `FetchPageContext()` fails
-  // synchronously inside `CaptureAction()`: the first `OnActionUpdated()`
-  // notification reports `is_loading_screenshot == true`, and the failure
-  // callback immediately clears `is_loading_screenshot` and notifies again so
-  // UI shimmers do not hang until the session ends.
+  // In unit tests without a compositor frame or renderer APC responder,
+  // `FetchPageContext()` reports failure once the async APC request settles:
+  // the first `OnActionUpdated()` notification reports
+  // `is_loading_screenshot == true`, and the failure callback clears
+  // `is_loading_screenshot` and notifies again so UI shimmers do not hang until
+  // the session ends.
   service_.CaptureAction(SkillRecordingActionType::kLeftClick,
                          "Clicked Submit");
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return observer.action_updates().size() == 2u; }));
   EXPECT_THAT(observer.action_updates(),
               ElementsAre(
                   TestSkillRecordingServiceObserver::ActionUpdateRecord{
@@ -1469,8 +1524,8 @@ TEST_F(SkillRecordingServiceTest,
           }));
 
   service_.GenerateSkillFromRecording(base::BindLambdaForTesting(
-      [&](std::optional<std::string> skill_instructions) {
-        EXPECT_EQ(skill_instructions, std::nullopt);
+      [&](std::optional<GeneratedSkill> generated_skill) {
+        EXPECT_EQ(generated_skill, std::nullopt);
         service_.Shutdown();
       }));
   optimization_guide::OptimizationGuideModelExecutionResultCallback

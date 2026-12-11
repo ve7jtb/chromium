@@ -138,7 +138,6 @@
 <translation id="1227224963052638717">خط‌مشی ناشناس.</translation>
 <translation id="1227677022489889280">دلیلی برای جابه‌جا کردن ارائه دهید (الزامی)</translation>
 <translation id="1228893227497259893">‏شناسه entity نادرست</translation>
-<translation id="122989279399348496">وقتی که به سیستم وارد شده‌اید، <ph name="DOMAIN" /> می‌تواند <ph name="EMAIL" /> را در سایت‌های پشتیبانی‌شده تأیید کند تا لازم نباشد صندوق ورودی‌تان را بررسی کنید</translation>
 <translation id="1230244617745022071"><ph name="SOURCE" /> (شناسایی خودکار)</translation>
 <translation id="1232569758102978740">بی‌عنوان</translation>
 <translation id="1234539281285007945"><ph name="FIELD_1" /> لازم است</translation>
@@ -204,7 +203,6 @@
           <ph name="LIST_ITEM" />برای ارائه‌دهنده خدمات اینترنت شما
         <ph name="END_LIST" /></translation>
 <translation id="133753543318803399">کشور صادرکننده</translation>
-<translation id="1337692097987160377">هم‌رسانی این برگه</translation>
 <translation id="1339601241726513588">دامنه ثبت‌نام:</translation>
 <translation id="1340482604681802745">نشانی تحویل گرفتن</translation>
 <translation id="1343830902827845050">‏وارد سیستم Chrome شوید</translation>
@@ -547,7 +545,6 @@
 <translation id="1919367280705858090">دریافت راهنمایی برای پیام خطایی خاص</translation>
 <translation id="1919526244108283799">۶۰۰ × ۴۰۰ میلی‌متر</translation>
 <translation id="192020519938775529">{COUNT,plural, =0{هیچ‌کدام}=1{۱ سایت}one{# سایت}other{# سایت}}</translation>
-<translation id="192095259937375524">دکمه «هم‌رسانی این زبانه»؛ برای هم‌رسانی این زبانه ازطریق هم‌رسانی پیوند، ایجاد رمزینه پاسخ‌سریع، پخش محتوا، و موارد دیگر، آن را فعال کنید</translation>
 <translation id="1924727005275031552">جدید</translation>
 <translation id="1927930548546198515">‏‫Chrome نحوه استفاده شما از این ویژگی را ثبت می‌کند، مثلاً درخواست‌های شما و رفتارتان هنگام پذیرفتن یا نادیده گرفتن پیشنهادها</translation>
 <translation id="1932098463447129402">نه قبل از</translation>
@@ -1496,7 +1493,7 @@
 <translation id="3510341387555916271">برای ازسرگیری باز کنید</translation>
 <translation id="3512163584740124171">این خط‌مشی، چون خط‌مشی دیگری از همین گروه خط‌مشی اولویت بالاتری دارد، گنجانده نمی‌شود.</translation>
 <translation id="3517264445792388751">سرپرستتان سیستم فایل را غیرفعال کرده است</translation>
-<translation id="3518941727116570328">کار با چند شیء</translation>
+<translation id="3518941727116570328">کار با چندین شیء</translation>
 <translation id="3519670528214225835">پرسیدن از <ph name="KEYWORD_SUFFIX" /></translation>
 <translation id="3520762308733579540">‏افزودن وسیله نقلیه به «کیف پول Google»</translation>
 <translation id="3525130752944427905">۱۴ × ۱۰ اینچ</translation>
@@ -1908,7 +1905,7 @@
 <translation id="4185037616931963178">به‌روز کردن شناسه جبران خطای تطبیق به‌طور امن</translation>
 <translation id="4186035307311647330">لغو پیگیری قیمت</translation>
 <translation id="4191334393248735295">طول</translation>
-<translation id="4195459680867822611">‏دکمه نکته‌های Chrome؛ برای اطلاع از ویژگی‌های جدید Chrome، آن را فعال کنید</translation>
+<translation id="4195459680867822611">‏دکمه «نکات» Chrome؛ برای اطلاع از ویژگی‌های جدید Chrome، آن را فعال کنید</translation>
 <translation id="4195643157523330669">باز کردن در زبانه جدید</translation>
 <translation id="4196861286325780578">&amp;انجام مجدد انتقال</translation>
 <translation id="4199131764832701740">‏افزودن گذرنامه به «کیف پول Google»</translation>
@@ -2162,7 +2159,7 @@
 <translation id="4598556348158889687">مدیریت فضای ذخیره‌سازی</translation>
 <translation id="4599572944836204718">‏وقتی کارتتان ذخیره شده باشد، می‌توانید با Google Pay سریع‌تر پرداخت کنید. جزئیات کارت در «کیف پول Google» رمزگذاری می‌شود.</translation>
 <translation id="4603727370377253901">پروازهای رزروشده</translation>
-<translation id="4607608436550361748">‏دیدن نکته‌های Chrome</translation>
+<translation id="4607608436550361748">‏دیدن «نکات» Chrome</translation>
 <translation id="460848736049414407">سرپرست آن را مسدود کرده است</translation>
 <translation id="4612631413844865947">هنگام پردازش سفارشتان در <ph name="MERCHANT_ORIGIN" /> ازطریق <ph name="PAYMENT_APP_ORIGIN" /> خطایی روی داد.</translation>
 <translation id="4612904677925722054">این سایت ممکن است محتوای مناسب بزرگسالان داشته باشد. ولی یا سرپرست باید بازدید شما از این وب‌سایت را تأیید کند.</translation>
@@ -2915,6 +2912,7 @@
 <translation id="5841007907672481419">از <ph name="TYPE_1" /></translation>
 <translation id="5843987376989109187">هنوز از این زبان پشتیبانی نمی‌شود.
     <ph name="BEGIN_LINK" />بیشتر بدانید<ph name="END_LINK" /></translation>
+<translation id="5847430652732393677">سازمانتان ترافیک شبکه را پایش می‌کند</translation>
 <translation id="5848445080378515710">‏پس‌از بررسی سفارشتان، باید به سیستم وارد شوید یا با <ph name="BNPL_ISSUER_NAME" /> حساب ایجاد کنید. این حساب به‌طور خودکار در «کیف پول Google» پیوند داده خواهد شد.</translation>
 <translation id="5848916806551637625">‏حساب Pix به <ph name="ACCOUNT_EMAIL" /> پیوند خواهد شد. برای خاموش کردن تشخیص کد Pix، به <ph name="BEGIN_LINK1" />تنظیمات Chrome<ph name="END_LINK1" /> بروید.</translation>
 <translation id="5851548754964597211">فهرست برگه</translation>
@@ -3343,6 +3341,7 @@
 <translation id="654687379535971584"><ph name="ORIGIN" /> - <ph name="DESTINATION" /></translation>
 <translation id="6547208576736763147">دو سوراخ در چپ</translation>
 <translation id="6550245281449521513">قفل موشواره مجاز نیست</translation>
+<translation id="6550289909915742225">معامله‌های خوب و پاداش‌ها</translation>
 <translation id="6551737294564628267"><ph name="ATTRIBUTE_NAME" />، جدید</translation>
 <translation id="6552244083450538912">فعالیت شما ممکن است برای موارد زیر قابل‌رؤیت باشد: وب‌سایت‌هایی که بازدید می‌کنید، کارفرما یا مدرسه‌تان، فراهم‌ساز خدمات اینترنتی شما</translation>
 <translation id="6552566579578780089">پرداخت</translation>
@@ -3831,7 +3830,6 @@
 <translation id="7399616692258236448">درخواست‌های مکان به‌طور خودکار برای همه سایت‌ها، به‌جز آن‌هایی که مجاز کرده‌اید، مسدود می‌شوند</translation>
 <translation id="7400418766976504921">نشانی وب</translation>
 <translation id="7402375256128852434">افزودن زبانه‌های اخیر</translation>
-<translation id="7403392780200267761">هم‌رسانی این زبانه ازطریق هم‌رسانی پیوند، ایجاد رمزینه پاسخ‌سریع، پخش محتوا، و موارد دیگر</translation>
 <translation id="7403591733719184120">دستگاه <ph name="DEVICE_NAME" /> تحت مدیریت است</translation>
 <translation id="7404785524901232736">{NUM_SOURCES,plural, =1{پیشنهاد برداشته شد. منبع اصلی‌تان حذف نخواهد شد.}one{پیشنهاد برداشته شد. منابع اصلی‌تان حذف نخواهد شد.}other{پیشنهاد برداشته شد. منابع اصلی‌تان حذف نخواهد شد.}}</translation>
 <translation id="7405878640835614059"><ph name="ENROLLMENT_DOMAIN" /> برنامه‌هایی را برای افزودن عملکردهای بیشتر نصب کرده است. این برنامه‌ها به برخی‌از داده‌های شما دسترسی دارند.</translation>
@@ -4414,7 +4412,7 @@
 <translation id="834805203690963649">مهاجمان می‌توانند اطلاعاتی را که به سایت ارسال یا از آن دریافت می‌کنید ببینند یا تغییر دهند.</translation>
 <translation id="8349305172487531364">نوار نشانک‌ها</translation>
 <translation id="8350416046273606058">میان‌بر نمی‌تواند حاوی فاصله باشد: «<ph name="SHORTCUT_NAME" />»</translation>
-<translation id="8351131234907093545">یادداشت ایجاد کنید</translation>
+<translation id="8351131234907093545">ایجاد یادداشت</translation>
 <translation id="8352849934814541340">سرپرست این دستگاه برنامه‌هایی را برای افزودن عملکردهای بیشتر نصب کرده است. این برنامه‌ها به برخی‌از داده‌های شما دسترسی دارند.</translation>
 <translation id="8355270400102541638">بافت خرابی محلی:</translation>
 <translation id="8362914115861174987">ترجمه به</translation>
@@ -4634,6 +4632,7 @@
 <translation id="8755125092386286553">A4x9</translation>
 <translation id="875657606603537618">محتوای جاسازی‌شده</translation>
 <translation id="8757526089434340176">‏پیشنهادی از Google Pay دردسترس است</translation>
+<translation id="8757610766390556726">تکمیل کردن معامله‌ها و پاداش‌ها</translation>
 <translation id="8758529215314160755">‏می‌توانید نامتان را در <ph name="BEGIN_LINK" />حساب Google<ph name="END_LINK" /> خود (<ph name="ACCOUNT" />) ویرایش کنید</translation>
 <translation id="8759274551635299824">کارت منقضی شده است</translation>
 <translation id="87601671197631245">پیکربندی امنیتی این سایت قدیمی است و ممکن است اطلاعاتتان (برای مثال، گذرواژه‌ها، پیام‌ها، یا کارت‌های اعتباری) هنگام ارسال شدن به این سایت، درمعرض خطر قرار گیرد.</translation>
@@ -4784,7 +4783,6 @@
 <translation id="901834265349196618">ایمیل</translation>
 <translation id="90196294733273307">کادر گفتگوی حاوی جزئیات کارت اعتباری نمایش داده شد</translation>
 <translation id="9020742383383852663">A8</translation>
-<translation id="9021429684248523859"><ph name="SHARE_THIS_PAGE_FOCUSED_FRIENDLY_MATCH_TEXT" />؛ برای هم‌رسانی این زبانه ازطریق هم‌رسانی پیوند، ایجاد رمزینه پاسخ‌سریع، پخش محتوا، و موارد دیگر، کلید «جهش» و سپس «ورود» را فشار دهید</translation>
 <translation id="902590795160480390">‏درحال بار کردن PDF</translation>
 <translation id="9026253329950610248">Google Sites</translation>
 <translation id="9027020981272345766">‏امتحان کردن Chrome Enterprise Core</translation>

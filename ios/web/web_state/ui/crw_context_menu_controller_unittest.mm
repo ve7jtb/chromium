@@ -17,16 +17,17 @@
 #import "base/ios/block_types.h"
 #import "base/memory/raw_ptr.h"
 #import "base/memory/weak_ptr.h"
+#import "base/strings/sys_string_conversions.h"
 #import "base/strings/utf_string_conversions.h"
 #import "base/test/scoped_feature_list.h"
 #import "base/test/task_environment.h"
-#import "base/values.h"
 #import "ios/web/common/features.h"
 #import "ios/web/js_features/context_menu/context_menu_constants.h"
 #import "ios/web/js_features/context_menu/context_menu_java_script_feature.h"
 #import "ios/web/js_messaging/java_script_feature_manager.h"
 #import "ios/web/public/js_messaging/content_world.h"
 #import "ios/web/public/js_messaging/script_message.h"
+#import "ios/web/public/js_messaging/script_message_value.h"
 #import "ios/web/public/test/fakes/fake_browser_state.h"
 #import "ios/web/public/test/fakes/fake_navigation_context.h"
 #import "ios/web/public/test/fakes/fake_web_frame.h"
@@ -43,19 +44,6 @@
 #import "url/origin.h"
 
 namespace {
-
-// `FakeWebState` subclass that retains the `WebStateDelegate` passed to
-// `SetDelegate`.
-class TestContextMenuWebState : public web::FakeWebState {
- public:
-  web::WebStateDelegate* GetDelegate() override { return delegate_; }
-  void SetDelegate(web::WebStateDelegate* delegate) override {
-    delegate_ = delegate;
-  }
-
- private:
-  raw_ptr<web::WebStateDelegate> delegate_ = nullptr;
-};
 
 // Minimal `WebStateDelegate` recording context menu configuration callbacks.
 class TestContextMenuWebStateDelegate : public web::FakeWebStateDelegate {
@@ -133,7 +121,7 @@ class CRWContextMenuControllerTest : public PlatformTest {
             {web::ContextMenuJavaScriptFeature::FromBrowserState(
                 &browser_state_)});
 
-    web_state_ = std::make_unique<TestContextMenuWebState>();
+    web_state_ = std::make_unique<web::FakeWebState>();
     web_state_->SetBrowserState(&browser_state_);
     web_state_->SetDelegate(&delegate_);
 
@@ -204,13 +192,14 @@ class CRWContextMenuControllerTest : public PlatformTest {
 
   // Simulates a JS element-fetch response for `request_id`.
   void DeliverElementFetchResponse(const std::string& request_id) {
-    base::DictValue dict;
-    dict.Set("requestId", request_id);
-    dict.Set(web::kContextMenuElementFrameIdName, web::kMainFakeFrameId);
-    dict.Set(web::kContextMenuElementHyperlink, "https://example.test/link");
+    NSDictionary* dict = @{
+      @"requestId" : base::SysUTF8ToNSString(request_id),
+      @(web::kContextMenuElementFrameIdName) : @(web::kMainFakeFrameId),
+      @(web::kContextMenuElementHyperlink) : @"https://example.test/link",
+    };
 
     const GURL origin_url("https://example.test/");
-    web::ScriptMessage message(std::make_unique<base::Value>(std::move(dict)),
+    web::ScriptMessage message(web::ScriptMessageValue(dict),
                                /*is_user_interacting=*/true,
                                /*is_main_frame=*/true, origin_url,
                                url::Origin::Create(origin_url));
@@ -306,7 +295,7 @@ class CRWContextMenuControllerTest : public PlatformTest {
   base::test::TaskEnvironment task_environment_;
   web::FakeBrowserState browser_state_;
   TestContextMenuWebStateDelegate delegate_;
-  std::unique_ptr<TestContextMenuWebState> web_state_;
+  std::unique_ptr<web::FakeWebState> web_state_;
   raw_ptr<web::FakeWebFrame> main_frame_ = nullptr;
   UIView* container_view_;
   UIContextMenuInteraction* interaction_;
@@ -441,25 +430,12 @@ TEST_F(CRWContextMenuControllerTest, CancelsDeferredFetchOnClose) {
 TEST_F(CRWContextMenuControllerTest,
        CancelsDeferredFetchWhenWebStateDestroyed) {
   if (@available(iOS 17.4, *)) {
-    UIContextMenuConfiguration* deferred_config = CreateDummyConfiguration();
-    delegate_.set_deferred_configuration(deferred_config);
-    delegate_.set_resolved_configuration(CreateDummyConfiguration());
-
-    EXPECT_EQ(deferred_config, RequestContextMenuConfiguration());
-    const std::string request_id = ExtractLastFetchRequestID();
-    ASSERT_FALSE(request_id.empty());
-
     OCMExpect([mock_interaction_ dismissMenu]);
-    main_frame_ = nullptr;
-    web_state_.reset();
+    VerifyDeferredFetchCancelledBy(^{
+      main_frame_ = nullptr;
+      web_state_.reset();
+    });
     EXPECT_OCMOCK_VERIFY(mock_interaction_);
-
-    DeliverElementFetchResponse(request_id);
-    EXPECT_EQ(0, delegate_.context_menu_configuration_calls());
-    // `~TestContextMenuWebState` clears `delegate_` before `~FakeWebState`
-    // notifies `WebStateDestroyed`, so no `ContextMenuConfigurationLoaded`
-    // callback can fire on the detached delegate.
-    EXPECT_TRUE(delegate_.loaded_updates().empty());
   }
 }
 #endif

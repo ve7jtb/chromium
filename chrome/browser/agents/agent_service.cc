@@ -5,33 +5,73 @@
 #include "chrome/browser/agents/agent_service.h"
 
 #include <algorithm>
+#include <memory>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include "base/check.h"
+#include "base/containers/flat_map.h"
+#include "base/containers/map_util.h"
+#include "base/functional/bind.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/time/time.h"
+#include "chrome/browser/agents/agent_permissions_manager.h"
 #include "chrome/common/extensions/api/agent/agent_info.h"
+#include "extensions/browser/image_loader.h"
+#include "extensions/common/constants.h"
 #include "extensions/common/extension.h"
 #include "extensions/common/extension_set.h"
 #include "extensions/common/manifest_handlers/manifest_url_handlers.h"
+#include "extensions/common/manifest_handlers/options_page_info.h"
+#include "ui/base/models/image_model.h"
+#include "ui/gfx/geometry/size.h"
+#include "ui/gfx/image/image.h"
 
 namespace agents {
 
 namespace {
 
+// Matches the 16 dip size used by extension action icons in the toolbar.
+constexpr int kAgentIconSizeDip = extension_misc::EXTENSION_ICON_BITTY;
+
 Agent CreateAgent(const extensions::Extension& extension) {
   Agent agent(extension.id());
   agent.title = base::UTF8ToUTF16(extension.short_name());
-  agent.website_url =
-      extensions::ManifestURL::GetManifestHomePageURL(&extension);
+  // Resolve the website URL in order: agent.homepage_url, then top-level
+  // homepage_url, then options_page.
+  agent.website_url = extensions::AgentInfo::GetHomepageURL(extension);
+  if (!agent.website_url.is_valid()) {
+    agent.website_url =
+        extensions::ManifestURL::GetManifestHomePageURL(&extension);
+  }
+  if (!agent.website_url.is_valid()) {
+    agent.website_url = extensions::OptionsPageInfo::GetOptionsPage(&extension);
+  }
   return agent;
 }
 
 }  // namespace
 
-AgentService::AgentService(content::BrowserContext* context) {
+AgentService::ConversationUpdate::ConversationUpdate() = default;
+AgentService::ConversationUpdate::ConversationUpdate(
+    const ConversationUpdate&) = default;
+AgentService::ConversationUpdate& AgentService::ConversationUpdate::operator=(
+    const ConversationUpdate&) = default;
+AgentService::ConversationUpdate::ConversationUpdate(ConversationUpdate&&) =
+    default;
+AgentService::ConversationUpdate& AgentService::ConversationUpdate::operator=(
+    ConversationUpdate&&) = default;
+AgentService::ConversationUpdate::~ConversationUpdate() = default;
+
+void AgentService::Observer::OnAutoApprovePermissionsChanged(
+    bool auto_approve) {}
+
+AgentService::AgentService(content::BrowserContext* context)
+    : context_(context) {
   extensions::ExtensionRegistry* registry =
-      extensions::ExtensionRegistry::Get(context);
+      extensions::ExtensionRegistry::Get(context_);
   registry_observation_.Observe(registry);
   for (const scoped_refptr<const extensions::Extension>& extension :
        registry->enabled_extensions()) {
@@ -49,9 +89,231 @@ const Agent* AgentService::GetAgent(
   return it == agents_.end() ? nullptr : &*it;
 }
 
+AgentPermissionsManager* AgentService::GetPermissionsManager(
+    const extensions::ExtensionId& extension_id) {
+  return base::FindPtrOrNull(permissions_managers_, extension_id);
+}
+
+bool AgentService::SetConversations(
+    const extensions::ExtensionId& extension_id,
+    std::vector<Agent::Conversation> conversations) {
+  Agent* agent = GetMutableAgent(extension_id);
+  if (!agent) {
+    return false;
+  }
+  base::flat_map<std::string_view, const Agent::Conversation*> previous;
+  previous.reserve(agent->conversations.size());
+  for (const Agent::Conversation& existing : agent->conversations) {
+    previous.emplace(existing.id, &existing);
+  }
+  for (Agent::Conversation& conversation : conversations) {
+    auto it = previous.find(conversation.id);
+    if (!conversation.active_task && it != previous.end() &&
+        it->second->active_task) {
+      conversation.active_task = it->second->active_task;
+    }
+    if (conversation.status != Agent::Conversation::Status::kFinished) {
+      conversation.unseen = false;
+      continue;
+    }
+    if (it != previous.end() &&
+        it->second->status == Agent::Conversation::Status::kFinished &&
+        it->second->last_activity_time == conversation.last_activity_time) {
+      conversation.unseen = it->second->unseen;
+    } else {
+      conversation.unseen = true;
+    }
+  }
+  if (agent->conversations != conversations) {
+    agent->conversations = std::move(conversations);
+    observers_.Notify(&Observer::OnAgentsChanged);
+  }
+  return true;
+}
+
+bool AgentService::UpdateConversation(
+    const extensions::ExtensionId& extension_id,
+    std::string_view conversation_id,
+    ConversationUpdate update) {
+  Agent::Conversation* conversation =
+      GetMutableConversation(extension_id, conversation_id);
+  if (!conversation) {
+    return false;
+  }
+  const Agent::Conversation::Status previous_status = conversation->status;
+  const base::Time previous_activity_time = conversation->last_activity_time;
+  bool changed = false;
+  if (update.title && conversation->title != *update.title) {
+    conversation->title = std::move(*update.title);
+    changed = true;
+  }
+  if (update.subtitle && conversation->subtitle != *update.subtitle) {
+    conversation->subtitle = std::move(*update.subtitle);
+    changed = true;
+  }
+  if (update.status && conversation->status != *update.status) {
+    conversation->status = *update.status;
+    changed = true;
+  }
+  if (update.last_activity_time &&
+      conversation->last_activity_time != *update.last_activity_time) {
+    conversation->last_activity_time = *update.last_activity_time;
+    changed = true;
+  }
+  bool new_unseen = conversation->unseen;
+  if (conversation->status != Agent::Conversation::Status::kFinished) {
+    new_unseen = false;
+  } else if (previous_status != Agent::Conversation::Status::kFinished ||
+             previous_activity_time != conversation->last_activity_time) {
+    new_unseen = true;
+  }
+  if (conversation->unseen != new_unseen) {
+    conversation->unseen = new_unseen;
+    changed = true;
+  }
+  if (changed) {
+    observers_.Notify(&Observer::OnAgentsChanged);
+  }
+  return true;
+}
+
+bool AgentService::MarkConversationsSeen(
+    const extensions::ExtensionId& extension_id) {
+  Agent* agent = GetMutableAgent(extension_id);
+  if (!agent) {
+    return false;
+  }
+  bool changed = false;
+  for (Agent::Conversation& conversation : agent->conversations) {
+    if (conversation.unseen) {
+      conversation.unseen = false;
+      changed = true;
+    }
+  }
+  if (changed) {
+    observers_.Notify(&Observer::OnAgentsChanged);
+  }
+  return true;
+}
+
+bool AgentService::StartTask(const extensions::ExtensionId& extension_id,
+                             std::string_view conversation_id,
+                             Agent::Conversation::Task task) {
+  Agent::Conversation* conversation =
+      GetMutableConversation(extension_id, conversation_id);
+  if (!conversation || conversation->active_task) {
+    return false;
+  }
+  conversation->active_task = std::move(task);
+  observers_.Notify(&Observer::OnAgentsChanged);
+  return true;
+}
+
+bool AgentService::UpdateTaskPermissions(
+    const extensions::ExtensionId& extension_id,
+    std::string_view conversation_id,
+    Agent::Conversation::Permissions permissions) {
+  Agent::Conversation* conversation =
+      GetMutableConversation(extension_id, conversation_id);
+  if (!conversation || !conversation->active_task) {
+    return false;
+  }
+  if (conversation->active_task->permissions != permissions) {
+    conversation->active_task->permissions = std::move(permissions);
+    observers_.Notify(&Observer::OnAgentsChanged);
+  }
+  return true;
+}
+
+bool AgentService::StopTask(const extensions::ExtensionId& extension_id,
+                            std::string_view conversation_id) {
+  Agent::Conversation* conversation =
+      GetMutableConversation(extension_id, conversation_id);
+  if (!conversation || !conversation->active_task) {
+    return false;
+  }
+  conversation->active_task.reset();
+  observers_.Notify(&Observer::OnAgentsChanged);
+  return true;
+}
+
+bool AgentService::SetShortcuts(const extensions::ExtensionId& extension_id,
+                                std::vector<Agent::Shortcut> shortcuts) {
+  Agent* agent = GetMutableAgent(extension_id);
+  if (!agent) {
+    return false;
+  }
+  if (agent->shortcuts != shortcuts) {
+    agent->shortcuts = std::move(shortcuts);
+    observers_.Notify(&Observer::OnAgentsChanged);
+  }
+  return true;
+}
+
+bool AgentService::NotifyFlyoutAction(
+    const extensions::ExtensionId& extension_id,
+    const FlyoutAction& action) {
+  Agent* agent = GetMutableAgent(extension_id);
+  if (!agent) {
+    return false;
+  }
+  // Only kChatAboutTab carries a tab.
+  if (action.tab_id && action.type != FlyoutAction::Type::kChatAboutTab) {
+    return false;
+  }
+  Agent::Conversation* opened_conversation = nullptr;
+  switch (action.type) {
+    case FlyoutAction::Type::kNewConversation:
+    case FlyoutAction::Type::kChatAboutTab:
+      // These don't name a conversation or shortcut. Observers forward a
+      // non-empty `id` to the agent, so don't let one through unvalidated.
+      if (!action.id.empty()) {
+        return false;
+      }
+      break;
+    case FlyoutAction::Type::kOpenConversation: {
+      auto it = std::ranges::find(agent->conversations, action.id,
+                                  &Agent::Conversation::id);
+      if (it == agent->conversations.end()) {
+        return false;
+      }
+      opened_conversation = &*it;
+      break;
+    }
+    case FlyoutAction::Type::kOpenShortcut:
+      if (!std::ranges::contains(agent->shortcuts, action.id,
+                                 &Agent::Shortcut::id)) {
+        return false;
+      }
+      break;
+  }
+  if (opened_conversation && opened_conversation->unseen) {
+    opened_conversation->unseen = false;
+    observers_.Notify(&Observer::OnAgentsChanged);
+  }
+  observers_.Notify(&Observer::OnFlyoutAction, extension_id, action);
+  return true;
+}
+
+void AgentService::SetAutoApprovePermissions(bool auto_approve) {
+  if (auto_approve_permissions_ == auto_approve) {
+    return;
+  }
+  auto_approve_permissions_ = auto_approve;
+  observers_.Notify(&Observer::OnAutoApprovePermissionsChanged, auto_approve);
+}
+
 void AgentService::SetAgentsForTesting(std::vector<Agent> agents) {
   std::ranges::sort(agents, {}, &Agent::extension_id);
   agents_ = std::move(agents);
+  base::EraseIf(permissions_managers_,
+                [this](const auto& entry) { return !GetAgent(entry.first); });
+  for (const Agent& agent : agents_) {
+    if (!permissions_managers_.contains(agent.extension_id)) {
+      permissions_managers_.emplace(
+          agent.extension_id, CreatePermissionsManager(agent.extension_id));
+    }
+  }
   observers_.Notify(&Observer::OnAgentsChanged);
 }
 
@@ -67,10 +329,75 @@ void AgentService::AddAgent(const extensions::Extension& extension) {
   agents_.insert(std::ranges::lower_bound(agents_, extension.id(), {},
                                           &Agent::extension_id),
                  CreateAgent(extension));
+  auto [it, inserted] = permissions_managers_.emplace(
+      extension.id(), CreatePermissionsManager(extension.id()));
+  CHECK(inserted);
+
+  extensions::ImageLoader::Get(context_)->LoadImageAtEveryScaleFactorAsync(
+      &extension, gfx::Size(kAgentIconSizeDip, kAgentIconSizeDip),
+      base::BindOnce(&AgentService::OnIconLoaded,
+                     weak_ptr_factory_.GetWeakPtr(),
+                     base::WrapRefCounted(&extension)));
+}
+
+void AgentService::OnIconLoaded(
+    scoped_refptr<const extensions::Extension> extension,
+    const gfx::Image& image) {
+  if (image.IsEmpty()) {
+    return;
+  }
+  if (extensions::ExtensionRegistry::Get(context_)
+          ->enabled_extensions()
+          .GetByID(extension->id()) != extension.get()) {
+    return;
+  }
+  Agent* agent = GetMutableAgent(extension->id());
+  if (!agent) {
+    return;
+  }
+  agent->icon = ui::ImageModel::FromImage(image);
+  observers_.Notify(&Observer::OnAgentsChanged);
+}
+
+std::unique_ptr<AgentPermissionsManager> AgentService::CreatePermissionsManager(
+    const extensions::ExtensionId& extension_id) {
+  // `base::Unretained(this)` is safe because `AgentService` owns the manager,
+  // and the manager runs the lookup synchronously inside its own methods.
+  return std::make_unique<AgentPermissionsManager>(base::BindRepeating(
+      &AgentService::GetConversation, base::Unretained(this), extension_id));
+}
+
+Agent* AgentService::GetMutableAgent(
+    const extensions::ExtensionId& extension_id) {
+  return const_cast<Agent*>(GetAgent(extension_id));
+}
+
+const Agent::Conversation* AgentService::GetConversation(
+    const extensions::ExtensionId& extension_id,
+    std::string_view conversation_id) const {
+  const Agent* agent = GetAgent(extension_id);
+  if (!agent) {
+    return nullptr;
+  }
+  auto it = std::ranges::find(agent->conversations, conversation_id,
+                              &Agent::Conversation::id);
+  return it == agent->conversations.end() ? nullptr : &*it;
+}
+
+Agent::Conversation* AgentService::GetMutableConversation(
+    const extensions::ExtensionId& extension_id,
+    std::string_view conversation_id) {
+  return const_cast<Agent::Conversation*>(
+      GetConversation(extension_id, conversation_id));
 }
 
 void AgentService::Shutdown() {
   registry_observation_.Reset();
+  weak_ptr_factory_.InvalidateWeakPtrs();
+  // Destroying the managers drops their pending `RequestAcl()` replies. The
+  // managers go first because their conversation lookup reads `agents_`.
+  permissions_managers_.clear();
+  agents_.clear();
 }
 
 void AgentService::OnExtensionLoaded(content::BrowserContext* browser_context,
@@ -95,6 +422,7 @@ void AgentService::OnExtensionUnloaded(
   if (std::erase_if(agents_, [extension](const Agent& agent) {
         return agent.extension_id == extension->id();
       }) > 0) {
+    permissions_managers_.erase(extension->id());
     observers_.Notify(&Observer::OnAgentsChanged);
   }
 }

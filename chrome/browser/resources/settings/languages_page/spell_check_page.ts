@@ -21,7 +21,9 @@ import '../controls/settings_radio_group.js';
 import '../controls/settings_toggle_button.js';
 import '../settings_page/settings_section.js';
 
+// <if expr="not is_macosx">
 import {PrefService} from '/shared/settings/prefs2/pref_service.js';
+// </if>
 import {PrefServiceObserverMixinLit} from '/shared/settings/prefs2/pref_service_observer_mixin_lit.js';
 // <if expr="_google_chrome or not is_macosx">
 import type {CrCollapseElement} from 'chrome://resources/cr_elements/cr_collapse/cr_collapse.js';
@@ -37,8 +39,10 @@ import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 import type {ControlledRadioButtonElement} from '../controls/controlled_radio_button.js';
 // </if>
 import type {SettingsToggleButtonElement} from '../controls/settings_toggle_button.js';
+// <if expr="not is_macosx">
 import {routes} from '../route.js';
 import {Router} from '../router.js';
+// </if>
 import {SettingsViewMixinLit} from '../settings_page/settings_view_mixin_lit.js';
 
 // <if expr="not is_macosx">
@@ -46,7 +50,9 @@ import {getLanguageHelperInstance} from './languages.js';
 // </if>
 import type {LanguageSettingsMetricsProxy} from './languages_settings_metrics_proxy.js';
 import {LanguageSettingsActionType, LanguageSettingsMetricsProxyImpl} from './languages_settings_metrics_proxy.js';
+// <if expr="not is_macosx">
 import type {LanguageHelper, LanguagesModel, LanguageState, SpellCheckLanguageState} from './languages_types.js';
+// </if>
 import {getCss} from './spell_check_page.css.js';
 import {getHtml} from './spell_check_page.html.js';
 
@@ -82,22 +88,22 @@ export class SettingsSpellCheckPageElement extends
     return getHtml.bind(this)();
   }
 
+  // <if expr="_google_chrome or not is_macosx">
   static override get properties() {
     return {
       // <if expr="not is_macosx">
       spellCheckLanguages_: {type: Array},
+      forcedDictionariesPref_: {type: Object},
+      blockedDictionariesPref_: {type: Object},
       // </if>
 
-      // <if expr="_google_chrome or not is_macosx">
       enableSpellcheckingPref_: {type: Object},
-      // </if>
       // <if expr="_google_chrome">
       useSpellingServicePref_: {type: Object},
       // </if>
-      forcedDictionariesPref_: {type: Object},
-      blockedDictionariesPref_: {type: Object},
     };
   }
+  // </if>
 
   // <if expr="_google_chrome or not is_macosx">
   protected accessor enableSpellcheckingPref_:
@@ -107,31 +113,32 @@ export class SettingsSpellCheckPageElement extends
   private accessor useSpellingServicePref_:
       chrome.settingsPrivate.PrefObject<boolean>|undefined;
   // </if>
+  // <if expr="not is_macosx">
   private accessor forcedDictionariesPref_:
       chrome.settingsPrivate.PrefObject<string[]>|undefined;
   private accessor blockedDictionariesPref_:
       chrome.settingsPrivate.PrefObject<string[]>|undefined;
-  // <if expr="not is_macosx">
   protected accessor spellCheckLanguages_:
       Array<LanguageState|SpellCheckLanguageState> = [];
-  private languageHelper_: LanguageHelper;
+  private languageHelper_: LanguageHelper|null = null;
   private boundOnLanguagesChanged_: ((e: Event) => void)|null = null;
   // </if>
   private languageSettingsMetricsProxy_: LanguageSettingsMetricsProxy =
       LanguageSettingsMetricsProxyImpl.getInstance();
 
+  // <if expr="_google_chrome or not is_macosx">
   override connectedCallback() {
     super.connectedCallback();
 
     this.mirrorPrefs({
-      // <if expr="_google_chrome or not is_macosx">
       'browser.enable_spellchecking': 'enableSpellcheckingPref_',
-      // </if>
       // <if expr="_google_chrome">
       'spellcheck.use_spelling_service': 'useSpellingServicePref_',
       // </if>
+      // <if expr="not is_macosx">
       'spellcheck.forced_dictionaries': 'forcedDictionariesPref_',
       'spellcheck.blocked_dictionaries': 'blockedDictionariesPref_',
+      // </if>
     });
 
     // <if expr="not is_macosx">
@@ -147,13 +154,14 @@ export class SettingsSpellCheckPageElement extends
     }
     // </if>
   }
+  // </if>
 
   // <if expr="not is_macosx">
   override disconnectedCallback() {
     super.disconnectedCallback();
 
     if (this.boundOnLanguagesChanged_) {
-      this.languageHelper_.removeEventListener(
+      this.languageHelper_!.removeEventListener(
           'languages-changed', this.boundOnLanguagesChanged_);
       this.boundOnLanguagesChanged_ = null;
     }
@@ -236,6 +244,7 @@ export class SettingsSpellCheckPageElement extends
   protected shouldHideSpellCheckLanguages_(): boolean {
     if (this.spellCheckLanguages_.length === 1) {
       const singleLanguage = this.spellCheckLanguages_[0];
+      assert(singleLanguage);
       return !singleLanguage.isManaged &&
           singleLanguage.downloadDictionaryFailureCount === 0;
     }
@@ -271,12 +280,13 @@ export class SettingsSpellCheckPageElement extends
     // `browser.enable_spellchecking` as the toggle for the 1 language as
     // well.
     if (this.spellCheckLanguages_.length === 1) {
+      const singleLanguage = this.spellCheckLanguages_[0];
+      assert(singleLanguage);
       // Need to call getLanguageHelperInstance() instead of
       // this.languageHelper_ here, because Polymer observers fire before
       // connectedCallback sometimes.
       getLanguageHelperInstance().toggleSpellCheck(
-          this.spellCheckLanguages_[0].language.code,
-          this.enableSpellcheckingPref_.value);
+          singleLanguage.language.code, this.enableSpellcheckingPref_.value);
     }
   }
 
@@ -305,7 +315,7 @@ export class SettingsSpellCheckPageElement extends
     }
 
     const enable = !item.spellCheckEnabled;
-    this.languageHelper_.toggleSpellCheck(item.language.code, enable);
+    this.languageHelper_!.toggleSpellCheck(item.language.code, enable);
 
     this.languageSettingsMetricsProxy_.recordSettingsMetric(
         enable ? LanguageSettingsActionType.ENABLE_SPELL_CHECK_FOR_LANGUAGE :
@@ -322,7 +332,7 @@ export class SettingsSpellCheckPageElement extends
     const item = this.spellCheckLanguages_[index];
     assert(item);
     assert(this.errorsGreaterThan_(item.downloadDictionaryFailureCount, 0));
-    this.languageHelper_.retryDownloadDictionary(item.language.code);
+    this.languageHelper_!.retryDownloadDictionary(item.language.code);
   }
 
   /**

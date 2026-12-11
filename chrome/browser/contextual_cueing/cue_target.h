@@ -8,8 +8,9 @@
 #include <optional>
 #include <string>
 #include <variant>
+#include <vector>
 
-#include "base/functional/callback_forward.h"
+#include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "components/optimization_guide/proto/features/contextual_cueing.pb.h"
@@ -31,11 +32,26 @@ enum class CueTargetType {
   kGlic = 0,
   kTestSource = 1,
   kIndigo = 2,
-  kContextualSearch = 3,
+  // kContextualSearch = 3 (obsolete)
   kAbaSearchJourney = 4,
   kMaxValue = kAbaSearchJourney
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/contextual_cueing/enums.xml:CueTargetType)
+
+// Key for per-target UCB scoring and persisted interaction statistics.
+// Most CueTargetTypes map 1:1 to a UcbTargetKey, while kGlic splits its UCB
+// state by matched classifier vertical (e.g., Edu, Shopping, Travel).
+// Integer values are not persisted (pref names use GetName()) and must remain
+// contiguous [0, kMaxValue] because callers iterate over this range.
+enum class UcbTargetKey {
+  kTestSource = 0,
+  kIndigo = 1,
+  kAbaSearchJourney = 2,
+  kGlicEdu = 3,
+  kGlicShopping = 4,
+  kGlicTravel = 5,
+  kMaxValue = kGlicTravel,
+};
 
 // Level of UI prominence the orchestrator is willing to grant for this page
 // load. Determined by the controller based on global quotas and backoff state.
@@ -45,7 +61,10 @@ enum class CueIntrusiveness {
 };
 
 const char* GetName(CueTargetType type);
+const char* GetName(UcbTargetKey key);
 const char* GetName(CueIntrusiveness intrusiveness);
+// Returns the default UcbTargetKey for `type` (`kGlicShopping` for `kGlic`).
+UcbTargetKey GetDefaultUcbTargetKey(CueTargetType type);
 
 // Glic-specific click data. Conceptually this struct should carry everything
 // needed for invoking Glic from a contextual cue.
@@ -62,24 +81,7 @@ struct GlicCueActionData {
   GlicCueActionData& operator=(const GlicCueActionData&);
 };
 
-// ContextualSearch-specific click data.
-struct ContextualSearchCueActionData {
-  // Query to be submitted to contextual search upon opening.
-  std::string query;
-  // Tabs that should be shared as context with contextual search.
-  std::vector<tabs::TabHandle> tabs_to_share;
-
-  ContextualSearchCueActionData();
-  ~ContextualSearchCueActionData();
-  ContextualSearchCueActionData(const ContextualSearchCueActionData&);
-  ContextualSearchCueActionData(ContextualSearchCueActionData&&);
-  ContextualSearchCueActionData& operator=(
-      const ContextualSearchCueActionData&);
-};
-
-using CueActionData = std::variant<std::monostate,
-                                   GlicCueActionData,
-                                   ContextualSearchCueActionData>;
+using CueActionData = std::variant<std::monostate, GlicCueActionData>;
 
 struct CueAction {
   CueActionData data;
@@ -91,8 +93,8 @@ class CueTarget {
  public:
   virtual ~CueTarget() = default;
 
-  // Returns the unique identifier for this target. Used as the key for UCB
-  // scoring, backoff tracking, and metrics (impressions, clicks, dismissals).
+  // Returns the unique identifier for this target. Used for target lookup,
+  // backoff tracking, and metrics attribution.
   virtual CueTargetType GetType() const = 0;
 
   // Whether this target relies on the backend Model Execution Service (MES)
@@ -133,26 +135,39 @@ class CueTarget {
   // and returns the result via GenerateCallback.
   using ContentGenerator = base::OnceCallback<void(GenerateCallback)>;
 
+  // Result of a target's page-level eligibility check.
+  struct EligibilityCheckResult {
+    // True if this target has relevant content for the page at the requested
+    // prominence level.
+    bool eligible = false;
+
+    // Optional generator closure. If non-null, the controller will invoke it to
+    // produce content if the framework decides to show the cue for this target.
+    // If null (and `eligible` is true), the controller will centrally generate
+    // content.
+    ContentGenerator generator;
+
+    // Optional UCB scoring/stats keys matched during eligibility checking
+    // (e.g., kGlicShopping, kGlicEdu), ordered by descending target-local
+    // preference (such as classifier score) for tie-breaking when UCB scores
+    // are equal. When empty for an eligible target, the controller falls back
+    // to {GetDefaultUcbTargetKey(GetType())}.
+    std::vector<UcbTargetKey> ucb_keys;
+  };
+  using EligibilityCallback = base::OnceCallback<void(EligibilityCheckResult)>;
+
   // Evaluates whether this target can show a cue on the current page.
   //
   // Called at page navigation/load for all non-backed-off targets in
   // parallel via base::BarrierCallback, or for a single target through
   // `ContextualCueingController::EvaluateCueForTarget()`. The controller
   // passes in the highest UI prominence tier currently allowed by global
-  // quotas:
-  //
-  //   - eligible: true if this target has relevant content for the page at
-  //               the requested prominence level.
-  //   - generator: optional generator closure. If non-null, the controller
-  //                will invoke it to produce content if the framework decides
-  //                to show the cue for this target. If null (and eligible is
-  //                true), the controller will centrally generate content.
+  // quotas, and the target reports its result via `callback` (see
+  // `EligibilityCheckResult` fields for semantics).
   //
   // May be asynchronous (e.g., waiting for page content annotations).
   // Implementations must safely handle `web_contents` being destroyed during
   // async execution.
-  using EligibilityCallback =
-      base::OnceCallback<void(bool eligible, ContentGenerator generator)>;
   virtual void CheckEligibility(
       base::WeakPtr<content::WebContents> web_contents,
       CueIntrusiveness intrusiveness,

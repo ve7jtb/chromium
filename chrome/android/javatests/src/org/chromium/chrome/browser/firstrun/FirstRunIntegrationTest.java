@@ -26,6 +26,7 @@ import android.app.Instrumentation;
 import android.app.Instrumentation.ActivityMonitor;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Resources;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
@@ -74,6 +75,7 @@ import org.chromium.base.test.util.DisabledTest;
 import org.chromium.base.test.util.DoNotBatch;
 import org.chromium.base.test.util.Features;
 import org.chromium.base.test.util.HistogramWatcher;
+import org.chromium.base.test.util.MaxAndroidSdkLevel;
 import org.chromium.base.test.util.MinAndroidSdkLevel;
 import org.chromium.base.test.util.Restriction;
 import org.chromium.build.annotations.Nullable;
@@ -123,6 +125,7 @@ import org.chromium.components.signin.metrics.SigninAccessPoint;
 import org.chromium.components.signin.metrics.SigninFunnelEvent;
 import org.chromium.components.signin.test.util.TestAccounts;
 import org.chromium.content_public.common.ContentUrlConstants;
+import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.edge_to_edge.EdgeToEdgeSystemBarColorHelper;
 import org.chromium.ui.test.util.BlankUiTestActivity;
 import org.chromium.ui.test.util.DeviceRestriction;
@@ -1111,6 +1114,65 @@ public class FirstRunIntegrationTest {
                 "FRE should be skipped for CCT.", FirstRunStatus.isFirstRunSkippedByPolicy());
     }
 
+    @Test
+    @MediumTest
+    @Policies.Add(@Policies.Item(key = "TosDialogBehavior", string = "2"))
+    @DisabledTest(message = "https://crbug.com/595569974")
+    public void testTosDialogBehaviorSkipsCctFreButNotNormalFre() throws Exception {
+        skipTosDialogViaPolicy();
+
+        // Launch FRE from a CCT intent; TosDialogBehavior=SKIP should skip it without accepting ToS
+        // or skipping the welcome page for subsequent non-CCT launches.
+        Intent cctFreIntent =
+                new Intent(ContextUtils.getApplicationContext(), FirstRunActivity.class);
+        cctFreIntent.putExtra(FirstRunActivityBase.EXTRA_CHROME_LAUNCH_INTENT_IS_CCT, true);
+        FreIntentCreator.addPendingIntent(
+                mContext, cctFreIntent, getIntentToLaunchAfterFirstRunActivity());
+        FirstRunActivity cctFreActivity = mActivityTestRule.launchActivity(cctFreIntent);
+
+        getObserverData(cctFreActivity)
+                .exitFirstRunCallback
+                .waitForCallback("CCT FRE should exit via TosDialogBehavior policy", 0);
+        BlankUiTestActivity blankActivity = waitForActivity(BlankUiTestActivity.class);
+        ApplicationTestUtils.waitForActivityState(cctFreActivity, Stage.DESTROYED);
+        ApplicationTestUtils.finishActivity(blankActivity);
+
+        Assert.assertEquals(
+                0, getObserverData(cctFreActivity).acceptTermsOfServiceCallback.getCallCount());
+        Assert.assertTrue(FirstRunStatus.isFirstRunSkippedByPolicy());
+        Assert.assertFalse(FirstRunStatus.shouldSkipWelcomePage());
+        Assert.assertFalse(FirstRunStatus.getFirstRunFlowComplete());
+        Assert.assertFalse(
+                PrivacyPreferencesManagerImpl.getInstance().isUsageAndCrashReportingPermitted());
+        Assert.assertFalse(
+                ThreadUtils.runOnUiThreadBlocking(
+                        () ->
+                                PrivacyPreferencesManagerImpl.getInstance()
+                                        .isMetricsReportingEnabled()));
+        Assert.assertFalse(
+                ThreadUtils.runOnUiThreadBlocking(FirstRunUtils::isFirstRunEulaAccepted));
+        Assert.assertFalse(
+                FirstRunFlowSequencer.checkIfFirstRunIsNecessary(
+                        /* preferLightweightFre= */ false, /* isCct= */ true));
+        Assert.assertTrue(
+                FirstRunFlowSequencer.checkIfFirstRunIsNecessary(
+                        /* preferLightweightFre= */ false, /* isCct= */ false));
+
+        // Launch a normal (non-CCT) FRE; the welcome page should still be shown.
+        Intent normalFreIntent =
+                new Intent(ContextUtils.getApplicationContext(), FirstRunActivity.class);
+        FreIntentCreator.addPendingIntent(
+                mContext, normalFreIntent, getIntentToLaunchAfterFirstRunActivity());
+        FirstRunActivity normalFreActivity = mActivityTestRule.launchActivity(normalFreIntent);
+        new FirstRunNavigationHelper(normalFreActivity)
+                .ensurePagesCreationSucceeded()
+                .ensureWelcomePageIsCurrentPage();
+        Assert.assertEquals(
+                0, getObserverData(normalFreActivity).exitFirstRunCallback.getCallCount());
+        Assert.assertFalse(normalFreActivity.isActivityFinishingOrDestroyed());
+        Assert.assertFalse(FirstRunStatus.getFirstRunFlowComplete());
+    }
+
     private void waitForDeferredStartupAndPrefRefresh(ChromeActivity activity) {
         ChromeActivityTestRule.waitForActivityNativeInitializationComplete(activity);
         Assert.assertTrue(
@@ -1667,8 +1729,7 @@ public class FirstRunIntegrationTest {
     @MinAndroidSdkLevel(Build.VERSION_CODES.R)
     // Automotive devices do not support coloring the system bars.
     @Restriction(DeviceRestriction.RESTRICTION_TYPE_NON_AUTO)
-    @DisabledTest(message = "crbug.com/430594808")
-    public void testEdgeToEdgeEverywhere_testLargeContentLayout() {
+    public void testLargeContentLayout() {
         DialogWhenLargeContentLayout.enableShouldShowAsDialogForTesting(
                 /* shouldShowAsDialog= */ true);
         FirstRunPagesTestCase testCase = FirstRunPagesTestCase.createWithShowAllPromos();
@@ -1684,18 +1745,50 @@ public class FirstRunIntegrationTest {
                 backgroundColor, edgeToEdgeSystemBarColorHelper.getNavigationBarColor());
     }
 
+    /**
+     * Pre-R devices are below the edge-to-edge-everywhere min SDK, so the FRE paints the window
+     * status bar black behind the large-screen dialog. Phone-only: tablets and automotive take the
+     * tabbed-mode theme instead.
+     */
     @Test
     @SmallTest
-    // TODO(crbug.com/437958472): Top content is blocked by system UI on B+.
-    @DisabledTest(message = "crbug.com/437958472")
-    public void testLargeContentLayout() {
+    @MaxAndroidSdkLevel(Build.VERSION_CODES.Q)
+    @Restriction({DeviceFormFactor.PHONE, DeviceRestriction.RESTRICTION_TYPE_NON_AUTO})
+    public void testLargeContentLayout_preR() {
         DialogWhenLargeContentLayout.enableShouldShowAsDialogForTesting(
                 /* shouldShowAsDialog= */ true);
         FirstRunPagesTestCase testCase = FirstRunPagesTestCase.createWithShowAllPromos();
         initializePreferences(testCase);
         FirstRunActivity activity = launchFirstRunActivity();
+
         Assert.assertEquals(
                 Color.BLACK, activity.getWindowAndroid().getWindow().getStatusBarColor());
+    }
+
+    @Test
+    @MediumTest
+    @Restriction(DeviceFormFactor.ONLY_TABLET)
+    @Features.EnableFeatures(ChromeFeatureList.SAFETY_FRE_PROMO)
+    public void testDialogMaxSize_Tablet_LimitedForCardBasedArm() {
+        ChromeFeatureList.sSafetyFrePromoArm.setForTesting(SafetyFrePromoArm.PASSWORD_MANAGER);
+        initializePreferences(new FirstRunPagesTestCase());
+
+        FirstRunActivity activity = launchFirstRunActivityAndWaitForNativeInitialization();
+
+        Resources resources = activity.getResources();
+        int maxWidth = resources.getDimensionPixelSize(R.dimen.fre_dialog_max_width);
+        int maxHeight = resources.getDimensionPixelSize(R.dimen.fre_dialog_max_height);
+        Assert.assertTrue(maxWidth > 0);
+        Assert.assertTrue(maxHeight > 0);
+        // The limit is set once native is initialized, and the dialog is then laid out again.
+        CriteriaHelper.pollUiThread(
+                () -> {
+                    View dialog = (View) activity.findViewById(R.id.fre_pager).getParent();
+                    Criteria.checkThat(dialog.getWidth(), Matchers.greaterThan(0));
+                    Criteria.checkThat(dialog.getWidth(), Matchers.lessThanOrEqualTo(maxWidth));
+                    Criteria.checkThat(dialog.getHeight(), Matchers.greaterThan(0));
+                    Criteria.checkThat(dialog.getHeight(), Matchers.lessThanOrEqualTo(maxHeight));
+                });
     }
 
     private void clickButton(final Activity activity, final int id, final String message) {

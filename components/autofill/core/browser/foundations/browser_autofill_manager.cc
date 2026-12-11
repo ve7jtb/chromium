@@ -63,7 +63,6 @@
 #include "components/autofill/core/browser/data_model/payments/credit_card.h"
 #include "components/autofill/core/browser/data_model/payments/iban.h"
 #include "components/autofill/core/browser/data_quality/addresses/profile_token_quality.h"
-#include "components/autofill/core/browser/data_quality/autofill_data_util.h"
 #include "components/autofill/core/browser/data_quality/validation.h"
 #include "components/autofill/core/browser/field_type_util.h"
 #include "components/autofill/core/browser/field_types.h"
@@ -153,7 +152,6 @@
 #include "components/autofill/core/common/dense_set.h"
 #include "components/autofill/core/common/form_data.h"
 #include "components/autofill/core/common/form_field_data.h"
-#include "components/autofill/core/common/html_field_types.h"
 #include "components/autofill/core/common/logging/log_buffer.h"
 #include "components/autofill/core/common/logging/log_macros.h"
 #include "components/autofill/core/common/mojom/autofill_types.mojom-shared.h"
@@ -614,7 +612,8 @@ void MaybeImportFromSubmittedForm(AutofillClient& client,
 
   AutofillAiManager* const ai_manager = client.GetAutofillAiManager();
   const bool autofill_ai_shows_bubble =
-      ai_manager && ai_manager->OnFormSubmitted(form, ukm_source_id);
+      ai_manager && (ai_manager->OnFormSubmitted(form, ukm_source_id) ||
+                     ai_manager->MaybeShowWalletReminderNotice(form));
   if (!autofill_ai_shows_bubble) {
     // Update Personal Data with the form's submitted data.
     client.GetFormDataImporter()->ImportAndProcessFormData(
@@ -941,30 +940,13 @@ std::unique_ptr<OtpManager> CreateOtpManager(
 
 BrowserAutofillManager::MetricsState::MetricsState(
     BrowserAutofillManager* owner)
-    : owner(CHECK_DEREF(owner)),
-      address_form_event_logger(owner),
+    : address_form_event_logger(owner),
       credit_card_form_event_logger(owner),
       loyalty_card_form_event_logger(owner),
-      otp_form_event_logger(owner) {}
+      otp_form_event_logger(owner),
+      web_otp_metrics_logger(CHECK_DEREF(owner)) {}
 
 BrowserAutofillManager::MetricsState::~MetricsState() {
-  if (has_parsed_forms) {
-    base::UmaHistogramBoolean("Autofill.WebOTP.OneTimeCode.FromAutocomplete",
-                              has_observed_one_time_code_field);
-  }
-#if !BUILDFLAG(IS_IOS)
-  const bool used_web_otp = owner->DocumentUsedWebOtp();
-  // It's possible that a frame without any form uses WebOTP. E.g., a server
-  // may send the verification code to a phone number that was collected
-  // beforehand and uses the WebOTP API for authentication purpose without user
-  // manually entering the code.
-  if (has_parsed_forms || used_web_otp) {
-    AutofillMetrics::LogWebOtpPhoneCollection(
-        owner->client().GetUkmRecorder(), owner->driver().GetPageUkmSourceId(),
-        has_observed_phone_number_field, has_observed_one_time_code_field,
-        used_web_otp);
-  }
-#endif
   credit_card_form_event_logger.OnDestroyed();
   address_form_event_logger.OnDestroyed();
   loyalty_card_form_event_logger.OnDestroyed();
@@ -2758,6 +2740,11 @@ void BrowserAutofillManager::OnDidDetectJavaScriptAutofillImpl(
 void BrowserAutofillManager::OnFieldTypesDeterminedImpl(
     base::span<const FormGlobalId> forms,
     FieldTypeSource source) {
+  // Record the current sync state to be used for metrics on this page.
+  metrics_->signin_state_for_metrics = client()
+                                           .GetPersonalDataManager()
+                                           .payments_data_manager()
+                                           .GetPaymentsSigninStateForMetrics();
   if (source != FieldTypeSource::kAutofillServer) {
     return;
   }
@@ -3263,18 +3250,6 @@ std::vector<Suggestion> BrowserAutofillManager::GetLoyaltyCardSuggestions(
       client());
 }
 
-// TODO(crbug.com/40219607) Eliminate and replace with a listener?
-// Should we do the same with all the other BrowserAutofillManager events?
-void BrowserAutofillManager::OnBeforeProcessParsedForms() {
-  metrics_->has_parsed_forms = true;
-
-  // Record the current sync state to be used for metrics on this page.
-  metrics_->signin_state_for_metrics = client()
-                                           .GetPersonalDataManager()
-                                           .payments_data_manager()
-                                           .GetPaymentsSigninStateForMetrics();
-}
-
 void BrowserAutofillManager::OnFormProcessed(const FormStructure& form) {
   // If a standalone cvc field is found in the form, query the DOM for last four
   // combinations. Used to search for the virtual card last four for a virtual
@@ -3286,16 +3261,6 @@ void BrowserAutofillManager::OnFormProcessed(const FormStructure& form) {
       });
   if (contains_standalone_cvc_field) {
     FetchPotentialCardLastFourDigitsCombinationFromDOM();
-  }
-  if (data_util::ContainsPhone(data_util::DetermineGroups(form))) {
-    metrics_->has_observed_phone_number_field = true;
-  }
-
-  for (const std::unique_ptr<AutofillField>& field : form) {
-    if (field->html_type() == HtmlFieldType::kOneTimeCode) {
-      metrics_->has_observed_one_time_code_field = true;
-      break;
-    }
   }
   OnDidIdentifyFormForMetrics(
       form, autofill_metrics::FormEventLoggerBase::FormIdentificationTime::
@@ -3309,10 +3274,6 @@ void BrowserAutofillManager::OnFormProcessed(const FormStructure& form) {
     // database.
     autofill_optimization_guide_decider->OnDidParseForm(
         form, client().GetPersonalDataManager().payments_data_manager());
-  }
-
-  if (AutofillAiManager* ai_manager = client().GetAutofillAiManager()) {
-    ai_manager->OnFormSeen(form);
   }
 
   // If a form with the same FormGlobalId was previously filled, the structure

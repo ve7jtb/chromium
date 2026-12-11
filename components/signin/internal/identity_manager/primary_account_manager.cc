@@ -18,6 +18,7 @@
 #include "base/functional/callback_helpers.h"
 #include "base/logging.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/not_fatal_until.h"
 #include "base/notreached.h"
 #include "base/observer_list.h"
 #include "base/time/time.h"
@@ -66,9 +67,7 @@ void LogPrimaryAccountChangeMetrics(
 
     case PrimaryAccountChangeEvent::Type::kSet:
       if (!event_details.GetPreviousState().primary_account.IsEmpty()) {
-        // TODO(crbug.com/40202341): Add dedicated logging for account change
-        // events.
-        DVLOG(1) << "Signin metrics: Not logging account change";
+        NOTREACHED(base::NotFatalUntil::M165);
         break;
       }
 
@@ -133,7 +132,7 @@ void LogPrimaryAccountPrefsOnInitialize(const std::string& pref_account_id,
 
 // Clears the prefs registered with
 // `user_prefs::PrefRegistrySyncable::CLEAR_ON_SIGNOUT`, which belong to the
-// primary account that was removed or replaced.
+// primary account that was removed.
 void ClearPrefsMarkedForSignout(PrefService& prefs) {
   if (base::FeatureList::IsEnabled(switches::kClearPrefsOnSignout)) {
     prefs.ClearPrefsWithRegistrationFlag(
@@ -521,6 +520,14 @@ void PrimaryAccountManager::SetPrimaryAccountInfo(
   DCHECK(!account_tracker_service_->GetAccountInfo(account_info.account_id)
               .IsEmpty())
       << "Account must be seeded before being set as primary account";
+  if (HasPrimaryAccount(signin::ConsentLevel::kSignin) &&
+      account_info.account_id !=
+          GetPrimaryAccountId(signin::ConsentLevel::kSignin)) {
+    NOTREACHED(base::NotFatalUntil::M165)
+        << "Changing the primary account without signing out first is not "
+           "allowed.";
+    return;
+  }
 
   PrimaryAccountChangeEvent::State previous_state = GetPrimaryAccountState();
   switch (consent_level) {
@@ -536,7 +543,6 @@ void PrimaryAccountManager::SetPrimaryAccountInfo(
       return;
     }
     case signin::ConsentLevel::kSignin: {
-      bool account_changed = account_info != GetPrimaryAccount().account_info;
       // Commit primary account info immediately so that it does not get lost
       // if Chrome exits before the next commit interval. (e.g. at the end of
       // Chrome restore.)
@@ -545,7 +551,7 @@ void PrimaryAccountManager::SetPrimaryAccountInfo(
           /*commit_on_destroy*/ true, std::move(prefs_committed_callback));
       SetPrimaryAccountInternal(account_info, /*consented_to_sync=*/false,
                                 signin_scoped_pref_commit);
-      if (account_changed) {
+      if (previous_state.primary_account.IsEmpty()) {
         FirePrimaryAccountChanged(previous_state, access_point,
                                   signin_scoped_pref_commit);
       }
@@ -655,10 +661,12 @@ void PrimaryAccountManager::RemovePrimaryAccountButKeepTokens(
 
 #endif  // !BUILDFLAG(IS_CHROMEOS)
 
+#if !BUILDFLAG(IS_ANDROID)
 void PrimaryAccountManager::RevokeSyncConsent(
     signin_metrics::ProfileSignout signout_source_metric) {
   StartSignOut(signout_source_metric, RemoveAccountsOption::kKeepAllAccounts);
 }
+#endif  // !BUILDFLAG(IS_ANDROID)
 
 bool PrimaryAccountManager::IsCallingPrimaryAccountObservers() const {
   return is_calling_primary_account_observers_;
@@ -743,6 +751,7 @@ void PrimaryAccountManager::OnSignoutDecisionReached(
           signin_metrics::SourceForRefreshTokenOperation::
               kPrimaryAccountManager_ClearAccount);
       break;
+#if !BUILDFLAG(IS_ANDROID)
     case RemoveAccountsOption::kKeepAllAccounts:
       if (previous_state.consent_level == signin::ConsentLevel::kSignin) {
         // Nothing to update as the primary account is already at kSignin
@@ -754,6 +763,7 @@ void PrimaryAccountManager::OnSignoutDecisionReached(
                                 /*consented_to_sync=*/false,
                                 scoped_pref_commit);
       break;
+#endif  // !BUILDFLAG(IS_ANDROID)
     case RemoveAccountsOption::kKeepAllAccountsAndClearPrimary:
       SetPrimaryAccountInternal(CoreAccountInfo(), /*consented_to_sync=*/false,
                                 scoped_pref_commit);
@@ -910,18 +920,9 @@ void PrimaryAccountManager::FirePrimaryAccountChanged(
     // anyone is notified, so observers don't see its values. Clearing runs pref
     // observers, which this scope also prevents from changing the primary
     // account.
-    switch (event_details.GetEventTypeFor(signin::ConsentLevel::kSignin)) {
-      case PrimaryAccountChangeEvent::Type::kNone:
-        break;
-      case PrimaryAccountChangeEvent::Type::kSet:
-        // A switch from another account is also reported as `kSet`.
-        if (!previous_state.primary_account.IsEmpty()) {
-          ClearPrefsMarkedForSignout(*client_->GetPrefs());
-        }
-        break;
-      case PrimaryAccountChangeEvent::Type::kCleared:
-        ClearPrefsMarkedForSignout(*client_->GetPrefs());
-        break;
+    if (event_details.GetEventTypeFor(signin::ConsentLevel::kSignin) ==
+        PrimaryAccountChangeEvent::Type::kCleared) {
+      ClearPrefsMarkedForSignout(*client_->GetPrefs());
     }
 
     client_->OnPrimaryAccountChanged(event_details);

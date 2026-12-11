@@ -813,7 +813,6 @@ source_set("browser_view") {
     "//chrome/browser/profiles:profile_manager",
     "//chrome/browser/profiles:profile_util",
     "//chrome/browser/sessions",
-    "//chrome/browser/sharing_hub",
     "//chrome/browser/signin",
     "//chrome/browser/sync",
     "//chrome/browser/themes",
@@ -858,7 +857,6 @@ source_set("browser_view") {
     "//chrome/browser/ui/page_action:icon_type",
     "//chrome/browser/ui/performance_controls",
     "//chrome/browser/ui/profiles",
-    "//chrome/browser/ui/sharing_hub",
     "//chrome/browser/ui/side_panel",
     "//chrome/browser/ui/side_panel:side_panel_views_dependent",
     "//chrome/browser/ui/signin",
@@ -910,7 +908,6 @@ source_set("browser_view") {
     "//chrome/browser/ui/views/profiles:profile_menu_coordinator",
     "//chrome/browser/ui/views/send_tab_to_self",
     "//chrome/browser/ui/views/sharing",
-    "//chrome/browser/ui/views/sharing_hub",
     "//chrome/browser/ui/views/side_panel",
     "//chrome/browser/ui/views/tab_contents",
     "//chrome/browser/ui/views/tabs:new_tab_button",
@@ -925,7 +922,6 @@ source_set("browser_view") {
     "//chrome/browser/ui/views/translate",
     "//chrome/browser/ui/views/user_education",
     "//chrome/browser/ui/views/web_apps/frame_toolbar:web_app_frame_toolbar_view",
-    "//chrome/browser/ui/waap:manager",
     "//chrome/browser/ui/waap:window_metrics_manager",
     "//chrome/browser/ui/web_applications",
     "//chrome/browser/ui/webui/top_chrome",
@@ -1008,6 +1004,7 @@ source_set("browser_view") {
       "//ash/public/cpp",
       "//chrome/browser/ash/boca/on_task",
       "//chrome/browser/lifetime",
+      "//chrome/browser/ui/chromeos/locked_state",
       "//chromeos/ui/base",
       "//chromeos/ui/frame",
       "//chromeos/ui/wm",
@@ -1400,6 +1397,8 @@ source_set("contents_web_view") {
     "//ui/views/controls/webview",
   ]
   deps = [
+    ":browser_widget",
+    ":multi_contents_background_view",
     ":safe_invoke",
     ":web_contents_close_handler",
     "//chrome/browser/ui/color:color_headers",
@@ -1410,6 +1409,7 @@ source_set("contents_web_view") {
     "//content/public/browser",
     "//skia:skia_core_public_headers",
     "//third_party/blink/public/common:headers",
+    "//ui/color",
     "//ui/color:color_headers",
     "//ui/compositor",
     "//ui/views",
@@ -1459,6 +1459,7 @@ source_set("multi_contents_view_drop_target_controller") {
     "//components/prefs",
     "//ui/base/interaction",
     "//ui/views",
+    "//url",
   ]
   deps = [
     "//base:i18n",
@@ -1467,10 +1468,15 @@ source_set("multi_contents_view_drop_target_controller") {
     "//chrome/browser/ui/views/tabs/dragging",
     "//chrome/common:constants",
     "//content/public/common",
+    "//extensions/buildflags",
     "//ui/base",
+    "//ui/base/clipboard:clipboard_types",
     "//ui/base/dragdrop:types",
     "//ui/compositor",
   ]
+  if (enable_extensions_core) {
+    deps += [ "//extensions/common:common_constants" ]
+  }
 }
 
 source_set("multi_contents_view_delegate") {
@@ -1493,7 +1499,6 @@ source_set("multi_contents_view_delegate") {
     "//components/split_tabs",
     "//components/tabs:public",
     "//content/public/browser",
-    "//content/public/common",
     "//ui/base",
     "//url",
   ]
@@ -1636,7 +1641,11 @@ source_set("contents_border_controller_impl") {
 
 source_set("multi_contents_background_view") {
   public = [ "multi_contents_background_view.h" ]
-  public_deps = [ "//ui/views" ]
+  public_deps = [
+    "//base:i18n",
+    "//ui/gfx/geometry",
+    "//ui/views",
+  ]
 }
 
 source_set("multi_contents_background_view_impl") {
@@ -1797,7 +1806,6 @@ if (is_win) {
       ":frame",
       ":minimize_button_metrics_win",
       ":safe_invoke",
-      "//chrome/app:chrome_dll_resources",
       "//chrome/app:command_ids",
       "//chrome/browser/themes",
       "//chrome/browser/ui:layout_constants",
@@ -2200,6 +2208,8 @@ source_set("unit_tests") {
     "//components/prefs",
     "//components/prefs:test_support",
     "//components/tab_groups",
+    "//extensions/buildflags",
+    "//ui/base/clipboard:clipboard_types",
     "//ui/gfx:test_support",
     "//ui/views",
     "//ui/views:test_support",
@@ -2258,10 +2268,12 @@ source_set("browser_tests") {
     ":browser_view_layout",
     ":browser_view_layout_delegate_impl",
     ":contents_separator",
+    ":contents_web_view",
     ":custom_corners_background",
     ":custom_floating_corner",
     ":horizontal_tab_strip_region_view",
     ":immersive_mode_controller_stub",
+    ":multi_contents_background_view",
     ":multi_contents_view",
     ":multi_contents_view_delegate",
     ":multi_contents_view_drop_target_controller",
@@ -2539,6 +2551,7 @@ source_set("interactive_ui_tests") {
     "//chrome/browser/ui/views/side_panel",
     "//chrome/browser/ui/views/tabs:new_tab_button",
     "//chrome/browser/ui/views/tabs/horizontal",
+    "//chrome/browser/ui/views/tabs/hovercard",
     "//chrome/browser/ui/views/test:test_support",
     "//chrome/browser/ui/views/toolbar:test_support",
     "//chrome/browser/ui/window_metadata",
@@ -2570,6 +2583,7 @@ source_set("interactive_ui_tests") {
     deps += [
       "//chrome/browser/ash/boca/on_task",
       "//chrome/browser/ui/chromeos/locked_state",
+      "//content/public/common",
     ]
   }
 
@@ -3300,6 +3314,7 @@ source_set("contents_container_view_impl") {
     ":contents_container_outline",
     ":contents_separator",
     ":contents_web_view",
+    ":multi_contents_background_view",
     ":multi_contents_view_mini_toolbar",
     ":scrim_view",
     ":top_container_view",
@@ -3371,6 +3386,7 @@ source_set("multi_contents_view_impl") {
     "//chrome/browser/ui:sad_tab",
     "//chrome/browser/ui:view_ids",
     "//chrome/browser/ui/color:color_headers",
+    "//chrome/browser/ui/fullscreen",
     "//chrome/browser/ui/read_anything:views",
     "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/browser/ui/views/new_tab_footer",
@@ -3426,7 +3442,9 @@ source_set("browser_widget") {
     "//build:buildflag_header_h",
     "//content/public/browser",
     "//ui/base",
+    "//ui/base/metadata",
     "//ui/base/mojom:ui_base_types",
+    "//ui/color",
     "//ui/views",
   ]
 }

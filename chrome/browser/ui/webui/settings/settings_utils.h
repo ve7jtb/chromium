@@ -14,6 +14,7 @@
 class GURL;
 class PrefService;
 class Profile;
+struct SyncStatusLabels;
 
 namespace content {
 class WebContents;
@@ -52,6 +53,48 @@ bool IsLocalNetworkAccessSettingEnabled();
 bool IsSmartCardReadersContentSettingEnabled(Profile* profile);
 #endif
 
+// Returns whether Settings shows the Intrusive ads site setting.
+bool IsAdsContentSettingEnabled();
+
+// Returns whether Settings shows the toggle on the Sound site setting that
+// lets Chrome choose when sites can play sound.
+bool IsBlockAutoplayContentSettingEnabled();
+
+// Returns whether Settings shows the Payment handlers site setting.
+bool IsPaymentHandlerContentSettingEnabled();
+
+// Returns whether Settings shows the Third-party sign-in site setting.
+bool IsFederatedIdentityApiContentSettingEnabled();
+
+// Returns whether Settings shows the site settings that need experimental web
+// platform features, such as Bluetooth scanning.
+bool AreExperimentalWebPlatformFeaturesEnabled();
+
+// Returns whether Settings shows the Bluetooth devices site setting.
+bool IsBluetoothDevicesContentSettingEnabled();
+
+// Returns whether Settings shows the Scrolling and zooming shared tabs site
+// setting.
+bool IsCapturedSurfaceControlContentSettingEnabled();
+
+// Returns whether Settings shows the Keyboard override site setting.
+bool IsKeyboardLockContentSettingEnabled();
+
+// Returns whether Settings shows the Web app installations site setting.
+bool IsWebAppInstallationContentSettingEnabled();
+
+#if BUILDFLAG(IS_CHROMEOS)
+// Returns whether Settings shows the Advanced printer features site setting to
+// `profile`, which must not be null. Only Isolated Web Apps can use advanced
+// printer features, so they must be enabled for `profile`.
+bool IsWebPrintingContentSettingEnabled(Profile* profile);
+#endif
+
+// Returns the string resource ID of the title Settings shows for the sensors
+// site setting, which depends on whether sites can use more than motion
+// sensors.
+int GetSensorsSiteSettingTitleId();
+
 // Returns whether Settings shows the "Allow Chrome sign-in" toggle to
 // `profile`. Only available on DICE platforms.
 bool IsSigninAvailable(const Profile* profile);
@@ -59,6 +102,17 @@ bool IsSigninAvailable(const Profile* profile);
 // Returns whether Settings shows the enterprise search aggregator suggestions
 // toggle to `profile`.
 bool ShouldShowSearchAggregatorSuggest(Profile* profile);
+
+// Returns the sync status labels used by People settings for `profile` (which
+// must not be null), applying the settings-specific handling of
+// `kSignInNeedsUpdate` when the user has not consented to Sync.
+SyncStatusLabels GetSyncStatusLabelsForPeopleSettings(Profile* profile);
+
+#if !BUILDFLAG(IS_CHROMEOS)
+// Returns whether Settings shows the "Create desktop shortcut" toggle to
+// `profile`.
+bool IsProfileShortcutSettingVisible(const Profile* profile);
+#endif
 
 // Invoke UI for network proxy settings.
 void ShowNetworkProxySettings(content::WebContents* web_contents);

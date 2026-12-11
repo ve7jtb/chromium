@@ -9,7 +9,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "components/metrics/cloned_install_detector.h"
 #include "components/metrics_services_manager/metrics_services_manager.h"
-#include "components/search_engines/search_engine_choice/search_engine_choice_utils.h"
+#include "components/search_engines/search_engine_choice/choice_completion_metadata_store.h"
 #include "components/variations/service/variations_service.h"
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -70,9 +70,6 @@ bool SearchEngineChoiceServiceClient::DoesChoicePredateDeviceRestore(
     // When a user opts out of UMA, the metrics system clears the pref tracking
     // when the clone detection happened. In this case we can't track the clone
     // status and we then can't use it to invalidate DSE choices.
-    // If that has been used in the first session after the one that detected
-    // the clone, the search engine choice invalidation would have been done
-    // already, and the absence of this timestamp is not an issue.
     return false;
   }
 

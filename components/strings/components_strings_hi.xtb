@@ -138,7 +138,6 @@
 <translation id="1227224963052638717">अज्ञात नीति.</translation>
 <translation id="1227677022489889280">माइग्रेट करने की वजह बताएं (ज़रूरी है)</translation>
 <translation id="1228893227497259893">गलत इकाई पहचानकर्ता</translation>
-<translation id="122989279399348496">साइन इन रहने पर, <ph name="DOMAIN" /> उन साइटों पर <ph name="EMAIL" /> की पुष्टि कर सकता है जिन पर यह सुविधा उपलब्ध है. इससे आपको अपना इनबॉक्स देखने की ज़रूरत नहीं पड़ेगी</translation>
 <translation id="1230244617745022071"><ph name="SOURCE" /> (अपने-आप पहचानी गई भाषा)</translation>
 <translation id="1232569758102978740">टाइटल रहित</translation>
 <translation id="1234539281285007945"><ph name="FIELD_1" /> में जानकारी भरना ज़रूरी है</translation>
@@ -204,7 +203,6 @@
           <ph name="LIST_ITEM" />आपको इंटरनेट सेवा देने वाली कंपनी
         <ph name="END_LIST" /></translation>
 <translation id="133753543318803399">जारी करने वाला देश</translation>
-<translation id="1337692097987160377">इस टैब को शेयर करें</translation>
 <translation id="1339601241726513588">नामांकन डोमेन:</translation>
 <translation id="1340482604681802745">पिकअप पता</translation>
 <translation id="1343830902827845050">Chrome में साइन इन करें</translation>
@@ -548,7 +546,6 @@
 <translation id="1919367280705858090">गड़बड़ी के किसी खास मैसेज से मदद पाना</translation>
 <translation id="1919526244108283799">400 x 600 मि॰मी॰</translation>
 <translation id="192020519938775529">{COUNT,plural, =0{कुछ नहीं}=1{1 साइट}one{# साइट}other{# साइट}}</translation>
-<translation id="192095259937375524">'इस टैब को शेयर करें' बटन, लिंक शेयर करके, क्यूआर कोड बनाकर, कास्ट करके, और अन्य विकल्पों की मदद से इस टैब को शेयर करने के लिए इसे चालू करें</translation>
 <translation id="1924727005275031552">नया</translation>
 <translation id="1927930548546198515">Chrome इस सुविधा को इस्तेमाल करने के आपके तरीके का रिकॉर्ड रखता है. जैसे, आपने क्या अनुरोध किया और सुझाव मिलने पर आपने उसे स्वीकार किया या अनदेखा किया</translation>
 <translation id="1932098463447129402">पहले नहीं</translation>
@@ -2914,6 +2911,7 @@
 <translation id="5841007907672481419"><ph name="TYPE_1" /> से</translation>
 <translation id="5843987376989109187">फ़िलहाल, यह सुविधा इस भाषा में उपलब्ध नहीं है.
     <ph name="BEGIN_LINK" />ज़्यादा जानें<ph name="END_LINK" /></translation>
+<translation id="5847430652732393677">आपका संगठन, नेटवर्क ट्रैफ़िक को मॉनिटर करता है</translation>
 <translation id="5848445080378515710">ऑर्डर की जांच करने के बाद, आपको अपने <ph name="BNPL_ISSUER_NAME" /> खाते में साइन इन करना होगा या एक नया खाता बनाना होगा. यह खाता, आपके Google Wallet से अपने-आप लिंक हो जाएगा.</translation>
 <translation id="5848916806551637625">Pix खाते को <ph name="ACCOUNT_EMAIL" /> से लिंक किया जाएगा. Pix कोड का पता लगाने की सुविधा बंद करने के लिए, <ph name="BEGIN_LINK1" />Chrome की सेटिंग<ph name="END_LINK1" /> पर जाएं.</translation>
 <translation id="5851548754964597211">टैब सूची</translation>
@@ -3342,6 +3340,7 @@
 <translation id="654687379535971584"><ph name="ORIGIN" /> - <ph name="DESTINATION" /></translation>
 <translation id="6547208576736763147">बाईं ओर ड्युएल पंच</translation>
 <translation id="6550245281449521513">माउस लॉक इस्तेमाल करने की अनुमति नहीं है</translation>
+<translation id="6550289909915742225">ऑफ़र और इनाम</translation>
 <translation id="6551737294564628267"><ph name="ATTRIBUTE_NAME" />, नया</translation>
 <translation id="6552244083450538912">आपकी गतिविधि इन्हें दिख सकती है: आपकी विज़िट की गई वेबसाइटें, आपका स्कूल या आपको नौकरी देने वाली कंपनी, और इंटरनेट सेवा देने वाली कंपनी</translation>
 <translation id="6552566579578780089">पेमेंट</translation>
@@ -3830,7 +3829,6 @@
 <translation id="7399616692258236448">आपने जिन साइटों को अनुमति दी है उन्हें छोड़कर, दूसरी सभी साइटों के लिए जगह की जानकारी के अनुरोध अपने-आप ब्लॉक हो जाते हैं</translation>
 <translation id="7400418766976504921">URL</translation>
 <translation id="7402375256128852434">हाल ही में खोले गए टैब जोड़ें</translation>
-<translation id="7403392780200267761">लिंक शेयर करके, क्यूआर कोड बनाकर, कास्ट करके, और अन्य विकल्पों की मदद से इस टैब को शेयर करें</translation>
 <translation id="7403591733719184120">आपका <ph name="DEVICE_NAME" /> प्रबंधित है</translation>
 <translation id="7404785524901232736">{NUM_SOURCES,plural, =1{सुझाव हटाया गया. आपका ओरिजनल सोर्स नहीं मिटाया जाएगा.}one{सुझाव हटाया गया. आपका ओरिजनल सोर्स नहीं मिटाया जाएगा.}other{सुझाव हटाया गया. आपके ओरिजनल सोर्स नहीं मिटाए जाएंगे.}}</translation>
 <translation id="7405878640835614059"><ph name="ENROLLMENT_DOMAIN" /> ने अन्य फ़ंक्शन के लिए ऐप्लिकेशन इंस्टॉल किए हैं. ऐप्लिकेशन आपका कुछ डेटा ऐक्सेस कर सकते हैं.</translation>
@@ -4634,6 +4632,7 @@
 <translation id="8755125092386286553">A4x9</translation>
 <translation id="875657606603537618">एम्बेड किया गया कॉन्टेंट</translation>
 <translation id="8757526089434340176">Google Pay ऑफ़र उपलब्ध है</translation>
+<translation id="8757610766390556726">ऑफ़र और इनाम की जानकारी भरें</translation>
 <translation id="8758529215314160755"><ph name="BEGIN_LINK" />Google खाते<ph name="END_LINK" /> <ph name="ACCOUNT" /> पर जाकर, अपना नाम बदला जा सकता है</translation>
 <translation id="8759274551635299824">इस कार्ड की अवधि खत्म हो चुकी है</translation>
 <translation id="87601671197631245">यह साइट एक पुराने सुरक्षा कॉन्फ़िगरेशन का इस्तेमाल करती है. इस वजह से, साइट पर भेजी जाने वाली आपकी जानकारी (उदाहरण के लिए, पासवर्ड, मैसेज या क्रेडिट कार्ड) को कोई और देख सकता है.</translation>
@@ -4784,7 +4783,6 @@
 <translation id="901834265349196618">ईमेल</translation>
 <translation id="90196294733273307">क्रेडिट कार्ड की जानकारी वाला डायलॉग बॉक्स दिखाया गया</translation>
 <translation id="9020742383383852663">ए8</translation>
-<translation id="9021429684248523859"><ph name="SHARE_THIS_PAGE_FOCUSED_FRIENDLY_MATCH_TEXT" />, लिंक शेयर करके, क्यूआर कोड बनाकर, कास्ट करके, और अन्य विकल्पों की मदद से इस टैब को शेयर करने के लिए, पहले Tab और फिर Enter दबाएं</translation>
 <translation id="902590795160480390">PDF लोड हो रहा है</translation>
 <translation id="9026253329950610248">Google Sites</translation>
 <translation id="9027020981272345766">Chrome Enterprise Core आज़माएं</translation>

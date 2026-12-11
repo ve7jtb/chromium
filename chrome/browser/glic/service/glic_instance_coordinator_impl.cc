@@ -333,7 +333,7 @@ void GlicInstanceCoordinatorImpl::OnProfileReadyStateChanged() {
   if (std::exchange(had_primary_account_, has_primary_account) &&
       !has_primary_account) {
     // Close all instances before any instance's
-    // GlicNoWebviewContentsManager::OnProfileReadyStateChanged() runs. Because
+    // GlicWebContentsManagerImpl::OnProfileReadyStateChanged() runs. Because
     // this coordinator registers on GlicEnabling before any instance is
     // created, removing instances here covers both sign-out paths:
     // ClearPrimaryAccount() revoking tokens (firing
@@ -741,6 +741,13 @@ void GlicInstanceCoordinatorImpl::Toggle(BrowserWindowInterface* browser,
                                          mojom::InvocationSource source) {
   if (!GlicEnabling::ShouldShowGlicButton(profile_)) {
     return;
+  }
+
+  // A toggle from the button or hotkey shows the user knows where Glic lives,
+  // even if it closes Glic. Toggles that open Glic reach the controller
+  // through OnInvoked().
+  if (wayfinding_controller_ && WouldToggleClose(browser)) {
+    wayfinding_controller_->OnToggleWhileShowing(source);
   }
 
   if (MaybeInvoke(browser, source)) {

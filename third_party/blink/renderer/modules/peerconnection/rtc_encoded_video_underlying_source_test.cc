@@ -9,10 +9,8 @@
 #include "base/run_loop.h"
 #include "base/task/thread_pool.h"
 #include "base/test/mock_callback.h"
-#include "base/test/scoped_feature_list.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
-#include "third_party/blink/public/common/features.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_promise_tester.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_testing.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_readable_stream_read_result.h"
@@ -32,6 +30,8 @@
 
 namespace blink {
 
+namespace {
+
 using webrtc::MockTransformableVideoFrame;
 
 class RTCEncodedVideoUnderlyingSourceTest : public testing::Test {
@@ -45,6 +45,8 @@ class RTCEncodedVideoUnderlyingSourceTest : public testing::Test {
   test::TaskEnvironment task_environment_;
   base::MockOnceClosure disconnect_callback_;
 };
+
+}  // namespace
 
 TEST_F(RTCEncodedVideoUnderlyingSourceTest,
        SourceDataFlowsThroughStreamAndCloses) {
@@ -104,21 +106,6 @@ TEST_F(RTCEncodedVideoUnderlyingSourceTest, QueuedFramesAreDroppedWhenOverflow) 
 }
 
 TEST_F(RTCEncodedVideoUnderlyingSourceTest, AvoidsLeaseOnMainThread) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(features::kWebRtcUseMediaThreadTypes);
-  V8TestingScope v8_scope;
-  ScriptState* script_state = v8_scope.GetScriptState();
-  auto* source = CreateSource(script_state);
-  ReadableStream::CreateWithCountQueueingStrategy(script_state, source, 0);
-
-  source->OnFrameFromSource(std::make_unique<MockTransformableVideoFrame>());
-  EXPECT_FALSE(source->GetRealmThreadTypeLeasedForTesting().has_value());
-}
-
-TEST_F(RTCEncodedVideoUnderlyingSourceTest,
-       AvoidsLeasesOnMainThreadWithFeatureDisabled) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndDisableFeature(features::kWebRtcUseMediaThreadTypes);
   V8TestingScope v8_scope;
   ScriptState* script_state = v8_scope.GetScriptState();
   auto* source = CreateSource(script_state);
@@ -129,8 +116,6 @@ TEST_F(RTCEncodedVideoUnderlyingSourceTest,
 }
 
 TEST_F(RTCEncodedVideoUnderlyingSourceTest, LeasesOnWorker) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(features::kWebRtcUseMediaThreadTypes);
   V8TestingScope v8_scope;
   ScriptState* script_state = v8_scope.GetScriptState();
   auto* source = CreateSource(script_state);
@@ -143,23 +128,7 @@ TEST_F(RTCEncodedVideoUnderlyingSourceTest, LeasesOnWorker) {
 }
 
 TEST_F(RTCEncodedVideoUnderlyingSourceTest,
-       AvoidsLeasesOnWorkerWithFeatureDisabled) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndDisableFeature(features::kWebRtcUseMediaThreadTypes);
-  V8TestingScope v8_scope;
-  ScriptState* script_state = v8_scope.GetScriptState();
-  auto* source = CreateSource(script_state);
-  source->SetRealmIsBoostableContextForTesting(true);
-  ReadableStream::CreateWithCountQueueingStrategy(script_state, source, 0);
-
-  source->OnFrameFromSource(std::make_unique<MockTransformableVideoFrame>());
-  EXPECT_FALSE(source->GetRealmThreadTypeLeasedForTesting().has_value());
-}
-
-TEST_F(RTCEncodedVideoUnderlyingSourceTest,
        ContextDestroyedCallsDisconnectCallback) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(features::kWebRtcUseMediaThreadTypes);
   Persistent<RTCEncodedVideoUnderlyingSource> source;
   {
     V8TestingScope v8_scope;

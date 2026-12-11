@@ -46,6 +46,11 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kAIPageContentIncludePopupWindows);
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(
     kAIPageContentMissingSubframesFailSilently);
 
+// Detaches the compositor input delegate and RenderFrameMetadataObserver
+// asynchronously when releasing a LayerTreeView without reattaching.
+BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(
+    kAsyncDetachInputDelegateOnDelayedRelease);
+
 // Avoids copying ResourceRequest::TrustedParams when possible.
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kAvoidTrustedParamsCopies);
 
@@ -111,6 +116,15 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kAllowURNsInIframes);
 
 #if BUILDFLAG(IS_ANDROID)
+// Caches Android system font fallback lookups by script/codepoint, style, and
+// locale to avoid repeated Skia font scans.
+BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kAndroidCharacterFallbackCache);
+// Maximum entries in the Android character fallback cache. Values <= 0 disable
+// caching; reaching the limit clears the cache wholesale.
+BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    int,
+    kAndroidCharacterFallbackCacheMaxEntries);
+
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kAndroidDesktopWebPrefsLargeDisplays);
 
 // If enabled, renders styling similar to Android native UI for spelling and
@@ -583,6 +597,10 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kGlobalPrivacyControlAlwaysSample);
 
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kGMSCoreEmoji);
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kGMSCoreEmojiCompatNone);
+
+BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    base::TimeDelta,
+    kHTMLParserOptimizeRenderBlockingParsingBudget);
 
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
     std::string,
@@ -1577,6 +1595,11 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(
 // simdutf.
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kSimdutfTextCodecUtf8Decode);
 
+// Skips pointer hit-testing for canceled non-hovering active touches when
+// pointer dispatch is suppressed and the hit-test target is not needed.
+BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(
+    kSkipHitTestForCanceledNonHoveringPointers);
+
 // When enabled, RemoteFrame::DidStopLoading() skips sending a redundant
 // RemoteFrameHost::CheckCompleted() IPC when the parent in the current renderer
 // process is also a RemoteFrame, walking ancestors in-process instead to notify
@@ -1737,6 +1760,13 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kUACHOverrideBlank);
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(
     kEmulateLoadStartedForInspectorOncePerResource);
 
+// Kill switch for unifying opaque-origin potential trustworthiness between
+// Blink and the browser process via
+// `blink::IsOriginOpaqueAndPotentiallyTrustworthy()`, and consulting
+// `has_potentially_trustworthy_unique_origin` in
+// `FrameTreeNode::AreAncestorsSecure()`.
+BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kUnifiedOpaqueOriginTrustworthiness);
+
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kUnloadBlocklisted);
 
 // When enabled, recompute the compositor's ManagedMemoryPolicy when the
@@ -1798,18 +1828,6 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kWebBluetoothCancelConnect);
 // WebRTC track source.
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kWebRtcUseCaptureBeginTimestamp);
 
-
-// Enables the use of specific thread types (kPresentation for video,
-// kInteractive for audio processing) for media tasks.
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kWebRtcUseMediaThreadTypes);
-
-// When enabled, the main thread's type is reduced from `kDisplayCritical` to
-// `kDefault` when WebRTC is in use within the renderer. This is a simple
-// workaround meant to be merged to higher channels while we're working on a
-// more refined solution. See crbug.com/1513904.
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(
-    kRendererMainIsDefaultThreadTypeForWebRTC);
-
 // This feature enables using Post-Quantum Crypto(PQC) for DTLS to improve
 // WebRTC's security.
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kWebRtcPqcForDtls);
@@ -1859,9 +1877,6 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(
 // Indicates that renderer is running on an Android XR (AR/VR) device.
 // Enables certain features which are not needed on other platforms.
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kXrDevice);
-
-// Enable the 'unframed' display override for IWAs. go/unframed-explainer-doc.
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kUnframedIwa);
 
 // When adding new features or constants for features, please keep the features
 // sorted by identifier name (e.g. `kAwesomeFeature`), and the constants for

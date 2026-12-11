@@ -74,6 +74,14 @@ class GlicSplitButtonDelegate
   // Update the secondary split button UI state.
   virtual void UpdateGlicSplitButtonUi(const GlicSplitButtonUiState& state);
 
+  // Whether the glic button can play the Wayfinding cue.
+  virtual bool CanPlayGlicWayfindingCue() const;
+  // Keeps the button's Gemini-open look while Wayfinding waits for its tip to
+  // decide.
+  virtual void SetHoldingGlicWayfindingOpenLook(bool hold);
+  // Briefly draws attention to the glic button.
+  virtual void PlayGlicWayfindingCue();
+
   // GlicActivityListBubbleControllerDelegate:
   void ShowActivityListBubble() override;
   void UpdateActivityListBubble() override;

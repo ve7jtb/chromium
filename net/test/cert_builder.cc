@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -1822,11 +1823,8 @@ std::vector<bssl::Subtree> MtcLogBuilder::GetLandmarkSubtrees() const {
   // so we don't need to be recalculated.
   std::vector<bssl::Subtree> result;
 
-  LogIndex prev_tree_size = landmarks_.front();
-  for (LogIndex tree_size : base::span(landmarks_).subspan(1u)) {
+  for (auto [prev_tree_size, tree_size] : std::views::pairwise(landmarks_)) {
     base::Extend(result, SubtreesForLandmarkRange(prev_tree_size, tree_size));
-
-    prev_tree_size = tree_size;
   }
 
   return result;
@@ -2105,6 +2103,22 @@ bssl::UniquePtr<CRYPTO_BUFFER> MtcLogBuilder::CreateStandaloneCertificateBuffer(
     return x509_util::CreateCryptoBuffer(*cert);
   }
   return nullptr;
+}
+
+bssl::UniquePtr<CRYPTO_BUFFER> MtcLogBuilder::CreateMtcCaCertificateBuffer(
+    const Cosigner* ca_cosigner) const {
+  bssl::SignatureAlgorithm sigalg = bssl::SignatureAlgorithm::kMldsa44;
+  std::vector<uint8_t> spki;
+  if (ca_cosigner) {
+    CHECK(ca_cosigner->id == ca_id_);
+    sigalg = ca_cosigner->signature_algorithm;
+    spki = ca_cosigner->key.ToSubjectPublicKeyInfo();
+  } else {
+    spki =
+        crypto::keypair::PrivateKey::GenerateMldsa44().ToSubjectPublicKeyInfo();
+  }
+  return EncodeChromeRootStoreMtcCaCertificate(ca_id_, sigalg, spki,
+                                               x509_util::GetBufferPool());
 }
 
 #if BUILDFLAG(CHROME_ROOT_STORE_SUPPORTED)

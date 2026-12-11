@@ -9,6 +9,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.AdditionalMatchers.aryEq;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -24,27 +25,36 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.Robolectric;
 import org.robolectric.annotation.Config;
 
+import org.chromium.base.ServiceLoaderUtil;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.UserActionTester;
-import org.chromium.chrome.browser.IntentHandler;
 import org.chromium.chrome.browser.IntentRecordingActivity;
 import org.chromium.chrome.browser.app.bookmarks.BookmarkActivity;
 import org.chromium.chrome.browser.app.bookmarks.BookmarkEditActivity;
 import org.chromium.chrome.browser.app.bookmarks.BookmarkFolderPickerActivity;
 import org.chromium.chrome.browser.app.tabmodel.AsyncTabParamsManagerSingleton;
+import org.chromium.chrome.browser.intents.BrowserIntentUtils;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileResolver;
 import org.chromium.chrome.browser.profiles.ProfileResolverJni;
 import org.chromium.chrome.browser.profiles.ProfileTokenUtils;
 import org.chromium.chrome.browser.tab.Tab;
+import org.chromium.chrome.browser.tab.TabLaunchType;
+import org.chromium.chrome.browser.tabmodel.AsyncTabCreationParams;
+import org.chromium.chrome.browser.tabmodel.AsyncTabLauncher;
+import org.chromium.chrome.browser.tabmodel.AsyncTabLauncherFactory;
 import org.chromium.components.bookmarks.BookmarkId;
 import org.chromium.components.bookmarks.BookmarkType;
+import org.chromium.components.prefs.PrefService;
+import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.ui.base.TestActivity;
 
 /** Unit tests for {@link BookmarkManagerOpener}. */
@@ -60,15 +70,22 @@ public class BookmarkManagerOpenerTest {
 
     @Mock private Tab mCurrentTab;
     @Mock private Profile mProfile;
+    @Mock private Profile mOriginalProfile;
     @Mock private ProfileResolver.Natives mProfileResolverNatives;
+    @Mock private AsyncTabLauncher mAsyncTabLauncher;
+    @Mock private AsyncTabLauncherFactory mAsyncTabLauncherFactory;
+
+    @Captor private ArgumentCaptor<AsyncTabCreationParams> mAsyncTabCreationParamsCaptor;
 
     private Activity mActivity;
     private final BookmarkManagerOpener mBookmarkManagerOpener = new BookmarkManagerOpenerImpl();
 
     @Before
     public void setUp() {
+        UserPrefs.setPrefServiceForTesting(mOriginalProfile, PrefService.createForTesting());
         ProfileResolverJni.setInstanceForTesting(mProfileResolverNatives);
         when(mProfileResolverNatives.tokenizeProfileToBytes(mProfile)).thenReturn(PROFILE_TOKEN);
+        doReturn(mOriginalProfile).when(mProfile).getOriginalProfile();
         mActivityScenarioRule.getScenario().onActivity(this::onActivity);
     }
 
@@ -91,7 +108,7 @@ public class BookmarkManagerOpenerTest {
 
     @Test
     public void testReopeningBookmarkManagerRecordsMetric() {
-        BookmarkUtils.setLastUsedUrl("https://test.com");
+        BookmarkUtils.setLastUsedUrl(mProfile, "https://test.com");
         UserActionTester userActionTester = new UserActionTester();
 
         mBookmarkManagerOpener.showBookmarkManager(
@@ -106,7 +123,7 @@ public class BookmarkManagerOpenerTest {
     public void testShowBookmarkManagerInTabPreservesParentTabAndFolder() {
         int parentTabId = 42;
         doReturn(parentTabId).when(mCurrentTab).getId();
-        BookmarkUtils.setLastUsedUrl("chrome-native://bookmarks/folder/3");
+        BookmarkUtils.setLastUsedUrl(mProfile, "chrome-native://bookmarks/folder/3");
         BookmarkManagerOpenerImpl opener = new BookmarkManagerOpenerImpl();
 
         opener.showBookmarkManager(mActivity, mCurrentTab, mProfile, /* folderId= */ null);
@@ -114,7 +131,8 @@ public class BookmarkManagerOpenerTest {
         assertNotNull(phoneIntent);
         assertEquals(
                 parentTabId,
-                phoneIntent.getIntExtra(IntentHandler.EXTRA_PARENT_TAB_ID, Tab.INVALID_TAB_ID));
+                phoneIntent.getIntExtra(
+                        BrowserIntentUtils.EXTRA_PARENT_TAB_ID, Tab.INVALID_TAB_ID));
 
         doReturn(true).when(mProfile).isOffTheRecord();
         IntentRecordingActivity bookmarkActivity = buildIntentRecordingActivity();
@@ -124,10 +142,11 @@ public class BookmarkManagerOpenerTest {
         assertEquals("chrome-native://bookmarks/folder/3", tabIntent.getDataString());
         assertEquals(
                 parentTabId,
-                tabIntent.getIntExtra(IntentHandler.EXTRA_PARENT_TAB_ID, Tab.INVALID_TAB_ID));
+                tabIntent.getIntExtra(BrowserIntentUtils.EXTRA_PARENT_TAB_ID, Tab.INVALID_TAB_ID));
         assertTrue(
                 tabIntent.getBooleanExtra(
-                        IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_TAB, /* defaultValue= */ false));
+                        BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB,
+                        /* defaultValue= */ false));
         assertEquals(mActivity.getComponentName(), tabIntent.getComponent());
     }
 
@@ -142,7 +161,8 @@ public class BookmarkManagerOpenerTest {
 
         Intent intent = getActivityStartedIntent(activity);
         assertEquals(activity.getComponentName(), intent.getComponent());
-        assertEquals(7, intent.getIntExtra(IntentHandler.EXTRA_PARENT_TAB_ID, Tab.INVALID_TAB_ID));
+        assertEquals(
+                7, intent.getIntExtra(BrowserIntentUtils.EXTRA_PARENT_TAB_ID, Tab.INVALID_TAB_ID));
     }
 
     @Test
@@ -155,7 +175,36 @@ public class BookmarkManagerOpenerTest {
 
         Intent intent = getActivityStartedIntent(activity);
         assertEquals(activity.getComponentName(), intent.getComponent());
-        assertEquals(Tab.INVALID_TAB_ID, intent.getIntExtra(IntentHandler.EXTRA_PARENT_TAB_ID, 0));
+        assertEquals(
+                Tab.INVALID_TAB_ID, intent.getIntExtra(BrowserIntentUtils.EXTRA_PARENT_TAB_ID, 0));
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    public void testShowBookmarkManagerOnTablet_delegatesToAsyncTabLauncherFactory() {
+        int parentTabId = 42;
+        doReturn(parentTabId).when(mCurrentTab).getId();
+        doReturn(true).when(mProfile).isOffTheRecord();
+        BookmarkUtils.setLastUsedUrl(mProfile, "chrome-native://bookmarks/folder/3");
+        when(mAsyncTabLauncherFactory.create(/* incognito= */ true, mActivity))
+                .thenReturn(mAsyncTabLauncher);
+        ServiceLoaderUtil.setInstanceForTesting(
+                AsyncTabLauncherFactory.class, mAsyncTabLauncherFactory);
+
+        mBookmarkManagerOpener.showBookmarkManager(
+                mActivity, mCurrentTab, mProfile, /* folderId= */ null);
+
+        verify(mAsyncTabLauncher)
+                .launchNewTab(
+                        mAsyncTabCreationParamsCaptor.capture(),
+                        eq(TabLaunchType.FROM_CHROME_UI),
+                        eq(parentTabId));
+        assertEquals(
+                "chrome-native://bookmarks/folder/3",
+                mAsyncTabCreationParamsCaptor.getValue().getLoadUrlParams().getUrl());
+        assertEquals(
+                mActivity.getComponentName(),
+                mAsyncTabCreationParamsCaptor.getValue().getComponentName());
     }
 
     @Test

@@ -6,8 +6,10 @@
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/views/examples/ax_example.h"
+#include "ui/views/examples/example_descriptor.h"
 #include "ui/views/examples/examples_exit_code.h"
 #include "ui/views/examples/examples_main_proc.h"
+#include "ui/views/examples/grit/views_examples_resources.h"
 
 namespace views::examples {
 
@@ -19,8 +21,9 @@ TEST(ExamplesTest, TestViewsExamplesLaunches) {
 }
 
 TEST(ExamplesTest, TestViewsExamplesLaunchesWithArgs) {
-  views::examples::ExampleVector examples;
-  examples.push_back(std::make_unique<AxExample>());
+  ExampleDescriptorVector examples;
+  examples.push_back(
+      MakeExampleDescriptor<AxExample>(IDS_ACCESSIBILITY_SELECT_LABEL));
   const ExamplesExitCode exit_code =
       ExamplesMainProc(/*under_test=*/true, std::move(examples));
   // Check the status of the Skia Gold comparison.

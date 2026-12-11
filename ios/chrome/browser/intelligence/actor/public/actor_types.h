@@ -117,7 +117,7 @@ struct ActionResult {
   ToolExecutionResult tool_result;
 };
 
-// Callback for when ActorTask/ActorEngine's `Act` finishes executing actions.
+// Callback for when `ActorEngine::Act()` finishes executing actions.
 using ActCallback = base::OnceCallback<void(std::vector<ActionResult>)>;
 
 // Returns the results reported for an `Act()` request rejected or aborted as a
@@ -162,6 +162,10 @@ struct PerformActionsResult {
   std::vector<std::unique_ptr<TabObservationResponse>> page_contexts;
 };
 
+// Returns a `PerformActionsResult` with a single `code` result, as built by
+// `MakeActionResults()`, and no page contexts.
+PerformActionsResult MakePerformActionsResult(mojom::ActionResultCode code);
+
 // Callback for when a set of actions finishes execution.
 using PerformActionsCallback = base::OnceCallback<void(PerformActionsResult)>;
 
@@ -188,9 +192,16 @@ struct ClarificationInterrupt {
   std::string message;
 };
 
+// Yields browser control to the user to complete a step manually and waits
+// until they hand control back.
+struct TakeoverInterrupt {
+  // Message explaining to the user what to do. Required.
+  std::string message;
+};
+
 // An interrupt; the alternative selects its type.
-using InterruptRequest =
-    std::variant<ConfirmationInterrupt, ClarificationInterrupt>;
+using InterruptRequest = std::
+    variant<ConfirmationInterrupt, ClarificationInterrupt, TakeoverInterrupt>;
 
 // How the user answered an interrupt.
 enum class InterruptResponse {
@@ -198,6 +209,8 @@ enum class InterruptResponse {
   kConfirmed,
   // The user answered a `ClarificationInterrupt`.
   kAnswered,
+  // The user completed a `TakeoverInterrupt` and gave control back.
+  kTakeoverCompleted,
   // The user paused and then resumed the task since the last reply, so the
   // interrupt went unanswered.
   kPausedAndResumed,
@@ -212,6 +225,8 @@ class InterruptReply {
   // Returns a reply for an answered `ClarificationInterrupt`. `answer` must
   // be non-empty.
   static InterruptReply Answered(std::string answer);
+  // Returns a reply for a completed `TakeoverInterrupt`.
+  static InterruptReply TakeoverCompleted();
   // Returns a reply indicating the user paused and resumed the task before
   // answering.
   static InterruptReply PausedAndResumed();
@@ -250,14 +265,6 @@ struct InterruptTaskResult {
   // controls no live tab.
   std::unique_ptr<TabObservationResponse> observation;
 };
-
-// Callback for a "tab observation" (nomenclature aligned with
-// `chrome/browser/actor`). Tab is equivalent to WebState and observation is
-// equivalent to a PageContext extraction. Not an "observing" pattern. In
-// practice, this is the completion callback executed after a rich actionable
-// mode PageContextWrapper extraction.
-using TabObservationCallback =
-    base::OnceCallback<void(PageContextWrapperCallbackResponse)>;
 
 // Callback invoked with the result of a navigation confirmation query (e.g.
 // from the server-side Origin Critic model). `permission_granted` is true

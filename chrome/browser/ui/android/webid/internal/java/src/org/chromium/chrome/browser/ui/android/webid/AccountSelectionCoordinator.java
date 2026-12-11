@@ -38,8 +38,12 @@ import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.IntentHandler;
 import org.chromium.chrome.browser.LaunchIntentDispatcher;
+import org.chromium.chrome.browser.browserservices.intents.BrowserServicesIntentDataProvider.IncognitoCctCallerId;
 import org.chromium.chrome.browser.customtabs.BaseCustomTabActivity;
+import org.chromium.chrome.browser.customtabs.IncognitoCustomTabIntentDataProvider;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.intents.BrowserIntentUtils;
+import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.ui.android.webid.data.Account;
 import org.chromium.chrome.browser.ui.android.webid.data.IdentityCredentialTokenError;
@@ -57,6 +61,7 @@ import org.chromium.content.webid.IdentityRequestDialogLinkType;
 import org.chromium.content_public.browser.ContentFeatureMap;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.content_public.common.ContentFeatures;
+import org.chromium.ui.base.PageTransition;
 import org.chromium.ui.base.WindowAndroid;
 import org.chromium.ui.base.WindowAndroid.ActivityStateObserver;
 import org.chromium.ui.modelutil.LayoutViewBuilder;
@@ -126,6 +131,11 @@ public class AccountSelectionCoordinator
     private AccountSelectionMediator mMediator;
     private @Nullable WeakReference<AccountSelectionComponent> mPopupComponent;
     private @Nullable WeakReference<AccountSelectionComponent.Delegate> mOpenerDelegate;
+    // The FedCM ID of the latest custom tab opened by `showModalDialog()`, or -1 if none.
+    private int mLatestModalDialogFedCmId = -1;
+    // Whether this observes the activity state of `mWindowAndroid`, which it does while a custom
+    // tab that it opened may be shown.
+    private boolean mIsObservingActivityState;
 
     public AccountSelectionCoordinator(
             Tab tab,
@@ -145,10 +155,14 @@ public class AccountSelectionCoordinator
         int fedcmId = getFedCmId();
         if (fedcmId == -1) return;
         mOpenerDelegate = sFedCMDelegateMap.remove(fedcmId);
-        if (mOpenerDelegate == null || mOpenerDelegate.get() == null) {
+        AccountSelectionComponent.Delegate openerDelegate =
+                mOpenerDelegate != null ? mOpenerDelegate.get() : null;
+        if (openerDelegate == null) {
             return;
         }
-        mOpenerDelegate.get().setPopupComponent(this);
+        openerDelegate.setPopupComponent(this);
+        // This lets the opener tie this custom tab to the request that opened it.
+        openerDelegate.onModalDialogAssociated(assertNonNull(mTab.getWebContents()));
     }
 
     /**
@@ -348,8 +362,12 @@ public class AccountSelectionCoordinator
     @Override
     public void close() {
         mMediator.close();
-        // If this is the opener (not the popup), we only need to close the mediator.
+        // If this is the opener (not the popup), its request has ended, so a custom tab that it
+        // opened can no longer be associated with it, and it no longer needs the activity state.
         if (mOpenerDelegate == null) {
+            sFedCMDelegateMap.remove(mLatestModalDialogFedCmId);
+            mLatestModalDialogFedCmId = -1;
+            stopObservingActivityState();
             return;
         }
         // This is the popup, so we also need to finish the CCT activity.
@@ -390,6 +408,11 @@ public class AccountSelectionCoordinator
         if (GURL.isEmptyOrInvalid(url) || !UrlUtilities.isHttpOrHttps(url)) {
             return null;
         }
+        // The native counterpart only keeps the callback of the latest call to tie a custom tab to
+        // the request, so a custom tab opened by an earlier call can no longer be associated with
+        // this object.
+        sFedCMDelegateMap.remove(mLatestModalDialogFedCmId);
+        mLatestModalDialogFedCmId = -1;
         if (ContentFeatureMap.isEnabled(ContentFeatures.FED_CM_NATIVE_ID_PS)) {
             Intent intent = new Intent(Intent.ACTION_VIEW);
             intent.addCategory(Intent.CATEGORY_BROWSABLE);
@@ -413,6 +436,14 @@ public class AccountSelectionCoordinator
     }
 
     private void launchCct(GURL url) {
+        Profile profile = mTab.getProfile();
+        if (profile.isOffTheRecord() && !profile.isPrimaryOtrProfile()) {
+            // Non-primary OTR profiles (e.g. Ephemeral Custom Tabs) cannot share their profile
+            // with a newly launched Custom Tab. Dismiss so the FedCM request does not hang.
+            mMediator.onDismissed(IdentityRequestDialogDismissReason.OTHER);
+            return;
+        }
+
         Context context = mWindowAndroid.getContext().get();
         if (context == null) {
             return;
@@ -433,15 +464,23 @@ public class AccountSelectionCoordinator
                         context, customTabIntent.intent);
         intent.setPackage(context.getPackageName());
         intent.putExtra(Browser.EXTRA_APPLICATION_ID, context.getPackageName());
+        // Keep `PageTransition.LINK`, the core type Custom Tabs use, but drop the `FROM_API` they
+        // add by default, assuming that another app chose the URL. Here, the identity provider did.
+        intent.putExtra(BrowserIntentUtils.EXTRA_PAGE_TRANSITION_TYPE, PageTransition.LINK);
         assert context instanceof Activity;
         // Set a new FedCM ID, and store it.
-        int fedcmId = generatedFedCmId();
+        mLatestModalDialogFedCmId = generatedFedCmId();
         sFedCMDelegateMap.put(
-                fedcmId, new WeakReference<AccountSelectionComponent.Delegate>(mDelegate));
-        intent.putExtra(IntentHandler.EXTRA_FEDCM_ID, fedcmId);
+                mLatestModalDialogFedCmId,
+                new WeakReference<AccountSelectionComponent.Delegate>(mDelegate));
+        intent.putExtra(IntentHandler.EXTRA_FEDCM_ID, mLatestModalDialogFedCmId);
+        if (profile.isOffTheRecord()) {
+            IncognitoCustomTabIntentDataProvider.addIncognitoExtrasForChromeFeatures(
+                    intent, IncognitoCctCallerId.FEDCM);
+        }
         IntentUtils.addTrustedIntentExtras(intent);
 
-        mWindowAndroid.addActivityStateObserver(this);
+        startObservingActivityState();
         context.startActivity(intent);
         mMediator.onModalDialogOpened();
     }
@@ -460,7 +499,7 @@ public class AccountSelectionCoordinator
         // When the opener is notified that the CCT is about to be closed, we call
         // removeActivityStateObserver() so that we do not invoke onModalDialogClosedByUser() once
         // the activity is resumed.
-        mWindowAndroid.removeActivityStateObserver(this);
+        stopObservingActivityState();
         mMediator.onModalDialogClosed();
     }
 
@@ -492,7 +531,7 @@ public class AccountSelectionCoordinator
         // CCT is opened (which register this as an observer), and then the CCT is
         // closed such that this is resumed. This method would then be invoked on the CCT opener's
         // object.
-        mWindowAndroid.removeActivityStateObserver(this);
+        stopObservingActivityState();
         mMediator.onModalDialogClosedByUser();
     }
 
@@ -502,6 +541,20 @@ public class AccountSelectionCoordinator
         // shown, so we can just unconditionally record this histogram.
         RecordHistogram.recordBooleanHistogram(
                 "Blink.FedCm.Android.ActivityDestroyedWhileCctShown", true);
+    }
+
+    private void startObservingActivityState() {
+        // `addActivityStateObserver()` asserts that this isn't an observer yet.
+        if (mIsObservingActivityState) return;
+        mIsObservingActivityState = true;
+        mWindowAndroid.addActivityStateObserver(this);
+    }
+
+    private void stopObservingActivityState() {
+        // `removeActivityStateObserver()` asserts that this is an observer.
+        if (!mIsObservingActivityState) return;
+        mIsObservingActivityState = false;
+        mWindowAndroid.removeActivityStateObserver(this);
     }
 
     @VisibleForTesting

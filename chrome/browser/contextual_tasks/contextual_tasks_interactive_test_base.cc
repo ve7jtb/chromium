@@ -173,7 +173,6 @@ ContextualTasksInteractiveTestBase::GetDefaultEnabledFeatures() {
       {lens::features::kLensOverlay, {}},
       {lens::features::kLensOverlayContextualSearchbox,
        {{"use-pdfs-as-context", "true"}, {"auto-focus-searchbox", "false"}}},
-      {lens::features::kLensOverlayTranslateButton, {}},
       {media::kContextMenuSearchForVideoFrame, {}},
   };
 }
@@ -323,7 +322,7 @@ std::unique_ptr<KeyedService>
 ContextualTasksInteractiveTestBase::BuildMockAimServiceInstance(
     content::BrowserContext* context) {
   Profile* profile = Profile::FromBrowserContext(context);
-  auto mock = std::make_unique<MockAimEligibilityService>(
+  auto mock = std::make_unique<testing::NiceMock<MockAimEligibilityService>>(
       CHECK_DEREF(profile->GetPrefs()), /*template_url_service=*/nullptr,
       /*url_loader_factory=*/nullptr,
       IdentityManagerFactory::GetForProfile(profile));

@@ -6,6 +6,7 @@
 #define CC_METRICS_SCROLL_JANK_V4_FRAME_H_
 
 #include <concepts>
+#include <optional>
 #include <ostream>
 #include <variant>
 
@@ -98,15 +99,47 @@ struct CC_EXPORT ScrollJankV4Frame {
     class CC_EXPORT ScrollUpdates {
      public:
       // Real scroll updates which originated from hardware/OS.
-      struct CC_EXPORT Real {
-        base::TimeTicks first_input_generation_ts;
-        base::TimeTicks last_input_generation_ts;
-        bool has_inertial_input;
-        float total_raw_delta_pixels;
-        float max_abs_inertial_raw_delta_pixels;
-        std::optional<EventMetrics::TraceId> first_input_trace_id;
+      class CC_EXPORT Real {
+       public:
+        // Must satisfy `first_input_generation_ts <= last_input_generation_ts`.
+        // `max_abs_inertial_raw_delta_pixels`, when present, must be
+        // non-negative.
+        Real(base::TimeTicks first_input_generation_ts,
+             base::TimeTicks last_input_generation_ts,
+             float total_raw_delta_pixels = 0.0f,
+             std::optional<float> max_abs_inertial_raw_delta_pixels =
+                 std::nullopt,
+             std::optional<EventMetrics::TraceId> first_input_trace_id =
+                 std::nullopt);
 
         bool operator==(const Real&) const = default;
+
+        base::TimeTicks first_input_generation_ts() const {
+          return first_input_generation_ts_;
+        }
+        base::TimeTicks last_input_generation_ts() const {
+          return last_input_generation_ts_;
+        }
+        float total_raw_delta_pixels() const { return total_raw_delta_pixels_; }
+        std::optional<float> max_abs_inertial_raw_delta_pixels() const {
+          return max_abs_inertial_raw_delta_pixels_;
+        }
+        std::optional<EventMetrics::TraceId> first_input_trace_id() const {
+          return first_input_trace_id_;
+        }
+        bool has_inertial_input() const {
+          return max_abs_inertial_raw_delta_pixels_.has_value();
+        }
+
+       private:
+        base::TimeTicks first_input_generation_ts_;
+        base::TimeTicks last_input_generation_ts_;
+        float total_raw_delta_pixels_;
+        // Maximum absolute raw delta of all real inertial scroll updates in
+        // this frame. Empty iff there were no real inertial scroll updates.
+        // Always non-negative when present.
+        std::optional<float> max_abs_inertial_raw_delta_pixels_;
+        std::optional<EventMetrics::TraceId> first_input_trace_id_;
       };
 
       // Synthetic scroll updates which were predicted by Chrome.
@@ -192,7 +225,8 @@ template <typename T>
                    ScrollJankV4Frame::Stage::ScrollUpdates::Real,
                    ScrollJankV4Frame::Stage::ScrollUpdates::Synthetic,
                    EventMetrics::TraceId,
-                   base::TimeDelta>
+                   base::TimeDelta,
+                   float>
 inline std::ostream& operator<<(std::ostream& os,
                                 const std::optional<T>& value) {
   if (value.has_value()) {
@@ -234,15 +268,14 @@ inline std::ostream& operator<<(
     std::ostream& os,
     const ScrollJankV4Frame::Stage::ScrollUpdates::Real& real_updates) {
   return os << "Real{first_input_generation_ts: "
-            << real_updates.first_input_generation_ts
+            << real_updates.first_input_generation_ts()
             << ", last_input_generation_ts: "
-            << real_updates.last_input_generation_ts
-            << ", has_inertial_input: " << real_updates.has_inertial_input
+            << real_updates.last_input_generation_ts()
             << ", total_raw_delta_pixels: "
-            << real_updates.total_raw_delta_pixels
+            << real_updates.total_raw_delta_pixels()
             << ", max_abs_inertial_raw_delta_pixels: "
-            << real_updates.max_abs_inertial_raw_delta_pixels
-            << ", first_input_trace_id: " << real_updates.first_input_trace_id
+            << real_updates.max_abs_inertial_raw_delta_pixels()
+            << ", first_input_trace_id: " << real_updates.first_input_trace_id()
             << "}";
 }
 

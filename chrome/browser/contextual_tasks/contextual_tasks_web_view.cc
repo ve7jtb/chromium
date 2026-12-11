@@ -4,6 +4,7 @@
 
 #include "chrome/browser/contextual_tasks/contextual_tasks_web_view.h"
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -14,7 +15,6 @@
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
-#include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/contextual_search/contextual_search_web_contents_helper.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_panel_controller.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_permission_controller.h"
@@ -27,21 +27,21 @@
 #include "chrome/browser/file_select_helper.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/sessions/session_tab_helper_factory.h"
 #include "chrome/browser/tab_list/constants.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
-#include "chrome/browser/ui/accelerator_table.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/lens/lens_search_controller.h"
 #include "chrome/browser/ui/views/infobars/infobar_container_view.h"
 #include "chrome/browser/ui/views/side_panel/side_panel.h"
+#include "chrome/browser/ui/views/side_panel/side_panel_zoom_helper.h"
 #include "chrome/browser/ui/webui/webui_embedding_context.h"
 #include "chrome/common/webui_url_constants.h"
 #include "components/browser_apis/ui_controllers/toolbar/toolbar_ui_api_data_model.mojom.h"
 #include "components/contextual_tasks/public/contextual_task.h"
 #include "components/contextual_tasks/public/features.h"
 #include "components/infobars/content/content_infobar_manager.h"
-#include "components/input/native_web_keyboard_event.h"
 #include "components/lens/lens_overlay_dismissal_source.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/web_modal/web_contents_modal_dialog_manager.h"
@@ -53,6 +53,7 @@
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/page_zoom.h"
 #include "extensions/browser/view_type_utils.h"
@@ -60,13 +61,13 @@
 #include "net/base/url_util.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
+#include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/accelerators/accelerator.h"
 #include "ui/base/base_window.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/mojom/window_open_disposition.mojom.h"
-#include "ui/content_accelerators/accelerator_util.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/views/accessibility/view_accessibility.h"
@@ -127,34 +128,6 @@ void UpdateToolbarStateForUrl(content::WebContents* wc,
   toolbar_ui->SetThreadTitle(ResolveToolbarThreadTitle(wc, url, is_ai_url));
 }
 
-// Returns the zoom change that the browser's accelerator table binds to
-// `event`, or std::nullopt if `event` is not a zoom accelerator.
-std::optional<content::PageZoom> GetPageZoomForKeyboardEvent(
-    const input::NativeWebKeyboardEvent& event) {
-  if (event.GetType() != blink::WebInputEvent::Type::kRawKeyDown) {
-    return std::nullopt;
-  }
-  const ui::Accelerator accelerator =
-      ui::GetAcceleratorFromNativeWebKeyboardEvent(event);
-  for (const AcceleratorMapping& mapping : GetAcceleratorList()) {
-    if (mapping.keycode != accelerator.key_code() ||
-        mapping.modifiers != accelerator.modifiers()) {
-      continue;
-    }
-    switch (mapping.command_id) {
-      case IDC_ZOOM_PLUS:
-        return content::PAGE_ZOOM_IN;
-      case IDC_ZOOM_MINUS:
-        return content::PAGE_ZOOM_OUT;
-      case IDC_ZOOM_NORMAL:
-        return content::PAGE_ZOOM_RESET;
-      default:
-        return std::nullopt;
-    }
-  }
-  return std::nullopt;
-}
-
 }  // namespace
 
 // Hosts the WebUI header toolbar (`chrome://contextual-tasks-toolbar`) rendered
@@ -213,7 +186,7 @@ class ContextualTasksWebView::ToolbarPaneView
  public:
   ToolbarPaneView() {
     SetLayoutManager(std::make_unique<views::FillLayout>());
-    SetPreferredSize(gfx::Size(0, 46));
+    SetPreferredSize(gfx::Size(0, ContextualTasksWebView::kToolbarHeight));
   }
   ToolbarPaneView(const ToolbarPaneView&) = delete;
   ToolbarPaneView& operator=(const ToolbarPaneView&) = delete;
@@ -346,6 +319,10 @@ ContextualTasksWebView::ContextualTasksWebView(
 
     content_web_view_ = content_container->AddChildView(
         std::make_unique<views::WebView>(browser_window->GetProfile()));
+    // The browser's zoom commands act on the side panel contents while they
+    // have focus. Without the rearchitecture the contents are a WebUI whose
+    // zoom is disabled.
+    content_web_view_->SetProperty(kSidePanelZoomableWebViewKey, true);
 
     scrim_view_ = content_container->AddChildView(
         std::make_unique<ContextualTasksScrimView>(
@@ -424,15 +401,19 @@ void ContextualTasksWebView::SetWebContents(content::WebContents* wc) {
       browser_window_ && browser_window_->GetProfile()) {
     ConfigureWebContentsBackground(wc, browser_window_->GetProfile());
   }
+  if (IsContextualTasksSidePanelRearchitectureEnabled() && wc) {
+    // `WebContents` created for the side panel never go through
+    // `TabHelpers::AttachTabHelpers()`, so attach the `ZoomController` that
+    // the browser's zoom commands and `ContentsZoomChange()` zoom through. The
+    // side panel starts following the zoom of `wc` once it is set on
+    // `content_web_view_`, so the `ZoomController` has to exist by then.
+    zoom::ZoomController::CreateForWebContents(wc);
+  }
   content_web_view_->SetWebContents(wc);
 
   if (IsContextualTasksSidePanelRearchitectureEnabled()) {
     if (wc) {
       infobars::ContentInfoBarManager::CreateForWebContents(wc);
-      // `WebContents` created for the side panel never go through
-      // `TabHelpers::AttachTabHelpers()`, so attach the `ZoomController` that
-      // `HandleKeyboardEvent()` and `ContentsZoomChange()` zoom through.
-      zoom::ZoomController::CreateForWebContents(wc);
     }
     if (infobar_container_) {
       infobar_container_->ChangeInfoBarManager(
@@ -463,7 +444,8 @@ void ContextualTasksWebView::SetWebContents(content::WebContents* wc) {
           if (is_waiting) {
             should_show_ghost_loader = true;
           } else if (is_loading) {
-            if (!url.is_empty() && !url.IsAboutBlank() && !is_ai) {
+            if (!url.is_empty() && !url.IsAboutBlank() && !is_ai &&
+                ui_service->CanUrlCommitInSidePanel(url)) {
               should_show_ghost_loader = true;
             }
           }
@@ -540,13 +522,25 @@ void ContextualTasksWebView::AnnounceAlert(const std::u16string& text) {
 
 void ContextualTasksWebView::AddedToWidget() {
   has_attached_to_widget_ = true;
-  if (content_web_view_ && content_web_view_->web_contents()) {
+  // Skip visibility updates during `WebContents` teardown to avoid re-entering
+  // observers on a dying view.
+  if (content_web_view_ && content_web_view_->web_contents() &&
+      !content_web_view_->web_contents()->IsBeingDestroyed()) {
     content_web_view_->web_contents()->WasShown();
   }
   if (pending_alert_.has_value() && toolbar_web_view_ &&
       toolbar_web_view_->GetWidget()) {
     std::u16string alert = *std::exchange(pending_alert_, std::nullopt);
     toolbar_web_view_->GetViewAccessibility().AnnounceAlert(alert);
+  }
+}
+
+void ContextualTasksWebView::RemovedFromWidget() {
+  // Hide the cached `WebContents` when detached from the widget (for example,
+  // when another side panel entry replaces Contextual Tasks).
+  if (content_web_view_ && content_web_view_->web_contents() &&
+      !content_web_view_->web_contents()->IsBeingDestroyed()) {
+    content_web_view_->web_contents()->WasHidden();
   }
 }
 
@@ -593,23 +587,7 @@ void ContextualTasksWebView::DidStartNavigation(
   }
   ignore_next_stop_loading_for_about_blank_ = false;
 
-  bool is_ai_url = false;
-  if (browser_window_ && browser_window_->GetProfile()) {
-    auto* ui_service = ContextualTasksUiServiceFactory::GetForBrowserContext(
-        browser_window_->GetProfile());
-    if (ui_service && ui_service->IsAiUrl(url)) {
-      is_ai_url = true;
-    }
-  }
-
-  if (is_ai_url) {
-    SetGhostLoaderVisible(false);
-  } else {
-    SetGhostLoaderVisible(true);
-    if (auto* toolbar_ui = GetToolbarUI()) {
-      toolbar_ui->SetIsAiPage(false);
-    }
-  }
+  UpdateGhostLoaderForPendingNavigation(url);
 }
 
 void ContextualTasksWebView::DidRedirectNavigation(
@@ -624,23 +602,7 @@ void ContextualTasksWebView::DidRedirectNavigation(
     return;
   }
 
-  bool is_ai_url = false;
-  if (browser_window_ && browser_window_->GetProfile()) {
-    auto* ui_service = ContextualTasksUiServiceFactory::GetForBrowserContext(
-        browser_window_->GetProfile());
-    if (ui_service && ui_service->IsAiUrl(url)) {
-      is_ai_url = true;
-    }
-  }
-
-  if (is_ai_url) {
-    SetGhostLoaderVisible(false);
-  } else {
-    SetGhostLoaderVisible(true);
-    if (auto* toolbar_ui = GetToolbarUI()) {
-      toolbar_ui->SetIsAiPage(false);
-    }
-  }
+  UpdateGhostLoaderForPendingNavigation(url);
 }
 
 void ContextualTasksWebView::DidFinishNavigation(
@@ -741,26 +703,6 @@ void ContextualTasksWebView::DidStopLoading() {
   SetGhostLoaderVisible(false);
 }
 
-bool ContextualTasksWebView::HandleKeyboardEvent(
-    content::WebContents* source,
-    const input::NativeWebKeyboardEvent& event) {
-  // The browser's zoom commands always act on the active tab, so zoom the side
-  // panel contents here, before the accelerator reaches the browser, when they
-  // are what the user is interacting with.
-  // TODO(b/547282732): Support macOS, where accelerators that use a modifier
-  // key are dispatched to the main menu before reaching the `WebContents`.
-  if (IsContextualTasksSidePanelRearchitectureEnabled() &&
-      source == web_contents()) {
-    if (const std::optional<content::PageZoom> zoom =
-            GetPageZoomForKeyboardEvent(event)) {
-      zoom::PageZoom::Zoom(source, *zoom);
-      return true;
-    }
-  }
-  return views::WebContentsDelegateViews<
-      ContextualTasksWebView>::HandleKeyboardEvent(source, event);
-}
-
 void ContextualTasksWebView::ContentsZoomChange(bool zoom_in) {
   if (!IsContextualTasksSidePanelRearchitectureEnabled() || !web_contents()) {
     return;
@@ -773,6 +715,16 @@ void ContextualTasksWebView::RequestMediaAccessPermission(
     content::WebContents* web_contents,
     const content::MediaStreamRequest& request,
     content::MediaResponseCallback callback) {
+  // Reject media capture requests immediately while the side panel is hidden or
+  // inactive, using a non-permission-denied error so
+  // `PageSpecificContentSettings` does not mark the origin as user-blocked.
+  if (!IsMediaAccessAllowed(web_contents)) {
+    std::move(callback).Run(
+        blink::mojom::StreamDevicesSet(),
+        blink::mojom::MediaStreamRequestResult::INVALID_STATE,
+        /*ui=*/nullptr);
+    return;
+  }
   // Handle the media access requests for voice search by routing them through
   // `MediaCaptureDevicesDispatcher`.
   MediaCaptureDevicesDispatcher::GetInstance()->ProcessMediaAccessRequest(
@@ -916,6 +868,63 @@ content::WebContents* ContextualTasksWebView::OpenURLFromTab(
     return new_contents;
   }
   return nullptr;
+}
+
+content::WebContents* ContextualTasksWebView::AddNewContents(
+    content::WebContents* source,
+    std::unique_ptr<content::WebContents> new_contents,
+    const GURL& target_url,
+    ui::mojom::WindowOpenDisposition disposition,
+    const blink::mojom::WindowFeatures& window_features,
+    bool user_gesture,
+    bool* was_blocked) {
+  auto reject = [&]() -> content::WebContents* {
+    if (was_blocked) {
+      *was_blocked = true;
+    }
+    return nullptr;
+  };
+
+  if (!IsContextualTasksSidePanelAllowWindowOpenEnabled() || !source ||
+      source != web_contents() || !new_contents ||
+      source->GetVisibility() == content::Visibility::HIDDEN ||
+      disposition == ui::mojom::WindowOpenDisposition::kNewPictureInPicture ||
+      !ContextualTasksUiService::IsAllowedWindowOpenTargetUrl(target_url) ||
+      !browser_window_) {
+    return reject();
+  }
+
+  tabs::TabInterface* active_tab = browser_window_->GetActiveTabInterface();
+  content::WebContents* tab_contents =
+      active_tab ? active_tab->GetContents() : nullptr;
+  if (!tab_contents || !tab_contents->GetDelegate()) {
+    return reject();
+  }
+
+  // Only pre-associate tab dispositions that open in this browser window so
+  // activating the new tab keeps the side panel open; popups and separate
+  // windows do not host the side panel.
+  const bool opens_in_tab_strip =
+      disposition == ui::mojom::WindowOpenDisposition::kNewForegroundTab ||
+      disposition == ui::mojom::WindowOpenDisposition::kNewBackgroundTab;
+  if (opens_in_tab_strip &&
+      new_contents->GetBrowserContext() == source->GetBrowserContext()) {
+    auto* ui_service = ContextualTasksUiServiceFactory::GetForBrowserContext(
+        source->GetBrowserContext());
+    auto* controller = ContextualTasksPanelController::From(browser_window_);
+    if (ui_service && controller) {
+      if (std::optional<ContextualTask> current_task =
+              controller->GetCurrentTask()) {
+        CreateSessionServiceTabHelper(new_contents.get());
+        ui_service->AssociateWebContentsToTask(new_contents.get(),
+                                               current_task->GetTaskId());
+      }
+    }
+  }
+
+  return tab_contents->GetDelegate()->AddNewContents(
+      tab_contents, std::move(new_contents), target_url, disposition,
+      window_features, user_gesture, was_blocked);
 }
 
 void ContextualTasksWebView::RunFileChooser(
@@ -1120,6 +1129,27 @@ void ContextualTasksWebView::UpdateScrimVisibility() {
   scrim_view_->SetVisible(is_ghost_loader_visible_);
 }
 
+void ContextualTasksWebView::UpdateGhostLoaderForPendingNavigation(
+    const GURL& url) {
+  if (!browser_window_ || !browser_window_->GetProfile()) {
+    return;
+  }
+  auto* ui_service = ContextualTasksUiServiceFactory::GetForBrowserContext(
+      browser_window_->GetProfile());
+  if (!ui_service) {
+    return;
+  }
+
+  if (ui_service->IsAiUrl(url)) {
+    SetGhostLoaderVisible(false);
+  } else if (ui_service->CanUrlCommitInSidePanel(url)) {
+    SetGhostLoaderVisible(true);
+    if (auto* toolbar_ui = GetToolbarUI()) {
+      toolbar_ui->SetIsAiPage(false);
+    }
+  }
+}
+
 bool ContextualTasksWebView::ConsumeUserActivation(
     content::RenderFrameHost* source_rfh) {
   if (!source_rfh) {
@@ -1140,6 +1170,13 @@ bool ContextualTasksWebView::ConsumeUserActivation(
   }
   last_consumed_interaction_time_ = interaction_time;
   return true;
+}
+
+bool ContextualTasksWebView::IsMediaAccessAllowed(
+    content::WebContents* web_contents) const {
+  return GetWidget() != nullptr &&
+         ContextualTasksPermissionController::IsMediaAccessAllowed(
+             browser_window_, web_contents);
 }
 
 BEGIN_METADATA(ContextualTasksWebView)

@@ -10,6 +10,7 @@
 namespace ntp_modules {
 
 inline constexpr char kAllModulesId[] = "all";
+inline constexpr char kChromeShortcutsModuleId[] = "chrome_shortcuts";
 inline constexpr char kDriveModuleId[] = "drive";
 inline constexpr char kDummyModuleId[] = "dummy";
 inline constexpr char kGoogleCalendarModuleId[] = "google_calendar";
@@ -19,6 +20,7 @@ inline constexpr char kMicrosoftAuthenticationModuleId[] =
     "microsoft_authentication";
 inline constexpr char kOutlookCalendarModuleId[] = "outlook_calendar";
 inline constexpr char kMicrosoftFilesModuleId[] = "microsoft_files";
+inline constexpr char kRecentlyClosedModuleId[] = "recently_closed";
 inline constexpr char kTabGroupsModuleId[] = "tab_groups";
 
 // All modules that require successful Microsoft authentication before being

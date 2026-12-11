@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/check.h"
 #include "base/containers/to_array.h"
 #include "base/containers/to_vector.h"
 #include "base/logging.h"
@@ -89,6 +90,8 @@ std::optional<crypto::keypair::PrivateKey> GenerateKeyForAlgorithm(
       return crypto::keypair::PrivateKey::GenerateEcP256();
     case CoseAlgorithmIdentifier::kEs384:
       return crypto::keypair::PrivateKey::GenerateEcP384();
+    case CoseAlgorithmIdentifier::kEs512:
+      NOTREACHED();
     case CoseAlgorithmIdentifier::kRs256:
       return crypto::keypair::PrivateKey::GenerateRsa2048();
     case CoseAlgorithmIdentifier::kEdDSA:
@@ -172,6 +175,8 @@ std::vector<uint8_t> VirtualFidoDevice::PrivateKey::Sign(
       return crypto::sign::Sign(crypto::sign::ECDSA_SHA256, *key_, message);
     case CoseAlgorithmIdentifier::kEs384:
       return crypto::sign::Sign(crypto::sign::ECDSA_SHA384, *key_, message);
+    case CoseAlgorithmIdentifier::kEs512:
+      NOTREACHED();
     case CoseAlgorithmIdentifier::kRs256:
       return crypto::sign::Sign(crypto::sign::RSA_PKCS1_SHA256, *key_, message);
     case CoseAlgorithmIdentifier::kEdDSA:
@@ -288,13 +293,99 @@ void VirtualFidoDevice::State::NotifyAssertion(const Credential& credential) {
   }
 }
 
+VirtualFidoDevice::RegistrationData* VirtualFidoDevice::State::FindRegistration(
+    base::span<const uint8_t> credential_id) {
+  auto non_res_it = non_resident_registrations.find(credential_id);
+  if (non_res_it != non_resident_registrations.end()) {
+    return &non_res_it->second;
+  }
+  for (auto& [key, entries] : resident_registrations) {
+    for (auto& entry : entries) {
+      if (std::ranges::equal(entry.first, credential_id)) {
+        return &entry.second;
+      }
+    }
+  }
+  return nullptr;
+}
+
+bool VirtualFidoDevice::State::EraseRegistration(
+    base::span<const uint8_t> credential_id) {
+  auto non_res_it = non_resident_registrations.find(credential_id);
+  if (non_res_it != non_resident_registrations.end()) {
+    non_resident_registrations.erase(non_res_it);
+    return true;
+  }
+  for (auto it = resident_registrations.begin();
+       it != resident_registrations.end(); ++it) {
+    auto& entries = it->second;
+    auto entry_it = std::ranges::find_if(
+        entries, [&credential_id](const ResidentCredentialEntry& entry) {
+          return std::ranges::equal(entry.first, credential_id);
+        });
+    if (entry_it != entries.end()) {
+      entries.erase(entry_it);
+      if (entries.empty()) {
+        resident_registrations.erase(it);
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+void VirtualFidoDevice::State::ClearRegistrations() {
+  non_resident_registrations.clear();
+  resident_registrations.clear();
+}
+
+std::vector<VirtualFidoDevice::Credential>
+VirtualFidoDevice::State::GetAllRegistrations() {
+  std::vector<Credential> result;
+  result.reserve(NumRegistrations());
+  for (auto& [cred_id, registration] : non_resident_registrations) {
+    result.emplace_back(cred_id, &registration);
+  }
+  for (auto& [key, entries] : resident_registrations) {
+    for (auto& entry : entries) {
+      result.emplace_back(entry.first, &entry.second);
+    }
+  }
+  return result;
+}
+
+size_t VirtualFidoDevice::State::NumRegistrations() const {
+  return non_resident_registrations.size() + NumResidentRegistrations();
+}
+
+size_t VirtualFidoDevice::State::NumResidentRegistrations() const {
+  size_t count = 0;
+  for (const auto& [key, entries] : resident_registrations) {
+    count += entries.size();
+  }
+  return count;
+}
+
 bool VirtualFidoDevice::State::InjectRegistration(
     base::span<const uint8_t> credential_id,
     RegistrationData registration) {
-  bool was_inserted;
-  std::tie(std::ignore, was_inserted) = registrations.emplace(
-      base::ToVector(credential_id), std::move(registration));
-  return was_inserted;
+  if (FindRegistration(credential_id) != nullptr) {
+    return false;
+  }
+  if (registration.is_resident) {
+    CHECK(registration.user.has_value());
+    ResidentRegistrationsKey key{registration.application_parameter,
+                                 registration.user->id};
+    if (resident_registrations.contains(key)) {
+      return false;
+    }
+    resident_registrations[std::move(key)].emplace_back(
+        base::ToVector(credential_id), std::move(registration));
+    return true;
+  }
+  return non_resident_registrations
+      .emplace(base::ToVector(credential_id), std::move(registration))
+      .second;
 }
 
 bool VirtualFidoDevice::State::InjectRegistration(
@@ -312,15 +403,15 @@ bool VirtualFidoDevice::State::InjectResidentKey(
     device::PublicKeyCredentialUserEntity user,
     std::optional<uint32_t> signature_counter,
     std::unique_ptr<PrivateKey> private_key) {
-  auto application_parameter = crypto::hash::Sha256(rp.id);
+  if (FindRegistration(credential_id) != nullptr) {
+    return false;
+  }
 
+  auto application_parameter = crypto::hash::Sha256(rp.id);
+  ResidentRegistrationsKey key{application_parameter, user.id};
   // Cannot create a duplicate credential for the same (RP ID, user ID) pair.
-  for (const auto& registration : registrations) {
-    if (registration.second.is_resident &&
-        application_parameter == registration.second.application_parameter &&
-        user.id == registration.second.user->id) {
-      return false;
-    }
+  if (resident_registrations.contains(key)) {
+    return false;
   }
 
   RegistrationData registration(std::move(private_key),
@@ -332,10 +423,9 @@ bool VirtualFidoDevice::State::InjectResidentKey(
   registration.backup_eligible = default_backup_eligibility;
   registration.backup_state = default_backup_state;
 
-  bool was_inserted;
-  std::tie(std::ignore, was_inserted) = registrations.emplace(
+  resident_registrations[std::move(key)].emplace_back(
       base::ToVector(credential_id), std::move(registration));
-  return was_inserted;
+  return true;
 }
 
 bool VirtualFidoDevice::State::InjectResidentKey(
@@ -584,27 +674,40 @@ void VirtualFidoDevice::StoreNewKey(
 
   // Store the registration. Because the key handle is the hashed public key we
   // just generated, no way this should already be registered.
-  auto result = mutable_state()->registrations.emplace(
-      base::ToVector(key_handle), std::move(registration_data));
-  DCHECK(result.second);
-  mutable_state()->NotifyCredentialCreated(
-      std::make_pair(key_handle, &result.first->second));
+  if (registration_data.is_resident) {
+    CHECK(registration_data.user.has_value());
+    State::ResidentRegistrationsKey key{registration_data.application_parameter,
+                                        registration_data.user->id};
+    auto& entries = mutable_state()->resident_registrations[std::move(key)];
+    entries.emplace_back(base::ToVector(key_handle),
+                         std::move(registration_data));
+    mutable_state()->NotifyCredentialCreated(
+        std::make_pair(key_handle, &entries.back().second));
+  } else {
+    auto result = mutable_state()->non_resident_registrations.emplace(
+        base::ToVector(key_handle), std::move(registration_data));
+    CHECK(result.second);
+    mutable_state()->NotifyCredentialCreated(
+        std::make_pair(key_handle, &result.first->second));
+  }
 }
 
 VirtualFidoDevice::RegistrationData* VirtualFidoDevice::FindRegistrationData(
     base::span<const uint8_t> key_handle,
     base::span<const uint8_t, kRpIdHashLength> application_parameter) {
   // Check if this is our key_handle and it's for this appId.
-  auto it = mutable_state()->registrations.find(key_handle);
-  if (it == mutable_state()->registrations.end())
-    return nullptr;
-
-  if (!std::ranges::equal(application_parameter,
-                          it->second.application_parameter)) {
+  RegistrationData* registration =
+      mutable_state()->FindRegistration(key_handle);
+  if (!registration) {
     return nullptr;
   }
 
-  return &it->second;
+  if (!std::ranges::equal(application_parameter,
+                          registration->application_parameter)) {
+    return nullptr;
+  }
+
+  return registration;
 }
 
 bool VirtualFidoDevice::SimulatePress() {

@@ -139,6 +139,7 @@
 #include "ui/views/view.h"
 #include "ui/views/widget/widget.h"
 #include "ui/wm/core/coordinate_conversion.h"
+#include "ui/wm/core/cursor_manager.h"
 #include "ui/wm/core/decoration_controller.h"
 #include "ui/wm/core/shadow_types.h"
 #include "ui/wm/core/window_modality_controller.h"
@@ -4514,7 +4515,16 @@ TEST_P(CaptureModeTest, SettingsMenuWidgetDestruction) {
   ClickOnView(GetSettingsButton(), GetEventGenerator());
   auto* widget = GetCaptureModeSettingsWidget();
   ASSERT_TRUE(widget);
+  CaptureModeSessionTestApi session_test_api(
+      CaptureModeController::Get()->capture_mode_session());
+  EXPECT_EQ(session_test_api.GetCurrentFocusGroup(),
+            CaptureModeSessionFocusCycler::FocusGroup::kPendingSettings);
+
   delete widget->GetNativeWindow();
+
+  // Focus must have been moved back to the settings button.
+  EXPECT_EQ(session_test_api.GetCurrentFocusGroup(),
+            CaptureModeSessionFocusCycler::FocusGroup::kSettingsClose);
 }
 
 // A test class that uses a mock time task environment.

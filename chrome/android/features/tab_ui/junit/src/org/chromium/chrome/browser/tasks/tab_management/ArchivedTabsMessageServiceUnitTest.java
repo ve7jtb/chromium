@@ -30,6 +30,7 @@ import android.widget.FrameLayout;
 
 import androidx.test.ext.junit.rules.ActivityScenarioRule;
 
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -48,15 +49,16 @@ import org.chromium.base.supplier.SettableNonNullObservableSupplier;
 import org.chromium.base.supplier.SettableNullableObservableSupplier;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.RobolectricUtil;
+import org.chromium.base.test.util.UserActionTester;
 import org.chromium.chrome.browser.app.tabmodel.ArchivedTabModelOrchestrator;
 import org.chromium.chrome.browser.app.tabmodel.ArchivedTabModelOrchestrator.LeaseReason;
 import org.chromium.chrome.browser.back_press.BackPressManager;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider;
-import org.chromium.chrome.browser.crypto.CipherFactory;
 import org.chromium.chrome.browser.hub.PaneManager;
 import org.chromium.chrome.browser.layouts.LayoutStateProvider;
 import org.chromium.chrome.browser.layouts.LayoutType;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.session_crypto.SessionStateCryptor;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabArchiveSettings;
 import org.chromium.chrome.browser.tab.TabArchiver;
@@ -136,10 +138,12 @@ public class ArchivedTabsMessageServiceUnitTest {
             mLayoutStateProviderSupplier = ObservableSuppliers.createMonotonic();
     private Activity mActivity;
     private ViewGroup mRootView;
+    private UserActionTester mUserActionTester;
     private ArchivedTabsMessageService mArchivedTabsMessageService;
 
     @Before
     public void setUp() throws Exception {
+        mUserActionTester = new UserActionTester();
         mActivityScenarioRule.getScenario().onActivity(activity -> mActivity = activity);
         mRootView = new FrameLayout(mActivity);
 
@@ -165,6 +169,11 @@ public class ArchivedTabsMessageServiceUnitTest {
         when(mArchivedTabModelOrchestrator.acquireLease(LeaseReason.DRAG_TO_ARCHIVE))
                 .thenReturn(mLease);
         when(mTabGroupSyncService.getAllGroupIds()).thenReturn(new String[0]);
+    }
+
+    @After
+    public void tearDown() {
+        mUserActionTester.tearDown();
     }
 
     private void createArchivedTabsMessageService() {
@@ -308,6 +317,7 @@ public class ArchivedTabsMessageServiceUnitTest {
         verify(mTabModel, times(2)).getTabById(TAB_ID);
         verify(mTabArchiver).archiveAndRemoveTabs(any(), eq(List.of(mTab)));
         verify(mLease).destroy();
+        assertEquals(1, mUserActionTester.getActionCount("Tabs.ArchivedTabByDrag"));
     }
 
     @Test
@@ -324,6 +334,7 @@ public class ArchivedTabsMessageServiceUnitTest {
         mRunnableCaptor.getValue().run();
         verify(mTabArchiver).archiveAndRemoveTabs(any(), eq(List.of(mTab)));
         verify(mLease).destroy();
+        assertEquals(1, mUserActionTester.getActionCount("Tabs.ArchivedTabByDrag"));
     }
 
     @Test
@@ -340,6 +351,7 @@ public class ArchivedTabsMessageServiceUnitTest {
 
         verify(mTabArchiver, never()).archiveAndRemoveTabs(any(), any());
         verify(mLease).destroy();
+        assertEquals(0, mUserActionTester.getActionCount("Tabs.ArchivedTabByDrag"));
     }
 
     @Test
@@ -357,6 +369,7 @@ public class ArchivedTabsMessageServiceUnitTest {
 
         verify(mTabArchiver, never()).archiveAndRemoveTabs(any(), any());
         verify(mLease).destroy();
+        assertEquals(0, mUserActionTester.getActionCount("Tabs.ArchivedTabByDrag"));
     }
 
     @Test
@@ -369,6 +382,7 @@ public class ArchivedTabsMessageServiceUnitTest {
 
         verify(mArchivedTabModelOrchestrator, never()).acquireLease(anyInt());
         verify(mTabArchiver, never()).archiveAndRemoveTabs(any(), any());
+        assertEquals(0, mUserActionTester.getActionCount("Tabs.ArchivedTabByDrag"));
     }
 
     @Test
@@ -397,10 +411,12 @@ public class ArchivedTabsMessageServiceUnitTest {
 
         verify(mArchivedTabsDialogCoordinator).destroy();
         verify(newOrchestrator)
-                .maybeCreateAndInitTabModels(eq(mTabContentManager), any(CipherFactory.class));
+                .maybeCreateAndInitTabModels(
+                        eq(mTabContentManager), any(SessionStateCryptor.class));
         verify(newOrchestrator).acquireLease(LeaseReason.DRAG_TO_ARCHIVE);
         verify(mTabArchiver).archiveAndRemoveTabs(any(), eq(List.of(mTab)));
         verify(mLease).destroy();
+        assertEquals(1, mUserActionTester.getActionCount("Tabs.ArchivedTabByDrag"));
     }
 
     @Test
@@ -414,6 +430,7 @@ public class ArchivedTabsMessageServiceUnitTest {
 
         verify(mArchivedTabModelOrchestrator, never()).acquireLease(anyInt());
         verify(mTabArchiver, never()).archiveAndRemoveTabs(any(), any());
+        assertEquals(0, mUserActionTester.getActionCount("Tabs.ArchivedTabByDrag"));
     }
 
     @Test
@@ -487,13 +504,15 @@ public class ArchivedTabsMessageServiceUnitTest {
                             return null;
                         })
                 .when(newOrchestrator)
-                .maybeCreateAndInitTabModels(eq(mTabContentManager), any(CipherFactory.class));
+                .maybeCreateAndInitTabModels(
+                        eq(mTabContentManager), any(SessionStateCryptor.class));
         ArchivedTabModelOrchestrator.setInstanceForTesting(newOrchestrator);
 
         model.get(CLICK_HANDLER).run();
 
         verify(newOrchestrator)
-                .maybeCreateAndInitTabModels(eq(mTabContentManager), any(CipherFactory.class));
+                .maybeCreateAndInitTabModels(
+                        eq(mTabContentManager), any(SessionStateCryptor.class));
         verify(mArchivedTabsDialogCoordinator).destroy();
         verify(newDialogCoordinator).show(mOnTabSelectingListener);
     }

@@ -12,11 +12,15 @@
 #include <libxml/uri.h>
 #include <libxml/xmlmemory.h>
 #include <libxslt/transform.h>
+#include <libxslt/xslt.h>
 #include <libxslt/xsltInternals.h>
 #include <libxslt/xsltutils.h>
 
+#include <array>
+#include <cstring>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -26,6 +30,7 @@
 #include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/dom/document_fragment.h"
 #include "third_party/blink/renderer/core/dom/element.h"
+#include "third_party/blink/renderer/core/editing/serializers/serialization.h"
 #include "third_party/blink/renderer/core/svg_names.h"
 #include "third_party/blink/renderer/core/testing/null_execution_context.h"
 #include "third_party/blink/renderer/core/xml/parser/xml_document_parser_rs.h"
@@ -416,6 +421,27 @@ std::string BuildCoalescingStylesheet(const std::string& literal_text,
          "</xsl:stylesheet>";
 }
 
+std::string SerializeAsHTML(const char* xml) {
+  xmlDocPtr doc = xmlReadMemory(xml, static_cast<int>(std::strlen(xml)),
+                                "test.xml", nullptr, 0);
+  EXPECT_NE(doc, nullptr);
+  if (!doc) {
+    return {};
+  }
+  xmlBufferPtr xml_buf = xmlBufferCreate();
+  EXPECT_NE(xml_buf, nullptr);
+  xmlOutputBufferPtr out_buf = xmlOutputBufferCreateBuffer(xml_buf, nullptr);
+  EXPECT_NE(out_buf, nullptr);
+  htmlDocContentDumpFormatOutput(out_buf, doc, nullptr, 0);
+  xmlOutputBufferFlush(out_buf);
+  std::string result(reinterpret_cast<const char*>(xmlBufferContent(xml_buf)),
+                     xmlBufferLength(xml_buf));
+  xmlOutputBufferClose(out_buf);
+  xmlBufferFree(xml_buf);
+  xmlFreeDoc(doc);
+  return result;
+}
+
 }  // namespace
 
 TEST(XMLDocumentParserTest, XsltTextCoalescingAllocationFailure) {
@@ -771,6 +797,501 @@ TEST(XMLDocumentParserTest, HtmlSerializeUriEscapesAngleBrackets) {
                               "title=\"&lt;!--&lt;/noscript&gt;--&gt;\">x</a>"),
             "<a href=\"&lt;!--&lt;/noscript&gt;--&gt;\" "
             "title=\"&lt;!--&lt;/noscript&gt;--&gt;\">x</a>\n");
+}
+
+// crbug.com/578678780
+TEST(XMLDocumentParserTest,
+     HtmlSerializerEscapesTextUnderNonRawChildOfRawTextElement) {
+  // Text under a non-raw child (<p>) of a raw-text element (<iframe>) must be
+  // escaped, rather than inheriting raw-text mode from the ancestor.
+  EXPECT_EQ(
+      SerializeAsHTML(
+          "<iframe><p>&lt;/iframe&gt;&lt;script&gt;alert(1)&lt;/script&gt;"
+          "</p></iframe>"),
+      "<iframe><p>&lt;/iframe&gt;&lt;script&gt;alert(1)&lt;/script&gt;"
+      "</p></iframe>\n");
+
+  // Direct text child of a raw-text element remains unescaped.
+  EXPECT_EQ(SerializeAsHTML("<iframe>&lt;raw&gt;</iframe>"),
+            "<iframe><raw></iframe>\n");
+
+  // Text under a non-raw child is escaped, while sibling text directly under
+  // the raw-text element after the child remains unescaped.
+  EXPECT_EQ(SerializeAsHTML(
+                "<iframe><p>&lt;escaped&gt;</p>&lt;raw-after&gt;</iframe>"),
+            "<iframe><p>&lt;escaped&gt;</p><raw-after></iframe>\n");
+
+  // Deeply nested non-raw children under a raw-text element are escaped.
+  EXPECT_EQ(SerializeAsHTML(
+                "<noframes><div><p>&lt;/noframes&gt;&lt;img/&gt;</p></div>"
+                "</noframes>"),
+            "<noframes><div><p>&lt;/noframes&gt;&lt;img/&gt;</p></div>"
+            "</noframes>\n");
+
+  // Namespaced elements are not HTML raw-text elements, so text is escaped.
+  EXPECT_EQ(SerializeAsHTML(
+                "<ns:iframe xmlns:ns=\"urn:test\">&lt;escaped&gt;</ns:iframe>"),
+            "<ns:iframe xmlns:ns=\"urn:test\">&lt;escaped&gt;</ns:iframe>\n");
+}
+
+namespace {
+
+bool NodeListContainsCDataSection(xmlNodePtr node) {
+  for (xmlNodePtr cur = node; cur != nullptr; cur = cur->next) {
+    if (cur->type == XML_CDATA_SECTION_NODE) {
+      return true;
+    }
+    if (cur->type != XML_ENTITY_REF_NODE &&
+        NodeListContainsCDataSection(cur->children)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool DocContainsCDataSection(xmlDocPtr doc) {
+  return doc && NodeListContainsCDataSection(doc->children);
+}
+
+struct XsltTransformOutput {
+  std::optional<xmlElementType> doc_type;
+  bool has_cdata = false;
+  std::string serialized;
+};
+
+XsltTransformOutput RunLibxsltTransform(const std::string& stylesheet_xml,
+                                        const std::string& source_xml) {
+  XsltTransformOutput result;
+  xmlDocPtr style_doc = xmlReadMemory(
+      stylesheet_xml.data(), static_cast<int>(stylesheet_xml.size()),
+      "style.xsl", nullptr,
+      XML_PARSE_NOENT | XML_PARSE_DTDATTR | XML_PARSE_NOWARNING |
+          XML_PARSE_NOCDATA);
+  EXPECT_NE(nullptr, style_doc);
+  if (!style_doc) {
+    return result;
+  }
+  xsltStylesheetPtr sheet = xsltParseStylesheetDoc(style_doc);
+  EXPECT_NE(nullptr, sheet);
+  if (!sheet) {
+    xmlFreeDoc(style_doc);
+    return result;
+  }
+  sheet->omitXmlDeclaration = 1;
+
+  xmlDocPtr source_doc =
+      xmlReadMemory(source_xml.data(), static_cast<int>(source_xml.size()),
+                    "source.xml", nullptr, XSLT_PARSE_OPTIONS | XML_PARSE_HUGE);
+  EXPECT_NE(nullptr, source_doc);
+  if (!source_doc) {
+    xsltFreeStylesheet(sheet);
+    return result;
+  }
+
+  xsltTransformContextPtr ctxt = xsltNewTransformContext(sheet, source_doc);
+  EXPECT_NE(nullptr, ctxt);
+  if (ctxt) {
+    xmlDocPtr res = xsltApplyStylesheetUser(sheet, source_doc, nullptr, nullptr,
+                                            nullptr, ctxt);
+    EXPECT_NE(nullptr, res);
+    if (res) {
+      result.doc_type = res->type;
+      result.has_cdata = DocContainsCDataSection(res);
+      xmlChar* out = nullptr;
+      int out_len = 0;
+      EXPECT_GE(xsltSaveResultToString(&out, &out_len, res, sheet), 0);
+      if (out) {
+        result.serialized.assign(reinterpret_cast<const char*>(out),
+                                 static_cast<size_t>(out_len));
+        xmlFree(out);
+      }
+      xmlFreeDoc(res);
+    }
+    xsltFreeTransformContext(ctxt);
+  }
+
+  xmlFreeDoc(source_doc);
+  xsltFreeStylesheet(sheet);
+  return result;
+}
+
+}  // namespace
+
+// https://crbug.com/581418287
+TEST(XMLDocumentParserTest, XsltImplicitHtmlCdataSectionElementsEscaped) {
+  test::TaskEnvironment task_environment;
+  const std::string source_xml =
+      "<r>"
+      "<code>&lt;span id=\"inner\"&gt;sample&lt;/span&gt;</code>"
+      "<js>1 &lt; 2 &amp;&amp; 3 &gt; 1</js>"
+      "</r>";
+
+  struct TestCase {
+    const char* name;
+    const char* ns_decls;
+    const char* cdata_elements;
+    const char* body;
+    const char* expected_substring;
+    const char* forbidden_substring;
+  };
+
+  const TestCase kCases[] = {
+      {"value-of", "", "pre",
+       "<xsl:template match=\"/\"><html><body>"
+       "<pre><xsl:value-of select=\"/r/code\"/></pre>"
+       "</body></html></xsl:template>",
+       "&lt;span id=\"inner\"&gt;sample&lt;/span&gt;", "<span id=\"inner\">"},
+      {"copy-of-text", "", "pre",
+       "<xsl:template match=\"/\"><html><body>"
+       "<pre><xsl:copy-of select=\"/r/code/text()\"/></pre>"
+       "</body></html></xsl:template>",
+       "&lt;span id=\"inner\"&gt;sample&lt;/span&gt;", "<span id=\"inner\">"},
+      {"literal-text", "", "pre",
+       "<xsl:template match=\"/\"><html><body>"
+       "<pre>lit &lt;span id=\"inner\"&gt;x&lt;/span&gt;</pre>"
+       "</body></html></xsl:template>",
+       "lit &lt;span id=\"inner\"&gt;x&lt;/span&gt;", "<span id=\"inner\">"},
+      {"xsl-text", "", "pre",
+       "<xsl:template match=\"/\"><html><body>"
+       "<pre><xsl:text>&lt;span id=\"inner\"&gt;t&lt;/span&gt;</xsl:text></pre>"
+       "</body></html></xsl:template>",
+       "&lt;span id=\"inner\"&gt;t&lt;/span&gt;", "<span id=\"inner\">"},
+      {"uppercase-html-root", "", "pre",
+       "<xsl:template match=\"/\"><HTML><body>"
+       "<pre><xsl:value-of select=\"/r/code\"/></pre>"
+       "</body></HTML></xsl:template>",
+       "&lt;span id=\"inner\"&gt;sample&lt;/span&gt;", "<span id=\"inner\">"},
+      {"leading-comment", "", "pre",
+       "<xsl:template match=\"/\"><xsl:comment>c</xsl:comment><html><body>"
+       "<pre><xsl:value-of select=\"/r/code\"/></pre>"
+       "</body></html></xsl:template>",
+       "&lt;span id=\"inner\"&gt;sample&lt;/span&gt;", "<span id=\"inner\">"},
+      {"second-top-level-element-after-html", "", "pre",
+       "<xsl:template match=\"/\"><html><body/></html>"
+       "<pre><xsl:value-of select=\"/r/code\"/></pre></xsl:template>",
+       "&lt;span id=\"inner\"&gt;sample&lt;/span&gt;", "<span id=\"inner\">"},
+      {"rvt-copy-of", "", "pre",
+       "<xsl:variable name=\"v\"><pre><xsl:value-of select=\"/r/code\"/>"
+       "</pre></xsl:variable>"
+       "<xsl:template match=\"/\"><html><body>"
+       "<xsl:copy-of select=\"$v\"/></body></html></xsl:template>",
+       "&lt;span id=\"inner\"&gt;sample&lt;/span&gt;", "<span id=\"inner\">"},
+      {"namespaced-listed-element", "xmlns:svg=\"http://www.w3.org/2000/svg\"",
+       "svg:text",
+       "<xsl:template match=\"/\"><html><body><svg:svg><svg:text>"
+       "<xsl:value-of select=\"/r/code\"/></svg:text></svg:svg>"
+       "</body></html></xsl:template>",
+       "&lt;span id=\"inner\"&gt;sample&lt;/span&gt;", "<span id=\"inner\">"},
+      {"script-rawtext-preserved", "", "script",
+       "<xsl:template match=\"/\"><html><head>"
+       "<script><xsl:value-of select=\"/r/js\"/></script>"
+       "</head></html></xsl:template>",
+       "<script>1 < 2 && 3 > 1</script>", "&lt;"},
+      {"style-rawtext-preserved", "", "style",
+       "<xsl:template match=\"/\"><html><head>"
+       "<style><xsl:value-of select=\"/r/js\"/></style>"
+       "</head></html></xsl:template>",
+       "<style>1 < 2 && 3 > 1</style>", "&lt;"},
+  };
+
+  for (const auto& tc : kCases) {
+    SCOPED_TRACE(tc.name);
+    const std::string implicit_xsl =
+        std::string(
+            "<xsl:stylesheet version=\"1.0\" "
+            "xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" ") +
+        tc.ns_decls + "><xsl:output cdata-section-elements=\"" +
+        tc.cdata_elements + "\"/>" + tc.body + "</xsl:stylesheet>";
+    const std::string explicit_html_xsl =
+        std::string(
+            "<xsl:stylesheet version=\"1.0\" "
+            "xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" ") +
+        tc.ns_decls + "><xsl:output method=\"html\" cdata-section-elements=\"" +
+        tc.cdata_elements + "\"/>" + tc.body + "</xsl:stylesheet>";
+
+    XsltTransformOutput implicit_out =
+        RunLibxsltTransform(implicit_xsl, source_xml);
+    XsltTransformOutput explicit_out =
+        RunLibxsltTransform(explicit_html_xsl, source_xml);
+
+    EXPECT_EQ(implicit_out.doc_type, XML_HTML_DOCUMENT_NODE);
+    EXPECT_FALSE(implicit_out.has_cdata);
+    EXPECT_EQ(implicit_out.serialized, explicit_out.serialized);
+    EXPECT_NE(implicit_out.serialized.find(tc.expected_substring),
+              std::string::npos);
+    EXPECT_EQ(implicit_out.serialized.find(tc.forbidden_substring),
+              std::string::npos);
+  }
+}
+
+// https://crbug.com/581418287
+TEST(XMLDocumentParserTest,
+     XsltImplicitHtmlCdataSectionElementsDisableOutputEscapingFailSafe) {
+  test::TaskEnvironment task_environment;
+  const std::string source_xml = "<r><s>&lt;b&gt;bold&lt;/b&gt;</s></r>";
+
+  // When a stylesheet omits method= and places a disable-output-escaping="yes"
+  // node inside an element listed in cdata-section-elements, CDATA conversion
+  // fails safe by escaping the listed element while leaving non-listed elements
+  // unaffected.
+  const std::string xsl =
+      "<xsl:stylesheet version=\"1.0\" "
+      "xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\">"
+      "<xsl:output cdata-section-elements=\"pre\"/>"
+      "<xsl:template match=\"/\"><html><body>"
+      "<pre><xsl:value-of select=\"/r/s\" "
+      "disable-output-escaping=\"yes\"/></pre>"
+      "<div><xsl:value-of select=\"/r/s\" "
+      "disable-output-escaping=\"yes\"/></div>"
+      "</body></html></xsl:template>"
+      "</xsl:stylesheet>";
+
+  XsltTransformOutput out = RunLibxsltTransform(xsl, source_xml);
+  EXPECT_EQ(out.doc_type, XML_HTML_DOCUMENT_NODE);
+  EXPECT_FALSE(out.has_cdata);
+  EXPECT_NE(out.serialized.find("<pre>&lt;b&gt;bold&lt;/b&gt;</pre>"),
+            std::string::npos);
+  EXPECT_NE(out.serialized.find("<div><b>bold</b></div>"), std::string::npos);
+}
+
+// https://crbug.com/581418287
+TEST(XMLDocumentParserTest, XsltXmlCdataSectionElementsPreserved) {
+  test::TaskEnvironment task_environment;
+  const std::string source_xml =
+      "<r><code>&lt;span id=\"inner\"&gt;sample&lt;/span&gt;</code></r>";
+
+  const std::pair<const char*, const char*> kXmlCases[] = {
+      {"explicit-xml-with-html-root",
+       "<xsl:stylesheet version=\"1.0\" "
+       "xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\">"
+       "<xsl:output method=\"xml\" cdata-section-elements=\"pre\"/>"
+       "<xsl:template match=\"/\"><html><body>"
+       "<pre><xsl:value-of select=\"/r/code\"/></pre>"
+       "</body></html></xsl:template></xsl:stylesheet>"},
+      {"implicit-xml-non-html-root",
+       "<xsl:stylesheet version=\"1.0\" "
+       "xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\">"
+       "<xsl:output cdata-section-elements=\"pre\"/>"
+       "<xsl:template match=\"/\"><doc>"
+       "<pre><xsl:value-of select=\"/r/code\"/></pre>"
+       "</doc></xsl:template></xsl:stylesheet>"},
+      {"implicit-xml-non-blank-text-before-html",
+       "<xsl:stylesheet version=\"1.0\" "
+       "xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\">"
+       "<xsl:output cdata-section-elements=\"pre\"/>"
+       "<xsl:template match=\"/\">prefix<html><body>"
+       "<pre><xsl:value-of select=\"/r/code\"/></pre>"
+       "</body></html></xsl:template></xsl:stylesheet>"},
+  };
+
+  for (const auto& [name, xsl] : kXmlCases) {
+    SCOPED_TRACE(name);
+    XsltTransformOutput out = RunLibxsltTransform(xsl, source_xml);
+    EXPECT_EQ(out.doc_type, XML_DOCUMENT_NODE);
+    EXPECT_TRUE(out.has_cdata);
+    EXPECT_NE(
+        out.serialized.find("<![CDATA[<span id=\"inner\">sample</span>]]>"),
+        std::string::npos);
+  }
+}
+
+TEST_P(XMLDocumentParserParameterizedTest, XMLDeclarationEncodingSyntax) {
+  test::TaskEnvironment task_environment;
+  ScopedNullExecutionContext execution_context;
+  execution_context.GetExecutionContext().SetUpSecurityContextForTesting();
+
+  ScopedXMLRustForNonXsltForTest scoped_non_xslt(GetParam());
+
+  constexpr auto kInvalidInputs = std::to_array<std::string_view>({
+      R"(<?xml version="1.0" encoding="UTF-8&quot;?&gt;&lt;a/&gt;"?><root/>)",
+      R"(<?xml version="1.0" encoding='UTF-8"?><a/>'?><root/>)",
+      R"(<?xml version="1.0" encoding="&#x55;TF-8"?><root/>)",
+      R"(<?xml version="1.0" encoding="&#85;TF-8"?><root/>)",
+      R"(<?xml version="&#x31;.0"?><root/>)",
+      R"(<?xml version="&#49;.0" encoding="UTF-8"?><root/>)",
+      R"(<?xml version="1.&#48;" encoding="UTF-8"?><root/>)",
+      R"(<?xml version="1.0" standalone="&#x79;es"?><root/>)",
+      R"(<?xml version="1.0" encoding="UTF-8" standalone="&#121;es"?><root/>)",
+      R"(<?xml version="1.0" encoding='UTF-8" standalone="yes'?><root/>)",
+      R"(<?xml version="1.0" encoding="'UTF-8"?><root/>)",
+      R"(<?xml vencoding:ersion="1.0"?><root/>)",
+      R"(<?xml version="1.0" ex:ncoding="ISO-8859-1"?><root/>)",
+      R"(<?xml version="1.0" sencoding:tandalone="yes"?><root/>)",
+      R"(<?xml version="1.0" encoding=""?><root/>)",
+      R"(<?xml version="1.0" encoding="1UTF-8"?><root/>)",
+      R"(<?xml version="1.0" encoding="-UTF-8"?><root/>)",
+      R"(<?xml version="1.0" encoding="UTF 8"?><root/>)",
+      R"(<?xml version="1.0" encoding="UTF-8 "?><root/>)",
+      R"(<?xml version="1.0" encoding="UTF-8?>"?><root/>)",
+      R"(<?xml version="1.0" encoding="UTF-8>"?><root/>)",
+      "<?xml version=\"1.0\" encoding=\"\u00DCTF-8\"?><root/>",
+  });
+
+  for (std::string_view input : kInvalidInputs) {
+    auto& doc =
+        *Document::CreateForTest(execution_context.GetExecutionContext());
+    doc.SetContent(String::FromUtf8(input));
+    EXPECT_EQ(doc.UsingRustXmlParserForTesting(), GetParam()) << input;
+    EXPECT_FALSE(doc.WellFormed()) << input;
+    EXPECT_FALSE(doc.HasXMLDeclaration()) << input;
+    ASSERT_TRUE(doc.documentElement()) << input;
+    EXPECT_NE(doc.documentElement()->localName(), "root") << input;
+    EXPECT_NE(doc.QuerySelector(AtomicString("parsererror")), nullptr) << input;
+    EXPECT_TRUE(doc.xmlEncoding().empty()) << input;
+    String serialized = CreateMarkup(&doc);
+    EXPECT_EQ(serialized.find("<a/>"), kNotFound) << input;
+  }
+
+  struct ValidCase {
+    std::string_view input;
+    const char* expected_encoding;
+    const char* expected_prefix;
+  };
+  constexpr auto kValidCases = std::to_array<ValidCase>({
+      {R"(<?xml version="1.0" encoding="UTF-8"?><root/>)", "UTF-8",
+       R"(<?xml version="1.0" encoding="UTF-8"?>)"},
+      {R"(<?xml version='1.0' encoding='ISO-8859-1'?><root/>)", "ISO-8859-1",
+       R"(<?xml version="1.0" encoding="ISO-8859-1"?>)"},
+      {R"(<?xml version="1.0" encoding="windows-1251" standalone="yes"?><root/>)",
+       "windows-1251",
+       R"(<?xml version="1.0" encoding="windows-1251" standalone="yes"?>)"},
+      {"<?xml\tversion=\"1.0\"\nencoding=\"windows-1251\"?>\n<root/>",
+       "windows-1251", R"(<?xml version="1.0" encoding="windows-1251"?>)"},
+      {R"(<?xml version="1.0" encoding="Shift_JIS"?><root/>)", "Shift_JIS",
+       R"(<?xml version="1.0" encoding="Shift_JIS"?>)"},
+      {R"(<?xml version="1.0" encoding="ISO-8859-1.1987"?><root/>)",
+       "ISO-8859-1.1987",
+       R"(<?xml version="1.0" encoding="ISO-8859-1.1987"?>)"},
+      {R"(<?xml version="1.0" encoding="a0._-Z"?><root/>)", "a0._-Z",
+       R"(<?xml version="1.0" encoding="a0._-Z"?>)"},
+      {R"(<?xml version="1.0"?><root encoding="custom_value"/>)", nullptr,
+       R"(<?xml version="1.0"?><root encoding="custom_value"/>)"},
+  });
+
+  for (const auto& test_case : kValidCases) {
+    auto& doc =
+        *Document::CreateForTest(execution_context.GetExecutionContext());
+    doc.SetContent(String::FromUtf8(test_case.input));
+    EXPECT_EQ(doc.UsingRustXmlParserForTesting(), GetParam())
+        << test_case.input;
+    EXPECT_TRUE(doc.WellFormed()) << test_case.input;
+    EXPECT_TRUE(doc.HasXMLDeclaration()) << test_case.input;
+    ASSERT_TRUE(doc.documentElement()) << test_case.input;
+    EXPECT_EQ(doc.documentElement()->localName(), "root") << test_case.input;
+    if (test_case.expected_encoding) {
+      EXPECT_EQ(doc.xmlEncoding(), test_case.expected_encoding)
+          << test_case.input;
+    } else {
+      EXPECT_TRUE(doc.xmlEncoding().empty()) << test_case.input;
+    }
+    String serialized = CreateMarkup(&doc);
+    EXPECT_TRUE(serialized.starts_with(test_case.expected_prefix))
+        << serialized;
+  }
+}
+
+TEST_P(XMLDocumentParserParameterizedTest, XMLDeclarationEncodingChunked) {
+  test::TaskEnvironment task_environment;
+  ScopedNullExecutionContext execution_context;
+  execution_context.GetExecutionContext().SetUpSecurityContextForTesting();
+  ScopedXMLRustForNonXsltForTest scoped_non_xslt(GetParam());
+
+  auto parse_chunks = [&](const auto& chunks, const char* expected_encoding) {
+    SCOPED_TRACE(chunks.front());
+    auto& doc =
+        *Document::CreateForTest(execution_context.GetExecutionContext());
+    doc.open();
+    ScriptableDocumentParser* parser = doc.GetScriptableDocumentParser();
+    ASSERT_TRUE(parser);
+    EXPECT_EQ(doc.UsingRustXmlParserForTesting(), GetParam());
+    for (std::string_view chunk : chunks) {
+      parser->Append(String::FromUtf8(chunk));
+    }
+    parser->Finish();
+    if (expected_encoding) {
+      EXPECT_TRUE(parser->WellFormed());
+      EXPECT_TRUE(doc.HasXMLDeclaration());
+      EXPECT_EQ(doc.xmlEncoding(), expected_encoding);
+      ASSERT_TRUE(doc.documentElement());
+      EXPECT_EQ(doc.documentElement()->localName(), "root");
+    } else {
+      EXPECT_FALSE(parser->WellFormed());
+      EXPECT_FALSE(doc.HasXMLDeclaration());
+      EXPECT_TRUE(doc.xmlEncoding().empty());
+    }
+  };
+
+  parse_chunks(std::to_array<std::string_view>({
+                   R"(<?xml version="1.0" encoding="UTF-)",
+                   R"(8&quot;?&gt;"?><root/>)",
+               }),
+               /*expected_encoding=*/nullptr);
+  parse_chunks(std::to_array<std::string_view>({
+                   R"(<?xml version="1.&#48;" standalone="&#121;es")",
+                   "?><root/>",
+               }),
+               /*expected_encoding=*/nullptr);
+  parse_chunks(std::to_array<std::string_view>({
+                   R"(<?xml version="1.0" encoding="windows-)",
+                   R"(1251"?)",
+                   "><root/>",
+               }),
+               "windows-1251");
+  parse_chunks(std::to_array<std::string_view>({
+                   "\uFEFF<?xml\tversion=\"1.0\"\r\n",
+                   R"(encoding="ISO-8859-1"?)",
+                   "><root/>",
+               }),
+               "ISO-8859-1");
+}
+
+TEST(XMLDocumentParserTest, XMLDeclarationEncodingSerializationInvariant) {
+  test::TaskEnvironment task_environment;
+  ScopedNullExecutionContext execution_context;
+  execution_context.GetExecutionContext().SetUpSecurityContextForTesting();
+  auto& doc = *Document::CreateForTest(execution_context.GetExecutionContext());
+  doc.SetContent("<root/>");
+  doc.SetHasXMLDeclaration(true);
+
+  constexpr auto kInvalidEncodings = std::to_array<std::string_view>({
+      R"(UTF-8"?><a/>)",
+      "UTF 8",
+      "1UTF-8",
+      "-UTF-8",
+      R"(UTF-8")",
+      "UTF-8>",
+  });
+
+  for (std::string_view encoding : kInvalidEncodings) {
+    doc.SetXMLEncoding(String::FromUtf8(encoding));
+    EXPECT_TRUE(doc.xmlEncoding().empty()) << encoding;
+    String serialized = CreateMarkup(&doc);
+    EXPECT_EQ(serialized, "<?xml version=\"1.0\"?><root/>") << encoding;
+  }
+
+  doc.SetXMLEncoding("windows-1251");
+  EXPECT_EQ(doc.xmlEncoding(), "windows-1251");
+  EXPECT_EQ(CreateMarkup(&doc),
+            "<?xml version=\"1.0\" encoding=\"windows-1251\"?><root/>");
+}
+
+TEST(XMLDocumentParserTest, XMLDeclarationEncodingStartDocumentBoundary) {
+  test::TaskEnvironment task_environment;
+  ScopedNullExecutionContext execution_context;
+  execution_context.GetExecutionContext().SetUpSecurityContextForTesting();
+  ScopedXMLParsingRustForTest scoped_rust(true);
+
+  auto& doc = *Document::CreateForTest(execution_context.GetExecutionContext());
+  auto* parser = MakeGarbageCollected<XMLDocumentParserRs>(doc, nullptr);
+
+  parser->StartDocument("1.0", R"(UTF-8"?><a/>)",
+                        xml_ffi::StandaloneInfo::kStandaloneYes);
+
+  EXPECT_FALSE(parser->WellFormed());
+  EXPECT_FALSE(doc.HasXMLDeclaration());
+  EXPECT_TRUE(doc.xmlEncoding().empty());
+  EXPECT_FALSE(doc.xmlStandalone());
+  EXPECT_EQ(doc.XmlStandaloneStatus(), Document::kStandaloneUnspecified);
 }
 
 }  // namespace blink

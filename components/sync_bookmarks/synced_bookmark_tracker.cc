@@ -17,6 +17,7 @@
 #include "base/trace_event/memory_usage_estimator.h"
 #include "base/uuid.h"
 #include "components/bookmarks/browser/bookmark_node.h"
+#include "components/bookmarks/browser/bookmark_node_iterator.h"
 #include "components/sync/base/deletion_origin.h"
 #include "components/sync/base/time.h"
 #include "components/sync/engine/commit_and_get_updates_types.h"
@@ -32,7 +33,6 @@
 #include "components/version_info/version_info.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
-#include "ui/base/models/tree_node_iterator.h"
 
 namespace sync_bookmarks {
 
@@ -46,12 +46,11 @@ BuildIdToBookmarkNodeMap(const BookmarkModelView* model, size_t expected_size) {
       id_to_bookmark_node_map;
   id_to_bookmark_node_map.reserve(expected_size);
 
-  // The TreeNodeIterator used below doesn't include the node itself, and hence
-  // add the root node separately.
+  // The `BookmarkNodeIterator` used below doesn't include the node itself, and
+  // hence add the root node separately.
   id_to_bookmark_node_map[model->root_node()->id()] = model->root_node();
 
-  ui::TreeNodeIterator<const bookmarks::BookmarkNode> iterator(
-      model->root_node());
+  bookmarks::BookmarkNodeIterator iterator(model->root_node());
   while (iterator.has_next()) {
     const bookmarks::BookmarkNode* node = iterator.Next();
     id_to_bookmark_node_map[node->id()] = node;
@@ -570,8 +569,7 @@ SyncedBookmarkTracker::InitEntitiesFromModelAndMetadata(
   }
 
   // See if there are untracked entities in the BookmarkModel.
-  ui::TreeNodeIterator<const bookmarks::BookmarkNode> iterator(
-      model->root_node());
+  bookmarks::BookmarkNodeIterator iterator(model->root_node());
   while (iterator.has_next()) {
     const bookmarks::BookmarkNode* node = iterator.Next();
     if (!model->IsNodeSyncable(node)) {
@@ -673,9 +671,9 @@ void SyncedBookmarkTracker::TraverseAndAppend(
   DCHECK(node);
   ordered_entities->push_back(entity);
   // Recurse for all children.
-  for (const auto& child : node->children()) {
+  for (const bookmarks::BookmarkNode* child : node->children()) {
     const SyncedBookmarkTrackerEntity* child_entity =
-        GetEntityForBookmarkNode(child.get());
+        GetEntityForBookmarkNode(child);
     DCHECK(child_entity);
     if (!child_entity->IsUnsynced()) {
       // If the entity has no local change, no need to check its children. If
@@ -750,8 +748,7 @@ void SyncedBookmarkTracker::CheckAllNodesTracked(
   DCHECK(GetEntityForBookmarkNode(bookmark_model->other_node()));
   DCHECK(GetEntityForBookmarkNode(bookmark_model->mobile_node()));
 
-  ui::TreeNodeIterator<const bookmarks::BookmarkNode> iterator(
-      bookmark_model->root_node());
+  bookmarks::BookmarkNodeIterator iterator(bookmark_model->root_node());
   while (iterator.has_next()) {
     const bookmarks::BookmarkNode* node = iterator.Next();
     if (!bookmark_model->IsNodeSyncable(node)) {

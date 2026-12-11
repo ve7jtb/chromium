@@ -21,22 +21,21 @@ namespace bidi_mapper {
 // Runs an instance of the BiDi mapper, the WebDriver BiDi implementation
 // bundled with the browser, and exchanges WebDriver BiDi messages with it.
 //
-// Each host runs its own mapper in a hidden WebContents and serves at most one
-// BiDi session. A session is not limited to the BrowserContext of the host: it
-// automates the whole browser.
+// Each host runs its own mapper in a never-composited `WebContents` and serves
+// at most one BiDi session. A session is not limited to the `BrowserContext` of
+// the host: it automates the whole browser.
 //
 // The WebContents is a privileged one, see
 // content::WebContents::PrivilegedParams.
 //
 // The host plays the role of the remote end toward the mapper:
 //  - `session.status`, `session.new` and `session.end` follow the lifetime of
-//    the host. `session.end` closes the host.
+//    the host. The host assigns the session ID returned by `session.new`, and
+//    `session.end` closes the host.
 //  - Commands other than `session.status` and `session.new` are refused until
 //    a session is created.
 //  - The `goog:cdp` module, which gives raw access to the DevTools protocol,
 //    is refused.
-//  - `script.evaluate` and `script.callFunction`, which run script of the
-//    client in the pages that a session automates, are refused.
 //
 // Must be used on the UI thread.
 class BidiMapperHost {
@@ -96,6 +95,11 @@ class BidiMapperHost {
       Client* client);
 
   virtual ~BidiMapperHost() = default;
+
+  // Returns the session ID (a lowercase random UUID) that the host assigns to
+  // its session in the `session.new` response. Available synchronously upon
+  // creation and unchanged for the lifetime of the host.
+  virtual const std::string& GetSessionId() const = 0;
 
   // Sends a BiDi message, as JSON text, to the remote end. Must only be called
   // after OnStarted(). A host closes before OnClosed() tells its client, so the

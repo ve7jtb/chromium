@@ -164,8 +164,7 @@ class CORE_EXPORT StyleEngine final : public GarbageCollected<StyleEngine>,
 
    public:
     explicit DOMRemovalScope(StyleEngine& engine)
-        : forbid_slot_recalc_(engine.GetDocument()),
-          in_removal_(&engine.in_dom_removal_, true) {}
+        : in_removal_(&engine.in_dom_removal_, true) {}
 
    private:
     // Recalculating slot assignment during DOM/flat-tree removal can reassign
@@ -1038,6 +1037,10 @@ class CORE_EXPORT StyleEngine final : public GarbageCollected<StyleEngine>,
   void ViewportDefiningElementDidChange();
   void PropagateWritingModeAndDirectionToHTMLRoot();
 
+  void RecalcStyleAndRebuildLayoutTree(
+      Element* interleaving_root,
+      StyleRecalcChange change,
+      const StyleRecalcContext* style_recalc_context);
   void RecalcStyle(StyleRecalcChange, const StyleRecalcContext&);
   void RecalcStyleForSizeContainer(Element& container,
                                    StyleRecalcChange change);

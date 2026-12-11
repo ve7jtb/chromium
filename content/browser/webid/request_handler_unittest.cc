@@ -23,7 +23,9 @@
 #include "base/test/mock_callback.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/test/test_future.h"
 #include "base/types/expected.h"
+#include "build/build_config.h"
 #include "components/ukm/test_ukm_recorder.h"
 #include "content/browser/web_contents/web_contents_impl.h"
 #include "content/browser/webid/disconnect_request.h"
@@ -68,6 +70,11 @@
 #include "ui/gfx/image/image_unittest_util.h"
 #include "url/gurl.h"
 #include "url/origin.h"
+
+#if BUILDFLAG(IS_ANDROID)
+#include "content/public/test/test_browser_context.h"
+#include "content/public/test/web_contents_tester.h"
+#endif  // BUILDFLAG(IS_ANDROID)
 
 namespace content::webid {
 
@@ -11561,5 +11568,156 @@ TEST_F(RequestHandlerTest, ShowModalDialogRejectsNonHttpOrHttpsUrl) {
   RunTest(kDefaultRequestParameters, expectations, configuration);
   EXPECT_TRUE(dialog_controller_state_.did_show_error_dialog);
 }
+
+#if BUILDFLAG(IS_ANDROID)
+// On Android, the continuation pop-up is a Custom Tab, so `ShowModalDialog()`
+// can't return its WebContents. The first time the pop-up calls into FedCM,
+// `GetRpWebContents()` associates it with its opener, which runs the
+// `on_shown_async` callback of the request that opened it. These tests do that
+// in the pop-up's mock `GetRpWebContents()`.
+class RequestHandlerAndroidPopupTest : public RequestHandlerTest {
+ protected:
+  void StartContinuationPopup() {
+    MockConfiguration config = kConfigurationValid;
+    config.continue_on =
+        GURL(kProviderUrlFull).Resolve("/more-permissions.php");
+
+    auto dialog_controller = std::make_unique<TestDialogController>(config);
+    base::WeakPtr<TestDialogController> weak_dialog_controller =
+        dialog_controller->AsWeakPtr();
+    SetDialogController(std::move(dialog_controller));
+    EXPECT_CALL(*weak_dialog_controller, ShowModalDialog)
+        .WillOnce(::testing::WithArg<3>(
+            [this](IdentityRequestDialogController::ShownModalAsyncCallback
+                       callback) -> WebContents* {
+              on_shown_async_ = std::move(callback);
+              return nullptr;
+            }));
+
+    RunDontWaitForCallback(kDefaultRequestParameters, config);
+    ASSERT_FALSE(request_helper_->was_callback_called());
+    ASSERT_TRUE(on_shown_async_);
+  }
+
+  RequestService* SetUpPopupService(
+      WebContents* popup,
+      mojo::Remote<FederatedRequestService>& popup_remote) {
+    static_cast<TestWebContents*>(popup)->NavigateAndCommit(
+        GURL(kIdpUrl), ui::PAGE_TRANSITION_LINK);
+    RequestService* popup_service =
+        RequestService::GetOrCreateForCurrentDocument(
+            popup->GetPrimaryMainFrame());
+    auto popup_dialog_controller =
+        std::make_unique<NiceMock<MockIdentityRequestDialogController>>();
+    EXPECT_CALL(*popup_dialog_controller, GetRpWebContents())
+        .WillOnce([this, popup]() {
+          std::move(on_shown_async_).Run(popup);
+          return web_contents();
+        })
+        .WillRepeatedly(Return(web_contents()));
+    popup_service->SetDialogControllerForTests(
+        std::move(popup_dialog_controller));
+    popup_service->BindFederatedRequestService(
+        popup_remote.BindNewPipeAndPassReceiver());
+    return popup_service;
+  }
+
+  // The `on_shown_async` callback that the request passed to
+  // `ShowModalDialog()` when it opened the pop-up.
+  IdentityRequestDialogController::ShownModalAsyncCallback on_shown_async_;
+};
+
+TEST_F(RequestHandlerAndroidPopupTest,
+       SetupIdentityRegistryFromPopupRejectsDifferentBrowserContext) {
+  StartContinuationPopup();
+
+  TestBrowserContext other_browser_context;
+  other_browser_context.set_is_off_the_record(true);
+  std::unique_ptr<WebContents> popup = WebContentsTester::CreateTestWebContents(
+      &other_browser_context, /*instance=*/nullptr);
+  mojo::Remote<FederatedRequestService> popup_remote;
+  RequestService* popup_service = SetUpPopupService(popup.get(), popup_remote);
+
+  auto params = blink::mojom::ResolveTokenParams::NewToken(
+      base::Value("cross-context-token"));
+  base::RunLoop run_loop;
+  popup_remote->ResolveTokenRequest(
+      /*account_id=*/std::nullopt, std::move(params),
+      base::BindLambdaForTesting([&](bool success) {
+        EXPECT_FALSE(success);
+        run_loop.Quit();
+      }));
+  run_loop.Run();
+
+  EXPECT_EQ(nullptr, IdentityRegistry::FromWebContents(popup.get()));
+  EXPECT_FALSE(request_helper_->was_callback_called());
+
+  popup_service->CloseModalDialogView();
+  EXPECT_EQ(nullptr, IdentityRegistry::FromWebContents(popup.get()));
+  EXPECT_FALSE(request_helper_->was_callback_called());
+}
+
+TEST_F(RequestHandlerAndroidPopupTest,
+       SetupIdentityRegistryFromPopupAllowsSameBrowserContext) {
+  StartContinuationPopup();
+
+  std::unique_ptr<WebContents> popup(CreateTestWebContents());
+  mojo::Remote<FederatedRequestService> popup_remote;
+  SetUpPopupService(popup.get(), popup_remote);
+
+  auto params = blink::mojom::ResolveTokenParams::NewToken(
+      base::Value("same-context-token"));
+  base::RunLoop run_loop;
+  popup_remote->ResolveTokenRequest(
+      /*account_id=*/std::nullopt, std::move(params),
+      base::BindLambdaForTesting([&](bool success) {
+        EXPECT_TRUE(success);
+        run_loop.Quit();
+      }));
+  run_loop.Run();
+
+  EXPECT_NE(nullptr, IdentityRegistry::FromWebContents(popup.get()));
+  WaitForCurrentRequest(/*should_fast_forward=*/false);
+  EXPECT_EQ(RequestTokenStatus::kSuccess, request_helper_->status());
+  ASSERT_TRUE(request_helper_->token().has_value());
+  EXPECT_EQ(base::Value("same-context-token"), *request_helper_->token());
+}
+
+// Tests that once the request that opened the continuation pop-up has ended,
+// the pop-up can't resolve another request in the same page.
+TEST_F(RequestHandlerAndroidPopupTest,
+       PopupDoesNotResolveAnotherRequestAfterItsRequestEnds) {
+  StartContinuationPopup();
+  ResetAndDeleteRequest();
+
+  // Another request in the same page reaches the continuation step too.
+  MockConfiguration config = kConfigurationValid;
+  config.continue_on = GURL(kProviderUrlFull).Resolve("/more-permissions.php");
+  SetNetworkRequestManager(std::make_unique<TestIdpNetworkRequestManager>());
+  EXPECT_CALL(*active_mock_dialog_controller_, ShowModalDialog)
+      .WillOnce(Return(nullptr));
+  auto other_request_helper = std::make_unique<RequestCallbackHelper>();
+  mojo::Remote<FederatedRequest> other_request_remote;
+  RunDontWaitForCallback(kDefaultRequestParameters, config,
+                         other_request_helper.get(), &other_request_remote);
+  ASSERT_TRUE(request_handler_);
+
+  std::unique_ptr<WebContents> popup = CreateTestWebContents();
+  mojo::Remote<FederatedRequestService> popup_remote;
+  SetUpPopupService(popup.get(), popup_remote);
+  base::test::TestFuture<bool> accepted;
+  popup_remote->ResolveTokenRequest(
+      /*account_id=*/std::nullopt,
+      blink::mojom::ResolveTokenParams::NewToken(base::Value("token")),
+      accepted.GetCallback());
+  EXPECT_FALSE(accepted.Get());
+  EXPECT_TRUE(request_handler_);
+  EXPECT_FALSE(other_request_helper->was_callback_called());
+
+  ResetAndDeleteRequest();
+  other_request_helper->WaitForCallback();
+  EXPECT_NE(RequestTokenStatus::kSuccess, other_request_helper->status());
+}
+#endif  // BUILDFLAG(IS_ANDROID)
 
 }  // namespace content::webid

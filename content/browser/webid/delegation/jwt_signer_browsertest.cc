@@ -41,9 +41,7 @@ std::pair<SdJwtKb, Jwk> CreateTestSdJwtKb(const std::string aud,
 
   auto issuer_private_key = crypto::keypair::PrivateKey::GenerateEcP256();
 
-  Header header;
-  header.typ = "jwt";
-  header.alg = "ES256";
+  Header header("ES256", "jwt");
 
   Payload payload;
   payload.iss = "https://issuer.example";
@@ -55,9 +53,7 @@ std::pair<SdJwtKb, Jwk> CreateTestSdJwtKb(const std::string aud,
 
   payload._sd = {*name.Digest(base::BindRepeating(Sha256))};
 
-  ConfirmationKey confirmation;
-  confirmation.jwk = *jwk;
-  payload.cnf = confirmation;
+  payload.cnf = ConfirmationKey(*jwk);
 
   Jwt issued;
   issued.header = *header.ToJson();

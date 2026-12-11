@@ -13,10 +13,6 @@
 
 namespace lens::features {
 
-// Enables context menu search by image sending to the Lens homepage.
-COMPONENT_EXPORT(LENS_FEATURES)
-BASE_DECLARE_FEATURE(kLensStandalone);
-
 // Enables Lens icons in fallback context menu cases.
 COMPONENT_EXPORT(LENS_FEATURES)
 BASE_DECLARE_FEATURE(kShowContextualTasksMenuIcon);
@@ -28,10 +24,6 @@ BASE_DECLARE_FEATURE(kLensOverlay);
 // Enables the Lens overlay on Android.
 COMPONENT_EXPORT(LENS_FEATURES)
 BASE_DECLARE_FEATURE(kLensOverlayAndroid);
-
-// Enables the Lens overlay translate button.
-COMPONENT_EXPORT(LENS_FEATURES)
-BASE_DECLARE_FEATURE(kLensOverlayTranslateButton);
 
 // Enables the Lens overlay translate button.
 COMPONENT_EXPORT(LENS_FEATURES)
@@ -228,14 +220,6 @@ extern const char kLensOverlayAndroidImplWebUI[];
 COMPONENT_EXPORT(LENS_FEATURES)
 extern const base::FeatureParam<std::string> kLensOverlayAndroidImplType;
 
-// The base URL for Lens.
-COMPONENT_EXPORT(LENS_FEATURES)
-extern const base::FeatureParam<std::string> kHomepageURLForLens;
-
-// Enable Lens HTML redirect fix.
-COMPONENT_EXPORT(LENS_FEATURES)
-extern const base::FeatureParam<bool> kEnableLensHtmlRedirectFix;
-
 // Whether the EDU action chip should be disabled by glic.
 COMPONENT_EXPORT(LENS_FEATURES)
 extern const base::FeatureParam<bool> kLensOverlayEduActionChipDisabledByGlic;
@@ -253,29 +237,6 @@ extern const base::FeatureParam<bool>
 COMPONENT_EXPORT(LENS_FEATURES)
 extern const base::FeatureParam<int>
     kLensOverlayNonBlockingPrivacyNoticeImpressionCap;
-
-// The URL for the Lens home page.
-COMPONENT_EXPORT(LENS_FEATURES)
-extern std::string GetHomepageURLForLens();
-
-// Returns whether to apply fix for HTML redirects.
-COMPONENT_EXPORT(LENS_FEATURES)
-extern bool GetEnableLensHtmlRedirectFix();
-
-// Returns whether to issue Lens preconnect requests when the
-// context menu item is shown.
-COMPONENT_EXPORT(LENS_FEATURES)
-extern bool GetShouldIssuePreconnectForLens();
-
-// Returns the preconnect url to use for when the context menu item
-// is shown.
-COMPONENT_EXPORT(LENS_FEATURES)
-extern std::string GetPreconnectKeyForLens();
-
-// Returns whether to start a Spare Render process when the context menu item
-// is shown.
-COMPONENT_EXPORT(LENS_FEATURES)
-extern bool GetShouldIssueProcessPrewarmingForLens();
 
 // Returns whether the kLensOverlay Feature is enabled.
 COMPONENT_EXPORT(LENS_FEATURES)
@@ -647,11 +608,6 @@ extern bool GetLensOverlayEnableInFullscreen();
 // The corner radius in pixels for the vertex corners of the segmentation mask.
 COMPONENT_EXPORT(LENS_FEATURES)
 extern int GetLensOverlaySegmentationMaskCornerRadius();
-
-// Whether to show the translate button in the Lens Overlay to allow translation
-// of the screenshot of the page.
-COMPONENT_EXPORT(LENS_FEATURES)
-extern bool IsLensOverlayTranslateButtonEnabled();
 
 // Whether to enable the "open in new tab" option in the side panel.
 COMPONENT_EXPORT(LENS_FEATURES)

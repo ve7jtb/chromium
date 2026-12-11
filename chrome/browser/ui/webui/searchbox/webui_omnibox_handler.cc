@@ -7,6 +7,7 @@
 #include <memory>
 #include <utility>
 
+#include "base/feature_list.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/notreached.h"
 #include "base/types/expected.h"
@@ -152,6 +153,7 @@ WebuiOmniboxHandler::WebuiOmniboxHandler(
   // Keep a reference to the OmniboxController instance owned by the
   // `OmniboxView`.
   CHECK(omnibox_controller);
+  CHECK(profile);
   controller_ = omnibox_controller;
   SendAvailableKeywordModels();
   autocomplete_controller_observation_.Observe(autocomplete_controller());
@@ -207,6 +209,9 @@ void WebuiOmniboxHandler::ActivateKeyword(
     const GURL& url,
     base::TimeTicks match_selection_timestamp,
     searchbox::mojom::KeywordActivationMethod activation_method) {
+  if (!edit_model() || !autocomplete_controller()) {
+    return;
+  }
   const AutocompleteMatch* match = GetMatchWithUrl(line, url);
   if (!match) {
     // This can happen due to asynchronous updates changing the result while
@@ -252,10 +257,13 @@ void WebuiOmniboxHandler::QueryAutocomplete(
     bool is_on_focus,
     const std::string& keyword,
     searchbox::mojom::InputMethod input_method) {
+  if (!edit_model() || !autocomplete_controller()) {
+    return;
+  }
   if (!omnibox::internal::IsWebUIOmniboxFullPopupEnabled()) {
-    DCHECK(!tab_id.has_value())
-        << "QueryAutocomplete with tab_id is only supported when WebUI Omnibox "
-           "full popup is enabled.";
+    if (tab_id.has_value()) {
+      return;
+    }
     SearchboxHandler::QueryAutocomplete(
         query_id, /*tab_id=*/std::nullopt, input, prevent_inline_autocomplete,
         cursor_position, suggest_inventory, is_on_focus, keyword, input_method);
@@ -267,15 +275,15 @@ void WebuiOmniboxHandler::QueryAutocomplete(
     // IPC was in flight). Update that tab's saved draft text without querying
     // autocomplete.
     tabs::TabInterface* const target_tab =
-        tab_id.has_value() ? tabs::TabHandle(tab_id.value()).Get() : nullptr;
+        tab_id.has_value() ? GetTabForProfile(tab_id.value()) : nullptr;
     auto* const current_window =
         webui::GetBrowserWindowInterface(web_contents_.get());
-    // Ensure `target_tab` exists, belongs to the same window/profile,
-    // and has a valid WebContents before mutating draft text.
+    // Fail closed when `current_window` is null (e.g. while a pooled popup
+    // WebContents is detached between windows) so an unattached popup cannot
+    // bypass window scoping or match a detached tab via `nullptr == nullptr`.
     const bool belongs_to_same_window =
-        target_tab &&
-        (!current_window ||
-         target_tab->GetBrowserWindowInterface() == current_window);
+        target_tab && current_window &&
+        target_tab->GetBrowserWindowInterface() == current_window;
     if (belongs_to_same_window && target_tab->GetContents()) {
       OmniboxViewViews::SetUserTextForTab(target_tab->GetContents(), input,
                                           cursor_position);
@@ -310,6 +318,9 @@ void WebuiOmniboxHandler::QueryAutocomplete(
 }
 
 void WebuiOmniboxHandler::OpenLensSearch() {
+  if (!edit_model()) {
+    return;
+  }
   // Every popup Lens entrypoint, including the Lens icon (click or keyboard),
   // ends up here. Opening Lens counts as using the IPH's promoted feature.
   if (omnibox::kAskGLensIconIph.Get()) {
@@ -335,11 +346,18 @@ void WebuiOmniboxHandler::AddTabContext(
         contextual_search::ContextUploadErrorType::kBrowserProcessingError));
     return;
   }
-  auto* browser_window_interface =
+  auto* const browser_window_interface =
       webui::GetBrowserWindowInterface(web_contents_.get());
-  const tabs::TabHandle handle = tabs::TabHandle(tab_id);
-  tabs::TabInterface* const tab = handle.Get();
-  if (!tab || tab->GetProfile() != profile_) {
+  if (!browser_window_interface || !edit_model()) {
+    std::move(callback).Run(base::unexpected(
+        contextual_search::ContextUploadErrorType::kBrowserProcessingError));
+    return;
+  }
+  tabs::TabInterface* const tab = GetTabForProfile(tab_id);
+  content::WebContents* const tab_contents = tab ? tab->GetContents() : nullptr;
+  TabUIHelper* const tab_ui_helper = tab ? TabUIHelper::From(tab) : nullptr;
+  if (!tab || tab->GetBrowserWindowInterface() != browser_window_interface ||
+      !tab_contents || !tab_ui_helper) {
     std::move(callback).Run(base::unexpected(
         contextual_search::ContextUploadErrorType::kBrowserProcessingError));
     return;
@@ -364,8 +382,8 @@ void WebuiOmniboxHandler::AddTabContext(
 
   auto tab_attachment = searchbox::mojom::TabAttachment::New();
   tab_attachment->tab_id = tab_id;
-  tab_attachment->title = base::UTF16ToUTF8(TabUIHelper::From(tab)->GetTitle());
-  tab_attachment->url = tab->GetContents()->GetLastCommittedURL();
+  tab_attachment->title = base::UTF16ToUTF8(tab_ui_helper->GetTitle());
+  tab_attachment->url = tab_contents->GetLastCommittedURL();
   tab_attachment->source = source;
   context->file_infos.push_back(
       searchbox::mojom::SearchContextAttachment::NewTabAttachment(
@@ -457,16 +475,14 @@ void WebuiOmniboxHandler::AttachToOmniboxController(
 
   // Only hidden popups move, and hiding cleared the page's results. The new
   // window has results only when the move happens while its popup opens, e.g.
-  // from `Show()` after synchronous matches arrived; send them then. The page
-  // keeps its selected line across result updates, so also send the new
-  // window's selection rather than let the page apply the old one to it.
-  if (autocomplete_controller()->result().empty()) {
-    return;
-  }
-  OnStart(autocomplete_controller(), autocomplete_controller()->input());
-  OnResultChanged(autocomplete_controller(), /*default_match_changed=*/false);
-  OnSelectionChanged(OmniboxPopupSelection(OmniboxPopupSelection::kNoMatch),
-                     edit_model()->GetPopupSelection());
+  // from `Show()` after synchronous matches arrived; send them then.
+  SendAutocompleteStateToPage(/*include_results=*/true);
+}
+
+void WebuiOmniboxHandler::SendAutocompleteStateToNewPage() {
+  // The constructor sent the results if this feature is enabled.
+  SendAutocompleteStateToPage(/*include_results=*/!base::FeatureList::IsEnabled(
+      omnibox::kOmniboxWebUIPopupStabilizeStartupShow));
 }
 
 ui::mojom::WindowOpenDisposition
@@ -526,6 +542,9 @@ void WebuiOmniboxHandler::OverrideIconPaths(
 }
 
 void WebuiOmniboxHandler::OnFocusChanged(bool focused) {
+  if (!edit_model()) {
+    return;
+  }
   if (focused) {
     if (omnibox::internal::IsWebUIOmniboxFullPopupEnabled()) {
       if (omnibox_controller() &&
@@ -597,6 +616,9 @@ void WebuiOmniboxHandler::OnResultChanged(AutocompleteController* controller,
 
 void WebuiOmniboxHandler::SetPopupSelection(
     searchbox::mojom::OmniboxPopupSelectionPtr selection) {
+  if (!edit_model() || !autocomplete_controller()) {
+    return;
+  }
   SearchboxHandler::SetPopupSelection(std::move(selection));
   UpdateAimButtonVisibility();
 }
@@ -726,4 +748,19 @@ void WebuiOmniboxHandler::OnNavigationFinished(
   if (navigation_handle->HasCommitted() && navigation_handle->IsInMainFrame()) {
     page_->OnTabStripChanged();
   }
+}
+
+void WebuiOmniboxHandler::SendAutocompleteStateToPage(bool include_results) {
+  if (autocomplete_controller()->result().empty()) {
+    return;
+  }
+  // The page keeps its selected line across result updates, so also send the
+  // window's selection rather than let the page apply an old one to it.
+  OnStart(autocomplete_controller(), autocomplete_controller()->input());
+  if (include_results) {
+    OnResultChanged(autocomplete_controller(),
+                    /*default_match_changed=*/false);
+  }
+  OnSelectionChanged(OmniboxPopupSelection(OmniboxPopupSelection::kNoMatch),
+                     edit_model()->GetPopupSelection());
 }

@@ -7,16 +7,65 @@
 #include <type_traits>
 #include <utility>
 
+#include "base/feature_list.h"
 #include "base/task/single_thread_task_runner.h"
+#include "cc/base/features.h"
 #include "components/input/cursor_manager.h"
+#include "components/viz/common/surfaces/local_surface_id.h"
+#include "components/viz/common/surfaces/parent_local_surface_id_allocator.h"
 #include "content/browser/renderer_host/render_widget_host_impl.h"
 #include "content/browser/renderer_host/render_widget_host_view_base.h"
 #include "third_party/blink/public/common/input/web_mouse_event.h"
 #include "third_party/blink/public/common/input/web_mouse_wheel_event.h"
+#include "ui/gfx/geometry/rect_f.h"
 #include "ui/latency/latency_info.h"
 
 namespace content {
 
+// static
+UnboundedSurfaceWindow::ActivatedSurfaceId
+UnboundedSurfaceWindow::MergeActivatedSurfaceId(
+    viz::ParentLocalSurfaceIdAllocator& allocator,
+    const viz::LocalSurfaceId& activated_id) {
+  const viz::LocalSurfaceId current_id = allocator.GetCurrentLocalSurfaceId();
+  if (!activated_id.is_valid() || !current_id.is_valid() ||
+      activated_id.embed_token() != current_id.embed_token()) {
+    return ActivatedSurfaceId::kNone;
+  }
+  if (allocator.UpdateFromChild(activated_id)) {
+    return ActivatedSurfaceId::kNewChildId;
+  }
+  // The frame sink only ever increases its child sequence number, and its
+  // surfaces activate in the order in which they are created, because the
+  // frames of an unbounded element don't wait on other surfaces. So a surface
+  // under the current parent sequence number with an older child sequence
+  // number than the one that is embedded means that the frame sink started
+  // over from an id that predates it. Under TreesInViz this happens after a
+  // GPU process crash: Viz starts fresh and the renderer's re-created
+  // `LayerContext` starts the frame sink from the last id that the renderer
+  // was given, which doesn't have the child ids allocated in Viz since. None
+  // of its surfaces would be embedded until its child sequence number caught
+  // up, so move both sides to a new allocation group: only a new embed token
+  // makes `ChildLocalSurfaceIdAllocator::UpdateFromParent()` adopt the
+  // parent's child sequence number and resync the two sides.
+  // TODO(crbug.com/508672616): If `LayerContext` is re-created while Viz
+  // stays alive, submitting an older child id fails in
+  // `SurfaceManager::CreateSurface()` or hits the `IsNewerThan()` DCHECK in
+  // `SurfaceAllocationGroup::RegisterSurface()` before activation; Viz needs
+  // to start the new frame sink past existing surfaces.
+  // Without TreesInViz the renderer's allocator lives as long as its frame
+  // sink, so ids don't go back.
+  if (!base::FeatureList::IsEnabled(::features::kTreesInViz) ||
+      activated_id.parent_sequence_number() !=
+          current_id.parent_sequence_number() ||
+      activated_id.child_sequence_number() >=
+          current_id.child_sequence_number()) {
+    return ActivatedSurfaceId::kNone;
+  }
+  allocator.Invalidate(/*also_invalidate_allocation_group=*/true);
+  allocator.GenerateId();
+  return ActivatedSurfaceId::kNewAllocationGroup;
+}
 
 // static
 std::optional<gfx::PointF>
@@ -94,8 +143,33 @@ void UnboundedSurfaceWindow::NotifyWindowDestroyed() {
   }
 }
 
+void UnboundedSurfaceWindow::NotifyLocalSurfaceIdChanged() {
+  if (delegate_) {
+    delegate_->OnLocalSurfaceIdChanged();
+  }
+}
+
 RenderWidgetHostViewBase* UnboundedSurfaceWindow::GetTargetView() const {
   return subframe_view_ ? subframe_view_.get() : parent_view_.get();
+}
+
+bool UnboundedSurfaceWindow::HasActiveTouch() const {
+  return false;
+}
+
+bool UnboundedSurfaceWindow::ContainsRootPoint(const gfx::PointF& root_point,
+                                               float tolerance) const {
+  if (!IsValid() || !parent_view_) {
+    return false;
+  }
+  gfx::RectF bounds(GetBounds());
+  if (tolerance > 0.0f) {
+    bounds.Outset(tolerance);
+  }
+  gfx::PointF bounds_point =
+      root_point +
+      gfx::Vector2dF(parent_view_->GetViewBounds().OffsetFromOrigin());
+  return bounds.Contains(bounds_point);
 }
 
 template <typename EventType>
@@ -111,23 +185,45 @@ RenderWidgetHostViewBase* UnboundedSurfaceWindow::PrepareEventForTargetView(
   return target_view;
 }
 
+void UnboundedSurfaceWindow::UpdateCursorPositionOverrideFromScreenPoint(
+    const gfx::PointF& screen_point) {
+  if (!parent_view_ || parent_view_->destroy_pending() ||
+      parent_view_->IsPointerLocked()) {
+    return;
+  }
+  auto* root_view =
+      static_cast<RenderWidgetHostViewBase*>(parent_view_->GetRootView());
+  if (!root_view || root_view->destroy_pending()) {
+    return;
+  }
+  if (input::CursorManager* cursor_manager = root_view->GetCursorManager()) {
+    cursor_manager->UpdateCursorPositionOverride(
+        screen_point - root_view->GetViewBounds().OffsetFromOrigin());
+  }
+}
+
 void UnboundedSurfaceWindow::RouteMouseEvent(
     const blink::WebMouseEvent& event) {
   if (event.GetType() == blink::WebInputEvent::Type::kMouseLeave) {
     ClearViewUnderCursorOverride();
+  } else {
+    UpdateCursorPositionOverrideFromScreenPoint(event.PositionInScreen());
+    if (event.GetType() == blink::WebInputEvent::Type::kMouseMove) {
+      if (RenderWidgetHostViewBase* target_view = GetTargetView()) {
+        SetViewUnderCursorOverride(target_view);
+      }
+    }
   }
   blink::WebMouseEvent web_event = event;
   if (RenderWidgetHostViewBase* target_view =
           PrepareEventForTargetView(web_event)) {
-    if (web_event.GetType() == blink::WebInputEvent::Type::kMouseMove) {
-      SetViewUnderCursorOverride(target_view);
-    }
     target_view->ProcessMouseEvent(web_event, ui::LatencyInfo());
   }
 }
 
 void UnboundedSurfaceWindow::RouteMouseWheelEvent(
     const blink::WebMouseWheelEvent& event) {
+  UpdateCursorPositionOverrideFromScreenPoint(event.PositionInScreen());
   blink::WebMouseWheelEvent web_event = event;
   if (RenderWidgetHostViewBase* target_view =
           PrepareEventForTargetView(web_event)) {

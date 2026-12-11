@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <optional>
 #include <utility>
-#include <vector>
 
 #include "base/feature_list.h"
 #include "base/memory/raw_ptr.h"
@@ -32,7 +31,12 @@ namespace {
 
 base::TimeDelta ComputeAdpfTarget(const BeginFrameArgs& args) {
   if (!args.possible_deadlines.empty()) {
-    const auto& deadline = args.possible_deadlines.GetOSPreferredDeadline();
+    const size_t deadline_index =
+        FrameDeadlineDecider::GetPlatformPreferredDeadlineIndex(
+            args.possible_deadlines, args.interval,
+            args.vsync_subsampling_factor);
+    const auto& deadline =
+        args.possible_deadlines.GetDeadlineByIndex(deadline_index);
     // Arbitrarily use 75% of the deadline for CPU work.
     return deadline.latch_delta * 3 / 4;
   }
@@ -101,7 +105,6 @@ DisplayScheduler::DisplayScheduler(BeginFrameSource* begin_frame_source,
           features::kUseAndroidCustomFrameDeadlines)),
 #endif
       observing_begin_frame_source_(false),
-      last_targeted_latch_time_(),
       hint_session_factory_(hint_session_factory),
       tick_clock_(base::DefaultTickClock::GetInstance()),
       decider_(use_platform_preferred_deadlines_) {
@@ -109,11 +112,6 @@ DisplayScheduler::DisplayScheduler(BeginFrameSource* begin_frame_source,
   begin_frame_deadline_timer_.SetTaskRunner(task_runner);
   begin_frame_deadline_closure_ = base::BindRepeating(
       &DisplayScheduler::OnBeginFrameDeadline, weak_ptr_factory_.GetWeakPtr());
-  session_states_.emplace_back(HintSession::SessionType::kAnimation);
-  if (base::FeatureList::IsEnabled(
-          features::kEnableADPFSeparateRendererMainSession)) {
-    session_states_.emplace_back(HintSession::SessionType::kRendererMain);
-  }
   if (hint_session_factory_) {
     wake_up_subscription_ =
         hint_session_factory_->AddWakeUpCallback(base::BindRepeating(
@@ -132,18 +130,12 @@ DisplayScheduler::~DisplayScheduler() {
 void DisplayScheduler::SetTickClockForTesting(  // IN-TEST
     const base::TickClock* tick_clock) {
   tick_clock_ = tick_clock;
+  decider_.SetTickClockForTesting(tick_clock_);  // IN-TEST
 }
 
 base::TimeTicks DisplayScheduler::NowTicks() const {
   return tick_clock_->NowTicks();
 }
-
-DisplayScheduler::AdpfSessionState::AdpfSessionState(
-    HintSession::SessionType type)
-    : type(type) {}
-DisplayScheduler::AdpfSessionState::AdpfSessionState(AdpfSessionState&&) =
-    default;
-DisplayScheduler::AdpfSessionState::~AdpfSessionState() = default;
 
 void DisplayScheduler::SetDamageTracker(DisplayDamageTracker* damage_tracker) {
   DisplaySchedulerBase::SetDamageTracker(damage_tracker);
@@ -157,9 +149,16 @@ void DisplayScheduler::SetVisible(bool visible) {
   }
 
   visible_ = visible;
-  if (!visible_) {
+  if (visible_) {
+    // Reset any stale passive-video relaxation so the first frame back in the
+    // foreground uses the normal interactive target duration.
+    SetPassiveVideoInterval(std::nullopt);
+  } else {
     last_undrawn_begin_frame_args_ = std::nullopt;
     swap_for_previous_frame_task_.Cancel();
+    if (damage_tracker_) {
+      damage_tracker_->ClearLowLatencyDamage();
+    }
     decider_.OnDisplayInvisible();
   }
   // If going invisible, we'll stop observing begin frames once we try
@@ -236,9 +235,8 @@ void DisplayScheduler::OutputSurfaceLost() {
   ScheduleBeginFrameDeadline();
 }
 
-void DisplayScheduler::MaybeCreateHintSessions(
-    base::flat_set<base::PlatformThreadId> animation_thread_ids,
-    base::flat_set<base::PlatformThreadId> renderer_main_thread_ids,
+void DisplayScheduler::MaybeCreateHintSession(
+    base::flat_set<base::PlatformThreadId> thread_ids,
     base::flat_set<base::PlatformThreadId> excluded_renderer_main_thread_ids) {
   if (!hint_session_factory_)
     return;
@@ -246,40 +244,24 @@ void DisplayScheduler::MaybeCreateHintSessions(
   excluded_renderer_main_thread_ids_ =
       std::move(excluded_renderer_main_thread_ids);
 
-  if (!renderer_main_thread_ids.empty() &&
-      !base::FeatureList::IsEnabled(
-          features::kEnableADPFSeparateRendererMainSession)) {
-    animation_thread_ids.insert(renderer_main_thread_ids.begin(),
-                                renderer_main_thread_ids.end());
-    renderer_main_thread_ids.clear();
+  // Use SetThreads whenever possible - it's cheaper than recreating the
+  // session.
+  if (hint_session_ && current_thread_ids_ != thread_ids &&
+      AdpfCanUseSetThreads()) {
+    current_thread_ids_ = std::move(thread_ids);
+    hint_session_->SetThreads(
+        hint_session_factory_->GetSessionThreadIds(current_thread_ids_));
+    return;
   }
-
-  const auto adpf_target = ComputeAdpfTarget(current_begin_frame_args_);
-  for (auto& state : session_states_) {
-    auto thread_ids = state.type == HintSession::SessionType::kAnimation
-                          ? animation_thread_ids
-                          : renderer_main_thread_ids;
-
-    // Use SetThreads whenever possible - it's cheaper than recreating the
-    // session.
-    if (state.hint_session && state.thread_ids != thread_ids &&
-        AdpfCanUseSetThreads()) {
-      state.thread_ids = std::move(thread_ids);
-      state.hint_session->SetThreads(hint_session_factory_->GetSessionThreadIds(
-          state.thread_ids, state.type));
-      continue;
-    }
-    // If SetThreads cannot be used, (re)create the ADPF session - this is a
-    // more a expensive operation.
-    if ((!state.create_session_for_current_thread_ids_failed &&
-         !state.hint_session) ||
-        state.thread_ids != thread_ids) {
-      state.hint_session.reset();
-      state.thread_ids = std::move(thread_ids);
-      state.hint_session = hint_session_factory_->CreateSession(
-          state.thread_ids, adpf_target, state.type);
-      state.create_session_for_current_thread_ids_failed = !state.hint_session;
-    }
+  // If SetThreads cannot be used, (re)create the ADPF session - this is a
+  // more expensive operation.
+  if ((!create_session_for_current_thread_ids_failed_ && !hint_session_) ||
+      current_thread_ids_ != thread_ids) {
+    hint_session_.reset();
+    current_thread_ids_ = std::move(thread_ids);
+    hint_session_ = hint_session_factory_->CreateSession(
+        current_thread_ids_, ComputeAdpfTarget(current_begin_frame_args_));
+    create_session_for_current_thread_ids_failed_ = !hint_session_;
   }
 }
 
@@ -294,32 +276,29 @@ void DisplayScheduler::OnAdpfWakeUp() {
     return;
   }
 
-  const HintSession::SessionType target_type =
-      base::FeatureList::IsEnabled(
-          features::kEnableADPFSeparateRendererMainSession)
-          ? HintSession::SessionType::kRendererMain
-          : HintSession::SessionType::kAnimation;
-
-  for (auto& state : session_states_) {
-    if (state.type != target_type || !state.hint_session) {
-      continue;
-    }
-    auto new_thread_ids = state.thread_ids;
+  if (hint_session_) {
+    auto new_thread_ids = current_thread_ids_;
     new_thread_ids.insert(excluded_renderer_main_thread_ids_.begin(),
                           excluded_renderer_main_thread_ids_.end());
-    if (new_thread_ids != state.thread_ids) {
-      state.thread_ids = std::move(new_thread_ids);
-      state.hint_session->SetThreads(hint_session_factory_->GetSessionThreadIds(
-          state.thread_ids, state.type));
+    if (new_thread_ids != current_thread_ids_) {
+      current_thread_ids_ = std::move(new_thread_ids);
+      hint_session_->SetThreads(
+          hint_session_factory_->GetSessionThreadIds(current_thread_ids_));
     }
   }
   excluded_renderer_main_thread_ids_.clear();
 }
 
+void DisplayScheduler::SetPassiveVideoInterval(
+    std::optional<base::TimeDelta> video_interval) {
+  if (hint_session_) {
+    hint_session_->SetPassiveVideoInterval(video_interval);
+  }
+}
+
 void DisplayScheduler::ReportFrameTime(
     base::TimeDelta frame_time,
-    base::flat_set<base::PlatformThreadId> animation_thread_ids,
-    base::flat_set<base::PlatformThreadId> renderer_main_thread_ids,
+    base::flat_set<base::PlatformThreadId> thread_ids,
     base::flat_set<base::PlatformThreadId> excluded_renderer_main_thread_ids,
     base::TimeTicks draw_start,
     HintSession::BoostType boost_type) {
@@ -328,18 +307,14 @@ void DisplayScheduler::ReportFrameTime(
   // `WakeUp()` just restored.
   if (!excluded_renderer_main_thread_ids.empty() &&
       draw_start < last_wake_up_time_) {
-    renderer_main_thread_ids.insert(excluded_renderer_main_thread_ids.begin(),
-                                    excluded_renderer_main_thread_ids.end());
+    thread_ids.insert(excluded_renderer_main_thread_ids.begin(),
+                      excluded_renderer_main_thread_ids.end());
     excluded_renderer_main_thread_ids.clear();
   }
-  MaybeCreateHintSessions(std::move(animation_thread_ids),
-                          std::move(renderer_main_thread_ids),
-                          std::move(excluded_renderer_main_thread_ids));
-  for (const auto& state : session_states_) {
-    if (state.hint_session) {
-      state.hint_session->ReportCpuCompletionTime(frame_time, draw_start,
-                                                  boost_type);
-    }
+  MaybeCreateHintSession(std::move(thread_ids),
+                         std::move(excluded_renderer_main_thread_ids));
+  if (hint_session_) {
+    hint_session_->ReportCpuCompletionTime(frame_time, draw_start, boost_type);
   }
 }
 
@@ -383,69 +358,16 @@ bool DisplayScheduler::DrawAndSwap(const BeginFrameArgs& begin_frame_args) {
   DrawAndSwapParams params;
   params.begin_frame_args = begin_frame_args;
   params.expected_display_time = current_frame_display_time(begin_frame_args);
-  params.max_pending_swaps = MaxPendingSwaps(begin_frame_args);
-  struct PendingDeadlineCommit {
-    FrameDeadlineDecider::QueryResult query;
-    base::TimeTicks targeted_latch_time;
-    int max_allowed_buffers = 0;
-    bool is_handling_interaction = false;
-  };
   std::optional<PendingDeadlineCommit> pending_deadline_commit;
   if (!begin_frame_args.possible_deadlines.empty()) {
-    const auto& deadlines = begin_frame_args.possible_deadlines;
-    auto earliest_input_time =
-        damage_tracker_
-            ? damage_tracker_->GetEarliestInputGenerationTimeOfDamagedSurfaces()
-            : std::nullopt;
-    const bool is_handling_interaction =
-        damage_tracker_ ? damage_tracker_->HasDamageDueToInteraction() : false;
-    const int max_allowed_buffers =
-        GetMaxAllowedBuffers(begin_frame_args.interval);
-    const FrameDeadlineDecider::QueryResult query =
-        decider_.QueryDeadline(deadlines, begin_frame_args.interval,
-                               max_allowed_buffers, begin_frame_args.frame_time,
-                               earliest_input_time, is_handling_interaction);
-    const auto* selected_deadline =
-        &deadlines.GetDeadlineByIndex(query.deadline_index);
-    // TODO(crbug.com/500826814): Move this logic into FrameDeadlineDecider.
-    if (base::FeatureList::IsEnabled(features::kSelectFutureFrameDeadline)) {
-      base::TimeTicks now = NowTicks();
-      base::TimeTicks preferred_latch_time =
-          begin_frame_args.frame_time + selected_deadline->latch_delta;
-
-      // The `possible_deadlines.vsync_id` are different for each VSync we
-      // receive. However they map to overlapping latch times.
-      //
-      // VSync 1 vsync_id: 0, 1, 2, 3, 4
-      // VSync 2 vsync_id:    5, 6, 7, 8, 9
-      //
-      // When swapping a buffer, targeting the same `latch_time` does not
-      // replace it. Instead it is enqueued for the next available time.
-      //
-      // So we want to select the next available `latch_time` that we have not
-      // submitted to.
-      if (last_targeted_latch_time_ > preferred_latch_time ||
-          last_targeted_latch_time_ > now || preferred_latch_time < now) {
-        for (const auto& deadline : deadlines.deadlines()) {
-          base::TimeTicks latch_time =
-              begin_frame_args.frame_time + deadline.latch_delta;
-          if (latch_time > last_targeted_latch_time_ && latch_time > now) {
-            selected_deadline = &deadline;
-            break;
-          }
-        }
-      }
-    }
-    pending_deadline_commit = PendingDeadlineCommit{
-        .query = query,
-        .targeted_latch_time =
-            begin_frame_args.frame_time + selected_deadline->latch_delta,
-        .max_allowed_buffers = max_allowed_buffers,
-        .is_handling_interaction = is_handling_interaction,
-    };
-    params.choreographer_vsync_id = selected_deadline->vsync_id;
-    params.selected_deadline = *selected_deadline;
-    if (!use_platform_preferred_deadlines_) {
+    pending_deadline_commit = QueryDeadlineForFrame(begin_frame_args);
+    const auto& selected_deadline =
+        begin_frame_args.possible_deadlines.GetDeadlineByIndex(
+            pending_deadline_commit->query.deadline_index);
+    params.choreographer_vsync_id = selected_deadline.vsync_id;
+    params.selected_deadline = selected_deadline;
+    if (!use_platform_preferred_deadlines_ &&
+        !pending_deadline_commit->query.is_low_latency_selection()) {
       int max_pending_swaps_for_refresh_rate =
           MaxPendingSwapsForRefreshRate(begin_frame_args.interval);
       int current_allocated_buffers =
@@ -456,7 +378,13 @@ bool DisplayScheduler::DrawAndSwap(const BeginFrameArgs& begin_frame_args) {
           std::clamp(MaxPendingSwapsForDeadline(*params.selected_deadline,
                                                 begin_frame_args.interval),
                      1, max_allowed_swaps);
+    } else {
+      params.max_pending_swaps = MaxPendingSwaps(
+          begin_frame_args,
+          pending_deadline_commit->query.is_low_latency_selection());
     }
+  } else {
+    params.max_pending_swaps = MaxPendingSwaps(begin_frame_args);
   }
 
   const int pending_swaps_before = pending_swaps_;
@@ -471,13 +399,17 @@ bool DisplayScheduler::DrawAndSwap(const BeginFrameArgs& begin_frame_args) {
   // whereas real async swaps leave `pending_swaps_` incremented until ack.
   if (pending_swaps_ > pending_swaps_before &&
       pending_deadline_commit.has_value()) {
-    decider_.CommitDeadline(begin_frame_args.possible_deadlines,
-                            begin_frame_args.interval,
-                            pending_deadline_commit->max_allowed_buffers,
-                            begin_frame_args.frame_time,
-                            pending_deadline_commit->is_handling_interaction,
-                            pending_deadline_commit->query);
-    last_targeted_latch_time_ = pending_deadline_commit->targeted_latch_time;
+    decider_.CommitDeadline(
+        begin_frame_args.possible_deadlines, begin_frame_args.interval,
+        pending_deadline_commit->max_allowed_buffers,
+        begin_frame_args.frame_time,
+        pending_deadline_commit->is_handling_interaction,
+        pending_deadline_commit->query,
+        pending_deadline_commit->prefers_low_latency,
+        pending_deadline_commit->has_active_low_latency_surface);
+  }
+  if (damage_tracker_) {
+    damage_tracker_->ClearLowLatencyDamage();
   }
   last_undrawn_begin_frame_args_ = std::nullopt;
   needs_draw_ = false;
@@ -528,11 +460,8 @@ void DisplayScheduler::OnBeginFrameContinuation(const BeginFrameArgs& args) {
 
   // Schedule the deadline.
   current_begin_frame_args_ = args;
-  const auto adpf_target = ComputeAdpfTarget(args);
-  for (auto& state : session_states_) {
-    if (state.hint_session) {
-      state.hint_session->UpdateTargetDuration(adpf_target);
-    }
+  if (hint_session_) {
+    hint_session_->UpdateTargetDuration(ComputeAdpfTarget(args));
   }
 
   current_begin_frame_args_.deadline -=
@@ -582,7 +511,9 @@ int DisplayScheduler::MaxPendingSwapsForDeadline(
   return deadline_max_pending_swaps;
 }
 
-int DisplayScheduler::MaxPendingSwaps(const BeginFrameArgs& args) const {
+int DisplayScheduler::MaxPendingSwaps(
+    const BeginFrameArgs& args,
+    std::optional<bool> prefer_low_latency_override) const {
   int max_pending_swaps_for_refresh_rate =
       MaxPendingSwapsForRefreshRate(args.interval);
 
@@ -593,10 +524,26 @@ int DisplayScheduler::MaxPendingSwaps(const BeginFrameArgs& args) const {
   if (use_platform_preferred_deadlines_) {
     // Estimate the max pending swap based on the frame rate and presentation
     // time.
+    const size_t deadline_index =
+        FrameDeadlineDecider::GetPlatformPreferredDeadlineIndex(
+            args.possible_deadlines, args.interval,
+            args.vsync_subsampling_factor);
     int deadline_max_pending_swaps = MaxPendingSwapsForDeadline(
-        args.possible_deadlines.GetOSPreferredDeadline(), args.interval);
+        args.possible_deadlines.GetDeadlineByIndex(deadline_index),
+        args.interval);
     return std::clamp(deadline_max_pending_swaps, 1,
                       max_pending_swaps_for_refresh_rate);
+  }
+
+  // Keep the refresh-rate swap limit during low-latency draws (matching
+  // DrawAndSwap() skipping the deadline-based swap-limit override) so a
+  // shallow deadline's smaller allocated-buffer count does not swap-throttle
+  // the draw or mark the GPU busy in DidSwapBuffers().
+  const bool prefer_low_latency = prefer_low_latency_override.has_value()
+                                      ? *prefer_low_latency_override
+                                      : ShouldPreferLowLatency(args.frame_time);
+  if (prefer_low_latency) {
+    return max_pending_swaps_for_refresh_rate;
   }
 
   // Try to use all the buffers that we have already allocated.
@@ -618,14 +565,6 @@ void DisplayScheduler::SetNeedsOneBeginFrame(const BeginFrameArgs& args,
   StartObservingBeginFrames(/*post_missed_begin_frame=*/false);
   if (needs_draw)
     needs_draw_ = true;
-  if (base::FeatureList::IsEnabled(features::kNoLateBeginFrames) &&
-      args.IsValid() &&
-      (!begin_frame_observer_.LastUsedBeginFrameArgs().IsValid() ||
-       args.frame_id.sequence_number >
-           begin_frame_observer_.LastUsedBeginFrameArgs()
-               .frame_id.sequence_number)) {
-    OnBeginFrame(args);
-  }
 }
 
 void DisplayScheduler::MaybeStartObservingBeginFrames() {
@@ -671,11 +610,51 @@ void DisplayScheduler::StopObservingBeginFrames() {
   }
 }
 
+DisplayScheduler::PendingDeadlineCommit DisplayScheduler::QueryDeadlineForFrame(
+    const BeginFrameArgs& begin_frame_args) const {
+  auto earliest_input_time =
+      damage_tracker_
+          ? damage_tracker_->GetEarliestInputGenerationTimeOfDamagedSurfaces()
+          : std::nullopt;
+  const bool is_handling_interaction =
+      damage_tracker_ ? damage_tracker_->HasDamageDueToInteraction() : false;
+  const bool prefers_low_latency =
+      damage_tracker_ ? damage_tracker_->HasDamageForLowLatency() : false;
+  const bool has_active_low_latency_surface =
+      damage_tracker_ ? damage_tracker_->HasActiveLowLatencySurface() : false;
+  const int max_allowed_buffers =
+      GetMaxAllowedBuffers(begin_frame_args.interval);
+  const FrameDeadlineDecider::QueryResult query = decider_.QueryDeadline(
+      begin_frame_args.possible_deadlines, begin_frame_args.interval,
+      max_allowed_buffers, begin_frame_args.frame_time, earliest_input_time,
+      is_handling_interaction, prefers_low_latency,
+      has_active_low_latency_surface,
+      begin_frame_args.vsync_subsampling_factor);
+  return PendingDeadlineCommit{
+      .query = query,
+      .max_allowed_buffers = max_allowed_buffers,
+      .is_handling_interaction = is_handling_interaction,
+      .prefers_low_latency = prefers_low_latency,
+      .has_active_low_latency_surface = has_active_low_latency_surface,
+  };
+}
+
 bool DisplayScheduler::ShouldDraw() const {
   // Note: When any of these cases becomes true, MaybeStartObservingBeginFrames
   // must be called to ensure the draw will happen.
   return needs_draw_ && !output_surface_lost_ && visible_ &&
          !damage_tracker_->root_frame_missing();
+}
+
+bool DisplayScheduler::ShouldPreferLowLatency(
+    base::TimeTicks frame_time) const {
+  if (!damage_tracker_) {
+    return false;
+  }
+  return decider_.ShouldPreferLowLatency(
+      frame_time, damage_tracker_->HasDamageDueToInteraction(),
+      damage_tracker_->HasDamageForLowLatency(),
+      damage_tracker_->HasActiveLowLatencySurface());
 }
 
 int DisplayScheduler::GetMaxAllowedBuffers(base::TimeDelta interval) const {
@@ -704,27 +683,19 @@ bool DisplayScheduler::CanDrawForPreviousFrame(
   }
 
   const auto& begin_frame_args = *last_undrawn_begin_frame_args_;
+  const PendingDeadlineCommit pending_commit =
+      QueryDeadlineForFrame(begin_frame_args);
 
   // Check if we have exceeded pending swaps limit based on current config.
-  if (pending_swaps_ >= MaxPendingSwaps(begin_frame_args)) {
+  if (pending_swaps_ >=
+      MaxPendingSwaps(begin_frame_args,
+                      pending_commit.query.is_low_latency_selection())) {
     return false;
   }
 
   const auto& deadlines = begin_frame_args.possible_deadlines;
-  auto earliest_input_time =
-      damage_tracker_
-          ? damage_tracker_->GetEarliestInputGenerationTimeOfDamagedSurfaces()
-          : std::nullopt;
-  int max_allowed_buffers = GetMaxAllowedBuffers(begin_frame_args.interval);
-  bool is_handling_interaction =
-      damage_tracker_ ? damage_tracker_->HasDamageDueToInteraction() : false;
-  size_t deadline_index =
-      decider_
-          .QueryDeadline(deadlines, begin_frame_args.interval,
-                         max_allowed_buffers, begin_frame_args.frame_time,
-                         earliest_input_time, is_handling_interaction)
-          .deadline_index;
-  const auto& selected_deadline = deadlines.GetDeadlineByIndex(deadline_index);
+  const auto& selected_deadline =
+      deadlines.GetDeadlineByIndex(pending_commit.query.deadline_index);
 
   base::TimeTicks latch_time =
       begin_frame_args.frame_time + selected_deadline.latch_delta;

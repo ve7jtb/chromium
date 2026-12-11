@@ -54,6 +54,9 @@
 #include "chrome/browser/ui/tabs/split_view_iph_controller.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/vertical_tab_strip_enablement_utils.h"
+#include "chrome/browser/ui/tabs/vertical_tab_strip_metrics.h"
+#include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/toasts/toast_view.h"
 #include "chrome/browser/ui/toolbar/app_menu_model.h"
 #include "chrome/browser/ui/toolbar/bookmark_sub_menu_model.h"
@@ -69,10 +72,12 @@
 #include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
 #include "chrome/browser/ui/views/global_media_controls/media_dialog_view.h"
 #include "chrome/browser/ui/views/page_action/page_action_view.h"
+#include "chrome/browser/ui/views/tabs/common/tab_group_header_view.h"
 #include "chrome/browser/ui/views/tabs/common/tab_view.h"
 #include "chrome/browser/ui/views/tabs/horizontal/tab_scroll_button_container.h"
 #include "chrome/browser/ui/views/tabs/tab.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_icon.h"
+#include "chrome/browser/ui/views/tabs/tab_group_header.h"
 #include "chrome/browser/ui/views/toolbar/pinned_action_toolbar_button.h"
 #include "chrome/browser/ui/views/translate/translate_bubble_view.h"
 #include "chrome/browser/ui/views/user_education/autofill_help_bubble_factory.h"
@@ -336,6 +341,31 @@ user_education::HelpBubbleArrow GetTabGroupBubbleArrow(
   return browser_view && IsInVerticalTabsMode(browser_view)
              ? user_education::HelpBubbleArrow::kLeftTop
              : user_education::HelpBubbleArrow::kTopCenter;
+}
+
+// Anchors to the focused tab group's header once laid out, so focus-mode promos
+// neither attach to an outgoing group's header nor to a zero-width ephemeral
+// header that is hidden on the first animation frame.
+ui::TrackedElement* GetFocusedTabGroupHeaderAnchor(
+    const ui::ElementTracker::ElementList& elements) {
+  for (ui::TrackedElement* const element : elements) {
+    const auto* const tracked_view = element->AsA<views::TrackedElementViews>();
+    const views::View* const view =
+        tracked_view ? tracked_view->view() : nullptr;
+    if (!view || view->bounds().IsEmpty()) {
+      continue;
+    }
+    if (const auto* const header = views::AsViewClass<TabGroupHeader>(view);
+        header && header->IsGroupFocused()) {
+      return element;
+    }
+    if (const auto* const header_view =
+            views::AsViewClass<TabGroupHeaderView>(view);
+        header_view && header_view->IsGroupFocused()) {
+      return element;
+    }
+  }
+  return nullptr;
 }
 
 // Returns the handle of the tab represented by `element`, or a null handle.
@@ -1100,6 +1130,19 @@ void MaybeRegisterChromeFeaturePromos(
                        "Triggered after the Glic side panel is closed or the "
                        "user navigates to a new tab.")));
 
+  // kIPHGlicAskGeminiWayfindingFeature:
+  registry.RegisterFeature(std::move(
+      FeaturePromoSpecification::CreateForToastPromo(
+          feature_engagement::kIPHGlicAskGeminiWayfindingFeature,
+          kGlicButtonElementId, IDS_GLIC_WAYFINDING_TIP_TEMPLATE,
+          IDS_GLIC_WAYFINDING_TIP_SCREENREADER_TEMPLATE,
+          FeaturePromoSpecification::AcceleratorInfo())
+          .SetBubbleArrow(HelpBubbleArrow::kTopRight)
+          .SetMetadata(161, "parkstella@google.com",
+                       "Triggered when a user who first opened Glic from the "
+                       "right-click menu and has sent a prompt closes the "
+                       "Glic panel or its tab, or opens a new tab page.")));
+
   // kIPHGMCCastStartStopFeature:
   registry.RegisterFeature(FeaturePromoSpecification::CreateForLegacyPromo(
       &feature_engagement::kIPHGMCCastStartStopFeature,
@@ -1121,6 +1164,12 @@ void MaybeRegisterChromeFeaturePromos(
           kSaveVideoFrameTutorialId)
           .SetBubbleIcon(kLightbulbOutlineIcon)
           .SetBubbleArrow(HelpBubbleArrow::kTopRight)
+          // This promo triggers when pausing video, while keyboard focus is in
+          // the player and Spacebar resumes playback. Auto-focusing the bubble
+          // causes Spacebar to accidentally activate "Show me how" on Windows
+          // (where PlatformStyle::kIsOkButtonLeading places it first) or
+          // "Remind me later" on Linux. See b/538596050.
+          .OverrideFocusOnShow(false)
           .SetMetadata(153, "vpasupathy@chromium.org",
                        "Triggered when Save Video Frame IPH timer fires.")));
 
@@ -2219,19 +2268,67 @@ void MaybeRegisterChromeFeaturePromos(
 #endif  // BUILDFLAG(ENABLE_COMPOSE)
 
   // kIPHVerticalTabstripTutorialFeature:
-  registry.RegisterFeature(std::move(
-      FeaturePromoSpecification::CreateForTutorialPromo(
-          feature_engagement::kIPHVerticalTabstripTutorialFeature,
-          kBrowserDialogAnchorElementId, IDS_VERTICAL_TABS_IPH_BODY,
-          kVerticalTabsTutorialId)
-          .SetBubbleArrow(HelpBubbleArrow::kNone)
-          .SetBubbleIcon(kLightbulbOutlineIcon)
-          .SetBubbleTitleText(IDS_VERTICAL_TABS_IPH_TITLE)
-          .SetMetadata(
-              147, "charlesmeng@google.com",
-              "Triggered when there are enough tabs in the tabstrip and"
-              "the size of the tabs are shrunk significantly compared to their "
-              "ideal width.")));
+  if (feature_engagement::kIPHVerticalTabstripTutorialVariantParam.Get() ==
+      feature_engagement::IPHVerticalTabstripTutorialVariant::kControl) {
+    registry.RegisterFeature(std::move(
+        FeaturePromoSpecification::CreateForTutorialPromo(
+            feature_engagement::kIPHVerticalTabstripTutorialFeature,
+            kBrowserDialogAnchorElementId, IDS_VERTICAL_TABS_IPH_BODY,
+            kVerticalTabsTutorialId)
+            .SetBubbleArrow(HelpBubbleArrow::kNone)
+            .SetBubbleIcon(kLightbulbOutlineIcon)
+            .SetBubbleTitleText(IDS_VERTICAL_TABS_IPH_TITLE)
+            .SetMetadata(
+                147, "charlesmeng@google.com",
+                "Triggered when there are enough tabs in the tabstrip and "
+                "the size of the tabs are shrunk significantly compared to "
+                "their ideal width.")));
+  } else {
+    int direct_entry_title_id = 0;
+    switch (
+        feature_engagement::kIPHVerticalTabstripTutorialVariantParam.Get()) {
+      case feature_engagement::IPHVerticalTabstripTutorialVariant::kControl:
+        NOTREACHED();
+      case feature_engagement::IPHVerticalTabstripTutorialVariant::kTryMoving:
+        direct_entry_title_id = IDS_VERTICAL_TABS_IPH_TRY_MOVING_TITLE;
+        break;
+      case feature_engagement::IPHVerticalTabstripTutorialVariant::
+          kSeeMoreTitles:
+        direct_entry_title_id = IDS_VERTICAL_TABS_IPH_SEE_MORE_TITLES_TITLE;
+        break;
+      case feature_engagement::IPHVerticalTabstripTutorialVariant::kCrowdedTabs:
+        direct_entry_title_id = IDS_VERTICAL_TABS_IPH_CROWDED_TABS_TITLE;
+        break;
+    }
+
+    registry.RegisterFeature(std::move(
+        FeaturePromoSpecification::CreateForCustomAction(
+            feature_engagement::kIPHVerticalTabstripTutorialFeature,
+            kBrowserDialogAnchorElementId, IDS_VERTICAL_TABS_IPH_SWITCH_BODY,
+            IDS_VERTICAL_TABS_IPH_TRY_IT_NOW_BUTTON,
+            base::BindRepeating(
+                [](ContextPtr ctx,
+                   user_education::FeaturePromoHandle promo_handle) {
+                  BrowserWindowInterface* const browser = GetBrowser(ctx);
+                  if (!browser) {
+                    return;
+                  }
+                  tabs::EnableVerticalTabsFromAsymmetricalEntryPoint(
+                      browser->GetProfile(),
+                      tabs::VerticalTabStripStateController::From(browser),
+                      tabs::VerticalTabStripEntryPoint::kIph);
+                }))
+            .SetBubbleArrow(HelpBubbleArrow::kNone)
+            .SetBubbleIcon(kLightbulbOutlineIcon)
+            .SetBubbleTitleText(direct_entry_title_id)
+            .SetCustomActionDismissText(IDS_NO_THANKS)
+            .SetCustomActionIsDefault(true)
+            .SetMetadata(
+                161, "agale@chromium.org",
+                "Triggered when there are enough tabs in the tabstrip and "
+                "the size of the tabs are shrunk significantly compared to "
+                "their ideal width.")));
+  }
 
   // kIPHTabGroupsFocusingFeature:
   registry.RegisterFeature(std::move(
@@ -2265,6 +2362,8 @@ void MaybeRegisterChromeFeaturePromos(
           kTabGroupHeaderElementId, IDS_TAB_GROUPS_NON_GROUP_FOCUSING_IPH_BODY,
           IDS_TAB_GROUPS_NON_GROUP_FOCUSING_IPH_BODY_SCREENREADER,
           FeaturePromoSpecification::AcceleratorInfo())
+          .SetAnchorElementFilter(
+              base::BindRepeating(&GetFocusedTabGroupHeaderAnchor))
           .SetBubbleArrowCallback(base::BindRepeating(&GetTabGroupBubbleArrow))
           .SetMetadata(
               159, "kunaldaftari@google.com",
@@ -2865,31 +2964,26 @@ void MaybeRegisterChromeTutorials(
   {  // Save Video Frame tutorial
     auto save_video_frame_tutorial =
         TutorialDescription::Create<kSaveVideoFrameTutorialMetricPrefix>(
-            // Step 1 (IPH-2): BubbleStep pointing to GMC toolbar icon.
+            // BubbleStep pointing to GMC toolbar icon.
             BubbleStep(kToolbarMediaButtonElementId)
                 .SetBubbleBodyText(IDS_GMC_SAVE_VIDEO_FRAME_TUTORIAL_STEP_1)
                 .SetBubbleArrow(HelpBubbleArrow::kTopRight),
 
-            // Step 2: HiddenStep observing
-            // MediaDialogView::kMediaItemUIUpdatedViewElementId becoming
-            // visible.
-            HiddenStep::WaitForShown(
-                MediaDialogView::kMediaItemUIUpdatedViewElementId)
-                .InAnyContext(),
-
-            // Step 3 (IPH-3): BubbleStep pointing to Save Video Frame button
-            // in GMC panel.
+            // BubbleStep pointing to Save Video Frame button in GMC panel.
+            // Keep the tutorial alive if the dialog closes before the download
+            // completes.
             BubbleStep(MediaDialogView::kSaveVideoFrameButtonElementId)
                 .SetBubbleBodyText(IDS_GMC_SAVE_VIDEO_FRAME_TUTORIAL_STEP_2)
                 .SetBubbleArrow(HelpBubbleArrow::kTopLeft)
-                .InAnyContext(),
+                .InAnyContext()
+                .AbortIfVisibilityLost(false),
 
-            // Step 4: EventStep waiting for the video frame image file to
-            // finish downloading/saving.
+            // EventStep waiting for the video frame image file to finish
+            // downloading/saving.
             EventStep(kDownloadEndedCustomEventId).InAnyContext(),
 
-            // Step 5 (IPH-4): Final step with celebration icon explaining
-            // right-click shortcut (unanchored, without caret).
+            // Final step with celebration icon explaining right-click shortcut
+            // (unanchored, without caret).
             BubbleStep(kToolbarMediaButtonElementId)
                 .SetBubbleTitleText(IDS_TUTORIAL_GENERIC_SUCCESS_TITLE)
                 .SetBubbleBodyText(IDS_GMC_SAVE_VIDEO_FRAME_TUTORIAL_SUCCESS)

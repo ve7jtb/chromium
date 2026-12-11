@@ -21,8 +21,8 @@
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/mojom/dialog_button.mojom.h"
 #include "ui/gfx/geometry/insets.h"
-#include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/bubble/bubble_anchor.h"
 #include "ui/views/layout/flex_layout.h"
 #include "ui/views/style/typography.h"
 #include "ui/views/view_class_properties.h"
@@ -45,9 +45,9 @@ constexpr int kHoverCardLabelMaxLines = 3;
 }  // namespace
 
 ToolbarActionHoverCardBubbleView::ToolbarActionHoverCardBubbleView(
-    ToolbarActionView* action_view,
+    views::BubbleAnchor anchor,
     base::WeakPtr<ToolbarActionHoverCardController> controller)
-    : BubbleDialogDelegateView(action_view,
+    : BubbleDialogDelegateView(anchor,
                                views::BubbleBorder::TOP_LEFT,
                                views::BubbleBorder::STANDARD_SHADOW),
       controller_(controller) {
@@ -142,15 +142,13 @@ ToolbarActionHoverCardBubbleView::ToolbarActionHoverCardBubbleView(
       gfx::Insets::VH(kVerticalMargin, kHorizontalMargin)));
 
   // Set up widget.
+  set_corner_radius(ChromeLayoutProvider::Get()->GetCornerRadiusMetric(
+      views::Emphasis::kHigh));
   views::BubbleDialogDelegateView::CreateBubble(this);
   set_adjust_if_offscreen(true);
 
   GetBubbleFrameView()->SetPreferredArrowAdjustment(
       views::BubbleFrameView::PreferredArrowAdjustment::kOffset);
-
-  const int corner_radius = ChromeLayoutProvider::Get()->GetCornerRadiusMetric(
-      views::Emphasis::kHigh);
-  GetBubbleFrameView()->SetRoundedCorners(gfx::RoundedCornersF(corner_radius));
 
   // Start in the fully "faded-in" position so that whatever text we initially
   // display is visible.

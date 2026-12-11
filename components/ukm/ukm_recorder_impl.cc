@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <memory>
 #include <string>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -22,6 +21,7 @@
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
 #include "base/metrics/metrics_hashes.h"
+#include "base/numerics/safe_conversions.h"
 #include "base/rand_util.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
@@ -41,8 +41,6 @@
 #include "third_party/metrics_proto/ukm/report.pb.h"
 #include "third_party/metrics_proto/ukm/source.pb.h"
 #include "third_party/metrics_proto/ukm/web_features.pb.h"
-#include "ukm_consent_state.h"
-#include "ukm_recorder_impl.h"
 #include "url/gurl.h"
 
 namespace ukm {
@@ -94,10 +92,11 @@ void RecordDroppedSource(DroppedDataReason reason) {
       static_cast<int>(DroppedDataReason::NUM_DROPPED_DATA_REASONS));
 }
 
-void RecordDroppedSource(bool already_recorded_another_reason,
-                         DroppedDataReason reason) {
-  if (!already_recorded_another_reason)
+void MaybeRecordDroppedSource(bool record_dropped_reason,
+                              DroppedDataReason reason) {
+  if (record_dropped_reason) {
     RecordDroppedSource(reason);
+  }
 }
 
 void StoreEntryProto(const mojom::UkmEntry& in, Entry* out) {
@@ -106,6 +105,7 @@ void StoreEntryProto(const mojom::UkmEntry& in, Entry* out) {
 
   out->set_source_id(in.source_id);
   out->set_event_hash(in.event_hash);
+  out->mutable_metrics()->Reserve(base::checked_cast<int>(in.metrics.size()));
   for (const auto& metric : in.metrics) {
     Entry::Metric* proto_metric = out->add_metrics();
     proto_metric->set_metric_hash(metric.first);
@@ -194,9 +194,11 @@ std::string WebDXFeaturesToStringForDebug(const std::set<int32_t>& features) {
 
 UkmRecorderImpl::UkmRecorderImpl()
     : sampling_seed_(static_cast<uint32_t>(base::RandUint64())) {
-  max_kept_sources_ =
-      static_cast<size_t>(base::GetFieldTrialParamByFeatureAsInt(
-          kUkmFeature, "MaxKeptSources", max_kept_sources_));
+  // Use a local FeatureParam rather than BASE_FEATURE_PARAM (constinit)
+  // because kUkmFeature is defined in another component (dllimport on Windows).
+  const base::FeatureParam<size_t> kMaxKeptSources{
+      &kUkmFeature, "MaxKeptSources", max_kept_sources_};
+  max_kept_sources_ = kMaxKeptSources.Get();
 }
 
 UkmRecorderImpl::~UkmRecorderImpl() = default;
@@ -223,7 +225,6 @@ void UkmRecorderImpl::UpdateRecording(ukm::UkmConsentState state) {
 
 void UkmRecorderImpl::EnableRecording() {
   recording_enabled_ = true;
-  OnRecorderParametersChanged();
 }
 
 void UkmRecorderImpl::DisableRecording() {
@@ -231,7 +232,6 @@ void UkmRecorderImpl::DisableRecording() {
   if (recording_enabled())
     recording_is_continuous_ = false;
   recording_enabled_ = false;
-  OnRecorderParametersChanged();
 }
 
 const builders::DecodeMap& UkmRecorderImpl::GetDecodeMap() const {
@@ -384,32 +384,24 @@ void UkmRecorderImpl::AddUkmRecorderObserver(
     const base::flat_set<uint64_t>& event_hashes,
     UkmRecorderObserver* observer) {
   DCHECK(observer);
-  {
-    base::AutoLock auto_lock(lock_);
-    auto [it, inserted] = observers_.try_emplace(event_hashes, nullptr);
-    if (inserted) {
-      it->second = base::MakeRefCounted<UkmRecorderObserverList>();
-    }
-    it->second->AddObserver(observer);
+  base::AutoLock auto_lock(lock_);
+  auto [it, inserted] = observers_.try_emplace(event_hashes, nullptr);
+  if (inserted) {
+    it->second = base::MakeRefCounted<UkmRecorderObserverList>();
   }
-  // Update the UkmRecorderParameters to capture a UKM event which is being
-  // observed by any UkmRecorderObserver in |observers_|.
-  OnRecorderParametersChanged();
+  it->second->AddObserver(observer);
 }
 
 void UkmRecorderImpl::RemoveUkmRecorderObserver(UkmRecorderObserver* observer) {
-  {
-    base::AutoLock auto_lock(lock_);
-    for (auto it = observers_.begin(); it != observers_.end();) {
-      if (it->second->RemoveObserver(observer) ==
-          UkmRecorderObserverList::RemoveObserverResult::kWasOrBecameEmpty) {
-        it = observers_.erase(it);
-      } else {
-        ++it;
-      }
+  base::AutoLock auto_lock(lock_);
+  for (auto it = observers_.begin(); it != observers_.end();) {
+    if (it->second->RemoveObserver(observer) ==
+        UkmRecorderObserverList::RemoveObserverResult::kWasOrBecameEmpty) {
+      it = observers_.erase(it);
+    } else {
+      ++it;
     }
   }
-  OnRecorderParametersChanged();
 }
 
 void UkmRecorderImpl::OnUkmAllowedStateChanged(UkmConsentState state) {
@@ -473,6 +465,7 @@ void UkmRecorderImpl::StoreRecordingsInReport(Report* report) {
   // Set of source ids seen by entries in recordings_.
   std::set<SourceId> source_ids_seen;
   std::vector<mojom::UkmEntry*> document_created_entries;
+  int num_recorded_fcp = 0;
   for (const auto& entry : recordings_.entries) {
     // DocumentCreated events are only needed to map navigation source IDs
     // to document source IDs on the client-side (which helps populate
@@ -481,6 +474,13 @@ void UkmRecorderImpl::StoreRecordingsInReport(Report* report) {
     if (entry->event_hash == builders::DocumentCreated::kEntryNameHash) {
       document_created_entries.push_back(entry.get());
       continue;
+    }
+
+    if (entry->event_hash == builders::PageLoad::kEntryNameHash &&
+        entry->metrics.contains(
+            builders::PageLoad::
+                kPaintTiming_NavigationToFirstContentfulPaintNameHash)) {
+      num_recorded_fcp++;
     }
 
     Entry* proto_entry = report->add_entries();
@@ -508,7 +508,24 @@ void UkmRecorderImpl::StoreRecordingsInReport(Report* report) {
   // Number of sources discarded due to not matching a navigation URL.
   int num_sources_unmatched = 0;
 
-  std::unordered_map<SourceIdType, int> serialized_source_type_counts;
+  int num_serialized_default_sources = 0;
+  int num_serialized_navigation_sources = 0;
+  int num_serialized_app_sources = 0;
+  auto count_source_type = [&](SourceId source_id) {
+    switch (GetSourceIdType(source_id)) {
+      case SourceIdType::DEFAULT:
+        ++num_serialized_default_sources;
+        break;
+      case SourceIdType::NAVIGATION_ID:
+        ++num_serialized_navigation_sources;
+        break;
+      case SourceIdType::APP_ID:
+        ++num_serialized_app_sources;
+        break;
+      default:
+        break;
+    }
+  };
 
   absl::flat_hash_map<SourceId, std::vector<GURL>>
       document_source_id_to_resolved_urls =
@@ -552,7 +569,7 @@ void UkmRecorderImpl::StoreRecordingsInReport(Report* report) {
     Source* proto_source = report->add_sources();
     kv.second->PopulateProto(proto_source);
 
-    serialized_source_type_counts[GetSourceIdType(kv.first)]++;
+    count_source_type(kv.first);
   }
 
   for (const auto& [source_id, resolved_urls] :
@@ -572,7 +589,7 @@ void UkmRecorderImpl::StoreRecordingsInReport(Report* report) {
     Source* proto_source = report->add_sources();
     source->PopulateProto(proto_source);
 
-    serialized_source_type_counts[GetSourceIdType(source_id)]++;
+    count_source_type(source_id);
   }
 
   for (const auto& event_and_aggregate : recordings_.event_aggregations) {
@@ -582,11 +599,7 @@ void UkmRecorderImpl::StoreRecordingsInReport(Report* report) {
     const EventAggregate& event_aggregate = event_and_aggregate.second;
     event_aggregate.FillProto(proto_aggregate);
   }
-  int num_serialized_sources = 0;
-  for (const auto& source_type_and_count : serialized_source_type_counts) {
-    num_serialized_sources += source_type_and_count.second;
-  }
-
+  int num_serialized_sources = report->sources_size();
   int num_serialized_entries = report->entries_size();
   UMA_HISTOGRAM_COUNTS_1000("UKM.Sources.SerializedCount2",
                             num_serialized_sources);
@@ -599,31 +612,15 @@ void UkmRecorderImpl::StoreRecordingsInReport(Report* report) {
   UMA_HISTOGRAM_COUNTS_1000("UKM.Sources.UnmatchedSourcesCount",
                             num_sources_unmatched);
 
-  UMA_HISTOGRAM_COUNTS_1000(
-      "UKM.Sources.SerializedCount2.Default",
-      serialized_source_type_counts[SourceIdType::DEFAULT]);
-  UMA_HISTOGRAM_COUNTS_1000(
-      "UKM.Sources.SerializedCount2.Navigation",
-      serialized_source_type_counts[SourceIdType::NAVIGATION_ID]);
-  UMA_HISTOGRAM_COUNTS_1000(
-      "UKM.Sources.SerializedCount2.App",
-      serialized_source_type_counts[SourceIdType::APP_ID]);
+  UMA_HISTOGRAM_COUNTS_1000("UKM.Sources.SerializedCount2.Default",
+                            num_serialized_default_sources);
+  UMA_HISTOGRAM_COUNTS_1000("UKM.Sources.SerializedCount2.Navigation",
+                            num_serialized_navigation_sources);
+  UMA_HISTOGRAM_COUNTS_1000("UKM.Sources.SerializedCount2.App",
+                            num_serialized_app_sources);
 
   // We record a UMA metric specifically for the number of serialized events
   // with the FCP metric. This is for data quality verification.
-  const uint64_t pageload_hash =
-      base::HashMetricName(ukm::builders::PageLoad::kEntryName);
-  const uint64_t fcp_hash = base::HashMetricName(
-      ukm::builders::PageLoad::
-          kPaintTiming_NavigationToFirstContentfulPaintName);
-  int num_recorded_fcp = 0;
-  for (const auto& entry : recordings_.entries) {
-    if (entry->event_hash == pageload_hash) {
-      if (entry->metrics.find(fcp_hash) != entry->metrics.end()) {
-        num_recorded_fcp++;
-      }
-    }
-  }
   UMA_HISTOGRAM_COUNTS_100000("UKM.Entries.SerializedCountFCP",
                               num_recorded_fcp);
 
@@ -652,7 +649,7 @@ void UkmRecorderImpl::StoreRecordingsInReport(Report* report) {
   report->set_is_continuous(recording_is_continuous_);
   recording_is_continuous_ = true;
 
-  int pruned_sources_age_sec = PruneData(source_ids_seen);
+  int pruned_sources_age_sec = PruneOldSources(max_kept_sources_);
 
   // Record how old the newest truncated source is.
   source_counts_proto->set_pruned_sources_age_seconds(pruned_sources_age_sec);
@@ -691,30 +688,6 @@ void UkmRecorderImpl::StoreRecordingsInReport(Report* report) {
                                  << report->downsampling_rates().size();
 }
 
-int UkmRecorderImpl::PruneData(std::set<SourceId>& source_ids_seen) {
-  // Modify the set source_ids_seen by removing sources that aren't in
-  // recordings_. We do this here as there is a few places for
-  // recordings_.sources to be modified. The resulting set will be currently
-  // existing sources that were seen in this report.
-  auto it = source_ids_seen.begin();
-  while (it != source_ids_seen.end()) {
-    if (!recordings_.sources.contains(*it)) {
-      it = source_ids_seen.erase(it);
-    } else {
-      it++;
-    }
-  }
-
-  std::set<SourceId> all_sources;
-  for (const auto& kv : recordings_.sources) {
-    all_sources.insert(kv.first);
-  }
-
-  int pruned_sources_age_sec = PruneOldSources(max_kept_sources_, all_sources);
-
-  return pruned_sources_age_sec;
-}
-
 bool UkmRecorderImpl::ShouldDropEntry(mojom::UkmEntry* entry) {
   if (!recording_enabled()) {
     RecordDroppedEntry(entry->event_hash,
@@ -740,64 +713,48 @@ bool UkmRecorderImpl::ShouldDropEntry(mojom::UkmEntry* entry) {
   return false;
 }
 
-int UkmRecorderImpl::PruneOldSources(size_t max_kept_sources,
-                                     const std::set<SourceId>& pruning_set) {
-  long num_prune_required = recordings_.sources.size() - max_kept_sources;
-  // In either case here, nothing to be done.
-  if (num_prune_required <= 0 || pruning_set.size() == 0)
+int UkmRecorderImpl::PruneOldSources(size_t max_kept_sources) {
+  if (recordings_.sources.size() <= max_kept_sources) {
     return 0;
+  }
 
   // We can prune everything, so let's do that directly.
-  if (static_cast<unsigned long>(num_prune_required) >= pruning_set.size()) {
-    base::TimeTicks pruned_sources_age = base::TimeTicks();
-    for (const auto& source_id : pruning_set) {
-      auto creation_time = recordings_.sources[source_id]->creation_time();
-      if (creation_time > pruned_sources_age)
-        pruned_sources_age = creation_time;
-
-      recordings_.sources.erase(source_id);
+  if (max_kept_sources == 0) {
+    base::TimeTicks newest_pruned_time = base::TimeTicks::Min();
+    for (const auto& [source_id, source] : recordings_.sources) {
+      newest_pruned_time =
+          std::max(newest_pruned_time, source->creation_time());
     }
-    base::TimeDelta age_delta = base::TimeTicks::Now() - pruned_sources_age;
-    // Technically the age we return here isn't quite right, this is the age of
-    // the newest element of the pruned set, while we actually want the age of
-    // the last one kept. However it's very unlikely to make a difference in
-    // practice as if all are pruned here, it is very likely we'll need to prune
-    // from the seen set next. Since it would be logically quite a bit more
-    // complex to get this exactly right, it's ok for this to be very slightly
-    // off in an edge case just to keep complexity down.
-    return age_delta.InSeconds();
+    recordings_.sources.clear();
+    return base::saturated_cast<int>(std::max<int64_t>(
+        0, (base::TimeTicks::Now() - newest_pruned_time).InSeconds()));
   }
 
   // In this case we cannot prune everything, so we will select only the oldest
   // sources to prune.
+  const size_t num_prune_required =
+      recordings_.sources.size() - max_kept_sources;
 
-  // Build a list of timestamp->source pairs for all source we consider for
-  // pruning.
   std::vector<std::pair<base::TimeTicks, SourceId>> timestamp_source_id_pairs;
-  timestamp_source_id_pairs.reserve(pruning_set.size());
-  for (const auto& source_id : pruning_set) {
-    auto creation_time = recordings_.sources[source_id]->creation_time();
-    timestamp_source_id_pairs.emplace_back(
-        std::make_pair(creation_time, source_id));
+  timestamp_source_id_pairs.reserve(recordings_.sources.size());
+  for (const auto& [source_id, source] : recordings_.sources) {
+    timestamp_source_id_pairs.emplace_back(source->creation_time(), source_id);
   }
 
-  // Partially sort so that the last |num_prune_required| elements are the
-  // newest.
-  std::nth_element(timestamp_source_id_pairs.begin(),
-                   timestamp_source_id_pairs.end() - num_prune_required,
+  // Partition so the |num_prune_required| oldest sources are in
+  // [begin, newest_pruned_it], with the newest pruned source at
+  // |newest_pruned_it|, and the remaining newer sources follow it.
+  const auto newest_pruned_it =
+      timestamp_source_id_pairs.begin() + (num_prune_required - 1);
+  std::nth_element(timestamp_source_id_pairs.begin(), newest_pruned_it,
                    timestamp_source_id_pairs.end());
 
-  // Actually prune |num_prune_required| sources.
-  for (int i = 0; i < num_prune_required; i++) {
-    auto source_id = timestamp_source_id_pairs[i].second;
-    recordings_.sources.erase(source_id);
+  for (size_t i = 0; i < num_prune_required; ++i) {
+    recordings_.sources.erase(timestamp_source_id_pairs[i].second);
   }
 
-  base::TimeDelta pruned_sources_age =
-      base::TimeTicks::Now() -
-      (timestamp_source_id_pairs.end() - (num_prune_required + 1))->first;
-
-  return pruned_sources_age.InSeconds();
+  return base::saturated_cast<int>(std::max<int64_t>(
+      0, (base::TimeTicks::Now() - newest_pruned_it->first).InSeconds()));
 }
 
 void UkmRecorderImpl::UpdateSourceURL(SourceId source_id,
@@ -844,19 +801,13 @@ void UkmRecorderImpl::RecordNavigation(
     const UkmSource::NavigationData& unsanitized_navigation_data) {
   DCHECK(GetSourceIdType(source_id) == SourceIdType::NAVIGATION_ID);
   DCHECK(!recordings_.sources.contains(source_id));
-  // TODO(csharrison): Consider changing this behavior so the Source isn't even
-  // recorded at all if the final URL in |unsanitized_navigation_data| should
-  // not be recorded.
-  std::vector<GURL> urls;
+
   // Observers should be notified of the source URLs even if UKM logs do not
   // record the URL.
   std::vector<GURL> observation_urls;
+  observation_urls.reserve(unsanitized_navigation_data.urls.size());
   for (const GURL& url : unsanitized_navigation_data.urls) {
-    const GURL sanitized_url = SanitizeURL(url);
-    observation_urls.push_back(sanitized_url);
-    if (ShouldRecordUrl(source_id, sanitized_url)) {
-      urls.push_back(std::move(sanitized_url));
-    }
+    observation_urls.push_back(SanitizeURL(url));
   }
 
   // If UKM recording is disabled due to |recording_enabled|,
@@ -864,13 +815,29 @@ void UkmRecorderImpl::RecordNavigation(
   NotifyAllObservers(&UkmRecorderObserver::OnUpdateSourceURL, source_id,
                      observation_urls);
 
-  // None of the URLs passed the ShouldRecordUrl check, so do not create a new
-  // Source for them.
-  if (urls.empty())
+  if (observation_urls.empty()) {
     return;
+  }
+
+  // Do not record the Source if the final landing URL should not be recorded,
+  // so events for this navigation are not misattributed to an intermediate
+  // redirect hop.
+  if (!ShouldRecordUrl(source_id, observation_urls.back())) {
+    return;
+  }
+
+  std::vector<GURL> urls;
+  urls.reserve(observation_urls.size());
+  for (size_t index = 0; index + 1 < observation_urls.size(); ++index) {
+    if (ShouldRecordUrl(source_id, observation_urls[index],
+                        /*record_dropped_reason=*/false)) {
+      urls.push_back(std::move(observation_urls[index]));
+    }
+  }
+  urls.push_back(std::move(observation_urls.back()));
 
   UkmSource::NavigationData sanitized_navigation_data =
-      unsanitized_navigation_data.CopyWithSanitizedUrls(urls);
+      unsanitized_navigation_data.CopyWithSanitizedUrls(std::move(urls));
   RecordSource(
       std::make_unique<UkmSource>(source_id, sanitized_navigation_data));
 }
@@ -901,6 +868,10 @@ UkmConsentType UkmRecorderImpl::GetConsentType(SourceIdType type) {
 }
 
 UkmRecorderImpl::EventAggregate::EventAggregate() = default;
+UkmRecorderImpl::EventAggregate::EventAggregate(EventAggregate&&) noexcept =
+    default;
+UkmRecorderImpl::EventAggregate& UkmRecorderImpl::EventAggregate::operator=(
+    EventAggregate&&) noexcept = default;
 UkmRecorderImpl::EventAggregate::~EventAggregate() = default;
 
 void UkmRecorderImpl::EventAggregate::FillProto(
@@ -949,30 +920,30 @@ void UkmRecorderImpl::MaybeMarkForDeletion(SourceId source_id) {
 // Extension URLs need to be specifically enabled and the extension synced.
 bool UkmRecorderImpl::ShouldDropExtensionUrl(
     const GURL& sanitized_extension_url,
-    bool has_recorded_reason) const {
+    bool record_dropped_reason) const {
   DCHECK_EQ(sanitized_extension_url.GetWithEmptyPath(),
             sanitized_extension_url);
 
   // If the URL scheme is not extension scheme, drop the record with
   // `EXTENSION_URL_INVALID`.
   if (!sanitized_extension_url.SchemeIs(kExtensionScheme)) {
-    RecordDroppedSource(has_recorded_reason,
-                        DroppedDataReason::EXTENSION_URL_INVALID);
+    MaybeRecordDroppedSource(record_dropped_reason,
+                             DroppedDataReason::EXTENSION_URL_INVALID);
     return true;
   }
   // If the recording is not enabled for extensions, drop the record with
   // `EXTENSION_URLS_DISABLED`.
   if (!recording_enabled(ukm::EXTENSIONS)) {
-    RecordDroppedSource(has_recorded_reason,
-                        DroppedDataReason::EXTENSION_URLS_DISABLED);
+    MaybeRecordDroppedSource(record_dropped_reason,
+                             DroppedDataReason::EXTENSION_URLS_DISABLED);
     return true;
   }
   // If the extension is not a webstore extension, drop the record with
   // `EXTENSION_NOT_SYNCED`.
   if (!is_webstore_extension_callback_ ||
       !is_webstore_extension_callback_.Run(sanitized_extension_url.host())) {
-    RecordDroppedSource(has_recorded_reason,
-                        DroppedDataReason::EXTENSION_NOT_SYNCED);
+    MaybeRecordDroppedSource(record_dropped_reason,
+                             DroppedDataReason::EXTENSION_NOT_SYNCED);
     return true;
   }
 
@@ -980,10 +951,11 @@ bool UkmRecorderImpl::ShouldDropExtensionUrl(
 }
 
 bool UkmRecorderImpl::ShouldRecordUrl(SourceId source_id,
-                                      const GURL& sanitized_url) const {
-  bool has_recorded_reason = false;
+                                      const GURL& sanitized_url,
+                                      bool record_dropped_reason) const {
   if (!recording_enabled()) {
-    RecordDroppedSource(DroppedDataReason::RECORDING_DISABLED);
+    MaybeRecordDroppedSource(record_dropped_reason,
+                             DroppedDataReason::RECORDING_DISABLED);
     return false;
   }
 
@@ -991,29 +963,30 @@ bool UkmRecorderImpl::ShouldRecordUrl(SourceId source_id,
 
   if (!recording_enabled(required_consent)) {
     if (required_consent == UkmConsentType::MSBB) {
-      RecordDroppedSource(has_recorded_reason,
-                          DroppedDataReason::MSBB_CONSENT_DISABLED);
+      MaybeRecordDroppedSource(record_dropped_reason,
+                               DroppedDataReason::MSBB_CONSENT_DISABLED);
 
     } else {
-      RecordDroppedSource(has_recorded_reason,
-                          DroppedDataReason::APPS_CONSENT_DISABLED);
+      MaybeRecordDroppedSource(record_dropped_reason,
+                               DroppedDataReason::APPS_CONSENT_DISABLED);
     }
     return false;
   }
 
   if (recordings_.sources.size() >= max_sources_) {
-    RecordDroppedSource(has_recorded_reason, DroppedDataReason::MAX_HIT);
+    MaybeRecordDroppedSource(record_dropped_reason, DroppedDataReason::MAX_HIT);
     return false;
   }
 
   if (sanitized_url.is_empty()) {
-    RecordDroppedSource(has_recorded_reason, DroppedDataReason::EMPTY_URL);
+    MaybeRecordDroppedSource(record_dropped_reason,
+                             DroppedDataReason::EMPTY_URL);
     return false;
   }
 
   if (!HasSupportedScheme(sanitized_url)) {
-    RecordDroppedSource(has_recorded_reason,
-                        DroppedDataReason::UNSUPPORTED_URL_SCHEME);
+    MaybeRecordDroppedSource(record_dropped_reason,
+                             DroppedDataReason::UNSUPPORTED_URL_SCHEME);
     DVLOG(DebuggingLogLevel::Medium)
         << "Dropped Unsupported UKM URL:" << source_id << ":"
         << sanitized_url.spec();
@@ -1021,7 +994,7 @@ bool UkmRecorderImpl::ShouldRecordUrl(SourceId source_id,
   }
 
   if (GetSourceIdType(source_id) == SourceIdType::EXTENSION_ID) {
-    if (ShouldDropExtensionUrl(sanitized_url, has_recorded_reason)) {
+    if (ShouldDropExtensionUrl(sanitized_url, record_dropped_reason)) {
       return false;
     }
   }
@@ -1032,7 +1005,7 @@ bool UkmRecorderImpl::ShouldRecordUrl(SourceId source_id,
   // TODO(crbug.com/40248219): clean up all the UKM metrics with
   // extension URL to use the dedicated source ID type, and remove this check.
   if (sanitized_url.SchemeIs(kExtensionScheme)) {
-    if (ShouldDropExtensionUrl(sanitized_url, has_recorded_reason)) {
+    if (ShouldDropExtensionUrl(sanitized_url, record_dropped_reason)) {
       return false;
     }
   }
@@ -1169,12 +1142,19 @@ void UkmRecorderImpl::RecordWebDXFeatures(SourceId source_id,
     return;
   }
 
-  // Create a bitset for `source_id` if there is not already one. The size of
-  // the bitset is max_feature_value + 1 since 0 is included.
-  auto result = recordings_.webdx_features.try_emplace(
-      source_id,
-      /*set_size=*/max_feature_value + 1);
-  BitSet& features_set = result.first->second;
+  auto it = recordings_.webdx_features.find(source_id);
+  if (it == recordings_.webdx_features.end()) {
+    if (recordings_.webdx_features.size() >= max_sources_) {
+      RecordDroppedWebDXFeaturesSet(DroppedDataReason::MAX_HIT);
+      return;
+    }
+    // Create a bitset for `source_id`. The size of the bitset is
+    // max_feature_value + 1 since 0 is included.
+    it = recordings_.webdx_features
+             .try_emplace(source_id, /*set_size=*/max_feature_value + 1)
+             .first;
+  }
+  BitSet& features_set = it->second;
   CHECK_EQ(features_set.set_size(), max_feature_value + 1);
 
   for (const auto& feature : features) {
@@ -1330,15 +1310,6 @@ void UkmRecorderImpl::NotifyAllObservers(Method m, const Params&... params) {
   for (const auto& observer : observers_) {
     observer.second->Notify(FROM_HERE, m, params...);
   }
-}
-
-std::set<uint64_t> UkmRecorderImpl::GetObservedEventHashes() {
-  base::AutoLock lock(lock_);
-  std::set<uint64_t> hashes;
-  for (const auto& observer : observers_) {
-    hashes.insert(observer.first.begin(), observer.first.end());
-  }
-  return hashes;
 }
 
 }  // namespace ukm

@@ -469,12 +469,15 @@ class TabImpl implements Tab {
 
     @Override
     public Context getContext() {
-        if (getWindowAndroid() == null) {
+        WindowAndroid window = getWindowAndroid();
+        if (window == null || window.isDestroyed()) {
             return getThemedApplicationContext();
         }
-        Context context = getWindowAndroid().getContext().get();
-        assumeNonNull(context);
-        return context == context.getApplicationContext() ? getThemedApplicationContext() : context;
+        Context context = window.getContext().get();
+        if (context == null || context == context.getApplicationContext()) {
+            return getThemedApplicationContext();
+        }
+        return context;
     }
 
     @Override
@@ -1842,7 +1845,7 @@ class TabImpl implements Tab {
             mParentId = state.parentId;
         }
         setRootId(state.rootId == Tab.INVALID_TAB_ID ? mId : state.rootId);
-        setTabGroupId(TabGroupId.fromOptionalToken(state.tabGroupId));
+        setTabGroupId(state.tabGroupId);
         setUserAgent(state.userAgent);
         setTabHasSensitiveContent(state.tabHasSensitiveContent);
         setIsPinned(state.isPinned);
@@ -2201,8 +2204,8 @@ class TabImpl implements Tab {
 
     //////////////
 
-    /** Returns whether the renderer is currently unresponsive. */
-    boolean isRendererUnresponsive() {
+    @Override
+    public boolean isRendererUnresponsive() {
         return mIsRendererUnresponsive;
     }
 
@@ -2729,7 +2732,7 @@ class TabImpl implements Tab {
         if (prefs == null) {
             return;
         }
-        mPrefChangeRegistrar = new PrefChangeRegistrar(prefs);
+        mPrefChangeRegistrar = prefs.createPrefChangeRegistrar();
         mPrefChangeRegistrar.addObserver(
                 AUTOFILL_PREF_USES_VIRTUAL_STRUCTURE, this::updateAutofillProviderState);
     }

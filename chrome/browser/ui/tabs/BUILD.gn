@@ -433,6 +433,29 @@ if (!is_android) {
     ]
   }
 
+  source_set("pick_up_cuj_controller") {
+    sources = [
+      "pick_up_cuj_controller.cc",
+      "pick_up_cuj_controller.h",
+    ]
+    public_deps = [
+      ":tab_strip_model_observer",
+      "//base",
+      "//components/tabs:public",
+      "//content/public/browser",
+      "//ui/base/interaction",
+      "//ui/base/unowned_user_data",
+    ]
+    deps = [
+      ":tab_strip",
+      "//chrome/browser/metrics/critical_user_journeys",
+      "//chrome/browser/metrics/critical_user_journeys:browser_utils",
+      "//chrome/browser/ui:browser_element_identifiers",
+      "//chrome/browser/ui/browser_window",
+      "//ui/base",
+    ]
+  }
+
   source_set("tabs") {
     sources = [
       "features.h",
@@ -458,6 +481,7 @@ if (!is_android) {
       "tab_types.h",
       "tab_utils.h",
       "vertical_tab_iph_controller.h",
+      "vertical_tab_strip_enablement_utils.h",
       "vertical_tab_strip_metrics.h",
       "vertical_tab_strip_state.h",
       "vertical_tab_strip_state_controller.h",
@@ -537,6 +561,7 @@ if (!is_android) {
       "tab_style.cc",
       "tab_utils.cc",
       "vertical_tab_iph_controller.cc",
+      "vertical_tab_strip_enablement_utils.cc",
       "vertical_tab_strip_metrics.cc",
       "vertical_tab_strip_state_controller.cc",
       "vertical_tab_strip_state_controller_impl.cc",
@@ -547,6 +572,7 @@ if (!is_android) {
     }
 
     deps = [
+      ":pick_up_cuj_controller",
       ":tab_group",
       ":tab_model",
       ":tab_strip",
@@ -568,7 +594,6 @@ if (!is_android) {
       "//chrome/browser/complex_tasks",
       "//chrome/browser/content_settings",
       "//chrome/browser/content_settings:content_settings_factory",
-      "//chrome/browser/contextual_search:contextual_cueing",
       "//chrome/browser/contextual_tasks",
       "//chrome/browser/contextual_tasks:search_journey_cue",
       "//chrome/browser/dictation:features",
@@ -585,6 +610,7 @@ if (!is_android) {
       "//chrome/browser/history_clusters",
       "//chrome/browser/image_fetcher",
       "//chrome/browser/indigo",
+      "//chrome/browser/infobars",
       "//chrome/browser/lifetime",
       "//chrome/browser/lookalikes",
       "//chrome/browser/media",
@@ -635,6 +661,7 @@ if (!is_android) {
       "//chrome/browser/ui:browser_element_identifiers",
       "//chrome/browser/ui:browser_init_state",
       "//chrome/browser/ui:browser_live_tab_context",
+      "//chrome/browser/ui:browser_tabrestore",
       "//chrome/browser/ui:browser_window_header",
       "//chrome/browser/ui:focus_tab_after_navigation_helper",
       "//chrome/browser/ui:intent_picker_tab_helper",
@@ -728,6 +755,7 @@ if (!is_android) {
       "//components/history/core/common",
       "//components/image_fetcher/core",
       "//components/infobars/content",
+      "//components/infobars/core",
       "//components/javascript_dialogs",
       "//components/lens",
       "//components/login_detection",
@@ -995,12 +1023,14 @@ if (!is_android) {
       "//chrome/browser/signin:identity_test_support",
       "//chrome/browser/sync",
       "//chrome/browser/ui:browser_commands",
+      "//chrome/browser/ui:browser_element_identifiers",
       "//chrome/browser/ui:browser_tabstrip",
       "//chrome/browser/ui:browser_window_header",
       "//chrome/browser/ui:tab_ui_helper",
       "//chrome/browser/ui:ui_features",
       "//chrome/browser/ui:unload_controller",
       "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/interaction",
       "//chrome/browser/ui/performance_controls",
       "//chrome/browser/ui/tabs/saved_tab_groups",
       "//chrome/browser/ui/tabs/saved_tab_groups:test_support",
@@ -1062,24 +1092,42 @@ if (!is_android) {
       ":tabs",
       ":test_support",
       "//base",
+      "//chrome/app:generated_resources",
+      "//chrome/browser:browser_process",
+      "//chrome/browser/profiles:profile",
+      "//chrome/browser/profiles:profile_manager",
+      "//chrome/browser/profiles:profile_test_util",
       "//chrome/browser/ui:browser_commands",
       "//chrome/browser/ui:browser_tabstrip",
       "//chrome/browser/ui:ui_features",
+      "//chrome/browser/ui/interaction",
       "//chrome/browser/ui/toasts",
       "//chrome/browser/ui/toasts/api:toasts",
       "//chrome/browser/ui/views/frame:browser_view_header",
       "//chrome/browser/ui/views/frame:browser_widget",
       "//chrome/browser/ui/views/frame:contents_web_view",
       "//chrome/browser/ui/views/frame:system_menu_model_builder",
+      "//chrome/browser/ui/views/infobars",
       "//chrome/browser/ui/views/toolbar:test_support",
+      "//chrome/browser/ui/webui/browser_command",
+      "//chrome/browser/user_education",
       "//chrome/test:test_support",
       "//chrome/test/user_education:impl",
+      "//components/feature_engagement/public",
+      "//components/infobars/content",
+      "//components/infobars/core",
+      "//components/prefs",
+      "//components/strings:components_strings",
+      "//components/user_education/common",
+      "//components/user_education/views",
       "//content/public/browser",
       "//content/test:test_support",
+      "//mojo/public/cpp/bindings",
       "//testing/gtest",
       "//ui/base:types",
       "//ui/gfx:test_support",
       "//ui/views",
+      "//ui/webui/resources/js/browser_command:mojo_bindings",
     ]
   }
 
@@ -1088,6 +1136,7 @@ if (!is_android) {
     sources = [
       "contextual_tasks_tab_sub_menu_model_unittest.cc",
       "inactive_window_mouse_event_controller_unittest.cc",
+      "pick_up_cuj_controller_unittest.cc",
       "split_view_cuj_controller_unittest.cc",
       "split_view_iph_controller_unittest.cc",
       "tab_copy_links_helper_unittest.cc",
@@ -1114,6 +1163,7 @@ if (!is_android) {
 
     deps = [
       ":page_context_eligibility_helper_unit_tests",
+      ":pick_up_cuj_controller",
       ":tab_enums",
       ":tab_group",
       ":tab_menu",
@@ -1187,6 +1237,7 @@ if (!is_android) {
       "//content/public/browser",
       "//content/test:test_support",
       "//extensions:test_support",
+      "//net",
       "//skia",
       "//testing/gmock",
       "//testing/gtest",

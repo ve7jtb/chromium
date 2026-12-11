@@ -4,10 +4,12 @@
 
 # List of files that don't need to be passed to html_to_wrapper().
 launchpad_ts_files = [
+  "modules/launchpad/launchpad_metrics.ts",
   "modules/launchpad/launchpad_task_item.html.ts",
   "modules/launchpad/launchpad_task_item.ts",
   "modules/launchpad/launchpad_task_list.html.ts",
   "modules/launchpad/launchpad_task_list.ts",
+  "modules/launchpad/launchpad_utils.ts",
 ]
 
 # List of files that should be passed to html_to_wrapper().

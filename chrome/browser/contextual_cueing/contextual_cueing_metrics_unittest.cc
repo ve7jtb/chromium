@@ -140,19 +140,21 @@ TEST(ContextualCueingMetricsTest, CreateEvent_NoActiveTab) {
   EXPECT_EQ("test_cuj", event.cue_details().cuj_type());
 }
 
-TEST(ContextualCueingMetricsTest, CreateEvent_ContextualSearchSurface) {
+TEST(ContextualCueingMetricsTest, CreateEvent_GeminiInChromeSurface) {
   optimization_guide::proto::ContextualCue cue;
   cue.mutable_anchored_message_cue()->set_anchored_message_text("Message");
   cue.mutable_anchored_message_cue()->set_action_text("Action");
-  cue.mutable_contextual_search_surface()->set_query("search query");
+  cue.mutable_gemini_in_chrome_surface()->set_prompt("test prompt");
 
   auto event = internal::CreateContextualCueLogEvent(
       private_insights::events::ContextualCueLogEvent::SHOWN, "test_cue_id",
-      CueTargetType::kContextualSearch, cue, /*active_tab=*/nullptr,
+      CueTargetType::kGlic, cue, /*active_tab=*/nullptr,
       /*tabs_to_show=*/{}, /*background_tabs=*/{}, /*cuj=*/"LEARNING");
 
-  EXPECT_EQ("ContextualSearch", event.cue_details().promoted_feature());
-  EXPECT_EQ("search query", event.cue_details().prompt());
+  EXPECT_EQ("Glic", event.cue_details().promoted_feature());
+  EXPECT_EQ("Message", event.cue_details().suggestion_text());
+  EXPECT_EQ("Action", event.cue_details().button_text());
+  EXPECT_EQ("test prompt", event.cue_details().prompt());
   EXPECT_EQ(0, event.shown_duration_ms());
 }
 
@@ -286,6 +288,100 @@ TEST(ContextualCueingMetricsTest, RecordCueFormFactorHidden_WithCuj) {
   histogram_tester.ExpectUniqueSample(
       "ContextualCueing.V2.CueFormFactor.Hidden.AnchoredMessage",
       base::HashMetricName("test_cuj"), 1);
+}
+
+TEST(ContextualCueingMetricsTest, RecordUcbVerticalAlignment_SingleVertical) {
+  struct TestCase {
+    UcbTargetKey winning_key;
+    const char* suggested_cuj;
+    UcbVerticalAlignment expected;
+  };
+  constexpr TestCase kCases[] = {
+      {UcbTargetKey::kGlicShopping, "SHOPPING", UcbVerticalAlignment::kMatch},
+      {UcbTargetKey::kGlicShopping, "MULTITAB_SHOPPING",
+       UcbVerticalAlignment::kMatch},
+      {UcbTargetKey::kGlicShopping, "shopping", UcbVerticalAlignment::kMatch},
+      {UcbTargetKey::kGlicEdu, "QUIZ", UcbVerticalAlignment::kMatch},
+      {UcbTargetKey::kGlicEdu, "Learning", UcbVerticalAlignment::kMatch},
+      {UcbTargetKey::kGlicTravel, "TRAVEL", UcbVerticalAlignment::kMatch},
+      {UcbTargetKey::kGlicTravel, "MULTITAB_TRAVEL",
+       UcbVerticalAlignment::kMatch},
+      {UcbTargetKey::kGlicTravel, "travel", UcbVerticalAlignment::kMatch},
+      {UcbTargetKey::kGlicShopping, "LEARNING",
+       UcbVerticalAlignment::kMismatch},
+      {UcbTargetKey::kGlicEdu, "SHOPPING", UcbVerticalAlignment::kMismatch},
+      {UcbTargetKey::kGlicShopping, "quiz_help",
+       UcbVerticalAlignment::kMismatch},
+      {UcbTargetKey::kGlicEdu, "TRAVEL", UcbVerticalAlignment::kMismatch},
+      {UcbTargetKey::kGlicShopping, "TRAVEL", UcbVerticalAlignment::kMismatch},
+      {UcbTargetKey::kGlicTravel, "SHOPPING", UcbVerticalAlignment::kMismatch},
+      {UcbTargetKey::kGlicShopping, "", UcbVerticalAlignment::kUnknownCuj},
+      {UcbTargetKey::kGlicEdu, "COOKING", UcbVerticalAlignment::kUnknownCuj},
+      {UcbTargetKey::kGlicTravel, "COOKING", UcbVerticalAlignment::kUnknownCuj},
+      {UcbTargetKey::kGlicShopping, "Glic", UcbVerticalAlignment::kUnknownCuj},
+  };
+
+  for (const auto& test_case : kCases) {
+    SCOPED_TRACE(test_case.suggested_cuj);
+    base::HistogramTester histogram_tester;
+    RecordUcbVerticalAlignment(test_case.winning_key, test_case.suggested_cuj,
+                               /*matched_multiple_ucb_keys=*/false);
+    histogram_tester.ExpectUniqueSample(
+        "ContextualCueing.V2.UcbVerticalAlignment.SingleVertical",
+        test_case.expected, 1);
+    histogram_tester.ExpectTotalCount(
+        "ContextualCueing.V2.UcbVerticalAlignment.MultiVertical", 0);
+  }
+}
+
+TEST(ContextualCueingMetricsTest, RecordUcbVerticalAlignment_MultiVertical) {
+  struct TestCase {
+    UcbTargetKey winning_key;
+    const char* suggested_cuj;
+    UcbVerticalAlignment expected;
+  };
+  constexpr TestCase kCases[] = {
+      {UcbTargetKey::kGlicEdu, "LEARNING", UcbVerticalAlignment::kMatch},
+      {UcbTargetKey::kGlicTravel, "MULTITAB_TRAVEL",
+       UcbVerticalAlignment::kMatch},
+      {UcbTargetKey::kGlicEdu, "MULTITAB_SHOPPING",
+       UcbVerticalAlignment::kMismatch},
+      {UcbTargetKey::kGlicShopping, "QUIZ", UcbVerticalAlignment::kMismatch},
+      {UcbTargetKey::kGlicTravel, "LEARNING", UcbVerticalAlignment::kMismatch},
+      {UcbTargetKey::kGlicShopping, "UNKNOWN",
+       UcbVerticalAlignment::kUnknownCuj},
+  };
+
+  for (const auto& test_case : kCases) {
+    SCOPED_TRACE(test_case.suggested_cuj);
+    base::HistogramTester histogram_tester;
+    RecordUcbVerticalAlignment(test_case.winning_key, test_case.suggested_cuj,
+                               /*matched_multiple_ucb_keys=*/true);
+    histogram_tester.ExpectUniqueSample(
+        "ContextualCueing.V2.UcbVerticalAlignment.MultiVertical",
+        test_case.expected, 1);
+    histogram_tester.ExpectTotalCount(
+        "ContextualCueing.V2.UcbVerticalAlignment.SingleVertical", 0);
+  }
+}
+
+TEST(ContextualCueingMetricsTest, RecordUcbSelectionOutcome) {
+  EXPECT_STREQ(GetName(ContextualCueingDecision::kSuppressedByUcb),
+               "SuppressedByUcb");
+
+  base::HistogramTester histogram_tester;
+  RecordUcbSelectionOutcome(UcbSelectionOutcome::kSelected);
+  RecordUcbSelectionOutcome(UcbSelectionOutcome::kSuppressed);
+  RecordUcbSelectionOutcome(UcbSelectionOutcome::kReexplored);
+
+  histogram_tester.ExpectBucketCount("ContextualCueing.V2.UcbSelectionOutcome",
+                                     UcbSelectionOutcome::kSelected, 1);
+  histogram_tester.ExpectBucketCount("ContextualCueing.V2.UcbSelectionOutcome",
+                                     UcbSelectionOutcome::kSuppressed, 1);
+  histogram_tester.ExpectBucketCount("ContextualCueing.V2.UcbSelectionOutcome",
+                                     UcbSelectionOutcome::kReexplored, 1);
+  histogram_tester.ExpectTotalCount("ContextualCueing.V2.UcbSelectionOutcome",
+                                    3);
 }
 
 }  // namespace contextual_cueing

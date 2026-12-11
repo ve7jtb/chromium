@@ -30,26 +30,252 @@
 
 #include "third_party/blink/renderer/platform/fonts/font_cache.h"
 
+#include <unicode/uscript.h>
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <string_view>
+#include <utility>
+
+#include "base/check.h"
+#include "base/check_op.h"
+#include "base/containers/span.h"
 #include "base/feature_list.h"
 #include "base/no_destructor.h"
 #include "skia/ext/font_utils.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/renderer/platform/font_family_names.h"
+#include "third_party/blink/renderer/platform/fonts/android/character_fallback_cache_android.h"
 #include "third_party/blink/renderer/platform/fonts/font_description.h"
 #include "third_party/blink/renderer/platform/fonts/font_face_creation_params.h"
 #include "third_party/blink/renderer/platform/fonts/font_fallback_priority.h"
+#include "third_party/blink/renderer/platform/fonts/font_platform_data.h"
 #include "third_party/blink/renderer/platform/fonts/opentype/color_table_lookup.h"
 #include "third_party/blink/renderer/platform/fonts/simple_font_data.h"
 #include "third_party/blink/renderer/platform/language.h"
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "third_party/blink/renderer/platform/text/character.h"
+#include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
+#include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
+#include "third_party/blink/renderer/platform/wtf/text/wtf_uchar.h"
+#include "third_party/blink/renderer/platform/wtf/vector.h"
+#include "third_party/blink/renderer/platform/wtf/wtf_size_t.h"
 #include "third_party/skia/include/core/SkFontMgr.h"
+#include "third_party/skia/include/core/SkFontStyle.h"
 #include "third_party/skia/include/core/SkTypeface.h"
 
 namespace blink {
 
 namespace {
 const char kNotoColorEmoji[] = "NotoColorEmoji";
+
+uint32_t PackSkiaFontStyle(const SkFontStyle& style) {
+  const auto weight =
+      static_cast<uint32_t>(std::clamp(style.weight(), 0, 0xFFFF));
+  const auto width = static_cast<uint32_t>(std::clamp(style.width(), 1, 0xFF));
+  const auto slant = static_cast<uint32_t>(style.slant()) & 0x3u;
+  return weight | (width << 16) | (slant << 24);
+}
+
+String EncodeBcp47Locales(const Vector<const char*, 4>& locales) {
+  StringBuilder builder;
+  for (wtf_size_t i = 0; i < locales.size(); ++i) {
+    if (i > 0) {
+      builder.Append('\n');
+    }
+    if (locales[i]) {
+      builder.Append(base::as_byte_span(std::string_view(locales[i])));
+    }
+  }
+  return builder.ReleaseString();
+}
+
+AndroidCharacterFallbackKey MakeCharacterFallbackKey(
+    UChar32 character,
+    const SkFontStyle& skia_style,
+    const Vector<const char*, 4>& locales,
+    bool is_serif,
+    FontFallbackPriority fallback_priority) {
+  static_assert(static_cast<uint8_t>(FontFallbackPriority::kMaxEnumValue) <=
+                0x7Fu);
+  const auto key_flags = static_cast<uint8_t>(
+      (is_serif ? 1u : 0u) | (static_cast<uint8_t>(fallback_priority) << 1));
+  return AndroidCharacterFallbackKey{character, PackSkiaFontStyle(skia_style),
+                                     EncodeBcp47Locales(locales), key_flags};
+}
+
+void InsertBounded(AndroidCharacterFallbackCache& cache,
+                   const AndroidCharacterFallbackKey& key,
+                   AndroidCharacterFallbackValue value,
+                   wtf_size_t max_entries) {
+  CHECK_GT(max_entries, 0u);
+  if (cache.size() >= max_entries) {
+    cache.clear();
+  }
+  cache.insert(key, std::move(value));
+}
+
+struct ScriptExemplar {
+  UScriptCode script;
+  UChar32 exemplar;
+};
+
+// Requests carrying an explicit `und-<Script>` BCP47 tag ask Skia for a
+// specific script or variant family in Android's fonts.xml, so they bypass the
+// shared script slot and fall back to exact-codepoint caching. `und-Aran`
+// (Nastaliq) is exempted unconditionally because Android maps it to a single
+// Nastaliq family and `bcp47_locales` keeps it isolated from other locales.
+bool HasExplicitNonNastaliqUndScriptTag(const Vector<const char*, 4>& locales) {
+  for (const char* tag : locales) {
+    if (!tag) {
+      continue;
+    }
+    const std::string_view view(tag);
+    if (view.starts_with("und-") && view != "und-Aran") {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::optional<ScriptExemplar> GetScriptExemplar(
+    UChar32 c,
+    FontFallbackPriority fallback_priority,
+    const Vector<const char*, 4>& locales) {
+  if (c < 0 || c > 0xFFFF || IsNonTextFallbackPriority(fallback_priority)) {
+    return std::nullopt;
+  }
+  UErrorCode err = U_ZERO_ERROR;
+  const UScriptCode script = uscript_getScript(c, &err);
+  if (U_FAILURE(err) || HasExplicitNonNastaliqUndScriptTag(locales)) {
+    return std::nullopt;
+  }
+
+  // BMP scripts that Android's fonts.xml maps to a single primary fallback
+  // family per locale and generic family, sorted alphabetically by UScriptCode.
+  // Seeding the shared slot with the exemplar prevents a rare character from
+  // populating it with a secondary font.
+  static constexpr auto kSingleFamilyAndroidScripts =
+      std::to_array<ScriptExemplar>({
+          {USCRIPT_ARABIC, 0x0627},    {USCRIPT_ARMENIAN, 0x0531},
+          {USCRIPT_BENGALI, 0x0985},   {USCRIPT_DEVANAGARI, 0x0915},
+          {USCRIPT_ETHIOPIC, 0x1200},  {USCRIPT_GEORGIAN, 0x10D0},
+          {USCRIPT_GUJARATI, 0x0A85},  {USCRIPT_GURMUKHI, 0x0A05},
+          {USCRIPT_HAN, 0x4E00},       {USCRIPT_HANGUL, 0xAC00},
+          {USCRIPT_HEBREW, 0x05D0},    {USCRIPT_HIRAGANA, 0x3042},
+          {USCRIPT_KANNADA, 0x0C85},   {USCRIPT_KATAKANA, 0x30A2},
+          {USCRIPT_KHMER, 0x1780},     {USCRIPT_LAO, 0x0E81},
+          {USCRIPT_MALAYALAM, 0x0D05}, {USCRIPT_MYANMAR, 0x1000},
+          {USCRIPT_ORIYA, 0x0B05},     {USCRIPT_SINHALA, 0x0D85},
+          {USCRIPT_TAMIL, 0x0B85},     {USCRIPT_TELUGU, 0x0C05},
+          {USCRIPT_THAANA, 0x0780},    {USCRIPT_THAI, 0x0E01},
+          {USCRIPT_TIBETAN, 0x0F40},
+      });
+  if (const auto it = std::ranges::find(kSingleFamilyAndroidScripts, script,
+                                        &ScriptExemplar::script);
+      it != kSingleFamilyAndroidScripts.end()) {
+    return *it;
+  }
+  return std::nullopt;
+}
+
+// Negative keys represent shared script slots, keeping them disjoint from all
+// non-negative exact Unicode codepoints.
+UChar32 ScriptCacheKeyChar(UScriptCode script) {
+  return -(static_cast<UChar32>(script) + 1);
+}
+
+}  // namespace
+
+const SimpleFontData* FontCache::TryGMSCoreEmojiFallback(
+    const FontDescription& font_description,
+    UChar32 c) {
+  if (!base::FeatureList::IsEnabled(features::kGMSCoreEmoji)) {
+    return nullptr;
+  }
+  const FontPlatformData* emoji_gms_core_font = GetFontPlatformData(
+      font_description,
+      FontFaceCreationParams(AtomicString(kNotoColorEmojiCompat)));
+  if (emoji_gms_core_font) {
+    SkTypeface* probe_coverage_typeface = emoji_gms_core_font->Typeface();
+    if (probe_coverage_typeface &&
+        probe_coverage_typeface->unicharToGlyph(c) != 0) {
+      return FontDataFromFontPlatformData(emoji_gms_core_font);
+    }
+  }
+  return nullptr;
+}
+
+FontCache::CharacterFallbackLookupResult FontCache::ResolveCachedTypeface(
+    const FontDescription& font_description,
+    sk_sp<SkTypeface> typeface) {
+  if (!typeface) {
+    return CharacterFallbackLookupResult{
+        true, GetLastResortFallbackFont(font_description)};
+  }
+  return CharacterFallbackLookupResult{
+      true, FontDataFromFontPlatformData(CreateFontPlatformDataForTypeface(
+                std::move(typeface), font_description))};
+}
+
+FontCache::CharacterFallbackLookupResult
+FontCache::LookupOrSeedScriptSharedFallback(
+    const FontDescription& font_description,
+    const char* generic_family_name,
+    const SkFontStyle& skia_style,
+    Bcp47Vector& locales,
+    const AndroidCharacterFallbackKey& exact_key,
+    FontFallbackPriority fallback_priority,
+    wtf_size_t max_entries) {
+  const std::optional<ScriptExemplar> script_exemplar =
+      GetScriptExemplar(exact_key.character, fallback_priority, locales);
+  if (!script_exemplar) {
+    return CharacterFallbackLookupResult{};
+  }
+
+  AndroidCharacterFallbackKey script_key = exact_key;
+  script_key.character = ScriptCacheKeyChar(script_exemplar->script);
+  sk_sp<SkTypeface> primary_typeface;
+  if (auto script_it = android_character_fallback_cache_.find(script_key);
+      script_it != android_character_fallback_cache_.end()) {
+    primary_typeface = script_it->value.typeface;
+  } else {
+    primary_typeface = MatchFamilyStyleCharacter(
+        generic_family_name, skia_style, locales.data(), locales.size(),
+        script_exemplar->exemplar);
+    InsertBounded(
+        android_character_fallback_cache_, script_key,
+        AndroidCharacterFallbackValue{primary_typeface,
+                                      /*should_prefer_gmscore_emoji=*/false},
+        max_entries);
+  }
+
+  if ((!primary_typeface && exact_key.character == script_exemplar->exemplar) ||
+      (primary_typeface &&
+       primary_typeface->unicharToGlyph(exact_key.character) != 0)) {
+    return ResolveCachedTypeface(font_description, std::move(primary_typeface));
+  }
+  return CharacterFallbackLookupResult{};
+}
+
+FontCache::CharacterFallbackLookupResult
+FontCache::LookupExactCharacterFallbackCache(
+    const FontDescription& font_description,
+    const AndroidCharacterFallbackKey& exact_key) {
+  auto it = android_character_fallback_cache_.find(exact_key);
+  if (it == android_character_fallback_cache_.end()) {
+    return CharacterFallbackLookupResult{};
+  }
+  const AndroidCharacterFallbackValue& cached = it->value;
+  if (cached.should_prefer_gmscore_emoji) {
+    if (const SimpleFontData* gmscore_data =
+            TryGMSCoreEmojiFallback(font_description, exact_key.character)) {
+      return CharacterFallbackLookupResult{true, gmscore_data};
+    }
+  }
+  return ResolveCachedTypeface(font_description, cached.typeface);
 }
 
 static AtomicString DefaultFontFamily(sk_sp<SkFontMgr> font_manager) {
@@ -134,14 +360,44 @@ const SimpleFontData* FontCache::PlatformFallbackFontForCharacter(
   // contains `serif`, so that it fallbacks to i18n serif fonts that has the
   // specified character. Do this only for `serif` because other generic
   // families do not have the lang-specific fallback list.
-  const char* generic_family_name = nullptr;
-  if (font_description.GenericFamily() == FontDescription::kSerifFamily)
-    generic_family_name = "serif";
+  const bool is_serif =
+      font_description.GenericFamily() == FontDescription::kSerifFamily;
+  const char* generic_family_name = is_serif ? "serif" : nullptr;
 
   FontFallbackPriority fallback_priority_with_emoji_text = fallback_priority;
 
   if (fallback_priority == FontFallbackPriority::kText && unicode::IsEmoji(c)) {
     fallback_priority_with_emoji_text = FontFallbackPriority::kEmojiText;
+  }
+
+  std::optional<AndroidCharacterFallbackKey> exact_key;
+  wtf_size_t max_cache_entries = 0;
+  // Negative codepoints are reserved for shared script cache keys.
+  if (c >= 0 &&
+      base::FeatureList::IsEnabled(features::kAndroidCharacterFallbackCache)) {
+    const int configured_max_entries =
+        features::kAndroidCharacterFallbackCacheMaxEntries.Get();
+    if (configured_max_entries > 0) {
+      max_cache_entries = static_cast<wtf_size_t>(configured_max_entries);
+      const SkFontStyle skia_style = font_description.SkiaFontStyle();
+      Bcp47Vector locales = GetBcp47LocaleForRequest(
+          font_description, fallback_priority_with_emoji_text);
+      exact_key = MakeCharacterFallbackKey(c, skia_style, locales, is_serif,
+                                           fallback_priority_with_emoji_text);
+      if (const CharacterFallbackLookupResult script_result =
+              LookupOrSeedScriptSharedFallback(
+                  font_description, generic_family_name, skia_style, locales,
+                  *exact_key, fallback_priority_with_emoji_text,
+                  max_cache_entries);
+          script_result.hit) {
+        return script_result.font;
+      }
+      if (const CharacterFallbackLookupResult exact_result =
+              LookupExactCharacterFallbackCache(font_description, *exact_key);
+          exact_result.hit) {
+        return exact_result.font;
+      }
+    }
   }
 
   const FontPlatformData* font_platform_data =
@@ -187,6 +443,8 @@ const SimpleFontData* FontCache::PlatformFallbackFontForCharacter(
   // not NotoColorEmoji as we would otherwise always override an OEMs emoji
   // font.
 
+  bool should_prefer_gmscore_emoji = false;
+  const SimpleFontData* gmscore_result = nullptr;
   if (IsEmojiPresentationEmoji(fallback_priority) &&
       base::FeatureList::IsEnabled(features::kGMSCoreEmoji)) {
     auto is_noto_color_emoji = [](const FontPlatformData* fpd) {
@@ -202,17 +460,22 @@ const SimpleFontData* FontCache::PlatformFallbackFontForCharacter(
       return postscript_name.equals(kNotoColorEmoji);
     };
     if (!font_platform_data || is_noto_color_emoji(font_platform_data)) {
-      const FontPlatformData* emoji_gms_core_font = GetFontPlatformData(
-          font_description,
-          FontFaceCreationParams(AtomicString(kNotoColorEmojiCompat)));
-      if (emoji_gms_core_font) {
-        SkTypeface* probe_coverage_typeface = emoji_gms_core_font->Typeface();
-        if (probe_coverage_typeface &&
-            probe_coverage_typeface->unicharToGlyph(c)) {
-          return FontDataFromFontPlatformData(emoji_gms_core_font);
-        }
-      }
+      should_prefer_gmscore_emoji = true;
+      gmscore_result = TryGMSCoreEmojiFallback(font_description, c);
     }
+  }
+
+  if (exact_key.has_value()) {
+    InsertBounded(
+        android_character_fallback_cache_, *exact_key,
+        AndroidCharacterFallbackValue{
+            font_platform_data ? font_platform_data->TypefaceSp() : nullptr,
+            should_prefer_gmscore_emoji},
+        max_cache_entries);
+  }
+
+  if (gmscore_result) {
+    return gmscore_result;
   }
 
   // Remaining case, if fallback priority is not emoij or the GMS core emoji

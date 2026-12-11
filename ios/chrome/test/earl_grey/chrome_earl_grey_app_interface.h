@@ -406,6 +406,10 @@ enum class TipsNotificationType;
 // Returns YES if running on an iPhone Duo simulator.
 + (BOOL)isDuoSimulator;
 
+// Returns YES if the key window uses the iPhone Duo folded layout, where the
+// vertical sidebar hosts the toolbar buttons.
++ (BOOL)isDuoFoldedLayout;
+
 // Prepares in-app tracking before setting simulated Duo hinge angle
 // `angleInDegrees`. Returns YES if a posture transition is needed.
 + (BOOL)prepareForSimulatedDuoHingeAngle:(double)angleInDegrees;
@@ -941,10 +945,13 @@ enum class TipsNotificationType;
 // Returns a `GREYAction` that writes the matched `UIView`'s frame to `outFrame`
 // and its owning window's safe-area bounds to `outSafeArea` (both boxed as
 // `NSValue`s in interface-oriented screen coordinates, i.e.
-// `UIScreen.coordinateSpace`). Fails the action if the view has no valid
-// window or either rect is empty.
+// `UIScreen.coordinateSpace`). If `presentedContainer` is YES, writes the frame
+// of the presented view (e.g. popover or sheet) containing the matched view
+// instead. Fails the action if the view has no valid window or either rect is
+// empty.
 + (id<GREYAction>)actionToReadScreenFrame:(EDORemoteVariable*)outFrame
-                                 safeArea:(EDORemoteVariable*)outSafeArea;
+                                 safeArea:(EDORemoteVariable*)outSafeArea
+                       presentedContainer:(BOOL)presentedContainer;
 
 // Returns a `GREYAction` that dismisses the context menu hosted in the matched
 // `UIView`'s window scene via `-[UIContextMenuInteraction dismissMenu]`. Fails

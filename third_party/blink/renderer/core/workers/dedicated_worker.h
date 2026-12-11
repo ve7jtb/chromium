@@ -73,7 +73,7 @@ class CORE_EXPORT DedicatedWorker final
   USING_PRE_FINALIZER(DedicatedWorker, Dispose);
 
  public:
-  static DedicatedWorker* Create(ExecutionContext*,
+  static DedicatedWorker* Create(ScriptState*,
                                  const V8UnionTrustedScriptURLOrUSVString* url,
                                  const WorkerOptions*,
                                  ExceptionState&);
@@ -126,7 +126,8 @@ class CORE_EXPORT DedicatedWorker final
           browser_interface_broker,
       CrossVariantMojoRemote<mojom::blink::DedicatedWorkerHostInterfaceBase>
           dedicated_worker_host,
-      const WebSecurityOrigin& origin) override;
+      const WebSecurityOrigin& origin,
+      const DevToolsWorkerToken& devtools_worker_token) override;
   void OnScriptLoadStarted(
       std::unique_ptr<WorkerMainScriptLoadParameters>
           worker_main_script_load_params,
@@ -199,6 +200,10 @@ class CORE_EXPORT DedicatedWorker final
   // renderer process, and passed to the browser. This must be initialized
   // before |context_proxy_|.
   blink::DedicatedWorkerToken token_;
+
+  // The token that identifies this worker to DevTools. The browser process
+  // sends it in OnWorkerHostCreated().
+  std::optional<DevToolsWorkerToken> devtools_worker_token_;
 
   const KURL script_request_url_;
   Member<const WorkerOptions> options_;

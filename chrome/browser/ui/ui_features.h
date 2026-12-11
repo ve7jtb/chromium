@@ -237,10 +237,6 @@ BASE_DECLARE_FEATURE(kWebuiBrowserVirtualFocusNavigation);
 
 BASE_DECLARE_FEATURE(kTabCopyLinks);
 
-#if !BUILDFLAG(IS_ANDROID)
-BASE_DECLARE_FEATURE(kNewTabButtonContextMenu);
-#endif  // !BUILDFLAG(IS_ANDROID)
-
 BASE_DECLARE_FEATURE(kTabHoverCardImages);
 
 // These parameters control how long the hover card system waits before
@@ -294,11 +290,6 @@ BASE_DECLARE_FEATURE(kManagedProfileRequiredInterstitial);
 // Enables WebUI migration for chrome://management on Android Mobile.
 BASE_DECLARE_FEATURE(kMigrateManagementPageToWebUIOnMobile);
 
-// Cocoa to views migration.
-#if BUILDFLAG(IS_MAC)
-BASE_DECLARE_FEATURE(kViewsJSAppModalDialog);
-#endif
-
 #if BUILDFLAG(IS_MAC)
 // When enabled, a new browser window does not activate the input method for
 // its focused location bar until the window has presented its first frame.
@@ -335,9 +326,6 @@ BASE_DECLARE_FEATURE(kPageActionsPrioritySelectorProductMessagingController);
 // Enables the elevated capsule toolbar for page actions.
 BASE_DECLARE_FEATURE(kPageActionsElevatedToolbar);
 bool IsPageActionsElevatedToolbarEnabled();
-
-// If enabled, the by date history will show in the side panel.
-BASE_DECLARE_FEATURE(kByDateHistoryInSidePanel);
 
 // If enabled, the "Tabs from other devices" side panel will be available.
 BASE_DECLARE_FEATURE(kTabsFromOtherDevicesSidePanel);

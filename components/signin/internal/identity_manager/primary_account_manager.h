@@ -70,13 +70,15 @@ class PrimaryAccountManager : public ProfileOAuth2TokenServiceObserver {
 
   // Used to remove accounts from the token service and the account tracker.
   enum class RemoveAccountsOption {
+#if !BUILDFLAG(IS_ANDROID)
     // Do not remove accounts.
     kKeepAllAccounts = 0,
+#endif  // !BUILDFLAG(IS_ANDROID)
     // Remove all the accounts.
-    kRemoveAllAccounts,
+    kRemoveAllAccounts = 1,
     // Remove the primary account, but keep the accounts in the
     // `IdentityManager`.
-    kKeepAllAccountsAndClearPrimary,
+    kKeepAllAccountsAndClearPrimary = 2,
   };
 
   // Enum for histogram 'Signin.PAMInitialize.PrimaryAccountInfoState'.
@@ -150,10 +152,11 @@ class PrimaryAccountManager : public ProfileOAuth2TokenServiceObserver {
   // convenience wrapper over GetPrimaryAccountInfo().account_id.
   CoreAccountId GetPrimaryAccountId(signin::ConsentLevel consent_level) const;
 
-  // Sets the primary account with the required consent level. The primary
-  // account can only be changed if the user has not consented for sync. If the
-  // user has consented for sync already, then use ClearPrimaryAccount() or
-  // RevokeSync() instead.
+  // Sets the primary account with the required consent level. Changing the
+  // primary account to a different account without clearing it first via
+  // `ClearPrimaryAccount()` or `RemovePrimaryAccountButKeepTokens()` is not
+  // allowed. Upgrading an existing primary account from
+  // `ConsentLevel::kSignin` to `ConsentLevel::kSync` is permitted.
   // `prefs_committed_callback` is called once the primary account preferences
   // are written to the persistent storage.
   void SetPrimaryAccountInfo(
@@ -182,9 +185,11 @@ class PrimaryAccountManager : public ProfileOAuth2TokenServiceObserver {
 
 #endif  // !BUILDFLAG(IS_CHROMEOS)
 
+#if !BUILDFLAG(IS_ANDROID)
   // Rovokes the sync consent but leaves the primary account and the rest of
   // the accounts untouched.
   void RevokeSyncConsent(signin_metrics::ProfileSignout signout_source_metric);
+#endif  // !BUILDFLAG(IS_ANDROID)
 
   // Returns true while `OnPrimaryAccountChanged()` notifications are being
   // dispatched to the `SigninClient` and observers. The primary account state

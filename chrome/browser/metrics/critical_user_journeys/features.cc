@@ -39,6 +39,11 @@ BASE_FEATURE_PARAM(base::TimeDelta,
                    kFocusModeMinCompletionDwell,
                    &kFocusModeJourney,
                    base::Seconds(30));
+BASE_FEATURE(kPickUpJourney, base::FEATURE_ENABLED_BY_DEFAULT);
+BASE_FEATURE_PARAM(base::TimeDelta,
+                   kPickUpDwellThreshold,
+                   &kPickUpJourney,
+                   base::Seconds(15));
 
 // HaTS.
 BASE_FEATURE(kHappinessTrackingSurveysForDownloadJourney,
@@ -83,5 +88,9 @@ const char kHatsSurveyTriggerTabSearchJourney[] = "tab-search-journey";
 BASE_FEATURE(kHappinessTrackingSurveysForFocusModeJourney,
              base::FEATURE_DISABLED_BY_DEFAULT);
 const char kHatsSurveyTriggerFocusModeJourney[] = "focus-mode-journey";
+
+BASE_FEATURE(kHappinessTrackingSurveysForPickUpJourney,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+const char kHatsSurveyTriggerPickUpJourney[] = "pick-up-journey";
 
 }  // namespace metrics

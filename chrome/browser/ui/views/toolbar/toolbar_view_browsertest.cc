@@ -4,6 +4,8 @@
 
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
 
+#include <algorithm>
+#include <array>
 #include <tuple>
 #include <vector>
 
@@ -26,6 +28,7 @@
 #include "chrome/browser/ui/views/agents/agent_flyout_bubble_controller.h"
 #include "chrome/browser/ui/views/agents/agent_toolbar_button.h"
 #include "chrome/browser/ui/views/agents/agent_toolbar_buttons_container.h"
+#include "chrome/browser/ui/views/contextual_tasks/contextual_tasks_close_tab_button.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
 #include "chrome/browser/ui/views/frame/top_container_view.h"
@@ -33,6 +36,7 @@
 #include "chrome/browser/ui/views/toolbar/home_button.h"
 #include "chrome/browser/ui/views/toolbar/overflow_button.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_button.h"
+#include "chrome/browser/ui/views/toolbar/toolbar_controller.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_divider.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_glic_actor_task_icon.h"
 #include "chrome/browser/ui/views/toolbar/webui_toolbar_web_view.h"
@@ -47,11 +51,14 @@
 #include "content/public/test/browser_test.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/base/interaction/element_tracker.h"
+#include "ui/base/models/image_model.h"
+#include "ui/gfx/image/image_unittest_util.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/separator.h"
 #include "ui/views/layout/flex_layout.h"
 #include "ui/views/layout/flex_layout_types.h"
+#include "ui/views/test/views_test_utils.h"
 #include "ui/views/view.h"
 #include "ui/views/view_class_properties.h"
 #include "ui/views/view_utils.h"
@@ -426,6 +433,74 @@ IN_PROC_BROWSER_TEST_F(ToolbarViewResponsiveTest,
   }
 }
 
+// Ensures every direct ToolbarButton child of ToolbarView is either managed by
+// ToolbarController for responsive overflow or explicitly allowlisted as
+// non-overflowing, so newly added toolbar buttons cannot silently omit
+// responsive toolbar support (crbug.com/466419496).
+IN_PROC_BROWSER_TEST_F(ToolbarViewResponsiveTest,
+                       AllToolbarButtonsSupportResponsiveToolbar) {
+  if (features::IsWebUIToolbarFullyEnabled()) {
+    GTEST_SKIP() << "C++ ToolbarController and FlexLayout overflow are "
+                    "disabled when WebUIToolbar is fully enabled.";
+  }
+
+  ToolbarView* toolbar =
+      BrowserView::GetBrowserViewForBrowser(browser())->toolbar();
+  ASSERT_TRUE(toolbar);
+  const ToolbarController* toolbar_controller = toolbar->toolbar_controller();
+  ASSERT_TRUE(toolbar_controller);
+
+  // Direct ToolbarButton children that intentionally never overflow into the
+  // responsive toolbar overflow menu.
+  const std::array<ui::ElementIdentifier, 6> kNonOverflowingButtonIds = {
+      kToolbarBackButtonElementId,
+      kReloadButtonElementId,
+      kToolbarPerformanceInterventionButtonElementId,
+      kToolbarOverflowButtonElementId,
+      kToolbarAppMenuButtonElementId,
+      ContextualTasksCloseTabButton::kContextualTasksCloseTabButton,
+  };
+
+  const auto& responsive_buttons =
+      toolbar_controller->pop_out_state_for_testing();
+  size_t responsive_button_count = 0;
+
+  for (const views::View* child : toolbar->children()) {
+    if (!views::IsViewClass<ToolbarButton>(child)) {
+      continue;
+    }
+
+    const ui::ElementIdentifier element_id =
+        child->GetProperty(views::kElementIdentifierKey);
+    EXPECT_TRUE(element_id)
+        << "ToolbarButton '" << child->GetClassName()
+        << "' is missing views::kElementIdentifierKey and cannot be handled by "
+           "ToolbarController. Add responsive toolbar support in "
+           "OverflowMenu::GetDefaultResponsiveElements() and "
+           "ToolbarController::GetDefaultOverflowOrder().";
+    if (!element_id) {
+      continue;
+    }
+
+    const bool is_responsive = responsive_buttons.contains(element_id);
+    if (is_responsive) {
+      ++responsive_button_count;
+      continue;
+    }
+
+    EXPECT_TRUE(std::ranges::contains(kNonOverflowingButtonIds, element_id))
+        << "ToolbarButton '" << child->GetClassName() << "' ("
+        << element_id.GetName()
+        << ") is not handled by responsive toolbar. Add it to "
+           "OverflowMenu::GetDefaultResponsiveElements() and "
+           "ToolbarController::GetDefaultOverflowOrder(), or explicitly "
+           "allowlist it in kNonOverflowingButtonIds if it must never "
+           "overflow.";
+  }
+
+  EXPECT_GT(responsive_button_count, 0u);
+}
+
 class ToolbarViewInteriorMarginBrowserTestBase
     : public InProcessBrowserTest,
       public testing::WithParamInterface<bool> {
@@ -661,8 +736,7 @@ agents::AgentToolbarButtonsContainer* GetAgentButtons(
 class ToolbarViewAgentsTest : public InProcessBrowserTest {
  public:
   ToolbarViewAgentsTest() {
-    feature_list_.InitWithFeatures({features::kAgents},
-                                   {features::kWebUILocationBar});
+    feature_list_.InitAndEnableFeature(features::kAgents);
     ToolbarControllerUtil::SetPreventOverflowForTesting(false);
   }
   ~ToolbarViewAgentsTest() override {
@@ -670,19 +744,26 @@ class ToolbarViewAgentsTest : public InProcessBrowserTest {
   }
 
  protected:
-  // Gives the profile two agents and opens a new window, since existing
-  // windows don't pick up agent changes yet.
-  BrowserWindowInterface* CreateBrowserWithTwoAgents() {
+  static agents::Agent MakeAgent(const char* id, const char16_t* title) {
+    agents::Agent agent(id);
+    agent.title = title;
+    agent.icon = agents::Agent::GetPlaceholderIcon();
+    return agent;
+  }
+
+  agents::AgentService* agent_service() {
+    return agents::AgentServiceFactory::GetForProfile(browser()->GetProfile());
+  }
+
+  // Gives the profile two agents, which the open window picks up.
+  BrowserWindowInterface* SetTwoAgents() {
     std::vector<agents::Agent> agents;
-    agents.emplace_back(kAgentIdA);
-    agents.back().title = u"Agent A";
-    agents.back().icon = agents::Agent::GetPlaceholderIcon();
-    agents.emplace_back(kAgentIdB);
-    agents.back().title = u"Agent B";
-    agents.back().icon = agents::Agent::GetPlaceholderIcon();
-    agents::AgentServiceFactory::GetForProfile(browser()->GetProfile())
-        ->SetAgentsForTesting(std::move(agents));
-    return CreateBrowser(browser()->GetProfile());
+    agents.push_back(MakeAgent(kAgentIdA, u"Agent A"));
+    agents.push_back(MakeAgent(kAgentIdB, u"Agent B"));
+    agent_service()->SetAgentsForTesting(std::move(agents));
+    views::test::RunScheduledLayout(
+        BrowserView::GetBrowserViewForBrowser(browser()));
+    return browser();
   }
 
  private:
@@ -691,7 +772,7 @@ class ToolbarViewAgentsTest : public InProcessBrowserTest {
 
 IN_PROC_BROWSER_TEST_F(ToolbarViewAgentsTest,
                        ShowsAgentButtonsLeftOfLocationBar) {
-  BrowserWindowInterface* browser = CreateBrowserWithTwoAgents();
+  BrowserWindowInterface* browser = SetTwoAgents();
   ToolbarView* toolbar = GetToolbar(browser);
   agents::AgentToolbarButtonsContainer* container = GetAgentButtons(browser);
   ASSERT_TRUE(container);
@@ -723,7 +804,7 @@ IN_PROC_BROWSER_TEST_F(ToolbarViewAgentsTest, NoAgentButtonsInPopup) {
 }
 
 IN_PROC_BROWSER_TEST_F(ToolbarViewAgentsTest, IsPositionInWindowCaption) {
-  BrowserWindowInterface* browser = CreateBrowserWithTwoAgents();
+  BrowserWindowInterface* browser = SetTwoAgents();
   ToolbarView* toolbar = GetToolbar(browser);
   agents::AgentToolbarButtonsContainer* container = GetAgentButtons(browser);
   ASSERT_TRUE(container);
@@ -752,7 +833,7 @@ IN_PROC_BROWSER_TEST_F(ToolbarViewAgentsTest, HidesAgentButtonsWhenNarrow) {
     GTEST_SKIP() << "C++ ToolbarController and FlexLayout overflow are "
                     "disabled when WebUIToolbar is fully enabled.";
   }
-  BrowserWindowInterface* browser = CreateBrowserWithTwoAgents();
+  BrowserWindowInterface* browser = SetTwoAgents();
   ToolbarView* toolbar = GetToolbar(browser);
   agents::AgentToolbarButtonsContainer* container = GetAgentButtons(browser);
   ASSERT_TRUE(container);
@@ -790,6 +871,76 @@ IN_PROC_BROWSER_TEST_F(ToolbarViewAgentsTest, HidesAgentButtonsWhenNarrow) {
   EXPECT_TRUE(is_visible());
 }
 
+IN_PROC_BROWSER_TEST_F(ToolbarViewAgentsTest, OpenWindowPicksUpAgents) {
+  agents::AgentToolbarButtonsContainer* container = GetAgentButtons(browser());
+  ASSERT_TRUE(container);
+  EXPECT_TRUE(container->children().empty());
+
+  SetTwoAgents();
+  EXPECT_EQ(2u, container->children().size());
+  EXPECT_TRUE(container->GetVisible());
+  EXPECT_FALSE(container->bounds().IsEmpty());
+}
+
+IN_PROC_BROWSER_TEST_F(ToolbarViewAgentsTest,
+                       ChangingTheAgentsClosesTheFlyout) {
+  SetTwoAgents();
+  agents::AgentToolbarButtonsContainer* container = GetAgentButtons(browser());
+  ASSERT_TRUE(container);
+  container->ShowFlyout(
+      views::AsViewClass<agents::AgentToolbarButton>(container->children()[0]));
+  ASSERT_TRUE(container->flyout_for_testing().IsShowing());
+
+  std::vector<agents::Agent> agents;
+  agents.push_back(MakeAgent(kAgentIdB, u"Agent B"));
+  agent_service()->SetAgentsForTesting(std::move(agents));
+  EXPECT_EQ(1u, container->children().size());
+  EXPECT_FALSE(container->flyout_for_testing().IsShowing());
+}
+
+IN_PROC_BROWSER_TEST_F(ToolbarViewAgentsTest,
+                       UpdatingAnAgentKeepsTheFlyoutOpen) {
+  SetTwoAgents();
+  agents::AgentToolbarButtonsContainer* container = GetAgentButtons(browser());
+  ASSERT_TRUE(container);
+  views::View* button = container->children()[0];
+  container->ShowFlyout(views::AsViewClass<agents::AgentToolbarButton>(button));
+  ASSERT_TRUE(container->flyout_for_testing().IsShowing());
+
+  std::vector<agents::Agent> agents = agent_service()->agents();
+  agents[0].title = u"Renamed";
+  agents[0].icon =
+      ui::ImageModel::FromImageSkia(gfx::test::CreateImageSkia(32));
+  agent_service()->SetAgentsForTesting(std::move(agents));
+  EXPECT_EQ(button, container->children()[0]);
+  EXPECT_TRUE(container->flyout_for_testing().IsShowing());
+}
+
+IN_PROC_BROWSER_TEST_F(ToolbarViewAgentsTest,
+                       ShowFlyoutClearsUnseenCompletedConversations) {
+  SetTwoAgents();
+  agents::AgentService* service = agent_service();
+  ASSERT_TRUE(service);
+
+  agents::Agent::Conversation finished;
+  finished.id = "done";
+  finished.title = u"Done";
+  finished.status = agents::Agent::Conversation::Status::kFinished;
+  ASSERT_TRUE(service->SetConversations(kAgentIdA, {finished}));
+  ASSERT_EQ(agents::Agent::Status::kUnseenCompleted,
+            service->GetAgent(kAgentIdA)->GetStatus());
+
+  agents::AgentToolbarButtonsContainer* container = GetAgentButtons(browser());
+  ASSERT_TRUE(container);
+  ASSERT_EQ(2u, container->children().size());
+
+  container->ShowFlyout(
+      views::AsViewClass<agents::AgentToolbarButton>(container->children()[0]));
+  EXPECT_TRUE(container->flyout_for_testing().IsShowing());
+  EXPECT_EQ(agents::Agent::Status::kIdle,
+            service->GetAgent(kAgentIdA)->GetStatus());
+}
+
 class ToolbarViewAgentsDisabledTest : public InProcessBrowserTest {
  public:
   ToolbarViewAgentsDisabledTest() {
@@ -816,10 +967,12 @@ class ToolbarViewAgentsWebUILocationBarTest : public InProcessBrowserTest {
   base::test::ScopedFeatureList feature_list_;
 };
 
-// The agent buttons don't support the WebUI location bar yet.
-IN_PROC_BROWSER_TEST_F(ToolbarViewAgentsWebUILocationBarTest, NoAgentButtons) {
-  if (!features::IsWebUILocationBarEnabled()) {
-    GTEST_SKIP() << "The WebUI location bar isn't available.";
-  }
-  EXPECT_FALSE(GetAgentButtons(browser()));
+// Agent toolbar buttons do not support the WebUI location bar yet, so enabling
+// `features::kAgents` disables the WebUI location bar and shows the Views
+// location bar and agent buttons.
+IN_PROC_BROWSER_TEST_F(ToolbarViewAgentsWebUILocationBarTest,
+                       DisablesWebUILocationBarAndShowsAgentButtons) {
+  EXPECT_FALSE(features::IsWebUILocationBarEnabled());
+  EXPECT_TRUE(GetToolbar(browser())->location_bar_view());
+  EXPECT_TRUE(GetAgentButtons(browser()));
 }

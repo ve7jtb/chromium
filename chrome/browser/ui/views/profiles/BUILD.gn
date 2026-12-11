@@ -551,7 +551,6 @@ if (is_win || is_mac || is_linux) {
       "//chrome/browser/profiles/keep_alive",
       "//chrome/browser/signin",
       "//chrome/browser/signin:signin_promo",
-      "//chrome/browser/themes",
       "//chrome/browser/ui:accelerator_table",
       "//chrome/browser/ui:browser_window_header",
       "//chrome/browser/ui/color:color_headers",
@@ -657,6 +656,28 @@ if (is_win || is_mac || is_linux) {
       "//components/sync/service",
     ]
   }
+
+  source_set("managed_user_profile_notice_test_utils") {
+    testonly = true
+
+    sources = [
+      "managed_user_profile_notice_test_utils.cc",
+      "managed_user_profile_notice_test_utils.h",
+    ]
+
+    public_deps = [
+      "//base",
+      "//chrome/browser/ui/webui/signin:profile",
+      "//chrome/browser/ui/webui/signin:signin_utils",
+      "//testing/gtest",
+    ]
+
+    deps = [
+      "//components/signin/public/identity_manager",
+      "//content/public/browser",
+      "//content/test:test_support",
+    ]
+  }
 }
 
 if (toolkit_views) {
@@ -684,22 +705,6 @@ if (toolkit_views) {
       "//ui/gfx:test_support",
     ]
   }
-
-  source_set("managed_user_profile_notice_test_utils") {
-    testonly = true
-
-    sources = [
-      "managed_user_profile_notice_test_utils.cc",
-      "managed_user_profile_notice_test_utils.h",
-    ]
-
-    public_deps = [ "//testing/gtest" ]
-
-    deps = [
-      "//content/public/browser",
-      "//content/test:test_support",
-    ]
-  }
 }
 
 if (enable_dice_support) {
@@ -707,16 +712,30 @@ if (enable_dice_support) {
     sources = [ "account_switching_bubble_views.cc" ]
     deps = [
       "//base",
+      "//base:i18n",
+      "//cc/paint",
       "//chrome/app:branded_strings",
       "//chrome/app:generated_resources",
+      "//chrome/app/vector_icons",
+      "//chrome/browser/profiles:profile_util",
       "//chrome/browser/signin",
       "//chrome/browser/ui/signin",
       "//chrome/browser/ui/views/toolbar",
       "//components/signin/public/base",
       "//components/signin/public/base:signin_switches",
       "//components/signin/public/identity_manager",
+      "//components/sync/protocol",
       "//google_apis",
+      "//skia",
+      "//ui/accessibility",
       "//ui/base",
+      "//ui/base:features",
+      "//ui/base:types",
+      "//ui/base/interaction",
+      "//ui/color:color_headers",
+      "//ui/gfx",
+      "//ui/gfx/geometry",
+      "//ui/native_theme",
       "//ui/views",
     ]
   }
@@ -1132,6 +1151,9 @@ if (enable_dice_support) {
       "//ui/events",
       "//ui/views",
     ]
+    if (is_mac) {
+      deps += [ "//chrome/browser/renderer_host:delegate_options" ]
+    }
   }
 
   source_set("profile_picker_glic_flow_controller") {
@@ -1247,6 +1269,7 @@ if (enable_dice_support) {
       "//chrome/browser/enterprise",
       "//chrome/browser/metrics",
       "//chrome/browser/profiles:profile",
+      "//chrome/browser/profiles:profile_util",
       "//chrome/browser/profiles/keep_alive",
       "//chrome/browser/search_engine_choice",
       "//chrome/browser/signin",
@@ -1388,6 +1411,7 @@ source_set("browser_tests") {
       "//chrome/browser/profiles/batch_upload:test_support",
       "//chrome/browser/sync/test/integration:sync_integration_test_support",
       "//chrome/browser/ui/views/toolbar:test_support",
+      "//chrome/browser/ui/waap:window_metrics_manager",
       "//chrome/browser/ui/web_applications:test_support",
       "//chrome/browser/ui/web_applications/test:test_support_ui",
       "//chrome/browser/ui/webui/signin/signout_confirmation",
@@ -1451,6 +1475,9 @@ source_set("browser_tests") {
     if (use_ozone) {
       deps += [ "//ui/ozone" ]
     }
+    if (is_mac) {
+      deps += [ "//chrome/browser/renderer_host:delegate_options" ]
+    }
   }
 
   if (is_win || is_linux) {
@@ -1468,6 +1495,7 @@ source_set("browser_tests") {
   if (enable_dice_support) {
     sources += [
       "account_switching_bubble_browsertest.cc",
+      "account_switching_bubble_ui_browsertest.cc",
       "cross_device_signin_qr_bubble_ui_browsertest.cc",
     ]
     deps += [
@@ -1476,8 +1504,11 @@ source_set("browser_tests") {
       ":profile_menu_coordinator",
       ":profile_picker_glic_flow_controller",
       ":profile_picker_reauth_provider",
+      "//base:i18n",
       "//chrome/app:branded_strings",
+      "//components/sync/protocol",
       "//ui/events:test_support",
+      "//ui/gfx:test_support",
     ]
     if (is_win || is_linux) {
       sources += [

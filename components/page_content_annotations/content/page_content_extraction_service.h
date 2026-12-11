@@ -20,6 +20,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
 #include "base/supports_user_data.h"
+#include "base/time/time.h"
 #include "components/keyed_service/core/keyed_service.h"
 #include "components/optimization_guide/proto/features/common_quality_data.pb.h"
 #include "components/page_content_annotations/content/producer.h"
@@ -93,6 +94,7 @@ enum class PageContentExtractionEnablementReason {
 
 class AnnotatedPageContentRequest;
 struct ExtractedPageContentResult;
+class LogicalPageHandle;
 class PageContentCacheHandler;
 
 // A Profile-keyed service that manages the extraction, caching, and retrieval
@@ -281,21 +283,30 @@ class PageContentExtractionService : public KeyedService,
                                      GetPageContentCallback callback);
 
   // Asynchronously retrieves all tab IDs that have cached page content on-disk.
-  // Queries metadata only without validating the cached `PageContext` (e.g.
-  // its `AnnotatedPageContent` version), so `GetPageContentFromOnDiskCache()`
-  // may still return `std::nullopt`.
+  // Queries metadata only without validating the cached
+  // `optimization_guide::proto::PageContext` (e.g. its `AnnotatedPageContent`
+  // version), so `GetPageContentFromOnDiskCache()` may still return
+  // `std::nullopt`.
   void GetOnDiskCachedTabIds(GetAllTabIdsCallback callback);
+
+  // Returns a handle to the current logical page load for `page`.
+  // `page.IsPrimary()` must be true, and this must not be called re-entrantly
+  // for `page` while an invalidation callback on `page`'s outgoing handle is
+  // running.
+  LogicalPageHandle& GetOrCreateLogicalPageHandle(content::Page& page);
 
  protected:
   // Invoked when `page_content` (either the APC for a non-PDF page or the PDF
-  // text for a PDF page) is extracted for `page`. Notifies observers and
-  // `Producer<PageContent>` subscribers and, if enabled for non-PDF pages,
-  // updates the on-disk cache using `tab_id` and `screenshot_data`.
+  // text for a PDF page) is extracted for `page` at `extraction_time`. Notifies
+  // observers and `Producer<PageContent>` subscribers and, if enabled for
+  // non-PDF pages, updates the on-disk cache using `tab_id`, `screenshot_data`,
+  // and `extraction_time`.
   virtual void OnPageContentExtracted(
       content::Page& page,
       PageContent page_content,
       const std::vector<uint8_t>& screenshot_data,
-      std::optional<int64_t> tab_id);
+      std::optional<int64_t> tab_id,
+      base::Time extraction_time);
 
  private:
   friend class AnnotatedPageContentRequest;

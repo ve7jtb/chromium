@@ -139,7 +139,6 @@
 <translation id="1227224963052638717">គោលការណ៍មិនស្គាល់។</translation>
 <translation id="1227677022489889280">ផ្ដល់​មូលហេតុ​នៃការផ្លាស់ទី (តម្រូវ)</translation>
 <translation id="1228893227497259893">ឧបករណ៍សម្គាល់ស្ថាប័នមិនត្រឹមត្រូវ</translation>
-<translation id="122989279399348496">នៅពេលអ្នក​ចូលគណនី <ph name="DOMAIN" /> អាច​បញ្ជាក់ <ph name="EMAIL" /> នៅលើ​គេហទំព័រ​ដែលអាច​ប្រើបាន ដូច្នេះ​អ្នកមិន​ចាំបាច់​ពិនិត្យមើល​ប្រអប់សារ​របស់អ្នក​ទេ</translation>
 <translation id="1230244617745022071"><ph name="SOURCE" /> (រក​ឃើញ​ស្វ័យប្រវត្តិ)</translation>
 <translation id="1232569758102978740">គ្មានចំណងជើង</translation>
 <translation id="1234539281285007945">តម្រូវឱ្យ​បញ្ចូល<ph name="FIELD_1" /></translation>
@@ -205,7 +204,6 @@
           <ph name="LIST_ITEM" />ក្រុមហ៊ុនផ្តល់សេវាអ៊ីនធឺណិតរបស់អ្នក
         <ph name="END_LIST" /></translation>
 <translation id="133753543318803399">ប្រទេសដែលចេញឯកសារ</translation>
-<translation id="1337692097987160377">ចែករំលែក​ផ្ទាំងនេះ</translation>
 <translation id="1339601241726513588">ដែនចុះឈ្មោះ៖</translation>
 <translation id="1340482604681802745">អាសយដ្ឋានទទួល</translation>
 <translation id="1343830902827845050">ចូលគណនី Chrome</translation>
@@ -549,7 +547,6 @@
 <translation id="1919367280705858090">ទទួល​បានជំនួយដោយ​ប្រើ​​សារ​បញ្ហា​ជាក់លាក់មួយ</translation>
 <translation id="1919526244108283799">400 x 600 mm</translation>
 <translation id="192020519938775529">{COUNT,plural, =0{គ្មាន}=1{ទំព័រ 1}other{ទំព័រ #}}</translation>
-<translation id="192095259937375524">ប៊ូតុង "ចែករំលែកផ្ទាំងនេះ", បើកដំណើរការ ដើម្បីចែករំលែកផ្ទាំងនេះតាមរយៈការចែករំលែកតំណ, ការបង្កើតកូដ QR, ការភ្ជាប់ និងសកម្មភាពជាច្រើនទៀត</translation>
 <translation id="1924727005275031552">ថ្មី</translation>
 <translation id="1927930548546198515">Chrome កត់ត្រាអំពីរបៀបដែលអ្នកប្រើមុខងារនេះ ដូចជាសំណើ និងសកម្មភាពរបស់អ្នក នៅពេលអ្នកទទួលយក ឬមិនអើពើការណែនាំ</translation>
 <translation id="1932098463447129402">មិនមែនមុនពេល</translation>
@@ -2918,6 +2915,7 @@
 <translation id="5841007907672481419">ពី <ph name="TYPE_1" /></translation>
 <translation id="5843987376989109187">មិនទាន់​អាចប្រើ​ភាសានេះ​បាននៅ​ឡើយទេ។
     <ph name="BEGIN_LINK" />ស្វែងយល់បន្ថែម<ph name="END_LINK" /></translation>
+<translation id="5847430652732393677">ស្ថាប័ន​របស់អ្នក​ឃ្លាំមើល​ចរាចរណ៍​បណ្ដាញ</translation>
 <translation id="5848445080378515710">បន្ទាប់ពីអ្នក​ពិនិត្យមើល​ការបញ្ជាទិញ​របស់អ្នក​រួច អ្នកត្រូវតែ​ចូល ឬ​បង្កើត​គណនីជាមួយ <ph name="BNPL_ISSUER_NAME" />។ គណនីនេះ​នឹងត្រូវបាន​ភ្ជាប់​នៅក្នុង Google Wallet ដោយ​ស្វ័យប្រវត្តិ។</translation>
 <translation id="5848916806551637625">គណនី Pix នឹងត្រូវបានភ្ជាប់ជាមួយ <ph name="ACCOUNT_EMAIL" />។ ដើម្បីបិទ​ការចាប់ដឹង​កូដ Pix សូមចូល​ទៅកាន់ <ph name="BEGIN_LINK1" />"ការ​កំណត់ Chrome"<ph name="END_LINK1" />។</translation>
 <translation id="5851548754964597211">បញ្ជីផ្ទាំង</translation>
@@ -3346,6 +3344,7 @@
 <translation id="654687379535971584"><ph name="ORIGIN" /> - <ph name="DESTINATION" /></translation>
 <translation id="6547208576736763147">ចោះ​ពីររន្ធ​ខាងឆ្វេង</translation>
 <translation id="6550245281449521513">មិនអនុញ្ញាតឱ្យចាក់សោម៉ៅស៍ទេ</translation>
+<translation id="6550289909915742225">ការផ្ដល់ជូនពិសេស និងរង្វាន់</translation>
 <translation id="6551737294564628267"><ph name="ATTRIBUTE_NAME" />, ថ្មី</translation>
 <translation id="6552244083450538912">សកម្មភាពរបស់អ្នកអាចឱ្យគេមើលឃើញ៖ គេហទំព័រដែលអ្នកចូលមើល និយោជកឬសាលារៀនរបស់អ្នក ក្រុមហ៊ុន​ផ្ដល់​សេវាកម្ម​អ៊ីនធឺណិតរបស់អ្នក</translation>
 <translation id="6552566579578780089">ការបង់​ប្រាក់</translation>
@@ -3833,7 +3832,6 @@
 <translation id="7399616692258236448">សំណើសុំ​ទីតាំង​ត្រូវបានទប់ស្កាត់​ដោយស្វ័យប្រវត្តិ​សម្រាប់គេហទំព័រ​ទាំងអស់ លើកលែងតែ​គេហទំព័រ​ដែលអ្នក​អនុញ្ញាត​ប៉ុណ្ណោះ</translation>
 <translation id="7400418766976504921">URL</translation>
 <translation id="7402375256128852434">បញ្ចូល​ផ្ទាំងថ្មីៗ</translation>
-<translation id="7403392780200267761">ចែករំលែកផ្ទាំងនេះដោយចែករំលែកតំណ, បង្កើតកូដ QR, បញ្ជូន និងអ្វីៗជាច្រើនទៀត</translation>
 <translation id="7403591733719184120"><ph name="DEVICE_NAME" /> របស់អ្នកត្រូវ​បានគ្រប់គ្រង</translation>
 <translation id="7404785524901232736">{NUM_SOURCES,plural, =1{បានដក​ការណែនាំ​ចេញ។ ប្រភព​ដើម​របស់អ្នក​នឹងមិន​ត្រូវបាន​លុបទេ។}other{បានដក​ការណែនាំ​ចេញ។ ប្រភព​ដើម​របស់អ្នក​នឹងមិន​ត្រូវបាន​លុបទេ។}}</translation>
 <translation id="7405878640835614059"><ph name="ENROLLMENT_DOMAIN" /> បានដំឡើងកម្មវិធីសម្រាប់មុខងារបន្ថែម។ កម្មវិធី​មានសិទ្ធិចូលប្រើ​ទិន្នន័យមួយចំនួន​របស់អ្នក។</translation>
@@ -4638,6 +4636,7 @@
 <translation id="8755125092386286553">A4x9</translation>
 <translation id="875657606603537618">ខ្លឹមសារ​ដែលបានបង្កប់</translation>
 <translation id="8757526089434340176">មាន​ការផ្ដល់ជូន Google Pay</translation>
+<translation id="8757610766390556726">បំពេញ​ព័ត៌មានអំពី​ការផ្ដល់ជូនពិសេស និង​រង្វាន់</translation>
 <translation id="8758529215314160755">អ្នកអាច​កែឈ្មោះ​របស់អ្នកនៅក្នុង​<ph name="BEGIN_LINK" />គណនី Google<ph name="END_LINK" /> របស់អ្នក ពោលគឺ <ph name="ACCOUNT" /></translation>
 <translation id="8759274551635299824">បណ្ណនេះផុតកំណត់ហើយ</translation>
 <translation id="87601671197631245">គេហទំព័រ​នេះ​ប្រើ​ការកំណត់​រចនាសម្ព័ន្ធ​សុវត្ថិភាព​​ហួសសម័យ ដែលអាចធ្វើឱ្យ​បែកធ្លាយ​ព័ត៌មាន​របស់អ្នក (ឧទាហរណ៍ ពាក្យសម្ងាត់ សារ ឬ​បណ្ណ​ឥណទាន) នៅពេល​ផ្ញើ​ទៅ​គេហទំព័រ​នេះ។</translation>
@@ -4788,7 +4787,6 @@
 <translation id="901834265349196618">អ៊ីម៉ែល</translation>
 <translation id="90196294733273307">ប្រអប់ដែលមានព័ត៌មានលម្អិតអំពីកាតឥណទានត្រូវបានបង្ហាញ</translation>
 <translation id="9020742383383852663">A8</translation>
-<translation id="9021429684248523859"><ph name="SHARE_THIS_PAGE_FOCUSED_FRIENDLY_MATCH_TEXT" /> ចុច tab រួចចុច Enter ដើម្បីចែករំលែកផ្ទាំងនេះដោយចែករំលែកតំណ, បង្កើតកូដ QR, បញ្ជូន និងអ្វីៗជាច្រើនទៀត</translation>
 <translation id="902590795160480390">កំពុងផ្ទុក PDF</translation>
 <translation id="9026253329950610248">Google Sites</translation>
 <translation id="9027020981272345766">សាកល្បងប្រើ Chrome Enterprise Core</translation>

@@ -96,6 +96,27 @@ Nếu bạn đặt chính sách này thành Tắt, tính năng tự động sử
       Nếu bạn đặt chính sách này, thì người dùng sẽ không thể thay đổi hoặc ghi đè chính sách.</translation>
 <translation id="1053981429146436598">Một nhóm các chính sách liên quan đến chế độ cài đặt về yêu cầu gửi đến mạng riêng.  Truy cập https://wicg.github.io/private-network-access/.</translation>
 <translation id="1055159224864957792">Mật khẩu cục bộ</translation>
+<translation id="1055940369648449713">Danh sách nguồn gốc của các ứng dụng máy tính từ xa có thể thực thi các yêu cầu API WebAuthn
+bắt nguồn từ một phiên duyệt web trên một máy chủ lưu trữ từ xa.
+
+Bất kỳ nguồn gốc nào được định cấu hình trong chính sách này đều có thể đưa ra yêu cầu WebAuthn đối với
+mã nhận dạng bên phụ thuộc (mã nhận dạng RP) mà thông thường nguồn gốc đó không được phép tuyên bố sở hữu.
+
+Chỉ cho phép nguồn gốc HTTPS hợp lệ. Không hỗ trợ ký tự đại diện.
+Mọi mục nhập không hợp lệ đều sẽ bị bỏ qua.
+
+Nếu bạn không đặt chính sách này hoặc đặt thành một danh sách trống, chính sách này sẽ không cho phép bất kỳ
+nguồn gốc nào đưa ra các yêu cầu này.
+
+Trên <ph name="MS_WIN_NAME" />, <ph name="MAC_OS_NAME" />, <ph name="LINUX_OS_NAME" /> và <ph name="ANDROID_NAME" />, chính sách này sẽ bị bỏ qua nếu được đặt
+bằng một tài khoản được quản lý không phải là tài khoản liên kết.
+
+Trên <ph name="PRODUCT_OS_NAME" />, chính sách này
+chỉ áp dụng cho người dùng liên kết và trong các phiên kiosk.
+
+Trên <ph name="MS_WIN_NAME" />, chính sách này chỉ có trên các phiên bản đã liên kết với một miền <ph name="MS_AD_NAME" />, <ph name="MS_AAD_NAME" /> hoặc đã đăng ký <ph name="CHROME_ENTERPRISE_CORE_NAME" />.
+
+Trên <ph name="MAC_OS_NAME" />, chính sách này chỉ có trên các phiên bản được quản lý qua MDM (Quản lý thiết bị di động), đã liên kết với một miền qua MCX hoặc đã đăng ký <ph name="CHROME_ENTERPRISE_CORE_NAME" />.</translation>
 <translation id="1059069692400941670">Tắt chính sách nhập công cụ tìm kiếm mặc định trong lần chạy đầu tiên</translation>
 <translation id="1060020040574767394">Thiết lập chế độ cài đặt hình mờ tuỳ chỉnh</translation>
 <translation id="1062011392452772310">Cho phép chứng thực từ xa cho thiết bị</translation>
@@ -341,6 +362,11 @@ Tuy nhiên, các mẫu so khớp nguồn của chính sách này không được
       <ph name="IMAGE_SEARCH_SOURCE" />,
       <ph name="IMAGE_THUMBNAIL" />,
       <ph name="IMAGE_THUMBNAIL_BASE64" />.</translation>
+<translation id="1233881218673732153">Nếu bạn không đặt hoặc đặt chính sách này thành True (Đúng), thì người dùng, ứng dụng và tiện ích có thể chuyển sang chế độ Toàn màn hình (trong đó chỉ hiển thị nội dung trên web) khi có các quyền thích hợp.
+
+      Nếu bạn đặt chính sách này thành False (Sai), thì người dùng, ứng dụng và tiện ích không thể chuyển sang chế độ Toàn màn hình.
+
+      Trên Android, chính sách này kiểm soát chế độ toàn màn hình của nội dung trên web (chẳng hạn như Fullscreen API và chế độ phát video toàn màn hình) và sẽ không ảnh hưởng đến chế độ hiển thị tối đa cho các ứng dụng web đã cài đặt (WebAPK/PWA sử dụng chế độ hiển thị toàn màn hình) hoặc Hoạt động đáng tin cậy trên web (TWA).</translation>
 <translation id="1238071290662886238">Kiểm soát việc tự động chạy lại ở chế độ nền khi tất cả cửa sổ trình duyệt đều đóng</translation>
 <translation id="1238150413700645698">Nội dung được bảo vệ</translation>
 <translation id="1238868319430505522">Định cấu hình quy trình <ph name="CLOUD_UPLOAD_NAME" /> cho <ph name="GOOGLE_DRIVE_NAME" /> và <ph name="GOOGLE_WORKSPACE_NAME" /></translation>
@@ -488,10 +514,6 @@ Bạn chỉ nên tắt chính sách này nếu gặp vấn đề về khả năn
 Nếu bạn đặt chính sách này thành PromptInTab, thì khi phiên xác thực của người dùng hết hạn, một thẻ mới có trang đăng nhập Google sẽ ngay lập tức mở ra. Trường hợp này chỉ xảy ra nếu người dùng sử dụng <ph name="CHROME_SYNC_NAME" />.</translation>
 <translation id="1384040387986918863">Độ mờ phần tô của văn bản hình mờ, từ 0 (trong suốt) đến 100 (mờ).</translation>
 <translation id="1384459581748403878">Tham khảo: <ph name="REFERENCE_URL" /></translation>
-<translation id="1384594066274112751">Chính sách này khiến trình duyệt không bao giờ loại bỏ URL khớp với một hoặc nhiều mẫu được chỉ định (bằng định dạng bộ lọc <ph name="URL_BLOCKLIST_POLICY_NAME" />).
-      Điều này áp dụng cho hoạt động loại bỏ ở chế độ hiệu suất cao và có áp lực bộ nhớ
-      Trang bị loại bỏ sẽ bị huỷ tải và tài nguyên của trang được thu hồi hoàn toàn. Thẻ được liên kết với trang vẫn hiển thị trên dải thẻ, nhưng việc chuyển sang thẻ đó sẽ kích hoạt quá trình tải lại đầy đủ.
-      </translation>
 <translation id="1386369130542976774">Chỉ định khoảng thời gian hằng tuần không thể sử dụng thiết bị ChromeOS</translation>
 <translation id="138847842893090358">Báo cáo trạng thái cập nhật hệ điều hành</translation>
 <translation id="1389138080311956934">Tiết kiệm bộ nhớ ở mức tối đa.</translation>
@@ -690,11 +712,6 @@ Nếu bạn tắt chính sách này, thì việc cuộn trang web đến các ph
 <translation id="1479427764273213107">Nếu đặt chính sách này, bạn có thể xác định danh sách các thiết bị USB mà người dùng có thể tách khỏi trình điều khiển nhân hệ điều hành để sử dụng thông qua API chrome.usb ngay trong ứng dụng web. Các mục trong danh sách là những cặp Mã nhận dạng nhà cung cấp và Mã nhận dạng sản phẩm USB để xác định một phần cứng cụ thể.
 
       Nếu bạn không đặt chính sách này, thì danh sách các thiết bị USB có thể tách sẽ trống.</translation>
-<translation id="1481508277421549404">Khi bạn đặt chính sách này thành True, các tiện ích cài đặt theo chính sách doanh nghiệp sẽ được phép dùng API Enterprise Hardware Platform.
-
-      Việc đặt chính sách này thành False hoặc không đặt chính sách này sẽ ngăn các tiện ích dùng API này.
-
-      Lưu ý: Chính sách này cũng áp dụng cho các tiện ích thành phần, chẳng hạn như tiện ích Hangout Services.</translation>
 <translation id="148194404518916594">Cho phép người dùng sử dụng tính năng Chạm để tìm kiếm</translation>
 <translation id="1484190167468437592">Tắt chế độ đơn âm</translation>
 <translation id="1484391060024155139">Chính sách này định cấu hình <ph name="PRODUCT_NAME" /> để sắp xếp thứ tự các thuật toán mật mã mã hoá được ưu tiên trong giao thức TLS 1.3 nhằm thể hiện mức độ ưu tiên đối với các thuật toán đã được một cơ chế tuân thủ cụ thể phê duyệt.
@@ -783,6 +800,13 @@ Nếu bạn không đặt chính sách này thì hành vi của chính sách s�
       Để biết thông tin chi tiết về các mẫu <ph name="URL_LABEL" /> hợp lệ, vui lòng truy cập vào https://chromeenterprise.google/policies/url-patterns. Cho phép sử dụng ký tự đại diện <ph name="WILDCARD_VALUE" />.</translation>
 <translation id="1539343118617844331">Trường học</translation>
 <translation id="154021430160122148">Định cấu hình URL ứng dụng web <ph name="GEMINI_ENTERPRISE_PRODUCT_NAME" /> (THỬ NGHIỆM)</translation>
+<translation id="1541482833074577368">Chính sách này không được dùng trong phiên bản M156 nữa, vui lòng sử dụng <ph name="AUTOFILL_SETTINGS_POLICY_NAME" />.
+
+Để duy trì hành vi hiện tại là tắt <ph name="AUTOFILL_CREDIT_CARD_ENABLED_POLICY_NAME" />, hãy định cấu hình <ph name="AUTOFILL_SETTINGS_POLICY_NAME" /> với "url_pattern" được đặt thành "*" và "blocked_types" được đặt thành ["payments", "deals_and_rewards"]. "deals_and_rewards" được hỗ trợ kể từ Chrome 161. Chrome 157 đến 160 bỏ qua chính sách này, nhưng Chrome 154 đến 156 sẽ từ chối toàn bộ chính sách nếu có, nên hãy sử dụng ["payments"] cho các phiên bản đó.
+
+Nếu bạn đặt chính sách này thành True (Đúng) hoặc không đặt thì người dùng có thể kiểm soát các nội dung đề xuất tự động điền cho thẻ tín dụng trong giao diện người dùng.
+
+Nếu bạn đặt chính sách này thành False (Sai) thì tính năng tự động điền sẽ không bao giờ gợi ý hay điền thông tin thẻ tín dụng, đồng thời cũng không lưu thêm thông tin thẻ tín dụng mà người dùng có thể gửi trong khi duyệt web.</translation>
 <translation id="1542491165152947087">Cho phép người dùng bật hoặc tắt chế độ cài đặt Chủ đề quảng cáo của <ph name="PRIVACY_SANDBOX_NAME" /> trên thiết bị của họ.</translation>
 <translation id="1542958897137600427">Bật tính năng cấp chứng chỉ máy khách</translation>
 <translation id="1550295162561011575">Nếu bạn đặt chính sách này, quản trị viên có thể định cấu hình tự động khởi chạy ứng dụng trên các thiết bị <ph name="PRODUCT_NAME" />. Các ứng dụng này có thể khởi chạy khi người dùng đăng nhập hoặc người dùng có thể khởi chạy các ứng dụng cùng nhau từ trình chạy.</translation>
@@ -1905,11 +1929,6 @@ Nếu bạn không đặt chính sách này, thì các truy vấn DNS-over-HTTPS
 Nếu bạn tắt chính sách này thì các tài liệu đó sẽ tự động mở trong <ph name="BASIC_EDITOR_NAME" />.
 
 Việc không đặt chính sách này đối với người dùng thông thường sẽ có chức năng tương đương với việc bật chính sách (tức là sẽ tải tệp xuống), còn đối với người dùng doanh nghiệp thì sẽ có chức năng tương đương với việc tắt chính sách (tức là sẽ mở tệp trong <ph name="BASIC_EDITOR_NAME" />).</translation>
-<translation id="2160336427036785721">Định cấu hình dung lượng bộ nhớ mà một phiên bản <ph name="PRODUCT_NAME" /> có thể sử dụng trước khi các thẻ bắt đầu bị đóng (nghĩa là dung lượng bộ nhớ mà thẻ sử dụng sẽ được giải phóng và thẻ sẽ phải tải lại khi chuyển đổi) để tiết kiệm bộ nhớ.
-
-      Nếu bạn đặt chính sách này, thì trình duyệt sẽ bắt đầu đóng các thẻ để tiết kiệm bộ nhớ sau khi vượt quá giới hạn. Tuy nhiên, không thể đảm bảo rằng trình duyệt sẽ luôn chạy trong mức giới hạn. Mọi giá trị xấp xỉ 1024 sẽ được làm tròn thành 1024.
-
-      Nếu bạn không đặt chính sách này, thì trình duyệt sẽ chỉ bắt đầu tìm cách tiết kiệm bộ nhớ sau khi phát hiện thấy rằng dung lượng bộ nhớ thực trên máy ở mức thấp.</translation>
 <translation id="2161348910646846717">Cho phép người dùng thay đổi kênh phát hành</translation>
 <translation id="2162703823039992020">Thành phần tích hợp theo ngữ cảnh của các dịch vụ của Google trên <ph name="PRODUCT_OS_NAME" /></translation>
 <translation id="2166155400701622446">Có một danh sách các cổng bị hạn chế được tích hợp sẵn trong <ph name="PRODUCT_NAME" />. Kết nối với các cổng này sẽ không thực hiện được. Chế độ cài đặt này cho phép bỏ qua danh sách đó. Giá trị này là một danh sách được phân tách bằng dấu phẩy, có thể trống hoặc gồm một hay nhiều cổng cho phép thực hiện các kết nối đi.
@@ -3293,15 +3312,6 @@ Nếu bạn đặt chính sách này thành Bật hoặc không đặt thì Shar
 Nếu bạn đặt chính sách này thành Tắt, thì SharedWorker sẽ không thể có thời gian hoạt động lâu hơn, ngay cả khi bạn đặt tuỳ chọn này thành true (đúng).
 
 Chính sách này chỉ mang tính tạm thời và sẽ bị loại bỏ trong tương lai.</translation>
-<translation id="2974937054630672445">Chính sách này kiểm soát hành vi đăng nhập của trình duyệt. Chính sách cho phép bạn chỉ định xem người dùng có thể đăng nhập vào <ph name="PRODUCT_NAME" /> bằng tài khoản của họ và sử dụng các dịch vụ liên quan đến tài khoản (chẳng hạn như tính năng Đồng bộ hoá trên <ph name="PRODUCT_NAME" />) hay không.
-
-      Nếu bạn đặt chính sách này thành "Disable browser sign-in" (Vô hiệu hoá khả năng đăng nhập vào trình duyệt), thì người dùng sẽ không thể đăng nhập vào trình duyệt và sử dụng các dịch vụ dựa trên tài khoản. Trong trường hợp này, các tính năng ở cấp trình duyệt (chẳng hạn như tính năng Đồng bộ hoá trên <ph name="PRODUCT_NAME" />) sẽ không dùng được và không được hỗ trợ. Trên <ph name="IOS_NAME" />, nếu người dùng đã đăng nhập và bạn đặt chính sách này thành "Disabled" (Tắt), thì người dùng sẽ bị đăng xuất ngay lập tức. Trên các nền tảng khác, người dùng sẽ bị đăng xuất vào lần tới khi họ chạy <ph name="PRODUCT_NAME" />. Trên tất cả nền tảng, dữ liệu hồ sơ trên thiết bị của họ (chẳng hạn như dấu trang, mật khẩu, v.v.) sẽ được giữ nguyên và vẫn có thể sử dụng được. Người dùng vẫn có thể đăng nhập và sử dụng các dịch vụ web của Google như Gmail.
-
-      Nếu bạn đặt chính sách này thành "Enable browser sign-in" (Cho phép đăng nhập vào trình duyệt), thì người dùng sẽ được phép đăng nhập vào trình duyệt. Trên tất cả nền tảng, ngoại trừ <ph name="IOS_NAME" />, người dùng sẽ tự động được đăng nhập vào trình duyệt sau khi đăng nhập vào các dịch vụ web của Google như Gmail. Được đăng nhập vào trình duyệt nghĩa là trình duyệt sẽ lưu giữ thông tin tài khoản của người dùng. Tuy nhiên, điều đó không có nghĩa là tính năng Đồng bộ hoá trên <ph name="PRODUCT_NAME" /> sẽ bật theo mặc định, người dùng phải chủ động chọn sử dụng tính năng này. Nếu bạn bật chính sách này, người dùng sẽ không thể tắt chế độ cài đặt cho phép đăng nhập vào trình duyệt. Để kiểm soát việc có cho phép tính năng Đồng bộ hoá trên <ph name="PRODUCT_NAME" /> hay không, hãy sử dụng chính sách <ph name="SYNC_POLICY_NAME" />.
-
-      Nếu bạn đặt chính sách này thành "Force browser sign-in" (Buộc đăng nhập vào trình duyệt), thì người dùng sẽ thấy hộp thoại lựa chọn tài khoản và phải chọn một tài khoản rồi đăng nhập vào tài khoản đó để sử dụng trình duyệt. Điều này đảm bảo rằng đối với tài khoản được quản lý, các chính sách liên kết với tài khoản sẽ được áp dụng và thực thi. Trên <ph name="MS_WIN_NAME" />, <ph name="MAC_OS_NAME" /> và <ph name="LINUX_OS_NAME" />, giá trị mặc định của <ph name="GUEST_MODE_POLICY_NAME" /> sẽ được đặt thành tắt và các hồ sơ hiện tại chưa đăng nhập sẽ bị khoá và không thể truy cập được sau khi bạn bật chính sách này. Để biết thêm thông tin, hãy xem bài viết sau trên trung tâm trợ giúp: https://support.google.com/chrome/?p=force_browser_signin. Trên <ph name="ANDROID_NAME" />, lựa chọn này được hỗ trợ từ phiên bản 153. Ở các phiên bản cũ hơn, lựa chọn này sẽ trở lại là "Cho phép đăng nhập vào trình duyệt".
-
-      Nếu bạn không đặt chính sách này thì người dùng có thể chọn cho phép đăng nhập vào trình duyệt trong phần cài đặt của <ph name="PRODUCT_NAME" /> và dùng lựa chọn đó khi thấy phù hợp.</translation>
 <translation id="2976033779241323433">Bật bàn phím ảo cảm ứng dựa trên suy đoán mặc định của hệ thống</translation>
 <translation id="2976429807269247880">Cài đặt hành vi cookie <ph name="ATTRIBUTE_SAMESITE_NAME" /> cũ</translation>
 <translation id="2979696534869541158">Buộc sử dụng phương thức triển khai cũ</translation>
@@ -3598,6 +3608,22 @@ Nếu bạn không đặt hoặc đặt chính sách này thành tắt, thì tr�
 Khi bạn đặt chính sách này thành 1, chính sách <ph name="PROXY_OVERRIDE_RULES_POLICY_NAME" /> và chính sách <ph name="PROXY_PROVISIONING_DOMAINS_POLICY_NAME" /> sẽ được áp dụng ở phạm vi người dùng, ngay cả khi người dùng đó chưa được liên kết.</translation>
 <translation id="3152135410085709340">Cho phép truy cập tệp cục bộ vào URL file:// trên các trang web này trong Trình xem PDF</translation>
 <translation id="3152425128389603870">Cho phép Màn hình hợp nhất và chính sách này bật theo mặc định.</translation>
+<translation id="3153127294947769660">Việc đặt chính sách này sẽ chỉ định khoảng thời gian (tính bằng mili giây) để thực hiện truy vấn thông tin chính sách người dùng từ dịch vụ quản lý thiết bị. Phạm vi giá trị hợp lệ là từ 1.800.000 (30 phút) đến 86.400.000 (1 ngày). Các giá trị nằm ngoài phạm vi này sẽ được giới hạn ở ngưỡng tương ứng. Riêng trên Android và iOS, các giá trị vượt quá phạm vi này sẽ được giới hạn ở mức 604.800.000 (1 tuần).
+
+      Nếu chính sách này không được thiết lập, giá trị mặc định là 3 giờ, hoặc 1 ngày trên Android và iOS, sẽ được sử dụng.
+
+      Lưu ý: Các thông báo chính sách sẽ buộc làm mới khi chính sách này thay đổi nên không cần làm mới thường xuyên. Do đó, nếu nền tảng hỗ trợ các thông báo này, thời gian chờ làm mới sẽ là 24 giờ (bỏ qua chế độ cài đặt mặc định và giá trị của chính sách này).
+
+      Bạn có thể đặt chính sách này cho thiết bị và cho người dùng. Nếu bạn đặt cho người dùng, chính sách này sẽ kiểm soát tốc độ làm mới chính sách cho hồ sơ người dùng đó và không ảnh hưởng đến việc làm mới chính sách thiết bị trên toàn trình duyệt, vốn được kiểm soát bằng giá trị ở cấp thiết bị (hoặc <ph name="DEVICE_POLICY_REFRESH_RATE_POLICY_NAME" /> cho các chính sách thiết bị ChromeOS). Nếu bạn đặt chính sách này ở cả cấp thiết bị và cấp người dùng, thì giá trị ở cấp thiết bị sẽ được áp dụng, trừ phi thứ tự ưu tiên của chính sách đã được thay đổi theo chính sách <ph name="CLOUD_USER_POLICY_OVERRIDES_CLOUD_MACHINE_POLICY_POLICY_NAME" />.</translation>
+<translation id="3159066598097162633">Chính sách này định cấu hình chứng chỉ máy khách được quản lý và được cấp khi <ph name="PROVISION_MANAGED_CLIENT_CERTIFICATE_FOR_BROWSER_POLICY_NAME" /> bật.
+
+Trường <ph name="COMMON_NAME_SOURCE_FIELD" /> chỉ định nguồn cho Tên chung (CN) của chủ thể chứng chỉ:
+
+– Nếu bạn không đặt hoặc đặt thành <ph name="DEVICE_ID_VALUE" />, Tên chung của chủ thể chứng chỉ sẽ được đặt thành mã nhận dạng thiết bị ảo của trình duyệt được quản lý.
+
+– Nếu bạn đặt thành <ph name="COMPUTER_NAME_VALUE" />, Tên chung của chủ thể chứng chỉ sẽ được đặt thành tên máy chủ của thiết bị. Trên <ph name="ANDROID_NAME" />, <ph name="COMPUTER_NAME_VALUE" /> sử dụng tên thiết bị (quay về kiểu phần cứng khi bạn không đặt hoặc quay về <ph name="DEVICE_ID_VALUE" /> nếu không có). Trên <ph name="IOS_NAME" />, <ph name="COMPUTER_NAME_VALUE" /> sử dụng khoá <ph name="DEVICE_NAME_KEY" /> của Cấu hình ứng dụng được quản lý MDM (quay về <ph name="DEVICE_ID_VALUE" /> khi bạn không đặt hoặc bỏ trống).
+
+Chính sách này không có hiệu lực nếu bạn tắt hoặc không đặt <ph name="PROVISION_MANAGED_CLIENT_CERTIFICATE_FOR_BROWSER_POLICY_NAME" />.</translation>
 <translation id="3159375329008977062">Người dùng được phép xuất/nhập các vùng chứa Crostini qua giao diện người dùng</translation>
 <translation id="3163880369487075383">Chính sách này kiểm soát việc có thể xoá window.name đối với các thao tác điều hướng ở cấp cao nhất giữa các trang web và dẫn đến việc tạo ra một nhóm bối cảnh duyệt web mới khi bật biến thể ClearCrossSiteCrossBrowsingContextGroupWindowName hay không.
 
@@ -4210,6 +4236,15 @@ Nếu bạn không đặt chính sách này cho một trang web, thì hệ thố
 
 Chính sách này sẽ thay thế chính sách <ph name="WINDOW_PLACEMENT_ALLOWED_FOR_URLS_POLICY_NAME" /> đã ngừng hoạt động.</translation>
 <translation id="3568762199045490351">Hàm JavaScript setTimeout() có thời gian chờ 0 ms sẽ được làm tròn thành 1 ms.</translation>
+<translation id="3571041729497998928">Chính sách này định cấu hình chứng chỉ máy khách được quản lý và được cấp khi <ph name="PROVISION_MANAGED_CLIENT_CERTIFICATE_FOR_USER_POLICY_NAME" /> bật.
+
+Trường <ph name="COMMON_NAME_SOURCE_FIELD" /> chỉ định nguồn cho Tên chung (CN) của chủ thể chứng chỉ:
+
+– Nếu bạn không đặt hoặc đặt thành <ph name="PROFILE_ID_VALUE" />, Tên chung của chủ thể chứng chỉ sẽ được đặt thành mã nhận dạng hồ sơ của trình duyệt.
+
+– Nếu bạn đặt thành <ph name="COMPUTER_NAME_VALUE" />, Tên chung của chủ thể chứng chỉ sẽ được đặt thành tên máy chủ của thiết bị khi người dùng đồng ý chia sẻ tín hiệu thiết bị hoặc liên kết với trình duyệt được quản lý; nếu không, giá trị này sẽ quay về mã nhận dạng hồ sơ của trình duyệt (<ph name="PROFILE_ID_VALUE" />). Trên <ph name="ANDROID_NAME" />, <ph name="COMPUTER_NAME_VALUE" /> sẽ sử dụng tên thiết bị (quay về kiểu phần cứng khi không đặt hoặc về <ph name="PROFILE_ID_VALUE" /> nếu không có) khi được cho phép. Trên <ph name="IOS_NAME" />, <ph name="COMPUTER_NAME_VALUE" /> sử dụng khoá <ph name="DEVICE_NAME_KEY" /> của Cấu hình ứng dụng được quản lý MDM (quay về <ph name="PROFILE_ID_VALUE" /> khi bạn không đặt hoặc bỏ trống). Lưu ý: Khi bạn đặt thuộc tính này thành <ph name="COMPUTER_NAME_VALUE" />, một thuộc tính ở cấp thiết bị sẽ được dùng trong chứng chỉ có phạm vi hồ sơ. Điều này có ảnh hưởng đến quyền riêng tư trên các thiết bị không được quản lý hoặc thiết bị dùng chung vì tên máy chủ của thiết bị (hoặc tên thiết bị trên <ph name="ANDROID_NAME" /> hoặc tên thiết bị MDM trên <ph name="IOS_NAME" />) sẽ được đưa vào chứng chỉ.
+
+Chính sách này không có hiệu lực nếu bạn tắt hoặc không đặt <ph name="PROVISION_MANAGED_CLIENT_CERTIFICATE_FOR_USER_POLICY_NAME" />.</translation>
 <translation id="3574450691573438824">Tắt tính năng tải nhật ký hệ thống của thiết bị lên</translation>
 <translation id="357461884473178606">Danh sách máy chủ proxy được cho phép dùng tất cả lược đồ xác thực HTTP</translation>
 <translation id="3575011234198230041">Xác thực HTTP</translation>
@@ -4420,21 +4455,6 @@ Bạn cũng cần bật tuỳ chọn chuyển dữ liệu bằng Takeout để �
 <translation id="370314752761795411">Khởi động <ph name="PRODUCT_NAME" /> bằng <ph name="MS_WIN_NAME" /></translation>
 <translation id="3711895659073496551">Tạm ngừng</translation>
 <translation id="3712861436661566358">Buộc phân tách hồ sơ</translation>
-<translation id="3715589988915487768">Định cấu hình danh sách các Miền cấp phép (PvD) mà <ph name="PRODUCT_NAME" /> sẽ sử dụng để tìm nạp cấu hình proxy một cách linh động.
-
-Chính sách này cho phép chỉ định danh sách tên miền hoặc URI tài nguyên đại diện cho các Miền cấp phép theo định nghĩa trong RFC 8801 ("Khám phá tên miền và dữ liệu cấp phép"). Đối với mỗi PvD, trình duyệt sẽ phân giải cấu hình JSON tương ứng bằng cách gửi một yêu cầu HTTPS đến đường dẫn điểm cuối phổ biến: "https://[<ph name="PROXY_PROVISIONING_DOMAINS_PVD_ID" />]/.well-known/pvd".
-
-Mỗi mục trong danh sách chỉ định:
-
-* <ph name="PROXY_PROVISIONING_DOMAINS_PVD_ID" />: Giá trị nhận dạng của Miền cấp phép (một tên miền).
-
-* <ph name="PROXY_PROVISIONING_DOMAINS_AUTH_CONFIG" />: Cấu hình xác thực không bắt buộc. Nếu bạn không định cấu hình hoặc đặt thành "none" (không có), thì hệ thống sẽ không thực hiện quy trình xác thực. Khi được đặt thành "profile_bearer_token", trình duyệt sẽ truy xuất một mã truy cập OAuth2 có phạm vi được cung cấp cho tài khoản chính đã đăng nhập và đính kèm mã đó vào tiêu đề "Authorization" dưới dạng mã thông báo "Bearer".
-
-* <ph name="PROXY_PROVISIONING_DOMAINS_EXTRA_HEADERS" />: Một danh sách không bắt buộc gồm các tiêu đề HTTP tuỳ chỉnh cần đưa vào khi truy vấn điểm cuối PvD. Có thể chèn các giá trị động, chẳng hạn như "profile_id" (đại diện cho một giá trị nhận dạng riêng biệt và ổn định của hồ sơ trình duyệt trên thiết bị, cho phép nhắm mục tiêu cấu hình theo từng hồ sơ) hoặc "accept_language" (đại diện cho các ngôn ngữ ưu tiên của trình duyệt).
-
-Các cấu hình đã tìm nạp được phân giải theo lược đồ RFC 8801. Chỉ các quy tắc định tuyến liên quan đến cấu hình proxy và các proxy từ tải trọng JSON của PvD mới được áp dụng. Nếu bạn không đặt chính sách này, thì hệ thống sẽ không truy vấn hoặc sử dụng Miền cấp phép nào để tìm nạp cấu hình proxy.
-
-Bạn chỉ có thể đặt chính sách này ở cấp người dùng khi người dùng đó liên kết với trình duyệt, nếu trình duyệt đó không được quản lý hoặc nếu chính sách <ph name="ENABLE_PROXY_OVERRIDE_RULES_FOR_ALL_USERS_POLICY_NAME" /> được đặt thành 1.</translation>
 <translation id="3719826155360621982">Trang chủ</translation>
 <translation id="3724039569609354541">Sử dụng hành vi mặc định khi xác định xem các trang web có thể gửi yêu cầu đến thiết bị đầu cuối trên mạng hay không</translation>
 <translation id="3726715125055227414">Chính sách này định cấu hình <ph name="PRODUCT_OS_NAME" /> để sắp xếp thứ tự các thuật toán thoả thuận về khoá được ưu tiên (nhóm được hỗ trợ) trong giao thức TLS 1.3 nhằm thể hiện mức độ ưu tiên đối với các thuật toán đã được một cơ chế tuân thủ cụ thể phê duyệt khi gửi yêu cầu mạng từ màn hình đăng nhập.
@@ -4512,6 +4532,11 @@ Chính sách này không còn được dùng kể từ <ph name="PRODUCT_NAME" /
 <translation id="3762520180381586267">Nếu bạn đặt chính sách này thành Bật, <ph name="PRODUCT_OS_NAME" /> sẽ kích hoạt một lần khởi động lại khi người dùng tắt thiết bị. <ph name="PRODUCT_OS_NAME" /> thay thế tất cả nút tắt trong giao diện người dùng bằng các nút khởi động lại. Nếu người dùng tắt thiết bị bằng nút nguồn, thiết bị sẽ không tự động khởi động lại, kể cả khi chính sách này đang bật.
 
       Nếu bạn đặt thành Tắt hoặc không đặt chính sách này, <ph name="PRODUCT_OS_NAME" /> sẽ cho phép người dùng tắt thiết bị.</translation>
+<translation id="3762607777646064718">Khi bạn đặt chính sách này thành True (Đúng), các tiện ích cài đặt theo chính sách doanh nghiệp sẽ được phép dùng API Enterprise Hardware Platform.
+
+      Việc đặt chính sách này thành False (Sai) hoặc không đặt chính sách này sẽ ngăn các tiện ích dùng API này.
+
+      Lưu ý: Chính sách này cũng áp dụng cho các tiện ích thành phần.</translation>
 <translation id="376375951585423504">Tắt hạn mức cố định.</translation>
 <translation id="3765260570442823273">Thời lượng hiển thị thông điệp cảnh báo đăng xuất khi không hoạt động</translation>
 <translation id="3766695867369523703">Cho phép phân vùng bộ nhớ của bên thứ ba theo mặc định.</translation>
@@ -5594,6 +5619,29 @@ Giờ đây, toàn bộ chuỗi cookie sẽ bị bỏ qua nếu các ký tự n�
 Khi bạn đặt chính sách này thành True (Đúng) (mặc định), hành vi mới sẽ được kích hoạt.
 
 Khi bạn đặt chính sách này thành False (Sai), hành vi cũ sẽ được kích hoạt.</translation>
+<translation id="4489261656264197196">Khi đặt chính sách này, bạn có thể chỉ định những loại dữ liệu Tự động điền nào sẽ bị chặn trên các mẫu URL cụ thể.
+
+Chính sách này được cấu trúc dưới dạng một danh sách các từ điển. Mỗi từ điển phải chứa:
+* "url_pattern": Mẫu URL của chế độ cài đặt nội dung cho khung chính (ví dụ: "https://[*.]example.com").
+* "blocked_types": Danh sách các chuỗi đại diện cho danh mục dữ liệu Tự động điền cần chặn.
+
+Các giá trị được hỗ trợ cho "blocked_types" là:
+* "contact_info": Chặn việc điền và lưu thông tin liên hệ.
+* "payments": Chặn việc điền và lưu thẻ tín dụng cũng như phương thức thanh toán.
+* "identity_docs": Chặn việc điền và lưu giấy tờ tuỳ thân (ví dụ: hộ chiếu, giấy phép lái xe, thẻ căn cước).
+* "travel": Chặn việc điền và lưu thông tin về việc đi lại (ví dụ: đặt vé máy bay, đăng ký xe).
+* "shopping": Chặn việc điền và lưu thông tin mua sắm (ví dụ: đơn đặt hàng trực tuyến, lô hàng).
+* "deals_and_rewards": Chặn việc điền thông tin ưu đãi (ví dụ: mã khuyến mãi) và thẻ khách hàng thân thiết của Google Wallet (được hỗ trợ kể từ Chrome 161 trở lên trên Windows, macOS, Linux và ChromeOS, nhưng chưa được hỗ trợ trên Android hoặc iOS).
+* "all": Chặn việc điền và lưu tất cả các loại dữ liệu Tự động điền.
+
+Nếu một loại dữ liệu bị chặn trên một trang web, thì cả tính năng tạo đề xuất và lời nhắc lưu/nhập dữ liệu mới thuộc loại đó đều bị tắt trên trang web đó.
+
+Nếu một URL khớp với nhiều mục mẫu trong danh sách, thì các loại dữ liệu bị chặn từ tất cả các mục trùng khớp sẽ được kết hợp (hợp nhất theo phép hợp). Các mẫu URL không hợp lệ trong danh sách sẽ bị bỏ qua.
+
+Nếu bạn không đặt chính sách này, thì không có loại dữ liệu Tự động điền nào bị chặn theo miền.
+
+Để biết thông tin chi tiết về các mẫu URL hợp lệ, vui lòng truy cập:
+https://chromeenterprise.google/policies/url-patterns. Hệ thống hỗ trợ ký tự đại diện *, mẫu này khớp với mọi URL, có giao thức, cổng và đường dẫn bất kỳ.</translation>
 <translation id="4491607814095953976">Chọn có thể tắt chế độ cài đặt đo lường quảng cáo của <ph name="PRIVACY_SANDBOX_NAME" /> hay không</translation>
 <translation id="4492287494009043413">Tắt tính năng chụp ảnh chụp màn hình</translation>
 <translation id="4494132853995232608">Wilco DTC</translation>
@@ -5958,17 +6006,6 @@ Chính sách này chỉ áp dụng cho 1000 mục.</translation>
       Nếu bạn không đặt chính sách này, chức năng lọc sẽ bị bỏ qua và tất cả máy chủ máy in đều được tính đến.
 
       Chính sách này không còn dùng nữa, vui lòng sử dụng <ph name="EXTERNAL_PRINT_SERVERS_ALLOWLIST" />.</translation>
-<translation id="4667462525936265103">Chính sách này kiểm soát việc người dùng có được phép chuyển dữ liệu duyệt web hiện có sang hồ sơ được quản lý mà người dùng tạo sau khi đăng nhập vào tài khoản được quản lý trong vùng nội dung hay không.
-
-Nếu bạn không đặt hoặc đặt chính sách này thành <ph name="USER_OPTIN_DATA_ENUM_NAME" /> (giá trị 1), thì người dùng có thể chọn chuyển dữ liệu duyệt web hiện có sang hồ sơ được quản lý hoặc không. Hộp đánh dấu sẽ xuất hiện trong hộp thoại tạo hồ sơ và được bỏ đánh dấu theo mặc định.
-
-Nếu bạn đặt chính sách này thành <ph name="USER_OPTOUT_DATA_ENUM_NAME" /> (giá trị 2), thì người dùng có thể chọn chuyển dữ liệu duyệt web hiện có sang hồ sơ được quản lý hoặc không. Hộp đánh dấu sẽ xuất hiện trong hộp thoại tạo hồ sơ và được đánh dấu theo mặc định. Lựa chọn này chỉ áp dụng trên các thiết bị được quản lý.
-
-Nếu bạn đặt chính sách này thành <ph name="USER_ALWAYS_SEPARATE_DATA_ENUM_NAME" /> (giá trị 3), thì người dùng không thể chuyển bất kỳ dữ liệu duyệt web hiện có nào sang hồ sơ được quản lý. Hộp đánh dấu sẽ không xuất hiện trong hộp thoại tạo hồ sơ.
-
-Nếu người dùng chuyển dữ liệu duyệt web hiện có sang hồ sơ được quản lý, thì hồ sơ hiện tại sẽ trở thành hồ sơ được quản lý. Người dùng không cần tạo hồ sơ mới.
-
-Nếu không chuyển dữ liệu duyệt web hiện có sang hồ sơ được quản lý, thì người dùng sẽ cần tạo một hồ sơ mới và hợp lệ. Dữ liệu duyệt web hiện có vẫn nằm trong hồ sơ không được quản lý và người dùng vẫn có thể truy cập hồ sơ này thông qua bộ chọn hồ sơ.</translation>
 <translation id="4668325077104657568">Cài đặt hình ảnh mặc định</translation>
 <translation id="4669292863736266737">Nếu bạn không bạn đặt chính sách <ph name="DEFAULT_GEOLOCATION_SETTING_POLICY_NAME" /> thành <ph name="BLOCK_GEOLOCATION_SETTING" />, thì khi đặt là <ph name="GLS_ENABLED" />, Dịch vụ vị trí của Google sẽ bật trong quá trình thiết lập ban đầu. Nếu bạn đặt chính sách này thành <ph name="GLS_DISABLED" /> hoặc không đặt, thì các dịch vụ vị trí sẽ luôn tắt trong quá trình thiết lập.
 
@@ -8001,11 +8038,6 @@ Nếu bạn chưa đặt cả hai chính sách này thì mọi trạng thái xá
 <translation id="5882345429632338713">Hoãn lại trước khi chạy trình duyệt thay thế (mili giây)</translation>
 <translation id="5883015257301027298">Cài đặt cookie mặc định</translation>
 <translation id="5883631290631802010">Bật tính năng Dịch trực tiếp</translation>
-<translation id="5883955715467031292">Giá trị của tiêu đề, có thể chứa các phần giữ chỗ mà trình duyệt sẽ mở rộng một cách linh động:
-
-* "${profile_id}": Mở rộng thành một giá trị nhận dạng duy nhất và ổn định đại diện cho hồ sơ trình duyệt cụ thể trên thiết bị (do Dịch vụ mã nhận dạng hồ sơ của trình duyệt tạo ra).
-
-* "${accept_language}": Mở rộng thành các ngôn ngữ ưu tiên hiện tại của trình duyệt.</translation>
 <translation id="5886280631293123880">Chính sách này cho phép chọn tham gia lại tạm thời đối với một nhóm sự kiện nền tảng không được dùng nữa và đã bị loại bỏ, được gọi là Sự kiện đột biến.
 Khi bạn đặt chính sách này thành Bật, các sự kiện đột biến sẽ tiếp tục được kích hoạt ngay cả khi đã bị tắt theo mặc định đối với người dùng web thông thường. Khi bạn đặt chính sách này thành Tắt hoặc không đặt, hệ thống sẽ không thể kích hoạt các sự kiện này.
 Chính sách này chỉ là giải pháp tạm thời và sẽ không còn hoạt động trong phiên bản M137.</translation>
@@ -9839,7 +9871,6 @@ Nếu bạn đặt chính sách này thành "<ph name="DISALLOWED_NAME" />", th�
 Nếu bạn đặt chính sách này thành "<ph name="AUTOMATED_NAME" />", thì hệ thống sẽ tự động thiết lập quy trình <ph name="CLOUD_UPLOAD_NAME" /> cho <ph name="MICROSOFT_ONE_DRIVE_NAME" /> và <ph name="MICROSOFT_365_NAME" />. Trong trường hợp đó, theo mặc định, các tệp có định dạng phù hợp sẽ được chuyển sang <ph name="MICROSOFT_ONE_DRIVE_NAME" /> và được ứng dụng <ph name="MICROSOFT_365_NAME" /> xử lý khi người dùng muốn mở các tệp này.
 
 Về mặt chức năng thì việc không đặt chính sách này tương đương với việc đặt chính sách này thành "<ph name="ALLOWED_NAME" />" cho người dùng thông thường. Còn với người dùng doanh nghiệp, chính sách chưa được đặt có giá trị mặc định là "<ph name="DISALLOWED_NAME" />".</translation>
-<translation id="6995141039241855398">Mã nhận dạng PvD của Miền cấp phép. URL đầy đủ của PvD sẽ là https://[PvD-ID]/.well-known/pvd.</translation>
 <translation id="6999948519306285655">Chính sách này không còn dùng nữa, vui lòng sử dụng <ph name="PROXY_SETTINGS_POLICY_NAME" />.
 
        Nếu đặt chính sách này, bạn có thể chỉ định URL dẫn tới một tệp proxy .pac. Chính sách này chỉ có hiệu lực nếu bạn chưa chỉ định chính sách <ph name="PROXY_SETTINGS_POLICY_NAME" /> và đã chọn <ph name="PROXY_MODE_ENUM_PAC_SCRIPT" /> cho <ph name="PROXY_MODE_POLICY_NAME" />.
@@ -11183,6 +11214,11 @@ Khi bạn đặt chính sách này thành false hoặc không đặt, <ph name="
       Lưu ý: Để kiểm soát những trang web có thể chạy <ph name="FLASH_PLUGIN_NAME" />, hãy xem các chính sách sau: <ph name="DEFAULT_PLUGINS_SETTING_POLICY_NAME" />, <ph name="PLUGINS_ALLOWED_FOR_URLS_POLICY_NAME" /> và <ph name="PLUGINS_BLOCKED_FOR_URLS_POLICY_NAME" />.</translation>
 <translation id="7801163363326128751">Thay đổi mức tiết kiệm của chế độ Trình tiết kiệm bộ nhớ</translation>
 <translation id="7802903687499576891">Cho phép sử dụng Bộ nhớ đệm cho thao tác tiến/lùi với WebSocket (ngắt kết nối khi lưu vào bộ nhớ đệm).</translation>
+<translation id="7803746915083973120">Chính sách này khiến trình duyệt không bao giờ loại bỏ URL khớp với một hoặc nhiều mẫu được chỉ định (bằng định dạng bộ lọc <ph name="URL_BLOCKLIST_POLICY_NAME" />).
+      Điều này áp dụng cho hoạt động loại bỏ ở chế độ hiệu suất cao và có áp lực bộ nhớ.
+      Trang bị loại bỏ sẽ bị huỷ tải và tài nguyên của trang được thu hồi hoàn toàn. Thẻ được liên kết với trang vẫn hiển thị trên dải thẻ, nhưng việc chuyển sang thẻ đó sẽ kích hoạt quá trình tải lại đầy đủ.
+      Trên Android, hệ điều hành vẫn có thể kết thúc quy trình của một trang phù hợp khi thiết bị sắp hết bộ nhớ. Chính sách này ngăn trình duyệt loại bỏ các trang phù hợp, đồng thời nâng cao mức độ ưu tiên cho các tiến trình nền của các trang đó. Các thay đổi đối với chính sách này sẽ có hiệu lực ngay lập tức đối với việc loại bỏ do trình duyệt khởi chạy, trong khi mức độ ưu tiên của tiến trình nền đối với các thẻ đang mở sẽ tạm hoãn cho đến khi thẻ được hiển thị, điều hướng hoặc tải lại, hoặc cho đến khi trình duyệt khởi động lại.
+      </translation>
 <translation id="7804859754080118507">Báo cáo các sự kiện kết nối mạng và cường độ tín hiệu trên các thiết bị đã đăng ký.
 
       Nếu bạn đặt chính sách này thành false hoặc không đặt chính sách này, thì thông tin đó sẽ không được báo cáo.
@@ -11554,6 +11590,25 @@ Việc sử dụng <ph name="LACROS_SELECTION_USER_CHOICE_VALUE" /> hoặc <ph n
 <translation id="8028814157747157754">Bật nhà cung cấp dịch vụ tìm kiếm mặc định và cho phép người dùng sửa đổi danh sách nhà cung cấp dịch vụ tìm kiếm</translation>
 <translation id="8029201909194194377">Thời lượng phiên tối đa được phép cho các kết nối truy cập từ xa</translation>
 <translation id="8030228699677851043">Điều chỉnh hành vi URL blob của SharedWorker cho phù hợp với thông số kỹ thuật</translation>
+<translation id="8031430905328161822">Chính sách này kiểm soát tính năng chia sẻ thẻ thông minh của <ph name="GOOGLE_AI_MODE_PRODUCT_NAME" /> thông qua bảng điều khiển bên hoặc các thẻ của <ph name="PRODUCT_NAME" />.
+
+Xin lưu ý rằng chính sách này không ảnh hưởng đến <ph name="GOOGLE_AI_MODE_PRODUCT_NAME" /> trên web. Chính sách này chỉ kiểm soát cách người dùng có thể chia sẻ thông tin khi sử dụng <ph name="PRODUCT_NAME" />.
+
+0 = người dùng có thể chia sẻ nội dung của trang hoặc tệp với <ph name="GOOGLE_AI_MODE_PRODUCT_NAME" />.
+
+1 = người dùng không thể chia sẻ nội dung của trang hoặc tệp với <ph name="GOOGLE_AI_MODE_PRODUCT_NAME" />. Các điểm truy cập để chia sẻ ngữ cảnh và bảng điều khiển bên sẽ bị tắt hoặc ẩn.
+
+Chính sách này sẽ bị bỏ qua khi <ph name="GOOGLE_SEARCH_PRODUCT_NAME" /> không phải là công cụ tìm kiếm mặc định của người dùng vì tính năng này bị tắt.
+
+Chính sách này không phụ thuộc vào chính sách <ph name="AI_MODE_SETTINGS_POLICY_NAME" />. Chính sách <ph name="AI_MODE_SETTINGS_POLICY_NAME" /> chỉ kiểm soát các điểm truy cập trên thanh địa chỉ hoặc hộp tìm kiếm trên NTP trong khi chính sách này kiểm soát việc chia sẻ ngữ cảnh thông qua bảng điều khiển bên hoặc các thẻ.
+
+Chính sách này cũng không kiểm soát công cụ tích hợp <ph name="GOOGLE_GEMINI_PRODUCT_NAME" />. Bạn có thể tắt công cụ tích hợp này bằng <ph name="GEMINI_SETTINGS_POLICY_NAME" />.
+
+Lưu ý rằng nếu bạn tắt <ph name="SEARCH_CONTENT_SHARING_SETTINGS_POLICY_NAME" /> thì chính sách này sẽ bị bỏ qua.
+
+Nếu bạn không đặt chính sách này, thì tính năng này sẽ được bật (tuân theo <ph name="SEARCH_CONTENT_SHARING_SETTINGS_POLICY_NAME" />).
+
+Để biết thêm thông tin về cách xử lý dữ liệu cho các tính năng AI tạo sinh, vui lòng truy cập vào https://support.google.com/chrome/a?p=generative_ai_settings.</translation>
 <translation id="8031651557770840616">Không cho phép dùng Hình nền AI tạo sinh</translation>
 <translation id="8035570672225663428">Bật mô hình sạc thích ứng để giữ quá trình sạc nhằm kéo dài thời lượng pin</translation>
 <translation id="8038007682032315784">Tắt <ph name="SEARCH_SIDE_PANEL_FEATURE_NAME" /> trên mọi trang web</translation>
@@ -12072,9 +12127,6 @@ Nếu bạn không đặt chính sách này, tuỳ chọn đề xuất nội dun
 <translation id="8399825694820904218">Nếu bạn đặt chính sách này thành một số, thì <ph name="PRODUCT_NAME" /> sẽ hiển thị một thông báo trong khoảng thời gian tính bằng mili giây đó, rồi mới mở trình duyệt thay thế.
 
 Nếu bạn đặt chính sách này thành 0 hoặc không đặt, thì URL đã chỉ định sẽ mở trong trình duyệt thay thế ngay khi người dùng truy cập vào URL đó.</translation>
-<translation id="8400225642589806131">Nếu bạn đặt chính sách này thành <ph name="PROVISION_MANAGED_CLIENT_CERTIFICATE_FOR_BROWSER_ENABLED" /> (giá trị 1) thì <ph name="PRODUCT_NAME" /> sẽ yêu cầu máy chủ quản lý thiết bị cung cấp chứng chỉ máy khách cho một phiên trình duyệt được quản lý. Chứng chỉ này sẽ dùng được cho các kết nối như mTLS.
-
-Nếu bạn đặt chính sách này thành <ph name="PROVISION_MANAGED_CLIENT_CERTIFICATE_FOR_BROWSER_DISABLED" /> (giá trị 0) hoặc không đặt thì <ph name="PRODUCT_NAME" /> sẽ không thể yêu cầu chứng chỉ máy khách. Nếu chứng chỉ máy khách được quản lý của một trình duyệt đã được cấp (do trước đó bạn đã bật chính sách này) thì chứng chỉ này sẽ không bị xoá nhưng cũng không dùng được cho các kết nối mTLS và không được gia hạn khi hết hạn.</translation>
 <translation id="8401567123761348600">Khi đặt chính sách này, bạn có thể tạo danh sách các mẫu URL để chỉ định những trang web được phép sử dụng cảm biến, chẳng hạn như cảm biến chuyển động và cảm biến ánh sáng.
 
       Khi bạn không đặt chính sách này, <ph name="DEFAULT_SENSORS_SETTING_POLICY_NAME" /> (nếu được đặt) sẽ áp dụng cho tất cả trang web. Nếu không, tuỳ chọn cài đặt cá nhân của người dùng sẽ được áp dụng.
@@ -12143,11 +12195,6 @@ Nếu một URL khớp với cả danh sách cho phép và danh sách chặn th�
 <translation id="8433186206711564395">Cài đặt mạng</translation>
 <translation id="8433769814000220721">Bật tùy chọn đề xuất nội dung</translation>
 <translation id="8435304381855818385">Cài đặt mặc định cho mã động</translation>
-<translation id="843609873781525167">Nếu bạn đặt chính sách này thành True, thì <ph name="PRODUCT_NAME" /> sẽ luôn kiểm tra xem đây có phải là trình duyệt mặc định hay không khi khởi động và sẽ tự động đăng ký làm trình duyệt mặc định nếu có thể. Nếu bạn đặt chính sách này thành False, thì <ph name="PRODUCT_NAME" /> sẽ không thể kiểm tra xem đây có phải là trình duyệt mặc định hay không và sẽ tắt các tùy chọn kiểm soát của người dùng cho tùy chọn này.
-
-      Nếu bạn không đặt chính sách này, thì <ph name="PRODUCT_NAME" /> sẽ cho phép người dùng kiểm soát xem đây có phải là trình duyệt mặc định hay không; nếu không phải là trình duyệt mặc định, thì có hiển thị thông báo cho người dùng hay không.
-
-      Lưu ý: Đối với quản trị viên <ph name="MS_WIN_NAME" />, thao tác bật tùy chọn cài đặt này chỉ thực hiện được trên máy chạy Windows 7. Đối với các phiên bản mới, bạn phải triển khai tệp "liên kết ứng dụng mặc định" để đặt <ph name="PRODUCT_NAME" /> làm trình xử lý cho giao thức <ph name="HTTPS_PROTOCOL" /> và <ph name="HTTP_PROTOCOL" /> (và giao thức <ph name="FTP_PROTOCOL" /> cũng như các định dạng tệp khác (không bắt buộc)). Xem phần Trợ giúp về Chrome (https://support.google.com/chrome?p=make_chrome_default_win).</translation>
 <translation id="8437147918598002525">Bật chế độ Chỉ giao thức HTTPS ở chế độ Nghiêm ngặt</translation>
 <translation id="8441105784056442638">Bật tính năng khôi phục hoàn toàn</translation>
 <translation id="844322176712318428">Cho phép Translator API</translation>
@@ -12493,6 +12540,23 @@ Khi bạn đặt chính sách này, chính sách này sẽ xác định số g
 <translation id="8637566476051166626">Các cổng mạng được cho phép một cách rõ ràng</translation>
 <translation id="8643838501942693770">Cho phép các cookie của bên thứ ba nhưng người dùng có thể thay đổi tùy chọn cài đặt này</translation>
 <translation id="864611373241249369">Sau khi <ph name="LACROS_NAME" /> tắt, chúng tôi sẽ bắt đầu di chuyển tất cả dữ liệu.</translation>
+<translation id="864871124205426504">Kiểm soát việc có cho phép các tiện ích được cài đặt theo chính sách (buộc cài đặt hoặc đề xuất) có khả năng ghi đè chế độ cài đặt công cụ tìm kiếm mặc định hoặc trang Thẻ mới trong các môi trường có độ tin cậy thấp hay không.
+
+Chính sách này chỉ áp dụng cho các môi trường có độ tin cậy thấp (chẳng hạn như các thiết bị được định cấu hình chính sách cục bộ mà không có chế độ quản lý qua miền hoặc trên đám mây). Các môi trường có độ tin cậy cao sẽ không bị ảnh hưởng:
+
+Trên <ph name="MS_WIN_NAME" />, chính sách này không có trên các phiên bản đã liên kết với một miền <ph name="MS_AD_NAME" />, <ph name="MS_AAD_NAME" /> hoặc đã đăng ký <ph name="CHROME_BROWSER_CLOUD_MANAGEMENT_NAME" />.
+
+Trên <ph name="MAC_OS_NAME" />, chính sách này không có trên các phiên bản được quản lý qua MDM, đã liên kết với một miền qua MCX hoặc đã đăng ký <ph name="CHROME_BROWSER_CLOUD_MANAGEMENT_NAME" />.
+
+Các tiện ích được cài đặt theo chính sách có khả năng ghi đè chế độ cài đặt công cụ tìm kiếm mặc định hoặc trang Thẻ mới sẽ vẫn được bật trong các phiên bản có độ tin cậy cao này.
+
+Khi bạn đặt thành Enabled (Bật), <ph name="PRODUCT_NAME" /> sẽ cho phép việc cài đặt các tiện ích được cài đặt theo chính sách có khả năng ghi đè chế độ cài đặt công cụ tìm kiếm mặc định hoặc trang Thẻ mới, đồng thời vẫn bật các tiện ích đó trong những môi trường có độ tin cậy thấp.
+
+Khi bạn đặt thành Disabled (Tắt) hoặc không định cấu hình, <ph name="PRODUCT_NAME" /> sẽ ngăn chặn việc cài đặt các tiện ích được cài đặt theo chính sách có khả năng ghi đè chế độ cài đặt công cụ tìm kiếm mặc định hoặc trang Thẻ mới trong những môi trường có độ tin cậy thấp, đồng thời sẽ gỡ bỏ các tiện ích đó nếu đã cài đặt.
+
+Nếu một tiện ích bị ảnh hưởng được cập nhật để không còn ghi đè các chế độ cài đặt này thì <ph name="PRODUCT_NAME" /> sẽ tự động cài đặt tiện ích đó trong vòng 7 ngày.
+
+Chính sách này đã bị loại bỏ trong M161. Kể từ phiên bản đó, các tiện ích được cài đặt theo chính sách có khả năng ghi đè chế độ cài đặt công cụ tìm kiếm mặc định hoặc trang Thẻ mới sẽ bị chặn và gỡ bỏ trong những môi trường có độ tin cậy thấp.</translation>
 <translation id="8648844602494595665">Chính sách này kiểm soát cách xử lý biểu tượng khóa trên thanh địa chỉ.
        Kể từ Chrome M93, trên thanh địa chỉ sẽ có một biểu tượng mới cho các kết nối an toàn.
        Nếu bạn bật chính sách này, Chrome sẽ sử dụng biểu tượng khóa hiện có cho các kết nối an toàn.

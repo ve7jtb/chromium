@@ -62,6 +62,7 @@
 #include "components/input/utils.h"
 #include "components/viz/host/host_frame_sink_manager.h"
 #include "content/browser/compositor/surface_utils.h"
+#include "content/browser/devtools/render_frame_devtools_agent_host.h"
 #include "content/browser/gpu/compositor_util.h"
 #include "content/browser/gpu/gpu_data_manager_impl.h"
 #include "content/browser/media/session/media_session_impl.h"
@@ -99,6 +100,7 @@
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/context_menu_params.h"
+#include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/gpu_data_manager_observer.h"
 #include "content/public/browser/gpu_utils.h"
@@ -4695,6 +4697,7 @@ IN_PROC_BROWSER_TEST_P(SitePerProcessBrowserTest,
     params->frame_token = frame_token;
     params->devtools_frame_token = base::UnguessableToken::Create();
     params->document_token = blink::DocumentToken();
+    params->devtools_navigation_token = base::UnguessableToken::Create();
     params->initiator_state_token = blink::InitiatorStateToken();
     params->policy_container = CreateStubPolicyContainer();
     params->replication_state = blink::mojom::FrameReplicationState::New();
@@ -4798,6 +4801,7 @@ IN_PROC_BROWSER_TEST_P(SitePerProcessBrowserTest, ParentDetachRemoteChild) {
     params->frame_token = frame_token;
     params->devtools_frame_token = base::UnguessableToken::Create();
     params->document_token = blink::DocumentToken();
+    params->devtools_navigation_token = base::UnguessableToken::Create();
     params->initiator_state_token = blink::InitiatorStateToken();
     params->policy_container = CreateStubPolicyContainer();
     agent_scheduling_group->CreateFrame(std::move(params));
@@ -11144,8 +11148,8 @@ IN_PROC_BROWSER_TEST_P(SitePerProcessBrowserTest, FrameDepthTest) {
   }
 }
 
-// Disabled due to flakiness. crbug.com/1146083
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+// Disabled on Mac due to flakiness. crbug.com/1146083
+#if BUILDFLAG(IS_MAC)
 #define MAYBE_VisibilityFrameDepthTest DISABLED_VisibilityFrameDepthTest
 #else
 #define MAYBE_VisibilityFrameDepthTest VisibilityFrameDepthTest
@@ -12642,8 +12646,8 @@ IN_PROC_BROWSER_TEST_P(SitePerProcessBrowserTest,
 // the hung renderer dialog used to undesirably show up for background tabs
 // (typically during session restore when many navigations would be happening in
 // backgrounded processes).
-// TODO(crbug.com/40196588): Flaky on Mac and Windows.
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+// TODO(crbug.com/40196588): Flaky on Mac.
+#if BUILDFLAG(IS_MAC)
 #define MAYBE_NoCommitTimeoutForInvisibleWebContents \
   DISABLED_NoCommitTimeoutForInvisibleWebContents
 #else
@@ -14615,6 +14619,48 @@ IN_PROC_BROWSER_TEST_F(SitePerProcessWithMainFrameThresholdDevToolsTest,
       static_cast<WebContentsImpl*>(second_shell->web_contents())
           ->GetPrimaryMainFrame();
   ASSERT_NE(main_frame->GetProcess(), second_frame->GetProcess());
+}
+
+// Tests that passively enumerating DevTools targets without attaching a
+// client (e.g. via DevToolsAgentHost::GetOrCreateAll() or
+// chrome.debugger.getTargets()) does not disable main-frame process reuse.
+IN_PROC_BROWSER_TEST_F(SitePerProcessWithMainFrameThresholdDevToolsTest,
+                       PassiveDevToolsEnumerationAllowsReuse) {
+  const GURL kUrl = embedded_test_server()->GetURL("foo.test", "/title1.html");
+
+  ASSERT_TRUE(NavigateToURL(shell(), kUrl));
+  RenderFrameHostImpl* main_frame =
+      static_cast<WebContentsImpl*>(shell()->web_contents())
+          ->GetPrimaryMainFrame();
+
+  // Passively enumerate all DevTools targets. This constructs an unattached
+  // RenderFrameDevToolsAgentHost for the main frame.
+  DevToolsAgentHost::List targets = DevToolsAgentHost::GetOrCreateAll();
+  ASSERT_FALSE(targets.empty());
+  scoped_refptr<DevToolsAgentHost> host = DevToolsAgentHost::GetForId(
+      main_frame->GetDevToolsFrameToken().ToString());
+  ASSERT_TRUE(host);
+  EXPECT_FALSE(host->IsAttached());
+  EXPECT_FALSE(RenderFrameDevToolsAgentHost::WasEverAttachedToAnyFrame());
+
+  // A second same-site main frame should still reuse the process.
+  ASSERT_TRUE(main_frame->GetSiteInstance()->RequiresDedicatedProcess());
+  Shell* second_shell = CreateShellAndNavigateToURL(kUrl);
+  RenderFrameHostImpl* second_frame =
+      static_cast<WebContentsImpl*>(second_shell->web_contents())
+          ->GetPrimaryMainFrame();
+  EXPECT_EQ(main_frame->GetProcess(), second_frame->GetProcess());
+
+  // Once a DevTools client actually attaches, reuse is disallowed.
+  AttachToWebContents(shell()->web_contents());
+  set_agent_host_can_close();
+  EXPECT_TRUE(RenderFrameDevToolsAgentHost::WasEverAttachedToAnyFrame());
+
+  Shell* third_shell = CreateShellAndNavigateToURL(kUrl);
+  RenderFrameHostImpl* third_frame =
+      static_cast<WebContentsImpl*>(third_shell->web_contents())
+          ->GetPrimaryMainFrame();
+  EXPECT_NE(main_frame->GetProcess(), third_frame->GetProcess());
 }
 
 // Helper class to enable subframe process reuse thresholds and set the total

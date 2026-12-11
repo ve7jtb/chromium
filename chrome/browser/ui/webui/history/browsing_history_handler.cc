@@ -105,8 +105,8 @@
 #include "chrome/browser/ui/hats/hats_service.h"
 #include "chrome/browser/ui/hats/hats_service_factory.h"
 #include "chrome/browser/ui/hats/survey_config.h"
+#include "chrome/browser/ui/tabs/pick_up_cuj_controller.h"
 #include "chrome/browser/ui/webui/signin/signin_utils.h"
-#include "chrome/browser/ui/webui/top_chrome/top_chrome_web_ui_controller.h"  // nogncheck
 #endif
 
 #if BUILDFLAG(IS_ANDROID)
@@ -512,13 +512,6 @@ BrowsingHistoryHandler::~BrowsingHistoryHandler() {
   page_handler_.reset();
 }
 
-#if !BUILDFLAG(IS_ANDROID)
-void BrowsingHistoryHandler::SetSidePanelUIEmbedder(
-    base::WeakPtr<TopChromeWebUIController::Embedder> side_panel_embedder) {
-  side_panel_embedder_ = side_panel_embedder;
-}
-#endif
-
 void BrowsingHistoryHandler::SetPage(
     mojo::PendingRemote<history::mojom::Page> pending_page) {
   page_.Bind(std::move(pending_page));
@@ -564,14 +557,6 @@ void BrowsingHistoryHandler::SetPage(
         features::kHappinessTrackingSurveysForDesktopHistoryPageControlTime
             .Get()
             .InMilliseconds());
-  }
-#endif
-}
-
-void BrowsingHistoryHandler::ShowSidePanelUI() {
-#if !BUILDFLAG(IS_ANDROID)
-  if (side_panel_embedder_) {
-    side_panel_embedder_->ShowUI();
   }
 #endif
 }
@@ -784,6 +769,27 @@ void BrowsingHistoryHandler::NavigateToUrl(
                              url, disposition, ui::PAGE_TRANSITION_LINK),
                          /*navigation_handle_callback=*/{});
 }
+
+#if !BUILDFLAG(IS_ANDROID)
+void BrowsingHistoryHandler::OpenHistoryEntry(
+    const GURL& url,
+    ui::mojom::ClickModifiersPtr modifiers) {
+  if (!url.is_valid() || url.SchemeIs(url::kJavaScriptScheme)) {
+    mojo::ReportBadMessage("Invalid URL for OpenHistoryEntry.");
+    return;
+  }
+  ui::mojom::WindowOpenDisposition disposition = ui::DispositionFromClick(
+      modifiers->middle_button, modifiers->alt_key, modifiers->ctrl_key,
+      modifiers->meta_key, modifiers->shift_key,
+      ui::mojom::WindowOpenDisposition::kCurrentTab);
+  content::WebContents* const navigated_contents =
+      web_contents_->OpenURL(content::OpenURLParams::CreateBrowserInitiated(
+                                 url, disposition, ui::PAGE_TRANSITION_LINK),
+                             /*navigation_handle_callback=*/{});
+  PickUpCujController::NotifyRevisit(PickUpCujController::EntryPoint::kHistory,
+                                     navigated_contents);
+}
+#endif
 
 history::mojom::HistoryIdentityStatePtr
 BrowsingHistoryHandler::GetHistoryIdentityStateMojo() const {

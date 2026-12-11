@@ -8,7 +8,6 @@
 #import "ios/chrome/browser/authentication/test/signin_earl_grey.h"
 #import "ios/chrome/browser/authentication/test/signin_earl_grey_app_interface.h"
 #import "ios/chrome/browser/authentication/test/signin_earl_grey_ui_test_util.h"
-#import "ios/chrome/browser/intelligence/bwg/utils/gemini_constants.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/intelligence/page_action_menu/utils/ai_hub_constants.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
@@ -28,20 +27,6 @@
 
 namespace {
 
-// Matcher for the primary button in the promo view.
-id<GREYMatcher> PromoPrimaryButton() {
-  return grey_allOf(
-      grey_accessibilityID(kButtonStackPrimaryActionAccessibilityIdentifier),
-      grey_accessibilityTrait(UIAccessibilityTraitButton), nil);
-}
-
-// Matcher for the secondary button in the promo view.
-id<GREYMatcher> PromoSecondaryButton() {
-  return grey_allOf(
-      grey_accessibilityID(kButtonStackSecondaryActionAccessibilityIdentifier),
-      grey_accessibilityTrait(UIAccessibilityTraitButton), nil);
-}
-
 // Matcher for the primary button in the consent view.
 id<GREYMatcher> ConsentPrimaryButton() {
   return grey_allOf(
@@ -59,6 +44,13 @@ id<GREYMatcher> ConsentSecondaryButton() {
 // Matcher for the Gemini button.
 id<GREYMatcher> GeminiButton() {
   if ([ChromeEarlGrey isChromeNextEnabled]) {
+    if ([ChromeEarlGrey isDuoFoldedLayout]) {
+      // The vertical sidebar has the assistant button, with the toolbar's
+      // identifier, while the toolbar's own is hidden.
+      return grey_allOf(grey_accessibilityID(kToolbarAssistantButtonIdentifier),
+                        grey_accessibilityTrait(UIAccessibilityTraitButton),
+                        grey_sufficientlyVisible(), nil);
+    }
     if ([ChromeEarlGrey isIPadIdiom] && ![ChromeEarlGrey isCompactWidth]) {
       return grey_allOf(grey_accessibilityID(kToolbarAssistantButtonIdentifier),
                         grey_accessibilityTrait(UIAccessibilityTraitButton),
@@ -134,82 +126,9 @@ id<GREYMatcher> FirstConsentBulletPointTitle() {
     config.features_disabled.push_back(kIOSGeminiBottomSheetMigration);
   }
 
-  [self configureFirstRunExperimentForConfiguration:config];
+  config.relaunch_policy = ForceRelaunchByKilling;
 
   return config;
-}
-
-// Configures First Run Experiment feature flags based on the active test case.
-- (void)configureFirstRunExperimentForConfiguration:
-    (AppLaunchConfiguration&)config {
-  if ([self isRunningTest:@selector(testLightweightFREAcceptConsent)] ||
-      [self isRunningTest:@selector(testLightweightFREDeclineConsent)] ||
-      [self
-          isRunningTest:@selector(testLightweightFREMaxContentSizeCategory)] ||
-      [self isRunningTest:@selector(testLightweightFREOrientationChange)]) {
-    config.features_enabled.push_back(kGeminiFRERefactor);
-    config.features_enabled.push_back(kGeminiFREExperiment);
-    config.relaunch_policy = ForceRelaunchByKilling;
-  } else {
-    // Ensure these are disabled for the baseline First run UI tests.
-    config.features_disabled.push_back(kGeminiFRERefactor);
-    config.features_disabled.push_back(kGeminiFREExperiment);
-  }
-}
-
-// Tests that when the promo is declined, the Gemini floaty is not presented.
-- (void)testDeclinePromo {
-  [self invokeGeminiEntryPoint];
-
-  // Check that the promo buttons are visible.
-  [[EarlGrey selectElementWithMatcher:PromoPrimaryButton()]
-      assertWithMatcher:grey_sufficientlyVisible()];
-
-  // Tap the secondary button to decline the promo.
-  [[EarlGrey selectElementWithMatcher:PromoSecondaryButton()]
-      performAction:grey_tap()];
-
-  // Verify the FRE is dismissed.
-  [ChromeEarlGrey
-      waitForNotSufficientlyVisibleElementWithMatcher:PromoPrimaryButton()];
-
-  // Verify consent was not granted.
-  GREYAssertFalse([ChromeEarlGrey userBooleanPref:prefs::kIOSBwgConsent],
-                  @"Consent should be false.");
-}
-
-// Tests that when the promo is accepted but consent is declined, the Gemini
-// floaty is not presented.
-- (void)testAcceptPromoDeclineConsent {
-  [self invokeGeminiEntryPoint];
-
-  // Tap the primary button to advance to the consent screen.
-  [[EarlGrey selectElementWithMatcher:PromoPrimaryButton()]
-      performAction:grey_tap()];
-
-  // Wait for the consent screen to appear.
-  [ChromeEarlGrey
-      waitForSufficientlyVisibleElementWithMatcher:
-          grey_accessibilityID(kGeminiFootNoteTextViewAccessibilityIdentifier)];
-
-  [self declineConsentAndVerifyDismissal];
-}
-
-// Tests that when the promo and consent are both accepted, the Gemini floaty is
-// presented.
-- (void)testAcceptPromoAndConsent {
-  [self invokeGeminiEntryPoint];
-
-  // Tap the primary button to advance to the consent screen.
-  [[EarlGrey selectElementWithMatcher:PromoPrimaryButton()]
-      performAction:grey_tap()];
-
-  // Wait for the consent screen to appear.
-  [ChromeEarlGrey
-      waitForSufficientlyVisibleElementWithMatcher:
-          grey_accessibilityID(kGeminiFootNoteTextViewAccessibilityIdentifier)];
-
-  [self acceptConsentAndVerifyDismissal];
 }
 
 // Tests accepting consent from the Lightweight FRE screen.

@@ -3163,20 +3163,26 @@ void AXObject::SerializeTextChangeTypesAttributes(
     return;
   }
 
-  if (ime_context->committed_text_length > 0) {
-    node_data->AddIntAttribute(
-        ax::mojom::blink::IntAttribute::kCommittedTextLength,
-        ime_context->committed_text_length);
-  } else if (ime_context->has_composition) {
-    node_data->AddBoolAttribute(
-        ax::mojom::blink::BoolAttribute::kHasComposition, true);
-    if (ime_context->ime_state ==
-        mojom::blink::ImeState::kTextSuggestionSelected) {
+  // The IME context was recorded for the element focused at that time, and the
+  // page may have changed its role or contenteditable since then. Only text
+  // fields may carry the IME attributes.
+  if (node_data->IsTextField()) {
+    if (ime_context->committed_text_length > 0) {
+      node_data->AddIntAttribute(
+          ax::mojom::blink::IntAttribute::kCommittedTextLength,
+          ime_context->committed_text_length);
+    } else if (ime_context->has_composition) {
       node_data->AddBoolAttribute(
-          ax::mojom::blink::BoolAttribute::kTextSuggestionSelectedByIME, true);
+          ax::mojom::blink::BoolAttribute::kHasComposition, true);
+      if (ime_context->ime_state ==
+          mojom::blink::ImeState::kTextSuggestionSelected) {
+        node_data->AddBoolAttribute(
+            ax::mojom::blink::BoolAttribute::kTextSuggestionSelectedByIME,
+            true);
+      }
+    } else {
+      NOTREACHED();
     }
-  } else {
-    NOTREACHED();
   }
   AXObjectCache().ClearImeContext();
 }
@@ -7910,6 +7916,21 @@ AXObject::AXObjectVector AXObject::TableCellChildren() const {
 }
 
 // static
+bool AXObject::IsNodeInCanvasSubtree(const Node* node) {
+  if (!node) {
+    return false;
+  }
+  if (const auto* element = DynamicTo<Element>(node)) {
+    return element->HasInCanvasSubtreeStyle();
+  }
+  const Element* parent = FlatTreeTraversal::ParentElement(*node);
+  const ComputedStyle* parent_style =
+      parent ? parent->GetComputedStyle() : nullptr;
+  return parent_style &&
+         (parent_style->IsInCanvasSubtree() || IsA<HTMLCanvasElement>(parent));
+}
+
+// static
 const Node* AXObject::GetParentNodeAcrossFrames(const Node* node) {
   if (!node) {
     return nullptr;
@@ -7921,35 +7942,30 @@ const Node* AXObject::GetParentNodeAcrossFrames(const Node* node) {
 }
 
 // Elements under a <canvas content=drawable> should only have geometry/layout
-// bounds in the accessibility tree if they have a set canvas element
-// transform, or are descendants of a drawable element with a set canvas
-// element transform.
+// bounds in the accessibility tree if they or their nearest drawable ancestor
+// has a set canvas element transform.
 // TODO(crbug.com/532229486): This loop is iterating up the tree, and this
 // should be optimized.
 bool AXObject::IsInCanvasSubtreeWithoutCanvasTransform() const {
   const Node* node = GetNode();
-  if (!node) {
+  if (!IsNodeInCanvasSubtree(node)) {
     return false;
   }
-  const Element* element = DynamicTo<Element>(node);
-  if (!element) {
-    element = node->parentElement();
-  }
-  if (!element || !element->IsInCanvasSubtree()) {
-    return false;
-  }
-  for (const Node* curr = element; curr;
-       curr = GetParentNodeAcrossFrames(curr)) {
-    if (const Element* curr_elem = DynamicTo<Element>(curr)) {
-      if (curr_elem->GetUsedCanvasTransform()) {
-        return false;
+  for (const Node* curr = node; curr; curr = GetParentNodeAcrossFrames(curr)) {
+    if (curr != node) {
+      if (const auto* canvas = DynamicTo<HTMLCanvasElement>(curr)) {
+        return canvas->IsContentDrawable();
       }
     }
-    if (auto* canvas = DynamicTo<HTMLCanvasElement>(curr)) {
-      return canvas->IsContentDrawable();
+    if (const Element* curr_elem = DynamicTo<Element>(curr)) {
+      if (curr_elem->CanvasForDrawing()) {
+        return !curr_elem->GetCanvasTransform();
+      }
     }
   }
-  NOTREACHED();
+  // Style can be stale (e.g., under a display-locked ancestor moved out of a
+  // `<canvas>` subtree, or before style recalc).
+  return false;
 }
 
 void AXObject::GetRelativeBounds(AXObject** out_container,

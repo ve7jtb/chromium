@@ -12,11 +12,13 @@
 #include "base/strings/stringprintf.h"
 #include "base/strings/to_string.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/test/icu_test_util.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/threading/thread_restrictions.h"
 #include "base/values.h"
+#include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/extensions/api/side_panel/side_panel_api.h"
 #include "chrome/browser/extensions/extension_browsertest.h"
 #include "chrome/browser/extensions/extension_context_menu_model.h"
@@ -37,17 +39,22 @@
 #include "chrome/browser/ui/extensions/extensions_container.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry_observer.h"
+#include "chrome/browser/ui/side_panel/side_panel_enums.h"
 #include "chrome/browser/ui/side_panel/side_panel_registry.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/toolbar/toolbar_action_view_model.h"
 #include "chrome/browser/ui/toolbar/toolbar_actions_model.h"
 #include "chrome/browser/ui/ui_features.h"
+#include "chrome/browser/ui/views/agents/agent_toolbar_button.h"
+#include "chrome/browser/ui/views/agents/agent_toolbar_buttons_container.h"
 #include "chrome/browser/ui/views/extensions/extensions_toolbar_button.h"
 #include "chrome/browser/ui/views/extensions/extensions_toolbar_desktop.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
 #include "chrome/browser/ui/views/side_panel/side_panel.h"
 #include "chrome/browser/ui/views/side_panel/side_panel_coordinator.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
@@ -74,6 +81,7 @@
 #include "extensions/browser/test_image_loader.h"
 #include "extensions/common/constants.h"
 #include "extensions/common/extension_builder.h"
+#include "extensions/common/extension_features.h"
 #include "extensions/test/extension_test_message_listener.h"
 #include "extensions/test/result_catcher.h"
 #include "extensions/test/test_extension_dir.h"
@@ -82,6 +90,7 @@
 #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/ui_base_features.h"
+#include "ui/events/event_utils.h"
 #include "ui/gfx/image/image_unittest_util.h"
 #include "ui/shell_dialogs/select_file_dialog.h"
 #include "ui/shell_dialogs/select_file_dialog_factory.h"
@@ -90,6 +99,8 @@
 #include "ui/views/controls/button/image_button.h"
 #include "ui/views/interaction/element_tracker_views.h"
 #include "ui/views/interaction/interaction_test_util_views.h"
+#include "ui/views/test/button_test_api.h"
+#include "ui/views/view_utils.h"
 
 namespace extensions {
 namespace {
@@ -143,7 +154,8 @@ class TestSidePanelEntryWaiter : public SidePanelEntryObserver {
     entry_shown_run_loop_.QuitWhenIdle();
   }
 
-  void OnEntryHidden(SidePanelEntry* entry) override {
+  void OnEntryHidden(SidePanelEntry* entry,
+                     SidePanelEntryHideReason reason) override {
     entry_hidden_run_loop_.QuitWhenIdle();
   }
 
@@ -3577,6 +3589,576 @@ IN_PROC_BROWSER_TEST_F(ExtensionSidePanelBrowserTest,
   }
   base::RunLoop().RunUntilIdle();
   manager->RemoveObserver(&dialog_observer);
+}
+
+class AgentExtensionSidePanelBrowserTest
+    : public ExtensionSidePanelBrowserTest {
+ public:
+  AgentExtensionSidePanelBrowserTest() {
+    feature_list_.InitWithFeatures(
+        {features::kAgents, extensions_features::kApiAgent}, {});
+  }
+
+ protected:
+  const Extension* LoadSidePanelExtension(TestExtensionDir& dir,
+                                          const std::string& name,
+                                          bool is_agent,
+                                          bool allow_in_incognito = false) {
+    const std::string agent_field = is_agent ? R"("agent": {},)" : "";
+    const std::string incognito_field =
+        allow_in_incognito ? R"("incognito": "split",)" : "";
+    dir.WriteManifest(base::StringPrintf(
+        R"({
+          "name": "%s",
+          "version": "1.0",
+          "manifest_version": 3,
+          %s
+          %s
+          "permissions": ["sidePanel"],
+          "side_panel": {"default_path": "panel.html"}
+        })",
+        name.c_str(), agent_field.c_str(), incognito_field.c_str()));
+    dir.WriteFile(FILE_PATH_LITERAL("panel.html"),
+                  "<html><body></body></html>");
+    return LoadExtension(dir.UnpackedPath(),
+                         {.allow_in_incognito = allow_in_incognito});
+  }
+
+  std::string RunGetLayoutSide(const Extension& extension,
+                               content::BrowserContext* context = nullptr) {
+    auto function = base::MakeRefCounted<SidePanelGetLayoutFunction>();
+    function->set_extension(&extension);
+    std::optional<base::Value> result =
+        api_test_utils::RunFunctionAndReturnSingleResult(
+            function.get(), "[]", context ? context : profile());
+    EXPECT_TRUE(result.has_value());
+    if (!result || !result->is_dict()) {
+      return {};
+    }
+    std::optional<std::string_view> side = result->GetDict().FindStr("side");
+    return side ? std::string(*side) : std::string();
+  }
+
+  views::View* GetResizeArea(BrowserView* browser_view) {
+    return views::ElementTrackerViews::GetInstance()->GetFirstMatchingView(
+        kSidePanelResizeAreaElementId, browser_view->GetElementContext());
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(AgentExtensionSidePanelBrowserTest,
+                       AlignedLeftByDefaultAndIndependentOfGlobalPref) {
+  auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+  SidePanel* side_panel = browser_view->side_panel();
+  side_panel->DisableAnimationsForTesting();
+
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
+  prefs->SetBoolean(prefs::kSidePanelHorizontalAlignment, true);
+
+  TestExtensionDir agent_dir;
+  const Extension* agent_ext =
+      LoadSidePanelExtension(agent_dir, "Agent Ext", /*is_agent=*/true);
+  ASSERT_TRUE(agent_ext);
+
+  const SidePanelEntry::Key agent_key = GetKey(agent_ext->id());
+  ShowEntryAndWait(agent_key);
+  browser_view->GetWidget()->LayoutRootViewIfNecessary();
+
+  EXPECT_EQ(GetSidePanelUI()->GetCurrentEntryKey(), agent_key);
+  EXPECT_EQ(side_panel->horizontal_alignment(),
+            SidePanel::HorizontalAlignment::kLeft);
+  EXPECT_FALSE(side_panel->IsRightAligned());
+  EXPECT_GT(side_panel->width(), 0);
+  EXPECT_LE(side_panel->bounds().right(),
+            browser_view->contents_container()->bounds().x());
+
+  views::View* resize_area = GetResizeArea(browser_view);
+  ASSERT_TRUE(resize_area);
+  EXPECT_GT(resize_area->bounds().x(),
+            side_panel->GetLocalBounds().width() / 2);
+
+  // Toggling the global side panel alignment pref should not move an open agent
+  // extension side panel away from the leading (left) edge.
+  prefs->SetBoolean(prefs::kSidePanelHorizontalAlignment, false);
+  EXPECT_EQ(side_panel->horizontal_alignment(),
+            SidePanel::HorizontalAlignment::kLeft);
+  prefs->SetBoolean(prefs::kSidePanelHorizontalAlignment, true);
+  EXPECT_EQ(side_panel->horizontal_alignment(),
+            SidePanel::HorizontalAlignment::kLeft);
+}
+
+IN_PROC_BROWSER_TEST_F(AgentExtensionSidePanelBrowserTest,
+                       SwitchBetweenNormalAndAgentExtensionFlipsAlignment) {
+  auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+  SidePanel* side_panel = browser_view->side_panel();
+  side_panel->DisableAnimationsForTesting();
+
+  browser()->GetProfile()->GetPrefs()->SetBoolean(
+      prefs::kSidePanelHorizontalAlignment, true);
+
+  TestExtensionDir normal_dir;
+  const Extension* normal_ext =
+      LoadSidePanelExtension(normal_dir, "Normal Ext", /*is_agent=*/false);
+  ASSERT_TRUE(normal_ext);
+
+  TestExtensionDir agent_dir;
+  const Extension* agent_ext =
+      LoadSidePanelExtension(agent_dir, "Agent Ext", /*is_agent=*/true);
+  ASSERT_TRUE(agent_ext);
+
+  // Opening a normal extension respects the global right-alignment pref.
+  ShowEntryAndWait(GetKey(normal_ext->id()));
+  browser_view->GetWidget()->LayoutRootViewIfNecessary();
+  EXPECT_EQ(side_panel->horizontal_alignment(),
+            SidePanel::HorizontalAlignment::kRight);
+  EXPECT_GE(side_panel->bounds().x(),
+            browser_view->contents_container()->bounds().right());
+  views::View* resize_area = GetResizeArea(browser_view);
+  ASSERT_TRUE(resize_area);
+  EXPECT_EQ(resize_area->bounds().x(), 0);
+
+  // Switching directly to an agent extension flips alignment and resize handle
+  // to the left side.
+  ShowEntryAndWait(GetKey(agent_ext->id()));
+  browser_view->GetWidget()->LayoutRootViewIfNecessary();
+  EXPECT_EQ(side_panel->horizontal_alignment(),
+            SidePanel::HorizontalAlignment::kLeft);
+  EXPECT_LE(side_panel->bounds().right(),
+            browser_view->contents_container()->bounds().x());
+  EXPECT_GT(resize_area->bounds().x(),
+            side_panel->GetLocalBounds().width() / 2);
+
+  // Switching back to the normal extension restores right alignment and handle.
+  ShowEntryAndWait(GetKey(normal_ext->id()));
+  browser_view->GetWidget()->LayoutRootViewIfNecessary();
+  EXPECT_EQ(side_panel->horizontal_alignment(),
+            SidePanel::HorizontalAlignment::kRight);
+  EXPECT_GE(side_panel->bounds().x(),
+            browser_view->contents_container()->bounds().right());
+  EXPECT_EQ(resize_area->bounds().x(), 0);
+}
+
+IN_PROC_BROWSER_TEST_F(AgentExtensionSidePanelBrowserTest,
+                       AlignedLeftAlongsideVerticalTabs) {
+  auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+  SidePanel* side_panel = browser_view->side_panel();
+  side_panel->DisableAnimationsForTesting();
+
+  browser()->GetProfile()->GetPrefs()->SetBoolean(
+      prefs::kSidePanelHorizontalAlignment, true);
+
+  auto* vertical_tabs_controller =
+      tabs::VerticalTabStripStateController::From(browser());
+  ASSERT_TRUE(vertical_tabs_controller);
+  vertical_tabs_controller->SetVerticalTabsEnabled(true);
+  browser_view->GetWidget()->LayoutRootViewIfNecessary();
+
+  TestExtensionDir agent_dir;
+  const Extension* agent_ext =
+      LoadSidePanelExtension(agent_dir, "Agent Ext", /*is_agent=*/true);
+  ASSERT_TRUE(agent_ext);
+
+  ShowEntryAndWait(GetKey(agent_ext->id()));
+  browser_view->GetWidget()->LayoutRootViewIfNecessary();
+
+  VerticalTabStripRegionView* vertical_tab_strip =
+      browser_view->vertical_tab_strip_region_view_for_testing();
+  ASSERT_TRUE(vertical_tab_strip);
+  EXPECT_TRUE(vertical_tab_strip->GetVisible());
+  EXPECT_GT(vertical_tab_strip->width(), 0);
+
+  EXPECT_EQ(side_panel->horizontal_alignment(),
+            SidePanel::HorizontalAlignment::kLeft);
+  EXPECT_GT(side_panel->width(), 0);
+  // Layout order from left to right: VerticalTabStrip -> SidePanel -> Contents.
+  EXPECT_LE(vertical_tab_strip->bounds().right(), side_panel->bounds().x());
+  EXPECT_LE(side_panel->bounds().right(),
+            browser_view->contents_container()->bounds().x());
+}
+
+IN_PROC_BROWSER_TEST_F(AgentExtensionSidePanelBrowserTest,
+                       GetLayoutReturnsLeftForAgentExtension) {
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
+  prefs->SetBoolean(prefs::kSidePanelHorizontalAlignment, true);
+
+  TestExtensionDir normal_dir;
+  const Extension* normal_ext =
+      LoadSidePanelExtension(normal_dir, "Normal Ext", /*is_agent=*/false);
+  ASSERT_TRUE(normal_ext);
+
+  TestExtensionDir agent_dir;
+  const Extension* agent_ext =
+      LoadSidePanelExtension(agent_dir, "Agent Ext", /*is_agent=*/true);
+  ASSERT_TRUE(agent_ext);
+
+  EXPECT_EQ(RunGetLayoutSide(*agent_ext), "left");
+  EXPECT_EQ(RunGetLayoutSide(*normal_ext), "right");
+
+  prefs->SetBoolean(prefs::kSidePanelHorizontalAlignment, false);
+  EXPECT_EQ(RunGetLayoutSide(*agent_ext), "left");
+  EXPECT_EQ(RunGetLayoutSide(*normal_ext), "left");
+}
+
+IN_PROC_BROWSER_TEST_F(AgentExtensionSidePanelBrowserTest, AlignedRightInRtl) {
+  base::test::ScopedRestoreICUDefaultLocale scoped_locale("he");
+  auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+  SidePanel* side_panel = browser_view->side_panel();
+  side_panel->DisableAnimationsForTesting();
+
+  // In RTL, false (left) is the trailing side and true (right) is the leading
+  // side. Agent extensions should align to the leading (right) edge.
+  browser()->GetProfile()->GetPrefs()->SetBoolean(
+      prefs::kSidePanelHorizontalAlignment, false);
+
+  TestExtensionDir agent_dir;
+  const Extension* agent_ext =
+      LoadSidePanelExtension(agent_dir, "Agent Ext RTL", /*is_agent=*/true);
+  ASSERT_TRUE(agent_ext);
+
+  ShowEntryAndWait(GetKey(agent_ext->id()));
+  EXPECT_EQ(side_panel->horizontal_alignment(),
+            SidePanel::HorizontalAlignment::kRight);
+  EXPECT_EQ(RunGetLayoutSide(*agent_ext), "right");
+}
+
+IN_PROC_BROWSER_TEST_F(AgentExtensionSidePanelBrowserTest,
+                       IncognitoFallsBackToGlobalPrefAndGetLayoutMatches) {
+  browser()->GetProfile()->GetPrefs()->SetBoolean(
+      prefs::kSidePanelHorizontalAlignment, true);
+
+  TestExtensionDir agent_dir;
+  const Extension* agent_ext = LoadSidePanelExtension(
+      agent_dir, "Incognito Agent Ext", /*is_agent=*/true,
+      /*allow_in_incognito=*/true);
+  ASSERT_TRUE(agent_ext);
+
+  BrowserWindowInterface* incognito_browser = CreateIncognitoBrowser();
+  auto* incognito_view =
+      BrowserView::GetBrowserViewForBrowser(incognito_browser);
+  SidePanel* incognito_side_panel = incognito_view->side_panel();
+  incognito_side_panel->DisableAnimationsForTesting();
+
+  const SidePanelEntry::Key agent_key = GetKey(agent_ext->id());
+  SidePanelRegistry* incognito_registry =
+      SidePanelRegistry::From(incognito_browser);
+  ASSERT_TRUE(incognito_registry);
+  TestSidePanelEntryWaiter waiter(
+      incognito_registry->GetEntryForKey(agent_key));
+  SidePanelUI* incognito_side_panel_ui = SidePanelUI::From(incognito_browser);
+  incognito_side_panel_ui->Show(agent_key);
+  waiter.WaitForEntryShown();
+  ASSERT_TRUE(incognito_side_panel_ui->IsSidePanelEntryShowing(agent_key));
+
+  // Agents are only enabled for regular profiles, so an Incognito window
+  // respects the global alignment preference, and `chrome.sidePanel.getLayout`
+  // matches for the Incognito context while still returning "left" for the
+  // regular profile.
+  EXPECT_EQ(incognito_side_panel->horizontal_alignment(),
+            SidePanel::HorizontalAlignment::kRight);
+  EXPECT_EQ(RunGetLayoutSide(*agent_ext, incognito_browser->GetProfile()),
+            "right");
+  EXPECT_EQ(RunGetLayoutSide(*agent_ext, profile()), "left");
+}
+
+class AgentExtensionSidePanelViewsToolbarBrowserTest
+    : public AgentExtensionSidePanelBrowserTest {
+ public:
+  AgentExtensionSidePanelViewsToolbarBrowserTest() {
+    views_toolbar_feature_list_.InitWithFeatures(
+        /*enabled_features=*/{},
+        /*disabled_features=*/{features::kWebUIExtensionsContainer,
+                               features::kWebUILocationBar});
+  }
+
+ protected:
+  ExtensionsToolbarDesktop* GetExtensionsToolbarDesktop() const {
+    ExtensionsToolbarDesktop* container =
+        BrowserView::GetBrowserViewForBrowser(browser())
+            ->toolbar()
+            ->extensions_container_for_testing();
+    CHECK(container);
+    return container;
+  }
+
+  ToolbarButton* GetCloseSidePanelButton() {
+    ToolbarButton* button =
+        GetExtensionsToolbarDesktop()->GetCloseSidePanelButtonForTesting();
+    CHECK(button);
+    return button;
+  }
+
+  void WaitForSidePanelToolbarCloseButtonVisibility(bool visible) {
+    auto* container = GetExtensionsToolbarDesktop();
+    auto* button = GetCloseSidePanelButton();
+    if (!visible && !container->GetVisible()) {
+      return;
+    }
+    if (button->GetVisible() == visible) {
+      return;
+    }
+    base::RunLoop run_loop;
+    auto button_subscription =
+        button->AddVisibleChangedCallback(run_loop.QuitClosure());
+    auto container_subscription =
+        container->AddVisibleChangedCallback(run_loop.QuitClosure());
+    run_loop.Run();
+    const bool is_visible = button->GetVisible() && container->GetVisible();
+    EXPECT_EQ(visible, is_visible);
+  }
+
+  const gfx::VectorIcon* GetCloseSidePanelButtonIcon() {
+    const std::optional<ui::ImageModel> image_model =
+        GetCloseSidePanelButton()->GetImageModel(views::Button::STATE_NORMAL);
+    CHECK(image_model.has_value());
+    return image_model->GetVectorIcon().vector_icon();
+  }
+
+  agents::AgentToolbarButton* GetAgentToolbarButton(
+      const ExtensionId& extension_id) {
+    agents::AgentToolbarButtonsContainer* container =
+        BrowserView::GetBrowserViewForBrowser(browser())
+            ->toolbar()
+            ->agent_buttons_container_for_testing();
+    CHECK(container);
+    for (views::View* child : container->children()) {
+      auto* button = views::AsViewClass<agents::AgentToolbarButton>(child);
+      if (button && button->extension_id() == extension_id) {
+        return button;
+      }
+    }
+    return nullptr;
+  }
+
+ private:
+  base::test::ScopedFeatureList views_toolbar_feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(AgentExtensionSidePanelViewsToolbarBrowserTest,
+                       SidePanelStateReflectedOnAgentToolbarButton) {
+  auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+  browser_view->side_panel()->DisableAnimationsForTesting();
+
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
+  prefs->SetBoolean(prefs::kSidePanelHorizontalAlignment, true);
+
+  TestExtensionDir normal_dir;
+  const Extension* normal_ext =
+      LoadSidePanelExtension(normal_dir, "Normal Ext", /*is_agent=*/false);
+  ASSERT_TRUE(normal_ext);
+
+  TestExtensionDir agent_dir_a;
+  const Extension* agent_ext_a =
+      LoadSidePanelExtension(agent_dir_a, "Agent A", /*is_agent=*/true);
+  ASSERT_TRUE(agent_ext_a);
+
+  TestExtensionDir agent_dir_b;
+  const Extension* agent_ext_b =
+      LoadSidePanelExtension(agent_dir_b, "Agent B", /*is_agent=*/true);
+  ASSERT_TRUE(agent_ext_b);
+
+  agents::AgentToolbarButton* agent_button_a =
+      GetAgentToolbarButton(agent_ext_a->id());
+  agents::AgentToolbarButton* agent_button_b =
+      GetAgentToolbarButton(agent_ext_b->id());
+  ASSERT_TRUE(agent_button_a);
+  ASSERT_TRUE(agent_button_b);
+
+  const gfx::VectorIcon* expected_right_icon =
+      features::IsRoundedIconsEnabled() ? &kRightPanelCloseFlippableIcon
+                                        : &kRightPanelCloseOldIcon;
+
+  // Standard extension side panels use the right-side close button.
+  ShowEntryAndWait(GetKey(normal_ext->id()));
+  WaitForSidePanelToolbarCloseButtonVisibility(true);
+  EXPECT_EQ(GetCloseSidePanelButtonIcon(), expected_right_icon);
+  EXPECT_FALSE(agent_button_a->is_side_panel_active());
+  EXPECT_FALSE(agent_button_b->is_side_panel_active());
+
+  // Switching directly to an agent extension hides the right-side close button
+  // and highlights the agent's own toolbar button.
+  ShowEntryAndWait(GetKey(agent_ext_a->id()));
+  WaitForSidePanelToolbarCloseButtonVisibility(false);
+  EXPECT_TRUE(agent_button_a->is_side_panel_active());
+  EXPECT_FALSE(agent_button_b->is_side_panel_active());
+
+  // Switching directly to a second agent moves the active highlight cleanly.
+  ShowEntryAndWait(GetKey(agent_ext_b->id()));
+  WaitForSidePanelToolbarCloseButtonVisibility(false);
+  EXPECT_FALSE(agent_button_a->is_side_panel_active());
+  EXPECT_TRUE(agent_button_b->is_side_panel_active());
+
+  // Clicking the active agent toolbar button closes its side panel and clears
+  // its active state.
+  views::test::ButtonTestApi(agent_button_b)
+      .NotifyClick(ui::MouseEvent(ui::EventType::kMousePressed, gfx::Point(),
+                                  gfx::Point(), ui::EventTimeForNow(), 0, 0));
+  WaitForSidePanelClose();
+  EXPECT_FALSE(SidePanelUI::From(browser())->IsSidePanelShowing());
+  EXPECT_FALSE(agent_button_b->is_side_panel_active());
+  WaitForSidePanelToolbarCloseButtonVisibility(false);
+
+  // Switching directly from an agent extension back to a standard extension
+  // clears the agent button highlight and shows the right-side close button.
+  ShowEntryAndWait(GetKey(agent_ext_a->id()));
+  EXPECT_TRUE(agent_button_a->is_side_panel_active());
+  WaitForSidePanelToolbarCloseButtonVisibility(false);
+
+  ShowEntryAndWait(GetKey(normal_ext->id()));
+  EXPECT_FALSE(agent_button_a->is_side_panel_active());
+  WaitForSidePanelToolbarCloseButtonVisibility(true);
+  EXPECT_EQ(GetCloseSidePanelButtonIcon(), expected_right_icon);
+
+  // Unloading an agent extension while its side panel is open closes the panel
+  // cleanly without showing the right-side close button.
+  ShowEntryAndWait(GetKey(agent_ext_a->id()));
+  EXPECT_TRUE(agent_button_a->is_side_panel_active());
+  WaitForSidePanelToolbarCloseButtonVisibility(false);
+  UnloadExtension(agent_ext_a->id());
+  WaitForSidePanelClose();
+  EXPECT_FALSE(SidePanelUI::From(browser())->IsSidePanelShowing());
+  WaitForSidePanelToolbarCloseButtonVisibility(false);
+}
+
+IN_PROC_BROWSER_TEST_F(
+    AgentExtensionSidePanelViewsToolbarBrowserTest,
+    ClosingTabWithContextualAgentSidePanelClearsActiveButton) {
+  auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+  browser_view->side_panel()->DisableAnimationsForTesting();
+
+  // Open a global built-in side panel so closing the contextual tab falls back
+  // directly to a non-extension side panel.
+  const SidePanelEntry::Key reading_list_key(SidePanelEntry::Id::kReadingList);
+  ShowEntryAndWait(reading_list_key);
+
+  OpenNewForegroundTab();
+  ASSERT_TRUE(browser()->GetTabStripModel()->IsTabSelected(1));
+  const tabs::TabInterface* second_tab =
+      browser()->GetTabStripModel()->GetTabAtIndex(1);
+  ASSERT_TRUE(second_tab);
+  const int second_tab_id = GetCurrentTabId();
+
+  TestExtensionDir agent_dir;
+  agent_dir.WriteManifest(R"({
+    "name": "Contextual Agent",
+    "version": "1.0",
+    "manifest_version": 3,
+    "agent": {},
+    "permissions": ["sidePanel"]
+  })");
+  agent_dir.WriteFile(FILE_PATH_LITERAL("panel.html"),
+                      "<html><body></body></html>");
+  const Extension* agent_ext = LoadExtension(agent_dir.UnpackedPath());
+  ASSERT_TRUE(agent_ext);
+
+  agents::AgentToolbarButton* agent_button =
+      GetAgentToolbarButton(agent_ext->id());
+  ASSERT_TRUE(agent_button);
+
+  SidePanelRegistry* second_tab_registry =
+      SidePanelRegistry::GetDeprecated(second_tab->GetContents());
+  ASSERT_TRUE(second_tab_registry);
+  {
+    ExtensionSidePanelRegistryWaiter registry_waiter(second_tab_registry,
+                                                     agent_ext->id());
+    RunSetOptions(*agent_ext, second_tab_id, "panel.html", /*enabled=*/true);
+    registry_waiter.WaitForRegistration();
+  }
+
+  const SidePanelEntry::Key agent_key = GetKey(agent_ext->id());
+  SidePanelUI* const side_panel_ui = SidePanelUI::From(browser());
+  {
+    TestSidePanelEntryWaiter waiter(
+        second_tab_registry->GetEntryForKey(agent_key));
+    side_panel_ui->Show(agent_key);
+    waiter.WaitForEntryShown();
+  }
+  EXPECT_TRUE(side_panel_ui->IsSidePanelEntryShowing(agent_key));
+  EXPECT_TRUE(agent_button->is_side_panel_active());
+  WaitForSidePanelToolbarCloseButtonVisibility(false);
+
+  // Switching to Tab 0 falls back to the global built-in side panel and clears
+  // the agent toolbar button; switching back to Tab 1 restores it.
+  SidePanelRegistry* global_registry = SidePanelRegistry::From(browser());
+  ASSERT_TRUE(global_registry);
+  {
+    TestSidePanelEntryWaiter waiter(
+        global_registry->GetEntryForKey(reading_list_key));
+    browser()->GetTabStripModel()->ActivateTabAt(0);
+    waiter.WaitForEntryShown();
+  }
+  EXPECT_TRUE(side_panel_ui->IsSidePanelEntryShowing(reading_list_key));
+  EXPECT_FALSE(agent_button->is_side_panel_active());
+  WaitForSidePanelToolbarCloseButtonVisibility(false);
+
+  {
+    TestSidePanelEntryWaiter waiter(
+        second_tab_registry->GetEntryForKey(agent_key));
+    browser()->GetTabStripModel()->ActivateTabAt(1);
+    waiter.WaitForEntryShown();
+  }
+  EXPECT_TRUE(side_panel_ui->IsSidePanelEntryShowing(agent_key));
+  EXPECT_TRUE(agent_button->is_side_panel_active());
+
+  // Closing the tab while its contextual agent side panel is open closes the
+  // side panel and clears the agent toolbar button's active state.
+  browser()->GetTabStripModel()->CloseWebContentsAt(
+      1, TabCloseTypes::CLOSE_USER_GESTURE);
+  WaitForSidePanelClose();
+  EXPECT_FALSE(side_panel_ui->IsSidePanelShowing());
+  EXPECT_FALSE(agent_button->is_side_panel_active());
+  WaitForSidePanelToolbarCloseButtonVisibility(false);
+}
+
+class AgentExtensionSidePanelFeatureDisabledBrowserTest
+    : public ExtensionSidePanelBrowserTest {
+ public:
+  AgentExtensionSidePanelFeatureDisabledBrowserTest() {
+    feature_list_.InitWithFeatures(
+        /*enabled_features=*/{extensions_features::kApiAgent},
+        /*disabled_features=*/{features::kAgents});
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(AgentExtensionSidePanelFeatureDisabledBrowserTest,
+                       FallsBackToGlobalPrefWhenAgentsFeatureDisabled) {
+  auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+  SidePanel* side_panel = browser_view->side_panel();
+  side_panel->DisableAnimationsForTesting();
+
+  browser()->GetProfile()->GetPrefs()->SetBoolean(
+      prefs::kSidePanelHorizontalAlignment, true);
+
+  TestExtensionDir agent_dir;
+  agent_dir.WriteManifest(R"({
+    "name": "Agent Ext Flag Off",
+    "version": "1.0",
+    "manifest_version": 3,
+    "agent": {},
+    "permissions": ["sidePanel"],
+    "side_panel": {"default_path": "panel.html"}
+  })");
+  agent_dir.WriteFile(FILE_PATH_LITERAL("panel.html"),
+                      "<html><body></body></html>");
+  const Extension* agent_ext = LoadExtension(agent_dir.UnpackedPath());
+  ASSERT_TRUE(agent_ext);
+
+  ShowEntryAndWait(GetKey(agent_ext->id()));
+  EXPECT_EQ(side_panel->horizontal_alignment(),
+            SidePanel::HorizontalAlignment::kRight);
+
+  auto function = base::MakeRefCounted<SidePanelGetLayoutFunction>();
+  function->set_extension(agent_ext);
+  std::optional<base::Value> result =
+      api_test_utils::RunFunctionAndReturnSingleResult(function.get(), "[]",
+                                                       profile());
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->is_dict());
+  EXPECT_EQ(result->GetDict().FindStr("side"), "right");
 }
 
 }  // namespace

@@ -4,6 +4,7 @@
 
 #include "chrome/browser/actor/tools/wait_tool.h"
 
+#include "base/auto_reset.h"
 #include "base/test/test_future.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_test_util.h"
@@ -11,6 +12,7 @@
 #include "chrome/browser/actor/tools/tools_test_util.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/actor.mojom.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "testing/gmock/include/gmock/gmock.h"
@@ -34,7 +36,7 @@ class ActorWaitToolBrowserTest : public ActorToolsTest {
 };
 
 IN_PROC_BROWSER_TEST_F(ActorWaitToolBrowserTest, WaitTool) {
-  WaitTool::SetNoDelayForTesting();
+  base::AutoReset<bool> no_delay = WaitTool::SetNoDelayForTesting();
 
   const GURL url =
       embedded_https_test_server().GetURL("example.com", "/actor/blank.html");
@@ -49,25 +51,26 @@ IN_PROC_BROWSER_TEST_F(ActorWaitToolBrowserTest, WaitTool) {
 // Ensure the wait tool doesn't cause the current tab to be recorded as being
 // acted on.
 IN_PROC_BROWSER_TEST_F(ActorWaitToolBrowserTest, WaitTool_DontRecordActOnTask) {
-  WaitTool::SetNoDelayForTesting();
+  base::AutoReset<bool> no_delay = WaitTool::SetNoDelayForTesting();
 
   const GURL url =
       embedded_https_test_server().GetURL("example.com", "/actor/blank.html");
   ASSERT_TRUE(content::NavigateToURL(web_contents(), url));
-  ASSERT_TRUE(actor_task().GetTabs().empty());
+  ASSERT_TRUE(actor_task().GetActorSurfaces().empty());
 
   std::unique_ptr<ToolRequest> action = MakeWaitRequest(active_tab());
   ActResultFuture result;
   actor_task().Act(ToRequestList(action), result.GetCallback());
   ExpectOkResult(result);
 
-  EXPECT_TRUE(actor_task().GetTabs().empty());
-  EXPECT_THAT(actor_task().GetLastActedTabs(),
-              testing::ElementsAre(active_tab()->GetHandle()));
+  EXPECT_TRUE(actor_task().GetActorSurfaces().empty());
+  EXPECT_THAT(actor_task().GetLastActedActorSurfaces(),
+              testing::ElementsAre(
+                  ActorSurfaceHandle::From(active_tab()->GetHandle())));
 }
 
 IN_PROC_BROWSER_TEST_F(ActorWaitToolBrowserTest, WaitTool_BlockedByScheme) {
-  WaitTool::SetNoDelayForTesting();
+  base::AutoReset<bool> no_delay = WaitTool::SetNoDelayForTesting();
 
   // The embedded test server serves over HTTP. For a non-localhost domain like
   // "example.com", the resulting URL is "http://example.com". Tab-gating safety
@@ -82,9 +85,10 @@ IN_PROC_BROWSER_TEST_F(ActorWaitToolBrowserTest, WaitTool_BlockedByScheme) {
   actor_task().Act(ToRequestList(action), result.GetCallback());
 
   ExpectErrorResult(result, mojom::ActionResultCode::kActionsBlockedForScheme);
-  EXPECT_TRUE(actor_task().GetTabs().empty());
-  EXPECT_THAT(actor_task().GetLastActedTabs(),
-              testing::ElementsAre(active_tab()->GetHandle()));
+  EXPECT_TRUE(actor_task().GetActorSurfaces().empty());
+  EXPECT_THAT(actor_task().GetLastActedActorSurfaces(),
+              testing::ElementsAre(
+                  ActorSurfaceHandle::From(active_tab()->GetHandle())));
 }
 
 }  // namespace

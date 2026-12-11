@@ -112,6 +112,19 @@ bool ProtocolHandlerRegistry::SilentlyHandleRegisterHandlerRequest(
   return AttemptReplace(handler);
 }
 
+void ProtocolHandlerRegistry::HandleUnregisterHandlerRequest(
+    const ProtocolHandler& handler) {
+  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  // Only the owner may unregister a handler, see CanReplaceHandler().
+  const ProtocolHandler* registered_handler =
+      FindUserRegisteredHandler(handler);
+  if (!registered_handler ||
+      registered_handler->extension_id() != handler.extension_id()) {
+    return;
+  }
+  RemoveRegisteredHandler(*registered_handler, /*save=*/true);
+}
+
 void ProtocolHandlerRegistry::OnAcceptRegisterProtocolHandler(
     const ProtocolHandler& handler) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
@@ -480,22 +493,37 @@ bool ProtocolHandlerRegistry::IsHandledProtocol(std::string_view scheme) const {
   return !handler.IsEmpty() && handler.is_confirmed();
 }
 
-void ProtocolHandlerRegistry::ConfirmProtocolHandler(std::string_view scheme,
-                                                     bool save) {
+bool ProtocolHandlerRegistry::ConfirmProtocolHandler(
+    const ProtocolHandler& handler,
+    bool save) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
-  ProtocolHandler handler = GetHandlerForInternal(scheme);
-  CHECK(handler.IsValid());
-  if (handler.is_confirmed()) {
-    return;
+  // The user's decision is about `handler`, so it must not be applied to
+  // whatever handler happens to be the default now. Handlers are compared by
+  // protocol and url only, hence the owner is checked as well.
+  ProtocolHandler default_handler = GetHandlerFor(handler.protocol());
+  if (default_handler.IsEmpty() || default_handler != handler ||
+      default_handler.extension_id() != handler.extension_id() ||
+      default_handler.web_app_id() != handler.web_app_id()) {
+    return false;
   }
-  RemoveHandler(handler);
-  handler.Confirm();
-  RegisterProtocolHandler(handler, USER);
-  SetDefault(handler);
+  // The user may have been asked about the same handler more than once, e.g.
+  // in two tabs.
+  if (default_handler.is_confirmed()) {
+    return true;
+  }
+  // TODO(crbug.com/40482153): Mark the stored handler as confirmed instead of
+  // removing it and registering it again, which makes another handler the
+  // default for a moment, notifies the observers of that, registers the
+  // protocol with the OS again and saves even if `save` is false.
+  RemoveHandler(default_handler);
+  default_handler.Confirm();
+  RegisterProtocolHandler(default_handler, USER);
+  SetDefault(default_handler);
   if (save) {
     Save();
   }
   NotifyChanged();
+  return true;
 }
 
 bool ProtocolHandlerRegistry::IsProtocolHandlerConfirmed(
@@ -518,11 +546,33 @@ void ProtocolHandlerRegistry::RemoveHandler(const ProtocolHandler& handler,
     return;
   }
 
+  const ProtocolHandler* registered_handler =
+      FindUserRegisteredHandler(handler);
+  if (!registered_handler) {
+    return;
+  }
+  RemoveRegisteredHandler(*registered_handler, save);
+}
+
+const ProtocolHandler* ProtocolHandlerRegistry::FindUserRegisteredHandler(
+    const ProtocolHandler& handler) const {
+  auto handlers = user_protocol_handlers_.find(handler.protocol());
+  if (handlers == user_protocol_handlers_.end()) {
+    return nullptr;
+  }
+  auto registered_handler = std::ranges::find(handlers->second, handler);
+  return registered_handler == handlers->second.end() ? nullptr
+                                                      : &*registered_handler;
+}
+
+void ProtocolHandlerRegistry::RemoveRegisteredHandler(ProtocolHandler handler,
+                                                      bool save) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   ProtocolHandlerList& handlers = protocol_handlers_[handler.protocol()];
+  // TODO(crbug.com/593261187): Callers only pass a handler from the user's
+  // list, so `erase_success` is always true; replace it with a DCHECK.
   bool erase_success = false;
-  if (HandlerExists(handler, handlers) &&
-      HandlerExists(handler, &user_protocol_handlers_)) {
+  if (HandlerExists(handler, &user_protocol_handlers_)) {
     EraseHandler(handler, &user_protocol_handlers_);
     erase_success = true;
     if (!HandlerExists(handler, &policy_protocol_handlers_))

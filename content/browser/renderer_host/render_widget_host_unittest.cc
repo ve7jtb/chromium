@@ -61,6 +61,7 @@
 #include "content/public/common/content_features.h"
 #include "content/public/common/content_switches.h"
 #include "content/public/common/drop_data.h"
+#include "content/public/common/page_visibility_state.h"
 #include "content/public/common/url_constants.h"
 #include "content/public/test/browser_task_environment.h"
 #include "content/public/test/browser_test_utils.h"
@@ -87,6 +88,7 @@
 #include "third_party/blink/public/common/input/web_mouse_event.h"
 #include "third_party/blink/public/common/page/content_to_visible_time_request.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
+#include "third_party/blink/public/common/widget/constants.h"
 #include "third_party/blink/public/common/widget/visual_properties.h"
 #include "third_party/blink/public/mojom/drag/drag.mojom.h"
 #include "third_party/blink/public/mojom/input/input_handler.mojom-shared.h"
@@ -104,6 +106,7 @@
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/image/image.h"
+#include "ui/gfx/image/image_skia.h"
 
 #if BUILDFLAG(IS_ANDROID)
 #include "content/browser/renderer_host/render_widget_host_view_android.h"
@@ -333,6 +336,8 @@ class MockRenderViewHostDelegateView : public RenderViewHostDelegateView {
 
   int start_dragging_count() const { return start_dragging_count_; }
   const DropData& drop_data() const { return drop_data_; }
+  const gfx::ImageSkia& image() const { return image_; }
+  const gfx::Vector2d& cursor_offset() const { return cursor_offset_; }
 
   // RenderViewHostDelegateView:
   void StartDragging(
@@ -345,11 +350,15 @@ class MockRenderViewHostDelegateView : public RenderViewHostDelegateView {
       const blink::mojom::DragEventSourceInfo& event_info) override {
     ++start_dragging_count_;
     drop_data_ = drop_data;
+    image_ = image;
+    cursor_offset_ = cursor_offset;
   }
 
  private:
   int start_dragging_count_ = 0;
   DropData drop_data_;
+  gfx::ImageSkia image_;
+  gfx::Vector2d cursor_offset_;
 };
 
 // FakeRenderFrameMetadataObserver -----------------------------------------
@@ -432,6 +441,14 @@ class MockRenderWidgetHostDelegate : public RenderWidgetHostDelegate {
   // didn't send work by making sure we didn't call UnhandledKeyboardEvent().
   bool unhandled_keyboard_event_called() const {
     return unhandled_keyboard_event_called_;
+  }
+
+  void reset_unhandled_keyboard_event_called() {
+    unhandled_keyboard_event_called_ = false;
+  }
+
+  void set_page_visibility_state(PageVisibilityState state) {
+    page_visibility_state_ = state;
   }
 
   WebInputEvent::Type unhandled_keyboard_event_type() const {
@@ -633,6 +650,10 @@ class MockRenderWidgetHostDelegate : public RenderWidgetHostDelegate {
     return true;
   }
 
+  PageVisibilityState GetPageVisibilityState() const override {
+    return page_visibility_state_;
+  }
+
  private:
   bool prehandle_keyboard_event_;
   bool prehandle_keyboard_event_is_shortcut_;
@@ -644,6 +665,7 @@ class MockRenderWidgetHostDelegate : public RenderWidgetHostDelegate {
   bool unhandled_keyboard_event_called_;
   WebInputEvent::Type unhandled_keyboard_event_type_;
   bool handle_keyboard_event_result_ = true;
+  PageVisibilityState page_visibility_state_ = PageVisibilityState::kVisible;
 
   bool handle_wheel_event_;
   bool handle_wheel_event_called_;
@@ -2148,6 +2170,63 @@ TEST_F(RenderWidgetHostTest, PreHandleRawKeyDownEvent) {
             delegate_->unhandled_keyboard_event_type());
 }
 
+TEST_F(RenderWidgetHostTest, UnhandledKeyboardEventIgnoredWhenPageNotVisible) {
+  auto forward_and_get_dispatched = [this]() {
+    delegate_->reset_unhandled_keyboard_event_called();
+    SimulateKeyboardEvent(WebInputEvent::Type::kRawKeyDown);
+    return host_->mock_render_input_router()->GetAndResetDispatchedMessages();
+  };
+
+  // A delayed ack arriving after the page enters kHiddenButPainting (where
+  // RenderWidgetHostImpl::IsHidden() stays false) must not bubble up to the
+  // delegate.
+  {
+    MockWidgetInputHandler::MessageVector dispatched =
+        forward_and_get_dispatched();
+    ASSERT_EQ(1u, dispatched.size());
+    ASSERT_TRUE(dispatched[0]->ToEvent());
+
+    delegate_->set_page_visibility_state(
+        PageVisibilityState::kHiddenButPainting);
+    ASSERT_FALSE(host_->IsHidden());
+
+    dispatched[0]->ToEvent()->CallCallback(
+        blink::mojom::InputEventResultState::kNotConsumed);
+    EXPECT_FALSE(delegate_->unhandled_keyboard_event_called());
+  }
+
+  // Same when the page reports kHidden while the widget is still unhidden.
+  {
+    delegate_->set_page_visibility_state(PageVisibilityState::kVisible);
+    MockWidgetInputHandler::MessageVector dispatched =
+        forward_and_get_dispatched();
+    ASSERT_EQ(1u, dispatched.size());
+    ASSERT_TRUE(dispatched[0]->ToEvent());
+
+    delegate_->set_page_visibility_state(PageVisibilityState::kHidden);
+    ASSERT_FALSE(host_->IsHidden());
+
+    dispatched[0]->ToEvent()->CallCallback(
+        blink::mojom::InputEventResultState::kNotConsumed);
+    EXPECT_FALSE(delegate_->unhandled_keyboard_event_called());
+  }
+
+  // When the page is kVisible again, unhandled acks reach the delegate.
+  {
+    delegate_->set_page_visibility_state(PageVisibilityState::kVisible);
+    MockWidgetInputHandler::MessageVector dispatched =
+        forward_and_get_dispatched();
+    ASSERT_EQ(1u, dispatched.size());
+    ASSERT_TRUE(dispatched[0]->ToEvent());
+
+    dispatched[0]->ToEvent()->CallCallback(
+        blink::mojom::InputEventResultState::kNotConsumed);
+    EXPECT_TRUE(delegate_->unhandled_keyboard_event_called());
+    EXPECT_EQ(WebInputEvent::Type::kRawKeyDown,
+              delegate_->unhandled_keyboard_event_type());
+  }
+}
+
 TEST_F(RenderWidgetHostTest,
        DismissUnboundedSurfaceOnHandledKeyboardShortcuts) {
   // Pre-handled kRawKeyDown and kKeyDown dismiss; kKeyUp does not.
@@ -3398,6 +3477,14 @@ class RenderWidgetHostDragTest : public RenderViewHostImplTestHarness {
         blink::mojom::DragEventSourceInfo::New());
   }
 
+  void StartDragWithImage(const SkBitmap& bitmap,
+                          const gfx::Vector2d& cursor_offset) {
+    GetRenderWidgetHost()->StartDragging(
+        *main_test_rfh(), blink::mojom::DragData::New(),
+        blink::kDragOperationEvery, bitmap, cursor_offset, gfx::Rect(),
+        blink::mojom::DragEventSourceInfo::New());
+  }
+
   RenderWidgetHostImpl* GetRenderWidgetHost() {
     return static_cast<RenderWidgetHostImpl*>(
         main_test_rfh()->GetRenderWidgetHost());
@@ -3418,6 +3505,14 @@ class RenderWidgetHostDragTest : public RenderViewHostImplTestHarness {
   }
 
   const DropData& drop_data() const { return mock_delegate_view_.drop_data(); }
+
+  const gfx::ImageSkia& drag_image() const {
+    return mock_delegate_view_.image();
+  }
+
+  const gfx::Vector2d& drag_image_cursor_offset() const {
+    return mock_delegate_view_.cursor_offset();
+  }
 
  private:
   DragTestContentBrowserClient drag_browser_client_;
@@ -3669,6 +3764,49 @@ TEST_F(RenderWidgetHostDragTest, JsFileDragWithSourceUrlProducesBinaryItem) {
   }
   EXPECT_EQ(binary_items, 1);
   EXPECT_TRUE(image_accessible);
+}
+
+// The platform draws drag images outside of the web contents too, so drag
+// images from the renderer are cropped to a maximum size, and the cursor
+// offset is clamped so that the pointer stays within the image. See
+// crbug.com/582885948.
+TEST_F(RenderWidgetHostDragTest, DragImageAndCursorOffsetAreClamped) {
+  // Pixels and DIP are the same at this scale.
+  ASSERT_EQ(1.f, GetRenderWidgetHost()->GetView()->GetDeviceScaleFactor());
+
+  // An oversized image keeps only its top-left region, and an offset that puts
+  // the image away from the pointer is clamped to the cropped image.
+  SkBitmap large_bitmap;
+  large_bitmap.allocN32Pixels(1400, 700);
+  large_bitmap.eraseColor(SK_ColorRED);
+  large_bitmap.erase(SK_ColorGREEN,
+                     SkIRect::MakeWH(blink::kMaxDragImageSize.width(),
+                                     blink::kMaxDragImageSize.height()));
+  StartDragWithImage(large_bitmap, gfx::Vector2d(700, -500));
+  EXPECT_EQ(blink::kMaxDragImageSize, drag_image().size());
+  EXPECT_EQ(SK_ColorGREEN, drag_image().bitmap()->getColor(
+                               blink::kMaxDragImageSize.width() - 1,
+                               blink::kMaxDragImageSize.height() - 1));
+  EXPECT_EQ(gfx::Vector2d(blink::kMaxDragImageSize.width(), 0),
+            drag_image_cursor_offset());
+
+  StartDragWithImage(large_bitmap, gfx::Vector2d(-300, 2000));
+  EXPECT_EQ(blink::kMaxDragImageSize, drag_image().size());
+  EXPECT_EQ(gfx::Vector2d(0, blink::kMaxDragImageSize.height()),
+            drag_image_cursor_offset());
+
+  // A smaller image is left alone, and so is an offset within it.
+  SkBitmap small_bitmap;
+  small_bitmap.allocN32Pixels(100, 80);
+  small_bitmap.eraseColor(SK_ColorBLUE);
+  StartDragWithImage(small_bitmap, gfx::Vector2d(30, 20));
+  EXPECT_EQ(gfx::Size(100, 80), drag_image().size());
+  EXPECT_EQ(gfx::Vector2d(30, 20), drag_image_cursor_offset());
+
+  // An offset outside of a smaller image is clamped to that image.
+  StartDragWithImage(small_bitmap, gfx::Vector2d(-50, 500));
+  EXPECT_EQ(gfx::Size(100, 80), drag_image().size());
+  EXPECT_EQ(gfx::Vector2d(0, 80), drag_image_cursor_offset());
 }
 
 // Hiding the RenderWidgetHostImpl instance via a call to WasHidden should

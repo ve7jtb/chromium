@@ -7,6 +7,8 @@
 #include <stddef.h>
 
 #include <string>
+#include <string_view>
+#include <utility>
 #include <variant>
 
 #include "base/base_paths.h"
@@ -173,6 +175,7 @@
 #include <stdio.h>
 #include <unistd.h>
 
+#include "base/linux_util.h"
 #include "base/nix/scoped_xdg_activation_token_injector.h"
 #include "base/posix/safe_strerror.h"
 #endif
@@ -903,6 +906,14 @@ bool IsHangWatcherCrashReportingEnabled() {
   return canary_dev_beta || base::ShouldRecordSubsampledMetric(0.01);
 }
 
+#if !defined(BUILDING_CHROME_RENDERER)
+bool ShouldUseLocalMemoryForPersistentHistograms(
+    const content::ContentMainDelegate::InvokedInBrowserProcess&
+        invoked_in_browser) {
+  return !EXPENSIVE_TEST_LOGIC_IS_ON() && invoked_in_browser.is_running_test;
+}
+#endif  // !defined(BUILDING_CHROME_RENDERER)
+
 }  // namespace
 
 #if BUILDFLAG(IS_ANDROID)
@@ -1002,10 +1013,14 @@ std::optional<int> ChromeMainDelegate::PostEarlyInitialization(
   // Schedule the cleanup of persistent histogram files. These tasks must only
   // be scheduled in the main browser after taking the process singleton. They
   // cannot be scheduled immediately after InstantiatePersistentHistograms()
-  // because ThreadPool is not ready at that time yet.
-  base::FilePath metrics_dir;
-  if (base::PathService::Get(chrome::DIR_USER_DATA, &metrics_dir)) {
-    PersistentHistogramsCleanup(metrics_dir);
+  // because ThreadPool is not ready at that time yet. Skip when using
+  // local-memory histogram storage in fast test builds to avoid creating unused
+  // spare .pma files.
+  if (!ShouldUseLocalMemoryForPersistentHistograms(*invoked_in_browser)) {
+    base::FilePath metrics_dir;
+    if (base::PathService::Get(chrome::DIR_USER_DATA, &metrics_dir)) {
+      PersistentHistogramsCleanup(metrics_dir);
+    }
   }
 
   // Chrome disallows cookies by default. All code paths that want to use
@@ -1024,8 +1039,7 @@ std::optional<int> ChromeMainDelegate::PostEarlyInitialization(
 #endif
 
   ChromeFeatureListCreator* chrome_feature_list_creator =
-      chrome_content_browser_client_->startup_data()
-          ->chrome_feature_list_creator();
+      ChromeFeatureListCreator::GetInstance();
 
   if (DidPerformEarlyInitialization()) {
 #if BUILDFLAG(IS_ANDROID)
@@ -1065,7 +1079,9 @@ std::optional<int> ChromeMainDelegate::PostEarlyInitialization(
   // Initializes the resource bundle and determines the locale.
   std::string actual_locale = LoadLocalState(
       chrome_feature_list_creator, invoked_in_browser->is_running_test);
-  chrome_feature_list_creator->SetApplicationLocale(actual_locale);
+  chrome_feature_list_creator->EnsureLocaleEquals(actual_locale);
+  chrome_content_browser_client_->startup_data()->set_actual_locale(
+      std::move(actual_locale));
 
 #if BUILDFLAG(CHROME_FOR_TESTING)
   // Exit early if Chrome for Testing configuration is specified but cannot be
@@ -1137,13 +1153,10 @@ ChromeMainDelegate::CreateVariationsIdsProvider() {
 #else   // defined(BUILDING_CHROME_RENDERER)
   // At the time this method is called, the global browser instance is not yet
   // created. This means the `NetworkTimeTracker` is still owned by the
-  // 'ChromeFeatureListCreator', which is within the `startup_data` held by the
-  // `ChromeContentBrowserClient`. Once the global browser instance is
-  // created, it will take over ownership of the NetworkTimeTracker.
+  // `ChromeFeatureListCreator` singleton. Once the global browser instance is
+  // created, it will take over ownership of the `NetworkTimeTracker`.
 
-  return chrome_content_browser_client_->startup_data()
-      ->chrome_feature_list_creator()
-      ->CreateVariationsIdsProvider();
+  return ChromeFeatureListCreator::GetInstance()->CreateVariationsIdsProvider();
 #endif  // defined(BUILDING_CHROME_RENDERER)
 }
 
@@ -1600,12 +1613,14 @@ void ChromeMainDelegate::InitMacCrashReporter(
   const bool initial_client =
       browser_process || install_from_dmg_relauncher_process;
 
-  crash_reporter::InitializeCrashpad(initial_client, process_type);
+  if (!command_line.HasSwitch(switches::kDisableCrashpadForTesting)) {
+    crash_reporter::InitializeCrashpad(initial_client, process_type);
 
-  if (!browser_process) {
-    std::string metrics_client_id =
-        command_line.GetSwitchValueASCII(switches::kMetricsClientID);
-    crash_keys::SetMetricsClientIdFromGUID(metrics_client_id);
+    if (!browser_process) {
+      std::string metrics_client_id =
+          command_line.GetSwitchValueASCII(switches::kMetricsClientID);
+      crash_keys::SetMetricsClientIdFromGUID(metrics_client_id);
+    }
   }
 
   // Mac Chrome is packaged with a main app bundle and a helper app bundle.
@@ -1697,10 +1712,8 @@ void ChromeMainDelegate::PreSandboxStartup() {
 #endif
 
 #if BUILDFLAG(IS_WIN)
-  // TODO(zturner): Throbber icons and cursors are still stored in chrome.dll,
-  // this can be killed once those are merged into resources.pak. See
-  // BrowserFrameViewWin::InitThrobberIcons(), https://crbug.com/41104393 and
-  // https://crbug.com/40748911.
+  // TODO(zturner): Cursors are still stored in chrome.dll. This can be removed
+  // once they are merged into resources.pak. See https://crbug.com/40748911.
   ui::SetResourcesDataDLL(CURRENT_MODULE());
 #endif
 
@@ -1825,6 +1838,15 @@ void ChromeMainDelegate::PreSandboxStartup() {
         v8::TryHandleWebAssemblyTrapPosix);
 #endif  // BUILDFLAG(IS_ANDROID)
   }
+#if BUILDFLAG(IS_LINUX)
+  else if (process_type.empty() &&
+           command_line.HasSwitch(switches::kDisableCrashpadForTesting)) {
+    // Populate the Linux distro cache while blocking I/O is still allowed,
+    // matching what Crashpad initialization normally does so UI-thread callers
+    // like ObsoleteSystem::IsObsoleteNowOrSoon() do not hit blocking DCHECKs.
+    base::GetLinuxDistro();
+  }
+#endif  // BUILDFLAG(IS_LINUX)
 #endif  // BUILDFLAG(IS_POSIX) && !BUILDFLAG(IS_MAC)
 
 #if BUILDFLAG(IS_ANDROID)
@@ -1854,7 +1876,12 @@ void ChromeMainDelegate::PreSandboxStartup() {
 #endif  // BUILDFLAG(IS_OZONE) && !defined(BUILDING_CHROME_RENDERER)
 }
 
-void ChromeMainDelegate::SandboxInitialized(const std::string& process_type) {
+void ChromeMainDelegate::SandboxInitialized(InvokedIn invoked_in) {
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_WIN)
+  const std::string process_type =
+      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+          switches::kProcessType);
+#endif
   // Note: If you are adding a new process type below, be sure to adjust the
   // AdjustLinuxOOMScore function too.
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
@@ -1870,9 +1897,11 @@ void ChromeMainDelegate::SandboxInitialized(const std::string& process_type) {
   // ensure metrics collection coverage. Note: this is done before field trial
   // initialization, so the values of `kPersistentHistogramsFeature` and
   // `kPersistentHistogramsStorage` will not be used. Persist histograms to a
-  // memory-mapped file.
+  // memory-mapped file, except in fast test builds where local memory is used.
 #if !defined(BUILDING_CHROME_RENDERER)
-  if (process_type.empty() && !headless::IsHeadlessMode()) {
+  const InvokedInBrowserProcess* invoked_in_browser =
+      std::get_if<InvokedInBrowserProcess>(&invoked_in);
+  if (invoked_in_browser && !headless::IsHeadlessMode()) {
     base::FilePath metrics_dir;
     if (base::PathService::Get(chrome::DIR_USER_DATA, &metrics_dir)) {
 #if BUILDFLAG(IS_ANDROID)
@@ -1882,10 +1911,13 @@ void ChromeMainDelegate::SandboxInitialized(const std::string& process_type) {
           EnrollClient();
 #endif
 
-      InstantiatePersistentHistograms(
-          metrics_dir,
-          /*persistent_histograms_enabled=*/true,
-          /*storage=*/kPersistentHistogramStorageMappedFile);
+      const std::string_view storage =
+          ShouldUseLocalMemoryForPersistentHistograms(*invoked_in_browser)
+              ? kPersistentHistogramStorageLocalMemory
+              : kPersistentHistogramStorageMappedFile;
+      InstantiatePersistentHistograms(metrics_dir,
+                                      /*persistent_histograms_enabled=*/true,
+                                      storage);
     } else {
       DUMP_WILL_BE_NOTREACHED();
     }
@@ -1941,9 +1973,6 @@ void ChromeMainDelegate::ProcessExiting(const std::string& process_type) {
 #endif  // BUILDFLAG(ENABLE_PROCESS_SINGLETON)
 #endif  // !defined(BUILDING_CHROME_RENDERER)
 
-  if (SubprocessNeedsResourceBundle(process_type)) {
-    ui::ResourceBundle::CleanupSharedInstance();
-  }
 #if !BUILDFLAG(IS_ANDROID)
   logging::CleanupChromeLogging();
 #else
@@ -1972,11 +2001,13 @@ void ChromeMainDelegate::ZygoteForked() {
   // this up for the browser process in a different manner.
   const base::CommandLine* command_line =
       base::CommandLine::ForCurrentProcess();
-  std::string process_type =
-      command_line->GetSwitchValueASCII(switches::kProcessType);
-  crash_reporter::InitializeCrashpad(false, process_type);
-  crash_reporter::SetFirstChanceExceptionHandler(
-      v8::TryHandleWebAssemblyTrapPosix);
+  if (!command_line->HasSwitch(switches::kDisableCrashpadForTesting)) {
+    std::string process_type =
+        command_line->GetSwitchValueASCII(switches::kProcessType);
+    crash_reporter::InitializeCrashpad(false, process_type);
+    crash_reporter::SetFirstChanceExceptionHandler(
+        v8::TryHandleWebAssemblyTrapPosix);
+  }
 
   // Reset the command line for the newly spawned process.
   crash_keys::SetCrashKeysFromCommandLine(*command_line);

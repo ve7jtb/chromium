@@ -197,6 +197,33 @@ bool IsBlockingEvent(const blink::WebInputEvent& web_input_event) {
          blink::WebInputEvent::DispatchType::kBlocking;
 }
 
+bool IsScrollUseCase(UseCase use_case) {
+  return use_case == UseCase::kCompositorGesture ||
+         use_case == UseCase::kMainThreadGesture ||
+         use_case == UseCase::kSynchronizedGesture;
+}
+
+std::optional<MainThreadSchedulerImpl::SchedulingSettings::
+                  CrossOriginScrollThrottlingSettings>
+MakeCrossOriginScrollThrottlingSettings() {
+  if (!base::FeatureList::IsEnabled(kThrottleCrossOriginFrameTasksOnScroll)) {
+    return std::nullopt;
+  }
+  const int wake_up_interval_millis =
+      kCrossOriginFrameScrollThrottledWakeUpIntervalMillis.Get();
+  if (wake_up_interval_millis <= 0) {
+    return std::nullopt;
+  }
+  return MainThreadSchedulerImpl::SchedulingSettings::
+      CrossOriginScrollThrottlingSettings{
+          .wake_up_interval = base::Milliseconds(wake_up_interval_millis),
+          .skip_user_activated =
+              kThrottleCrossOriginFrameTasksOnScrollSkipUserActivated.Get(),
+          .skip_large_frames =
+              kThrottleCrossOriginFrameTasksOnScrollSkipLargeFrames.Get(),
+      };
+}
+
 perfetto::StaticString InputEventStateToString(
     WidgetScheduler::InputEventState input_event_state) {
   switch (input_event_state) {
@@ -427,14 +454,11 @@ MainThreadSchedulerImpl::~MainThreadSchedulerImpl() {
 }
 
 void MainThreadSchedulerImpl::MaybeUpdateThreadTypeLease() {
-  // Boost the main thread priority to kPresentation for performance, except:
-  // 1. (under kLowerPriorityForCompositorGestures) During compositor gestures
-  // (to avoid contending with the compositor).
-  // 2. When default thread type is explicitly requested (e.g. by WebRTC being
-  // in use).
-  if ((base::FeatureList::IsEnabled(kLowerPriorityForCompositorGestures) &&
-       main_thread_only().current_use_case == UseCase::kCompositorGesture) ||
-      default_thread_type_usage_count_ > 0) {
+  // Boost the main thread priority to kPresentation for performance, except
+  // (under kLowerPriorityForCompositorGestures) during compositor gestures (to
+  // avoid contending with the compositor).
+  if (base::FeatureList::IsEnabled(kLowerPriorityForCompositorGestures) &&
+      main_thread_only().current_use_case == UseCase::kCompositorGesture) {
     raise_thread_type_lease_ = std::nullopt;
   } else if (!raise_thread_type_lease_) {
     raise_thread_type_lease_.emplace(base::ThreadType::kPresentation);
@@ -648,7 +672,9 @@ MainThreadSchedulerImpl::SchedulingSettings::SchedulingSettings()
           base::FeatureList::IsEnabled(features::kDeferRendererTasksAfterInput)
               ? std::optional<features::TaskDeferralPolicy>(
                     features::kTaskDeferralPolicyParam.Get())
-              : std::nullopt) {}
+              : std::nullopt),
+      cross_origin_scroll_throttling_settings(
+          MakeCrossOriginScrollThrottlingSettings()) {}
 
 MainThreadSchedulerImpl::AnyThread::~AnyThread() = default;
 
@@ -1717,6 +1743,9 @@ void MainThreadSchedulerImpl::UpdatePolicyLocked(UpdateType update_type) {
   Policy old_policy = main_thread_only().current_policy;
   main_thread_only().current_policy = new_policy;
 
+  const bool local_scroll_changed = IsScrollUseCase(old_policy.use_case) !=
+                                    IsScrollUseCase(new_policy.use_case);
+
   UpdateStateForAllTaskQueues(old_policy);
 
   if (are_all_pages_frozen) {
@@ -1731,16 +1760,19 @@ void MainThreadSchedulerImpl::UpdatePolicyLocked(UpdateType update_type) {
 
   MaybeUpdateThreadTypeLease();
 
+  if (local_scroll_changed &&
+      scheduling_settings_.cross_origin_scroll_throttling_settings) {
+    UpdatePagePoliciesForScroll();
+  }
 }
 
-void MainThreadSchedulerImpl::IncreaseDefaultThreadTypeUsageCount() {
-  default_thread_type_usage_count_++;
-  MaybeUpdateThreadTypeLease();
-}
-
-void MainThreadSchedulerImpl::DecreaseDefaultThreadTypeUsageCount() {
-  default_thread_type_usage_count_--;
-  MaybeUpdateThreadTypeLease();
+void MainThreadSchedulerImpl::UpdatePagePoliciesForScroll() {
+  if (helper_.IsShutdown()) {
+    return;
+  }
+  for (PageSchedulerImpl* page_scheduler : main_thread_only().page_schedulers) {
+    page_scheduler->OnScrollStateChanged();
+  }
 }
 
 bool MainThreadSchedulerImpl::ComputeIsInputHandlingFromPerformanceScenario(
@@ -2737,6 +2769,10 @@ bool MainThreadSchedulerImpl::ShouldUpdateTaskQueuePriorities(
 
 UseCase MainThreadSchedulerImpl::current_use_case() const {
   return main_thread_only().current_use_case;
+}
+
+bool MainThreadSchedulerImpl::IsLocalScrollInProgress() const {
+  return IsScrollUseCase(main_thread_only().current_use_case);
 }
 
 const MainThreadSchedulerImpl::SchedulingSettings&

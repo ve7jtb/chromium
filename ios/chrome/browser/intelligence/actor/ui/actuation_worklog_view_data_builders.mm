@@ -104,9 +104,8 @@ ActuationHeaderContent* MinimizedHeaderContent(
     case actor::ActorTaskState::kFinished:
       return ContentWithStatus(IDS_IOS_ACTOR_HEADER_TASK_DONE, task_title,
                                primary_item);
-    // `kCancelled` is meant to only represent user cancellations. Other stop
-    // reasons are expected to map to `kFinished` or `kFailed` once
-    // crbug.com/532978481 is fixed.
+    // `kCancelled` covers stops without a completion or failure outcome, e.g.
+    // by the user.
     case actor::ActorTaskState::kCancelled:
       return ContentWithStatus(IDS_IOS_ACTOR_HEADER_TASK_STOPPED, task_title,
                                primary_item);
@@ -236,4 +235,22 @@ ActuationWorklogItem* ActuationWorklogItemForTaskEnded() {
                                IDS_IOS_ACTOR_WORKLOG_TASK_ENDED)
                   subtitle:nil
                       icon:SymbolWithPointSize(SymbolStopFill, kIconSize)];
+}
+
+ActuationWorklogItem* ActuationWorklogItemForTaskDone() {
+  return [ActuationWorklogItem
+      labeledItemWithTitle:l10n_util::GetNSString(
+                               IDS_IOS_ACTOR_WORKLOG_TASK_DONE)
+                  subtitle:nil
+                      icon:SymbolWithPointSize(SymbolCheckmark, kIconSize)];
+}
+
+ActuationWorklogItem* ActuationWorklogItemForTaskFailed(NSString* explanation) {
+  CHECK(explanation.length);
+  return [ActuationWorklogItem
+      labeledItemWithTitle:l10n_util::GetNSString(
+                               IDS_IOS_ACTOR_WORKLOG_TASK_FAILED_TITLE)
+                  subtitle:explanation
+                      icon:SymbolWithPointSize(SymbolExclamationMark,
+                                               kIconSize)];
 }

@@ -6,9 +6,14 @@
 
 #import <stddef.h>
 
+#import <memory>
+#import <optional>
 #import <string>
+#import <vector>
 
 #import "base/apple/bundle_locations.h"
+#import "base/functional/callback_helpers.h"
+#import "base/json/json_writer.h"
 #import "base/strings/sys_string_conversions.h"
 #import "base/strings/utf_string_conversions.h"
 #import "base/test/ios/wait_util.h"
@@ -53,6 +58,7 @@
 #import "testing/gtest_mac.h"
 #import "third_party/ocmock/OCMock/OCMock.h"
 #import "third_party/ocmock/gtest_support.h"
+#import "url/gurl.h"
 #import "url/origin.h"
 
 NS_ASSUME_NONNULL_BEGIN
@@ -172,7 +178,41 @@ class PasswordFormHelperTest : public AutofillTestWithWebState {
                               /*request_url=*/std::nullopt, url::Origin());
   }
 
+  // Configures `fake_web_state` and returns a fake main frame at
+  // `kFakeFrameUrl` for testing async JS callbacks.
+  std::unique_ptr<web::FakeWebFrame> SetUpFakeWebStateAndMainFrame(
+      web::FakeWebState& fake_web_state) {
+    password_manager::PasswordManagerJavaScriptFeature* feature =
+        password_manager::PasswordManagerJavaScriptFeature::GetInstance();
+    web::test::OverrideJavaScriptFeatures(GetBrowserState(), {feature});
+
+    fake_web_state.SetBrowserState(GetBrowserState());
+    fake_web_state.SetContentIsHTML(true);
+    fake_web_state.SetCurrentURL(GURL(kFakeFrameUrl));
+
+    std::unique_ptr<web::FakeWebFrame> main_frame =
+        web::FakeWebFrame::CreateMainWebFrame(
+            url::Origin::Create(GURL(kFakeFrameUrl)));
+    main_frame->set_browser_state(GetBrowserState());
+    main_frame->set_url(GURL(kFakeFrameUrl));
+    return main_frame;
+  }
+
+  // Returns a valid form dictionary matching `kFakeFrameUrl` and `frame_id`.
+  base::DictValue ValidFakeFormDict(const std::string& frame_id) {
+    return base::DictValue()
+        .Set("name", "test_form")
+        .Set("origin", kFakeFrameUrl)
+        .Set("renderer_id", "1")
+        .Set("fields", base::ListValue().Append(
+                           base::DictValue()
+                               .Set("name", "test_field")
+                               .Set("form_control_type", "password")))
+        .Set("host_frame", frame_id);
+  }
+
  protected:
+  static constexpr char kFakeFrameUrl[] = "https://example.com/";
   // PasswordFormHelper for testing.
   PasswordFormHelper* helper_;
   password_manager::MockPasswordManager password_manager_;
@@ -387,6 +427,54 @@ TEST_F(PasswordFormHelperTest, FillPasswordFormWithFillData_Success) {
   test_recorder.ExpectEntryMetric(entries[0], "FillingSuccess", true);
 }
 
+// Tests that filling password forms succeeds and skips updating password
+// manager user-input state when the driver factory has been removed.
+TEST_F(PasswordFormHelperTest,
+       FillPasswordFormWithFillData_MissingDriverFactory) {
+  LoadHtml(@"<form><input id='u1' type='text' name='un1'>"
+            "<input id='p1' type='password' name='pw1'></form>");
+
+  ASSERT_TRUE(SetUpUniqueIDs());
+  const std::string base_url = BaseUrl();
+  FormRendererId form_id(1);
+  FieldRendererId username_field_id(2);
+  FieldRendererId password_field_id(3);
+  FillData fill_data;
+  SetFillData(base_url, form_id.value(), username_field_id.value(),
+              "john.doe@gmail.com", password_field_id.value(), "super!secret",
+              &fill_data);
+
+  web::WebFrame* frame = GetMainFrame();
+  IOSPasswordManagerDriverFactory::RemoveFromWebState(web_state());
+  EXPECT_CALL(password_manager_, UpdateStateOnUserInput).Times(0);
+
+  __block bool called = false;
+  __block bool succeeded = false;
+  [helper_ fillPasswordFormWithFillData:fill_data
+                                inFrame:frame
+                       triggeredOnField:username_field_id
+                      triggerSubmission:NO
+                      completionHandler:^(BOOL success) {
+                        called = true;
+                        succeeded = success;
+                      }];
+
+  ASSERT_TRUE(WaitUntilConditionOrTimeout(kWaitForJSCompletionTimeout, ^{
+    return called;
+  }));
+  EXPECT_TRUE(succeeded);
+
+  id result = ExecuteJavaScript(kInputFieldValueVerificationScript);
+  EXPECT_NSEQ(@"u1=john.doe@gmail.com;p1=super!secret;", result);
+
+  autofill::FieldDataManager* field_data_manager =
+      autofill::FieldDataManagerFactoryIOS::FromWebFrame(frame);
+  EXPECT_TRUE(
+      field_data_manager->WasAutofilledOnUserTrigger(username_field_id));
+  EXPECT_TRUE(
+      field_data_manager->WasAutofilledOnUserTrigger(password_field_id));
+}
+
 // Tests that filling password form data can succeeds while not filling
 // anything.
 TEST_F(PasswordFormHelperTest, FillPasswordFormWithFillData_Success_NoFill) {
@@ -522,8 +610,9 @@ TEST_F(PasswordFormHelperTest, FillPasswordFormWithFillData_Failure) {
 // the user selects a filling suggestion on password field.
 TEST_F(PasswordFormHelperTest,
        FillPasswordIntoForm_UserTypedUsername_FillFromPassword) {
-  LoadHtml(@"<form><input id='u1' type='text' name='un1'>"
-            "<input id='p1' type='password' name='pw1'></form>");
+  LoadHtml(
+      @"<form><input id='u1' type='text' name='un1'>"
+       "<input id='p1' type='password' name='pw1'></form>");
 
   ASSERT_TRUE(SetUpUniqueIDs());
 
@@ -604,8 +693,9 @@ TEST_F(PasswordFormHelperTest,
 // the user selects a filling suggestion on usernmae field.
 TEST_F(PasswordFormHelperTest,
        FillPasswordIntoForm_UserTypedUsername_FillFromUsername) {
-  LoadHtml(@"<form><input id='u1' type='text' name='un1'>"
-            "<input id='p1' type='password' name='pw1'></form>");
+  LoadHtml(
+      @"<form><input id='u1' type='text' name='un1'>"
+       "<input id='p1' type='password' name='pw1'></form>");
   ASSERT_TRUE(SetUpUniqueIDs());
 
   const std::string base_url = BaseUrl();
@@ -872,6 +962,137 @@ TEST_F(PasswordFormHelperTest, FillUsernameAndPassword_TriggerSubmission) {
       << "\nLast call: " << last_call;
 }
 
+// Tests generated password filling and `FieldDataManager` updates across
+// fillable and skipped DOM field configurations.
+TEST_F(PasswordFormHelperTest, FillPasswordFormWithGeneratedPassword) {
+  struct TestCase {
+    NSString* html;
+    bool expect_success;
+    NSString* expected_dom_values;
+    bool expect_new_recorded;
+    bool expect_confirm_recorded;
+  };
+  const TestCase kTestCases[] = {
+      // Both fields are editable password inputs.
+      {@"<form><input id='p1' type='password' name='pw1'>"
+        "<input id='p2' type='password' name='pw2'></form>",
+       /*expect_success=*/true, @"p1=generated_pw;p2=generated_pw;",
+       /*expect_new_recorded=*/true, /*expect_confirm_recorded=*/true},
+      // Confirmation field is skipped; only new password is recorded.
+      {@"<form><input id='p1' type='password' name='pw1'>"
+        "<input id='p2' type='text' name='pw2'></form>",
+       /*expect_success=*/true, @"p1=generated_pw;",
+       /*expect_new_recorded=*/true, /*expect_confirm_recorded=*/false},
+      // New password field is rejected; neither field is filled or recorded.
+      {@"<form><input id='p1' type='text' name='pw1'>"
+        "<input id='p2' type='password' name='pw2'></form>",
+       /*expect_success=*/false, @"",
+       /*expect_new_recorded=*/false, /*expect_confirm_recorded=*/false},
+  };
+
+  const FieldRendererId new_password_id(2);
+  const FieldRendererId confirm_password_id(3);
+  for (const TestCase& test_case : kTestCases) {
+    SCOPED_TRACE(base::SysNSStringToUTF8(test_case.html));
+    LoadHtml(test_case.html);
+    ASSERT_TRUE(SetUpUniqueIDs());
+
+    web::WebFrame* frame = GetMainFrame();
+    autofill::FieldDataManager* field_data_manager =
+        autofill::FieldDataManagerFactoryIOS::FromWebFrame(frame);
+    field_data_manager->ClearData();
+
+    __block bool called = false;
+    __block bool succeeded = false;
+    [helper_ fillPasswordForm:FormRendererId(1)
+                          inFrame:frame
+            newPasswordIdentifier:new_password_id
+        confirmPasswordIdentifier:confirm_password_id
+                generatedPassword:@"generated_pw"
+                completionHandler:^(BOOL success) {
+                  called = true;
+                  succeeded = success;
+                }];
+    ASSERT_TRUE(WaitUntilConditionOrTimeout(kWaitForJSCompletionTimeout, ^{
+      return called;
+    }));
+
+    EXPECT_EQ(test_case.expect_success, succeeded);
+    EXPECT_NSEQ(test_case.expected_dom_values,
+                ExecuteJavaScript(kInputFieldValueVerificationScript));
+    EXPECT_EQ(test_case.expect_new_recorded,
+              field_data_manager->WasAutofilledOnUserTrigger(new_password_id));
+    EXPECT_EQ(
+        test_case.expect_confirm_recorded,
+        field_data_manager->WasAutofilledOnUserTrigger(confirm_password_id));
+    if (test_case.expect_new_recorded) {
+      EXPECT_EQ(u"generated_pw",
+                field_data_manager->GetUserInput(new_password_id));
+    } else {
+      EXPECT_FALSE(field_data_manager->HasFieldData(new_password_id));
+    }
+    if (test_case.expect_confirm_recorded) {
+      EXPECT_EQ(u"generated_pw",
+                field_data_manager->GetUserInput(confirm_password_id));
+    } else {
+      EXPECT_FALSE(field_data_manager->HasFieldData(confirm_password_id));
+    }
+  }
+}
+
+// Tests that malformed or null JS results for generated password filling fail
+// cleanly without updating `FieldDataManager`.
+TEST_F(PasswordFormHelperTest,
+       FillPasswordFormWithGeneratedPassword_MalformedFillResult) {
+  web::test::OverrideJavaScriptFeatures(
+      GetBrowserState(),
+      {password_manager::PasswordManagerJavaScriptFeature::GetInstance()});
+
+  std::vector<std::optional<base::Value>> invalid_results;
+  invalid_results.emplace_back(
+      base::Value(base::DictValue().Set("didFillConfirmPassword", true)));
+  invalid_results.emplace_back(
+      base::Value(base::DictValue().Set("didFillNewPassword", true)));
+  invalid_results.emplace_back(
+      base::Value(base::DictValue()
+                      .Set("didFillNewPassword", false)
+                      .Set("didFillConfirmPassword", true)));
+  invalid_results.emplace_back(base::Value("string-result"));
+  invalid_results.push_back(std::nullopt);
+
+  auto fake_frame = web::FakeWebFrame::CreateMainWebFrame(
+      url::Origin::Create(GURL("https://example.com/")));
+  fake_frame->set_browser_state(GetBrowserState());
+
+  const FieldRendererId new_password_id(2);
+  const FieldRendererId confirm_password_id(3);
+  autofill::FieldDataManager* field_data_manager =
+      autofill::FieldDataManagerFactoryIOS::FromWebFrame(fake_frame.get());
+
+  for (std::optional<base::Value>& js_result : invalid_results) {
+    SCOPED_TRACE(js_result ? js_result->DebugString() : "nullptr");
+    fake_frame->AddJsResultForFunctionCall(
+        js_result ? &*js_result : nullptr,
+        "passwords.fillPasswordFormWithGeneratedPassword");
+    base::test::TestFuture<bool> future;
+    auto* future_ptr = &future;
+    [helper_ fillPasswordForm:FormRendererId(1)
+                          inFrame:fake_frame.get()
+            newPasswordIdentifier:new_password_id
+        confirmPasswordIdentifier:confirm_password_id
+                generatedPassword:@"generated_pw"
+                completionHandler:^(BOOL success) {
+                  future_ptr->SetValue(success);
+                }];
+    EXPECT_FALSE(future.Get());
+    fake_frame->AddJsResultForFunctionCall(
+        nullptr, "passwords.fillPasswordFormWithGeneratedPassword");
+  }
+
+  EXPECT_FALSE(field_data_manager->HasFieldData(new_password_id));
+  EXPECT_FALSE(field_data_manager->HasFieldData(confirm_password_id));
+}
+
 // Tests that extractPasswordFormData extracts wanted form on page with mutiple
 // forms.
 TEST_F(PasswordFormHelperTest, ExtractPasswordFormData) {
@@ -1087,6 +1308,190 @@ TEST_F(PasswordFormHelperTest, HandleFormSubmittedMessage_NoUserInteraction) {
   EXPECT_EQ(HandleSubmittedFormStatus::kRejectedNoUserInteraction, status);
 
   EXPECT_OCMOCK_VERIFY(delegate);
+}
+
+// Tests that `findPasswordFormsInFrame:` invokes its completion handler with an
+// empty vector when given a null frame.
+TEST_F(PasswordFormHelperTest, FindPasswordFormsInFrame_NullFrame) {
+  LoadHtml(@"<p>");
+  ASSERT_TRUE(web_state()->GetLastCommittedURLIfTrusted().has_value());
+
+  web::WebFrame* null_frame = nullptr;
+  base::test::TestFuture<const std::vector<FormData>&> future;
+  [helper_
+      findPasswordFormsInFrame:null_frame
+             completionHandler:base::CallbackToBlock(future.GetCallback())];
+  EXPECT_TRUE(future.IsReady());
+  EXPECT_TRUE(future.Get().empty());
+}
+
+// Tests that `findPasswordFormsInFrame:` tolerates a nil completion handler on
+// both early-return and async JS completion paths.
+TEST_F(PasswordFormHelperTest, FindPasswordFormsInFrame_NilCompletionHandler) {
+  web::FakeWebState fake_web_state;
+  std::unique_ptr<web::FakeWebFrame> main_frame =
+      SetUpFakeWebStateAndMainFrame(fake_web_state);
+  ASSERT_TRUE(fake_web_state.GetLastCommittedURLIfTrusted().has_value());
+
+  base::ListValue forms_list;
+  forms_list.Append(ValidFakeFormDict(main_frame->GetFrameId()));
+  std::optional<std::string> forms_json = base::WriteJson(forms_list);
+  ASSERT_TRUE(forms_json.has_value());
+  base::Value js_result(*forms_json);
+  main_frame->AddJsResultForFunctionCall(&js_result,
+                                         "passwords.findPasswordForms");
+
+  PasswordFormHelper* helper =
+      [[PasswordFormHelper alloc] initWithWebState:&fake_web_state];
+
+  web::WebFrame* null_frame = nullptr;
+  [helper findPasswordFormsInFrame:null_frame completionHandler:nil];
+  [helper findPasswordFormsInFrame:main_frame.get() completionHandler:nil];
+  WaitForBackgroundTasks();
+}
+
+// Tests that `extractPasswordFormData:` invokes its completion handler with
+// `found=NO` when given a null frame.
+TEST_F(PasswordFormHelperTest, ExtractPasswordFormData_NullFrame) {
+  LoadHtml(@"<p>");
+  ASSERT_TRUE(web_state()->GetLastCommittedURLIfTrusted().has_value());
+
+  web::WebFrame* null_frame = nullptr;
+  base::test::TestFuture<BOOL, const FormData&> future;
+  [helper_ extractPasswordFormData:FormRendererId(1)
+                           inFrame:null_frame
+                 completionHandler:base::CallbackToBlock(future.GetCallback())];
+  EXPECT_TRUE(future.IsReady());
+  EXPECT_FALSE(future.Get<0>());
+}
+
+// Tests that `updateFieldDataOnUserInput:` returns early when given a null
+// frame.
+TEST_F(PasswordFormHelperTest, UpdateFieldDataOnUserInput_NullFrame) {
+  web::WebFrame* null_frame = nullptr;
+  [helper_ updateFieldDataOnUserInput:FieldRendererId(1)
+                              inFrame:null_frame
+                           inputValue:@"typed_value"];
+}
+
+// Tests that `findPasswordFormsInFrame:` extracts forms when the frame stays
+// alive and returns an empty vector if the frame is destroyed while the JS call
+// is pending.
+TEST_F(PasswordFormHelperTest,
+       FindPasswordFormsInFrame_FrameDestroyedDuringPendingCall) {
+  web::FakeWebState fake_web_state;
+  std::unique_ptr<web::FakeWebFrame> main_frame =
+      SetUpFakeWebStateAndMainFrame(fake_web_state);
+
+  base::ListValue forms_list;
+  forms_list.Append(ValidFakeFormDict(main_frame->GetFrameId()));
+  std::optional<std::string> forms_json = base::WriteJson(forms_list);
+  ASSERT_TRUE(forms_json.has_value());
+  base::Value js_result(*forms_json);
+  main_frame->AddJsResultForFunctionCall(&js_result,
+                                         "passwords.findPasswordForms");
+
+  PasswordFormHelper* helper =
+      [[PasswordFormHelper alloc] initWithWebState:&fake_web_state];
+
+  // Verify the fake payload parses when the frame remains alive.
+  base::test::TestFuture<const std::vector<FormData>&> alive_future;
+  [helper findPasswordFormsInFrame:main_frame.get()
+                 completionHandler:base::CallbackToBlock(
+                                       alive_future.GetCallback())];
+  ASSERT_EQ(1u, alive_future.Get().size());
+  EXPECT_EQ(u"test_form", alive_future.Get()[0].name());
+
+  // Destroy the frame before the posted JS callback executes.
+  base::test::TestFuture<const std::vector<FormData>&> destroyed_future;
+  [helper findPasswordFormsInFrame:main_frame.get()
+                 completionHandler:base::CallbackToBlock(
+                                       destroyed_future.GetCallback())];
+  ASSERT_FALSE(destroyed_future.IsReady());
+  main_frame.reset();
+
+  EXPECT_TRUE(destroyed_future.Get().empty());
+}
+
+// Tests that `extractPasswordFormData:` extracts form data when the frame stays
+// alive and returns `found=NO` if the frame is destroyed while the JS call is
+// pending.
+TEST_F(PasswordFormHelperTest,
+       ExtractPasswordFormData_FrameDestroyedDuringPendingCall) {
+  web::FakeWebState fake_web_state;
+  std::unique_ptr<web::FakeWebFrame> main_frame =
+      SetUpFakeWebStateAndMainFrame(fake_web_state);
+
+  std::optional<std::string> form_json =
+      base::WriteJson(ValidFakeFormDict(main_frame->GetFrameId()));
+  ASSERT_TRUE(form_json.has_value());
+  base::Value js_result(*form_json);
+  main_frame->AddJsResultForFunctionCall(
+      &js_result, "passwords.getPasswordFormDataAsString");
+
+  PasswordFormHelper* helper =
+      [[PasswordFormHelper alloc] initWithWebState:&fake_web_state];
+
+  // Verify the fake payload parses when the frame remains alive.
+  base::test::TestFuture<BOOL, const FormData&> alive_future;
+  [helper extractPasswordFormData:FormRendererId(1)
+                          inFrame:main_frame.get()
+                completionHandler:base::CallbackToBlock(
+                                      alive_future.GetCallback())];
+  ASSERT_TRUE(alive_future.Get<0>());
+  EXPECT_EQ(u"test_form", alive_future.Get<1>().name());
+
+  // Destroy the frame before the posted JS callback executes.
+  base::test::TestFuture<BOOL, const FormData&> destroyed_future;
+  [helper extractPasswordFormData:FormRendererId(1)
+                          inFrame:main_frame.get()
+                completionHandler:base::CallbackToBlock(
+                                      destroyed_future.GetCallback())];
+  ASSERT_FALSE(destroyed_future.IsReady());
+  main_frame.reset();
+
+  EXPECT_FALSE(destroyed_future.Get<0>());
+}
+
+// Tests that `findPasswordFormsInFrame:` skips frame access and returns an
+// empty vector when the JS call completes with a null result.
+TEST_F(PasswordFormHelperTest, FindPasswordFormsInFrame_NullJsResult) {
+  web::FakeWebState fake_web_state;
+  std::unique_ptr<web::FakeWebFrame> main_frame =
+      SetUpFakeWebStateAndMainFrame(fake_web_state);
+  main_frame->AddJsResultForFunctionCall(nullptr,
+                                         "passwords.findPasswordForms");
+
+  PasswordFormHelper* helper =
+      [[PasswordFormHelper alloc] initWithWebState:&fake_web_state];
+
+  base::test::TestFuture<const std::vector<FormData>&> future;
+  [helper findPasswordFormsInFrame:main_frame.get()
+                 completionHandler:base::CallbackToBlock(future.GetCallback())];
+  EXPECT_TRUE(future.Get().empty());
+  EXPECT_EQ(nullptr, autofill::FieldDataManagerHolderIOS::FromWebFrame(
+                         main_frame.get()));
+}
+
+// Tests that `extractPasswordFormData:` skips frame access and returns
+// `found=NO` when the JS call completes with a null result.
+TEST_F(PasswordFormHelperTest, ExtractPasswordFormData_NullJsResult) {
+  web::FakeWebState fake_web_state;
+  std::unique_ptr<web::FakeWebFrame> main_frame =
+      SetUpFakeWebStateAndMainFrame(fake_web_state);
+  main_frame->AddJsResultForFunctionCall(
+      nullptr, "passwords.getPasswordFormDataAsString");
+
+  PasswordFormHelper* helper =
+      [[PasswordFormHelper alloc] initWithWebState:&fake_web_state];
+
+  base::test::TestFuture<BOOL, const FormData&> future;
+  [helper extractPasswordFormData:FormRendererId(1)
+                          inFrame:main_frame.get()
+                completionHandler:base::CallbackToBlock(future.GetCallback())];
+  EXPECT_FALSE(future.Get<0>());
+  EXPECT_EQ(nullptr, autofill::FieldDataManagerHolderIOS::FromWebFrame(
+                         main_frame.get()));
 }
 
 }  // namespace

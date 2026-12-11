@@ -968,9 +968,6 @@ std::string GetDesktopFileContentsForCommandImpl(
 
   std::string output_buffer = GetFileContents(key_file);
 
-  base::ReplaceSubstringsAfterOffset(&output_buffer, 0, "@@URI_SCHEME@@",
-                                     shell_integration::GetDirectLaunchUrlScheme());
-
   g_key_file_free(key_file);
   return output_buffer;
 #else
@@ -1194,7 +1191,9 @@ std::u16string GetApplicationNameForScheme(const GURL& url) {
 
   // Inside Flatpak or Snap sandboxes, host scheme handlers are opened through
   // the OpenURI portal and are not visible to xdg-settings/xdg-mime inside the
-  // container. Also keep the xdg-open fallback when the lookup tools themselves
+  // container. Return the xdg-open fallback here; DefaultSchemeClientWorker
+  // refines it asynchronously via OpenURI.SchemeSupported (v5+) on the UI
+  // thread. Also keep the xdg-open fallback when the lookup tools themselves
   // could not run.
   if (base::nix::GetAppSandbox() != base::nix::AppSandbox::kNone ||
       lookup.status ==

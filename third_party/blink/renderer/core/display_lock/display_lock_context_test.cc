@@ -1743,10 +1743,8 @@ TEST_F(DisplayLockContextTest, AncestorAllowedTouchAction) {
   CommitElement(*locked_element, false);
   UnlockImmediate(locked_element->GetDisplayLockContext());
 
-  if (RuntimeEnabledFeatures::ClearDisplayLockPrePaintFlagsEnabled()) {
-    EXPECT_FALSE(
-        IsContextDirtyForPrePaint(locked_object->GetDisplayLockContext()));
-  }
+  EXPECT_FALSE(
+      IsContextDirtyForPrePaint(locked_object->GetDisplayLockContext()));
   EXPECT_TRUE(locked_object->ShouldCheckForPaintInvalidation());
 
   EXPECT_FALSE(EffectiveAllowedTouchActionChanged(*ancestor_object));
@@ -2026,10 +2024,6 @@ TEST_F(DisplayLockContextTest, AncestorWheelEventHandler) {
   CommitElement(*locked_element, false);
   UnlockImmediate(locked_element->GetDisplayLockContext());
 
-  if (RuntimeEnabledFeatures::ClearDisplayLockPrePaintFlagsEnabled()) {
-    EXPECT_FALSE(
-        IsContextDirtyForPrePaint(locked_object->GetDisplayLockContext()));
-  }
   EXPECT_FALSE(
       IsContextDirtyForPrePaint(locked_object->GetDisplayLockContext()));
   EXPECT_TRUE(locked_object->ShouldCheckForPaintInvalidation());
@@ -5637,7 +5631,7 @@ TEST_F(DisplayLockContextTest,
   slot_host->GetShadowRoot()->AppendChild(
       GetDocument().CreateRawElement(html_names::kSlotTag));
   {
-    SlotAssignmentRecalcForbiddenScope forbid(GetDocument());
+    SlotAssignmentRecalcForbiddenScope forbid;
     GetDocument().AddToTopLayer(pop);
   }
   ASSERT_FALSE(SubtreeHasTopLayerElement(lock->GetDisplayLockContext()));
@@ -5666,7 +5660,7 @@ TEST_F(DisplayLockContextTest,
   UpdateAllLifecyclePhasesForTest();
 
   pop->setAttribute(html_names::kSlotAttr, AtomicString("other"));
-  SlotAssignmentRecalcForbiddenScope forbid(GetDocument());
+  SlotAssignmentRecalcForbiddenScope forbid;
   GetDocument()
       .GetDisplayLockDocumentState()
       .UpdateTopLayerElementAncestorLocks();
@@ -5708,7 +5702,7 @@ TEST_F(DisplayLockContextTest,
   child->SetInlineStyleProperty(CSSPropertyID::kColor, "green");
   pop->setAttribute(html_names::kSlotAttr, AtomicString("locked"));
   {
-    SlotAssignmentRecalcForbiddenScope forbid(GetDocument());
+    SlotAssignmentRecalcForbiddenScope forbid;
     GetDocument().AddToTopLayer(pop);
   }
   ASSERT_FALSE(SubtreeHasTopLayerElement(lock->GetDisplayLockContext()));
@@ -6482,6 +6476,588 @@ TEST_F(DisplayLockContextTest, MoveBeforePreservesLockedElement) {
   parent2->moveBefore(lock, nullptr, ASSERT_NO_EXCEPTION);
   UpdateAllLifecyclePhasesForTest();
   EXPECT_TRUE(lock->GetDisplayLockContext()->IsLocked());
+}
+
+TEST_F(DisplayLockContextTest, ForceUnlockPreservesRequestedState) {
+  ResizeAndFocus();
+  SetHtmlInnerHTML(R"HTML(
+    <style>
+      #target {
+        display: inline;
+        content-visibility: hidden;
+      }
+      #target.block {
+        display: block;
+      }
+    </style>
+    <div id="target"><span id="child">text</span></div>
+  )HTML");
+
+  auto* target = GetDocument().getElementById(AtomicString("target"));
+  auto* child = GetDocument().getElementById(AtomicString("child"));
+  auto* context = target->GetDisplayLockContext();
+  ASSERT_TRUE(context);
+  EXPECT_FALSE(context->IsLocked());
+  EXPECT_TRUE(context->IsForceUnlocked());
+  EXPECT_EQ(context->GetState(), EContentVisibility::kHidden);
+  EXPECT_FALSE(target->GetComputedStyle()->SkipsContents());
+  EXPECT_TRUE(child->GetComputedStyle());
+
+  // Becoming eligible clears force-unlock, locks, and sets `SkipsContents`.
+  target->classList().Add(AtomicString("block"));
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_TRUE(context->IsLocked());
+  EXPECT_FALSE(context->IsForceUnlocked());
+  EXPECT_EQ(context->GetState(), EContentVisibility::kHidden);
+  EXPECT_TRUE(target->GetComputedStyle()->SkipsContents());
+
+  // Becoming ineligible again sets force-unlock while preserving `state_`, and
+  // switching to `content-visibility: visible` clears force-unlock.
+  target->classList().Remove(AtomicString("block"));
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_FALSE(context->IsLocked());
+  EXPECT_TRUE(context->IsForceUnlocked());
+  EXPECT_EQ(context->GetState(), EContentVisibility::kHidden);
+  EXPECT_FALSE(target->GetComputedStyle()->SkipsContents());
+
+  target->SetInlineStyleProperty(CSSPropertyID::kContentVisibility, "visible");
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_FALSE(context->IsLocked());
+  EXPECT_FALSE(context->IsForceUnlocked());
+  EXPECT_EQ(context->GetState(), EContentVisibility::kVisible);
+}
+
+TEST_F(DisplayLockContextTest, MoveBeforeUpdatesFocusDisplayLockState) {
+  ResizeAndFocus();
+  SetHtmlInnerHTML(R"HTML(
+    <style>
+      .spacer { height: 5000px; }
+      #lock { content-visibility: auto; }
+    </style>
+    <div id="outside"><button id="btn">click</button></div>
+    <div class="spacer"></div>
+    <div id="lock"><div id="inner">inner</div></div>
+  )HTML");
+  UpdateAllLifecyclePhasesForTest();
+  UpdateAllLifecyclePhasesForTest();
+
+  auto* outside = GetDocument().getElementById(AtomicString("outside"));
+  auto* btn =
+      DynamicTo<HTMLElement>(GetDocument().getElementById(AtomicString("btn")));
+  auto* lock = GetDocument().getElementById(AtomicString("lock"));
+  ASSERT_TRUE(outside && btn && lock);
+  auto* context = lock->GetDisplayLockContext();
+  ASSERT_TRUE(context && context->IsLocked());
+
+  btn->Focus();
+  ASSERT_EQ(GetDocument().FocusedElement(), btn);
+
+  lock->moveBefore(btn, nullptr, ASSERT_NO_EXCEPTION);
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_FALSE(context->IsLocked());
+  EXPECT_EQ(GetDocument().FocusedElement(), btn);
+
+  outside->moveBefore(btn, nullptr, ASSERT_NO_EXCEPTION);
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_TRUE(context->IsLocked());
+
+  lock->moveBefore(btn, nullptr, ASSERT_NO_EXCEPTION);
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_FALSE(context->IsLocked());
+
+  outside->moveBefore(btn, nullptr, ASSERT_NO_EXCEPTION);
+  btn->blur();
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_TRUE(context->IsLocked());
+}
+
+TEST_F(DisplayLockContextTest,
+       SlotReassignmentAndUnslottingUpdateFocusDisplayLockState) {
+  ResizeAndFocus();
+  GetDocument().body()->SetHTMLUnsafeWithoutTrustedTypes(R"HTML(
+    <div id="host">
+      <template shadowrootmode="open">
+        <style>
+          .spacer { height: 5000px; }
+          #lock { content-visibility: auto; }
+        </style>
+        <slot name="open"></slot>
+        <div style="display: none"><slot name="hidden"></slot></div>
+        <div class="spacer"></div>
+        <div id="lock"><slot name="locked"></slot></div>
+      </template>
+      <button id="btn" slot="open">click</button>
+    </div>
+  )HTML");
+  UpdateAllLifecyclePhasesForTest();
+  UpdateAllLifecyclePhasesForTest();
+
+  auto* host = GetDocument().getElementById(AtomicString("host"));
+  auto* btn =
+      DynamicTo<HTMLElement>(GetDocument().getElementById(AtomicString("btn")));
+  ASSERT_TRUE(host && host->GetShadowRoot() && btn);
+  auto* lock = host->GetShadowRoot()->getElementById(AtomicString("lock"));
+  ASSERT_TRUE(lock);
+  auto* context = lock->GetDisplayLockContext();
+  ASSERT_TRUE(context && context->IsLocked());
+
+  btn->Focus();
+  ASSERT_EQ(GetDocument().FocusedElement(), btn);
+
+  // Reassigning a focused element into a locked slot unlocks the ancestor lock.
+  btn->setAttribute(html_names::kSlotAttr, AtomicString("locked"));
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_FALSE(context->IsLocked());
+  EXPECT_EQ(GetDocument().FocusedElement(), btn);
+
+  // Reassigning it back out locks the ancestor again.
+  btn->setAttribute(html_names::kSlotAttr, AtomicString("open"));
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_TRUE(context->IsLocked());
+
+  // Unslotting a focused element also locks the old ancestor.
+  btn->setAttribute(html_names::kSlotAttr, AtomicString("locked"));
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_FALSE(context->IsLocked());
+
+  btn->removeAttribute(html_names::kSlotAttr);
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_TRUE(context->IsLocked());
+
+  // Unslotting and clearing focus before the next lifecycle must still lock
+  // the old ancestor even though focused_element_ is cleared before slot
+  // recalc.
+  btn->setAttribute(html_names::kSlotAttr, AtomicString("open"));
+  UpdateAllLifecyclePhasesForTest();
+  btn->Focus();
+  ASSERT_EQ(GetDocument().FocusedElement(), btn);
+  btn->setAttribute(html_names::kSlotAttr, AtomicString("locked"));
+  UpdateAllLifecyclePhasesForTest();
+  ASSERT_FALSE(context->IsLocked());
+
+  btn->removeAttribute(html_names::kSlotAttr);
+  GetDocument().ClearFocusedElement();
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_TRUE(context->IsLocked());
+
+  // Moving to a display:none slot and clearing focus before the next lifecycle
+  // must also lock the old ancestor.
+  btn->setAttribute(html_names::kSlotAttr, AtomicString("open"));
+  UpdateAllLifecyclePhasesForTest();
+  btn->Focus();
+  ASSERT_EQ(GetDocument().FocusedElement(), btn);
+  btn->setAttribute(html_names::kSlotAttr, AtomicString("locked"));
+  UpdateAllLifecyclePhasesForTest();
+  ASSERT_FALSE(context->IsLocked());
+
+  btn->setAttribute(html_names::kSlotAttr, AtomicString("hidden"));
+  GetDocument().ClearFocusedElement();
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_TRUE(context->IsLocked());
+}
+
+TEST_F(DisplayLockContextTest,
+       ForcedUpdateSucceedsWhenMoveBeforeLocksFocusDisplayLock) {
+  ResizeAndFocus();
+  SetHtmlInnerHTML(R"HTML(
+    <style>
+      .spacer { height: 5000px; }
+      #lock { content-visibility: auto; }
+      #inner { color: rgb(0, 0, 0); height: 10px; }
+    </style>
+    <div id="outside"><button id="btn">click</button></div>
+    <div class="spacer"></div>
+    <div id="lock"><div id="inner">inner</div></div>
+  )HTML");
+  UpdateAllLifecyclePhasesForTest();
+  UpdateAllLifecyclePhasesForTest();
+
+  auto* outside = GetDocument().getElementById(AtomicString("outside"));
+  auto* btn =
+      DynamicTo<HTMLElement>(GetDocument().getElementById(AtomicString("btn")));
+  auto* lock = GetDocument().getElementById(AtomicString("lock"));
+  auto* inner = DynamicTo<HTMLElement>(
+      GetDocument().getElementById(AtomicString("inner")));
+  ASSERT_TRUE(outside && btn && lock && inner);
+  auto* context = lock->GetDisplayLockContext();
+  ASSERT_TRUE(context && context->IsLocked());
+
+  // Focus `btn` inside `#lock` so `#lock` unlocks and there are no locked
+  // display locks in the document.
+  btn->Focus();
+  lock->moveBefore(btn, nullptr, ASSERT_NO_EXCEPTION);
+  UpdateAllLifecyclePhasesForTest();
+  ASSERT_FALSE(context->IsLocked());
+  ASSERT_EQ(
+      GetDocument().GetDisplayLockDocumentState().LockedDisplayLockCount(), 0);
+
+  // Move `btn` out of `#lock` and mutate `#inner` before the next lifecycle,
+  // then trigger a forced style/layout update on `#inner`. `#lock` locks
+  // synchronously during the update, so it must still be forced for `#inner`.
+  outside->moveBefore(btn, nullptr, ASSERT_NO_EXCEPTION);
+  inner->SetInlineStyleProperty(CSSPropertyID::kColor, "rgb(0, 128, 0)");
+  inner->SetInlineStyleProperty(CSSPropertyID::kHeight, "123px");
+  GetDocument().UpdateStyleAndLayoutForNode(inner, DocumentUpdateReason::kTest);
+
+  EXPECT_TRUE(context->IsLocked());
+  EXPECT_FALSE(inner->NeedsStyleRecalc());
+  ASSERT_TRUE(inner->GetComputedStyle());
+  EXPECT_EQ(
+      inner->GetComputedStyle()->VisitedDependentColor(GetCSSPropertyColor()),
+      Color(0, 128, 0));
+  ASSERT_TRUE(inner->GetLayoutBox());
+  EXPECT_EQ(inner->GetLayoutBox()->StitchedSize().height, LayoutUnit(123));
+}
+
+TEST_F(DisplayLockContextTest,
+       FocusedDisplayLockBookkeepingAcrossUnlockAndRelock) {
+  ResizeAndFocus();
+  SetHtmlInnerHTML(R"HTML(
+    <style>
+      .spacer { height: 5000px; }
+      #lock { content-visibility: auto; }
+    </style>
+    <div id="outside"><button id="btn">click</button></div>
+    <div class="spacer"></div>
+    <div id="lock"><div id="inner">inner</div></div>
+  )HTML");
+  UpdateAllLifecyclePhasesForTest();
+  UpdateAllLifecyclePhasesForTest();
+
+  auto& state = GetDocument().GetDisplayLockDocumentState();
+  auto* outside = GetDocument().getElementById(AtomicString("outside"));
+  auto* btn =
+      DynamicTo<HTMLElement>(GetDocument().getElementById(AtomicString("btn")));
+  auto* lock = DynamicTo<HTMLElement>(
+      GetDocument().getElementById(AtomicString("lock")));
+  ASSERT_TRUE(outside && btn && lock);
+  auto* context = lock->GetDisplayLockContext();
+  ASSERT_TRUE(context && context->IsLocked());
+  EXPECT_EQ(state.FocusedDisplayLockCount(), 0);
+
+  btn->Focus();
+  lock->moveBefore(btn, nullptr, ASSERT_NO_EXCEPTION);
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_FALSE(context->IsLocked());
+  EXPECT_TRUE(context->SubtreeHasFocus());
+  EXPECT_EQ(state.FocusedDisplayLockCount(), 1);
+
+  // Switching to content-visibility: visible keeps the context tracked while
+  // focus remains in its subtree, and clears it once focus moves out.
+  lock->SetInlineStyleProperty(CSSPropertyID::kContentVisibility, "visible");
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_FALSE(context->IsLocked());
+  EXPECT_TRUE(context->SubtreeHasFocus());
+  EXPECT_EQ(state.FocusedDisplayLockCount(), 1);
+
+  outside->moveBefore(btn, nullptr, ASSERT_NO_EXCEPTION);
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_FALSE(context->SubtreeHasFocus());
+  EXPECT_EQ(state.FocusedDisplayLockCount(), 0);
+
+  // Switching back to content-visibility: auto off-screen must lock again.
+  lock->RemoveInlineStyleProperty(CSSPropertyID::kContentVisibility);
+  UpdateAllLifecyclePhasesForTest();
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_TRUE(context->IsLocked());
+  EXPECT_EQ(state.FocusedDisplayLockCount(), 0);
+}
+
+TEST_F(DisplayLockContextTest,
+       FocusedDisplayLockBookkeepingOnDisconnectAdoptAndGC) {
+  ResizeAndFocus();
+  GetDocument().body()->SetHTMLUnsafeWithoutTrustedTypes(R"HTML(
+    <div id="host">
+      <template shadowrootmode="open">
+        <style>
+          .spacer { height: 5000px; }
+          #lock { content-visibility: auto; }
+        </style>
+        <div class="spacer"></div>
+        <div id="lock"><slot></slot></div>
+      </template>
+      <button id="btn">click</button>
+    </div>
+  )HTML");
+  UpdateAllLifecyclePhasesForTest();
+  UpdateAllLifecyclePhasesForTest();
+
+  auto& state = GetDocument().GetDisplayLockDocumentState();
+  auto* host = GetDocument().getElementById(AtomicString("host"));
+  auto* btn =
+      DynamicTo<HTMLElement>(GetDocument().getElementById(AtomicString("btn")));
+  ASSERT_TRUE(host && host->GetShadowRoot() && btn);
+  auto* lock = host->GetShadowRoot()->getElementById(AtomicString("lock"));
+  ASSERT_TRUE(lock);
+  WeakPersistent<DisplayLockContext> weak_context =
+      lock->GetDisplayLockContext();
+  ASSERT_TRUE(weak_context);
+
+  btn->Focus();
+  UpdateAllLifecyclePhasesForTest();
+  ASSERT_EQ(GetDocument().FocusedElement(), btn);
+  EXPECT_TRUE(weak_context->SubtreeHasFocus());
+  EXPECT_EQ(state.FocusedDisplayLockCount(), 1);
+
+  // Disconnecting the shadow-tree lock while the light-DOM button stays
+  // focused immediately clears focus tracking on the disconnected context.
+  lock->remove();
+  EXPECT_EQ(GetDocument().FocusedElement(), btn);
+  EXPECT_FALSE(weak_context->SubtreeHasFocus());
+  EXPECT_EQ(state.FocusedDisplayLockCount(), 0);
+
+  // Adopting into another document transfers bookkeeping cleanly.
+  Persistent<Document> other_document =
+      Document::CreateForTest(*GetDocument().GetExecutionContext());
+  other_document->adoptNode(lock, ASSERT_NO_EXCEPTION);
+  EXPECT_EQ(state.DisplayLockCount(), 0);
+  EXPECT_EQ(state.FocusedDisplayLockCount(), 0);
+  EXPECT_EQ(other_document->GetDisplayLockDocumentState().DisplayLockCount(),
+            1);
+  EXPECT_EQ(
+      other_document->GetDisplayLockDocumentState().FocusedDisplayLockCount(),
+      0);
+
+  // Recalculate slot assignments (clearing the shadow root's stale slot list
+  // entry referencing `lock`'s `<slot>` child) and drain pending state-change
+  // tasks so Oilpan can collect `lock` and its DisplayLockContext and clear the
+  // weak sets.
+  UpdateAllLifecyclePhasesForTest();
+  test::RunPendingTasks();
+  host = nullptr;
+  btn = nullptr;
+  lock = nullptr;
+  ThreadState::Current()->CollectAllGarbageForTesting(
+      ThreadState::StackState::kNoHeapPointers);
+  EXPECT_FALSE(weak_context);
+  EXPECT_EQ(GetDocument().GetDisplayLockDocumentState().DisplayLockCount(), 0);
+  EXPECT_EQ(
+      GetDocument().GetDisplayLockDocumentState().FocusedDisplayLockCount(), 0);
+  EXPECT_EQ(other_document->GetDisplayLockDocumentState().DisplayLockCount(),
+            0);
+  EXPECT_EQ(
+      other_document->GetDisplayLockDocumentState().FocusedDisplayLockCount(),
+      0);
+}
+
+TEST_F(DisplayLockContextTest,
+       DirtyChildUnderLockedRelayoutBoundaryDoesNotScheduleSubtreeLayout) {
+  ResizeAndFocus();
+  SetHtmlInnerHTML(R"HTML(
+    <style>
+      #locked {
+        content-visibility: hidden;
+        position: relative;
+        width: 100px;
+        height: 100px;
+      }
+      #oof {
+        position: absolute;
+      }
+    </style>
+    <div id="locked">
+      text
+      <div id="oof">a</div>
+    </div>
+  )HTML");
+  UpdateAllLifecyclePhasesForTest();
+
+  auto* locked = GetDocument().getElementById(AtomicString("locked"));
+  auto* oof =
+      DynamicTo<HTMLElement>(GetDocument().getElementById(AtomicString("oof")));
+  ASSERT_TRUE(locked && oof);
+  ASSERT_TRUE(locked->GetDisplayLockContext()->IsLocked());
+
+  // Force layout so #oof has a LayoutObject and #locked is a relayout boundary.
+  oof->offsetWidthForBinding();
+  ASSERT_TRUE(locked->GetLayoutObject()->IsRelayoutBoundary());
+  ASSERT_FALSE(GetDocument().View()->NeedsLayout());
+
+  // Dirtying a descendant inside the locked subtree marks #locked as needing
+  // simplified layout without scheduling #locked as a subtree layout root.
+  To<Text>(oof->firstChild())->setData("aaaa");
+  EXPECT_TRUE(locked->GetLayoutObject()->NeedsSimplifiedLayoutOnly());
+  EXPECT_FALSE(GetDocument().View()->NeedsLayout());
+  EXPECT_FALSE(GetDocument().View()->HasSubtreeLayoutRoots());
+
+  // Running a lifecycle update while still locked must leave #locked intact,
+  // and unlocking must lay out the dirty OOF child cleanly.
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_TRUE(locked->GetLayoutObject()->NeedsSimplifiedLayoutOnly());
+
+  locked->SetInlineStyleProperty(CSSPropertyID::kContentVisibility, "visible");
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_FALSE(locked->GetLayoutObject()->NeedsLayout());
+}
+
+TEST_F(DisplayLockContextTest,
+       DirtyLockedElementDirectlyDoesNotPropagateToAncestors) {
+  ResizeAndFocus();
+  SetHtmlInnerHTML(R"HTML(
+    <style>
+      #locked {
+        content-visibility: hidden;
+        width: 100px;
+        height: 100px;
+      }
+    </style>
+    <div id="parent">
+      <div id="locked">text</div>
+    </div>
+  )HTML");
+  UpdateAllLifecyclePhasesForTest();
+
+  auto* parent = GetDocument().getElementById(AtomicString("parent"));
+  auto* locked = GetDocument().getElementById(AtomicString("locked"));
+  ASSERT_TRUE(parent && locked);
+  ASSERT_TRUE(locked->GetDisplayLockContext()->IsLocked());
+  ASSERT_FALSE(parent->GetLayoutObject()->NeedsLayout());
+  ASSERT_FALSE(GetDocument().View()->NeedsLayout());
+
+  locked->GetLayoutObject()->SetChildNeedsLayout();
+  EXPECT_TRUE(locked->GetLayoutObject()->ChildNeedsFullLayout());
+  EXPECT_FALSE(parent->GetLayoutObject()->NeedsLayout());
+  EXPECT_FALSE(GetDocument().View()->NeedsLayout());
+}
+
+// Regression test for crbug.com/591883275.
+TEST_F(DisplayLockContextTest,
+       BackdropTopLayerChangeDuringStyleRecalcDoesNotUnlockUnrelatedLock) {
+  ResizeAndFocus();
+  GetDocument().body()->SetHTMLUnsafeWithoutTrustedTypes(R"HTML(
+    <style>
+      .spacer { height: 5000px; }
+      #lock { content-visibility: auto; }
+      #dlg::backdrop { background: red; }
+      .hide-backdrop #dlg::backdrop { display: none; }
+    </style>
+    <dialog id="dlg">dialog</dialog>
+    <div id="host"><template shadowrootmode="open"><slot name="a"></slot></template></div>
+    <div class="spacer"></div>
+    <div id="lock"><div id="pop" popover>popover</div></div>
+  )HTML");
+  UpdateAllLifecyclePhasesForTest();
+  UpdateAllLifecyclePhasesForTest();
+
+  auto* dlg = DynamicTo<HTMLDialogElement>(
+      GetDocument().getElementById(AtomicString("dlg")));
+  auto* host = GetDocument().getElementById(AtomicString("host"));
+  auto* lock = GetDocument().getElementById(AtomicString("lock"));
+  auto* pop =
+      DynamicTo<HTMLElement>(GetDocument().getElementById(AtomicString("pop")));
+  ASSERT_TRUE(dlg && host && lock && pop);
+  auto* context = lock->GetDisplayLockContext();
+  ASSERT_TRUE(context);
+  EXPECT_TRUE(context->IsLocked());
+
+  // Open #dlg so its ::backdrop is in the top layer.
+  dlg->showModal(ASSERT_NO_EXCEPTION);
+  UpdateAllLifecyclePhasesForTest();
+  auto* backdrop = dlg->GetPseudoElement(kPseudoIdBackdrop);
+  ASSERT_TRUE(backdrop);
+  EXPECT_TRUE(backdrop->IsInTopLayer());
+
+  // Dirty slot assignment with a new text node (so node-move tracking does not
+  // run `UpdateTopLayerElementAncestorLocks()` before style recalc) and add
+  // #pop to the top layer while slot recalc is forbidden, deferring #lock's
+  // top-layer check while keeping #lock locked.
+  host->appendChild(GetDocument().createTextNode("x"));
+  EXPECT_TRUE(GetDocument().IsSlotAssignmentDirty());
+  {
+    SlotAssignmentRecalcForbiddenScope forbid_slot_recalc;
+    GetDocument().AddToTopLayer(pop);
+  }
+  EXPECT_TRUE(context->IsLocked());
+
+  // Disposing #dlg's ::backdrop during style recalc must not call `Unlock()`
+  // on #lock mid-recalc.
+  GetDocument().body()->classList().Add(AtomicString("hide-backdrop"));
+  GetDocument().UpdateStyleAndLayoutTree();
+  EXPECT_FALSE(dlg->GetPseudoElement(kPseudoIdBackdrop));
+  EXPECT_TRUE(context->IsLocked());
+
+  // The next lifecycle update runs the deferred top-layer check and cleanly
+  // unlocks #lock.
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_FALSE(context->IsLocked());
+}
+
+// Regression test for crbug.com/591883275.
+TEST_F(DisplayLockContextTest,
+       ClosingModalDialogWithBackdropRelocksAutoAncestor) {
+  ResizeAndFocus();
+  SetHtmlInnerHTML(R"HTML(
+    <style>
+      .spacer { height: 5000px; }
+      #lock { content-visibility: auto; }
+      #dlg::backdrop { background: red; }
+    </style>
+    <div class="spacer"></div>
+    <div id="lock"><dialog id="dlg">dialog</dialog></div>
+  )HTML");
+  UpdateAllLifecyclePhasesForTest();
+  UpdateAllLifecyclePhasesForTest();
+
+  auto* lock = GetDocument().getElementById(AtomicString("lock"));
+  auto* dlg = DynamicTo<HTMLDialogElement>(
+      GetDocument().getElementById(AtomicString("dlg")));
+  ASSERT_TRUE(lock && dlg);
+  auto* context = lock->GetDisplayLockContext();
+  ASSERT_TRUE(context);
+  EXPECT_TRUE(context->IsLocked());
+
+  // Opening #dlg creates a ::backdrop in the top layer and unlocks #lock.
+  dlg->showModal(ASSERT_NO_EXCEPTION);
+  UpdateAllLifecyclePhasesForTest();
+  auto* backdrop = dlg->GetPseudoElement(kPseudoIdBackdrop);
+  ASSERT_TRUE(backdrop);
+  EXPECT_TRUE(backdrop->IsInTopLayer());
+  EXPECT_TRUE(SubtreeHasTopLayerElement(context));
+  EXPECT_FALSE(context->IsLocked());
+
+  // Closing #dlg removes both ::backdrop and #dlg from the top layer so #lock
+  // clears its top-layer flag and re-locks on the next lifecycle update.
+  dlg->close();
+  EXPECT_TRUE(GetDocument().TopLayerElements().empty());
+  UpdateAllLifecyclePhasesForTest();
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_FALSE(SubtreeHasTopLayerElement(context));
+  EXPECT_TRUE(context->IsLocked());
+}
+
+// Regression test for crbug.com/591883275.
+TEST_F(DisplayLockContextTest,
+       BackdropWithContentVisibilityAutoDoesNotUnlockMidStyleRecalc) {
+  ResizeAndFocus();
+  SetHtmlInnerHTML(R"HTML(
+    <style>
+      #dlg::backdrop {
+        content-visibility: auto;
+        background: red;
+      }
+    </style>
+    <dialog id="dlg">dialog</dialog>
+  )HTML");
+  UpdateAllLifecyclePhasesForTest();
+
+  auto* dlg = DynamicTo<HTMLDialogElement>(
+      GetDocument().getElementById(AtomicString("dlg")));
+  ASSERT_TRUE(dlg);
+
+  // Creating ::backdrop with content-visibility: auto during style recalc must
+  // not trigger an out-of-band Unlock() via AddToTopLayer().
+  dlg->showModal(ASSERT_NO_EXCEPTION);
+  UpdateAllLifecyclePhasesForTest();
+  auto* backdrop = dlg->GetPseudoElement(kPseudoIdBackdrop);
+  ASSERT_TRUE(backdrop);
+  EXPECT_TRUE(backdrop->IsInTopLayer());
+  auto* backdrop_context = backdrop->GetDisplayLockContext();
+  ASSERT_TRUE(backdrop_context);
+  EXPECT_FALSE(SubtreeHasTopLayerElement(backdrop_context));
+
+  dlg->close();
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_FALSE(dlg->GetPseudoElement(kPseudoIdBackdrop));
 }
 
 }  // namespace blink

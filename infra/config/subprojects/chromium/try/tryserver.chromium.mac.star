@@ -27,7 +27,7 @@ try_.defaults.set(
     execution_timeout = try_constants.DEFAULT_EXECUTION_TIMEOUT,
     experiments = {
         "chromium_tests.resultdb_module": 100,
-        "luci.buildbucket.run_in_turboci": 25,
+        "luci.buildbucket.run_in_turboci": 50,
     },
     orchestrator_cores = "2|4",
     orchestrator_siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CQ,
@@ -260,30 +260,15 @@ try_.builder(
     main_list_view = "try",
 )
 
-try_.builder(
-    name = "mac-webdriver-bidi-rel",
-    description_html = "Runs webdriver bidi tests exactly like mac-rel",
-    mirrors = [
-        "ci/mac-webdriver-bidi-rel",
-    ],
-    gn_args = "ci/mac-webdriver-bidi-rel",
-    cpu = cpu.ARM64,
-    contact_team_email = "chrome-devtools@google.com",
-    cq_settings = try_.cq_settings(
-        location_filters = [
-            "third_party/chromium-bidi/.+",
-        ],
-    ),
-    main_list_view = "try",
-)
-
 try_.orchestrator_builder(
     name = "mac-gpu-rel",
     branch_selector = branches.selector.MAC_BRANCHES,
     mirrors = [
         "ci/GPU Mac Builder",
         "ci/Mac Release (Intel)",
-        "ci/Mac Retina Release (AMD)",
+        # TODO(crbug.com/578581697): Re-add AMD coverage to the CQ if load is
+        # able to be reduced to appropriate levels.
+        # "ci/Mac Retina Release (AMD)",
     ],
     gn_args = gn_args.config(
         configs = [
@@ -314,7 +299,7 @@ try_.orchestrator_builder(
         "chromium_rts.filter_file_analysis": 100,
         # crbug.com/40280175
         "chromium_checkout.expand_submodules": 100,
-        "luci.buildbucket.run_in_turboci.grpc_client": 10,
+        "luci.buildbucket.run_in_turboci.grpc_client": 25,
         "luci.buildbucket.run_in_turboci": 100,
     },
     main_list_view = "try",
@@ -822,7 +807,7 @@ try_.orchestrator_builder(
         "chromium_rts.filter_file_analysis": 100,
         # crbug.com/40280175
         "chromium_checkout.expand_submodules": 100,
-        "luci.buildbucket.run_in_turboci.grpc_client": 10,
+        "luci.buildbucket.run_in_turboci.grpc_client": 25,
         "luci.buildbucket.run_in_turboci": 100,
     },
     main_list_view = "try",
@@ -1030,7 +1015,7 @@ shared_gpu.try_.mac_optional_builder(
         location_filters = gpu.try_.optional_trybot_location_filters.MAC,
     ),
     experiments = {
-        "luci.buildbucket.run_in_turboci.grpc_client": 10,
+        "luci.buildbucket.run_in_turboci.grpc_client": 25,
         "luci.buildbucket.run_in_turboci": 100,
     },
     main_list_view = "try",
@@ -1057,7 +1042,7 @@ shared_gpu.try_.mac_optional_builder(
         location_filters = gpu.try_.optional_trybot_location_filters.MAC,
     ),
     experiments = {
-        "luci.buildbucket.run_in_turboci.grpc_client": 10,
+        "luci.buildbucket.run_in_turboci.grpc_client": 25,
         "luci.buildbucket.run_in_turboci": 100,
     },
     main_list_view = "try",

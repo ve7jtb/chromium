@@ -6,12 +6,15 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#include "base/check.h"
 #include "base/check_deref.h"
 #include "base/containers/to_vector.h"
 #include "base/json/json_writer.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/notreached.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/actor/tools/get_pointer/get_pointer_tool_request.h"
@@ -26,22 +29,52 @@ namespace ttc {
 
 namespace {
 
-// Returns the points that get_pointer's `response` tells the model about.
-std::vector<gfx::Point> GetPointsInResponse(const ToolResponse& response) {
+// The points that a response of get_pointer tells the model about.
+struct ResponsePoints {
   std::vector<gfx::Point> points;
+  // What the most recent point comes from: a spoken word, a press, a dwell or
+  // a moving pointer. Null if there are no points. The points of a response
+  // are all of one sort: where words were spoken, or where the pointer was.
+  std::optional<GetPointerAnswerSource> source;
+};
+
+// Returns the answer source for the "kind" of a point in the result of the
+// actor's get_pointer tool, which has no other kinds than these.
+GetPointerAnswerSource ToGetPointerAnswerSource(std::string_view kind) {
+  if (kind == "word") {
+    return GetPointerAnswerSource::kWord;
+  }
+  if (kind == "press") {
+    return GetPointerAnswerSource::kPress;
+  }
+  if (kind == "dwell") {
+    return GetPointerAnswerSource::kDwell;
+  }
+  if (kind == "moving") {
+    return GetPointerAnswerSource::kMoving;
+  }
+  NOTREACHED();
+}
+
+ResponsePoints GetPointsInResponse(const ToolResponse& response) {
+  ResponsePoints result;
   const base::ListValue* list = response.GetResult().FindList("points");
   if (!list) {
-    return points;
+    return result;
   }
   for (const base::Value& value : *list) {
     const base::DictValue& point = value.GetDict();
+    // The points are in the order the user pointed, so the source that is
+    // left at the end is the most recent point's.
+    const std::optional<std::string_view> kind = point.FindStr("kind");
+    result.source = ToGetPointerAnswerSource(kind.value_or(std::string_view()));
     const std::optional<int> x = point.FindInt("x");
     const std::optional<int> y = point.FindInt("y");
     if (x && y) {
-      points.emplace_back(*x, *y);
+      result.points.emplace_back(*x, *y);
     }
   }
-  return points;
+  return result;
 }
 
 GetPointerOutcome ToGetPointerOutcome(const ToolResponse& response) {
@@ -97,9 +130,20 @@ void RecordGetPointerResponse(SessionControllerImpl& session_controller,
   const GetPointerOutcome outcome = ToGetPointerOutcome(response);
   base::UmaHistogramEnumeration("Ttc.GetPointer.Outcome", outcome);
 
-  if (outcome == GetPointerOutcome::kOk) {
+  // The page is captured for the answer that the user is not pointing too, to
+  // see whether they have selected something, so its latency counts as well.
+  if (outcome == GetPointerOutcome::kOk ||
+      outcome == GetPointerOutcome::kNoActivePointer) {
     base::UmaHistogramTimes("Ttc.GetPointer.TotalLatency", latency);
-    const std::vector<gfx::Point> points = GetPointsInResponse(response);
+  }
+  if (outcome == GetPointerOutcome::kOk) {
+    const ResponsePoints response_points = GetPointsInResponse(response);
+    // An answer with an image and no points shows what the user has selected.
+    CHECK(response_points.source || response.GetResult().contains("selection"));
+    base::UmaHistogramEnumeration(
+        "Ttc.GetPointer.AnswerSource",
+        response_points.source.value_or(GetPointerAnswerSource::kSelection));
+    const std::vector<gfx::Point>& points = response_points.points;
     base::UmaHistogramExactLinear("Ttc.GetPointer.LocationCount", points.size(),
                                   10);
     const size_t image_bytes = response.visual_content()->image_data.size();
@@ -112,7 +156,10 @@ void RecordGetPointerResponse(SessionControllerImpl& session_controller,
                  base::WriteJson(response.GetResult()).value_or(std::string()))
             .Add("image_bytes", image_bytes)
             .Build());
-    if (!points.empty()) {
+    // The observers were told the points that come from words when the words
+    // were heard.
+    if (!points.empty() &&
+        response_points.source != GetPointerAnswerSource::kWord) {
       session_controller.NotifyPointerLocationsReported(points);
     }
   }

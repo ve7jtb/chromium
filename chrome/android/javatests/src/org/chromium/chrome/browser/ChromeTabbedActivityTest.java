@@ -8,6 +8,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -16,6 +17,7 @@ import android.content.res.Configuration;
 import android.graphics.fonts.FontStyle;
 import android.net.Uri;
 import android.os.Build.VERSION_CODES;
+import android.os.Bundle;
 import android.os.SystemClock;
 import android.provider.Browser;
 
@@ -59,7 +61,9 @@ import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.MinAndroidSdkLevel;
 import org.chromium.base.test.util.RequiresRestart;
 import org.chromium.base.test.util.Restriction;
+import org.chromium.chrome.R;
 import org.chromium.chrome.browser.actor.foreground_service.ActorForegroundServiceController;
+import org.chromium.chrome.browser.app.appmenu.AppMenuPropertiesDelegateImpl;
 import org.chromium.chrome.browser.app.tabwindow.TabWindowManagerSingleton;
 import org.chromium.chrome.browser.back_press.BackPressManager;
 import org.chromium.chrome.browser.device.DeviceClassManager;
@@ -67,12 +71,14 @@ import org.chromium.chrome.browser.document.ChromeLauncherActivity;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.flags.ChromeSwitches;
 import org.chromium.chrome.browser.incognito.IncognitoWindowNightModeStateProvider;
+import org.chromium.chrome.browser.intents.BrowserIntentUtils;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceManager.PersistedInstanceType;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceOrchestratorFactory;
 import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
 import org.chromium.chrome.browser.night_mode.NightModeStateProvider;
 import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
 import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
+import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tab_group_sync.TabGroupSyncServiceFactory;
@@ -96,11 +102,13 @@ import org.chromium.chrome.test.transit.ChromeTransitTestRules;
 import org.chromium.chrome.test.transit.page.CtaPageStation;
 import org.chromium.chrome.test.transit.page.WebPageStation;
 import org.chromium.components.browser_ui.widget.gesture.BackPressHandler;
+import org.chromium.components.prefs.PrefService;
 import org.chromium.components.tab_group_sync.LocalTabGroupId;
 import org.chromium.components.tab_group_sync.SavedTabGroup;
 import org.chromium.components.tab_group_sync.SavedTabGroupTab;
 import org.chromium.components.tab_group_sync.TabGroupSyncService;
 import org.chromium.components.tab_groups.TabGroupId;
+import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.content_public.browser.LoadUrlParams;
 import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.base.PageTransition;
@@ -251,14 +259,15 @@ public class ChromeTabbedActivityTest {
         viewIntent.putExtra(
                 Browser.EXTRA_APPLICATION_ID, mActivity.getApplicationContext().getPackageName());
         viewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        viewIntent.putExtra(IntentHandler.EXTRA_PAGE_TRANSITION_TYPE, PageTransition.AUTO_BOOKMARK);
+        viewIntent.putExtra(
+                BrowserIntentUtils.EXTRA_PAGE_TRANSITION_TYPE, PageTransition.AUTO_BOOKMARK);
         viewIntent.putExtra(Browser.EXTRA_CREATE_NEW_TAB, true);
         viewIntent.setClass(mActivity, ChromeLauncherActivity.class);
         ArrayList<String> extraUrls =
                 Lists.newArrayList(
                         mActivityTestRule.getTestServer().getURL("/second"),
                         mActivityTestRule.getTestServer().getURL("/third"));
-        viewIntent.putExtra(IntentHandler.EXTRA_ADDITIONAL_URLS, extraUrls);
+        viewIntent.putExtra(BrowserIntentUtils.EXTRA_ADDITIONAL_URLS, extraUrls);
         IntentUtils.addTrustedIntentExtras(viewIntent);
 
         mActivity.getApplicationContext().startActivity(viewIntent);
@@ -283,7 +292,7 @@ public class ChromeTabbedActivityTest {
                                         TabClosureParams.closeAllTabs().build(),
                                         /* allowDialog= */ false));
 
-        viewIntent.putExtra(IntentHandler.EXTRA_OPEN_ADDITIONAL_URLS_IN_TAB_GROUP, true);
+        viewIntent.putExtra(BrowserIntentUtils.EXTRA_OPEN_ADDITIONAL_URLS_IN_TAB_GROUP, true);
         mActivity.getApplicationContext().startActivity(viewIntent);
     }
 
@@ -307,15 +316,15 @@ public class ChromeTabbedActivityTest {
         intent.setClass(mActivity, ChromeTabbedActivity.class);
         IntentHandler.setTabLaunchType(intent, TabLaunchType.FROM_BOOKMARK_BAR_BACKGROUND);
         if (expectedTitle != null) {
-            intent.putExtra(IntentHandler.EXTRA_TAB_GROUP_TITLE, expectedTitle);
+            intent.putExtra(BrowserIntentUtils.EXTRA_TAB_GROUP_TITLE, expectedTitle);
         }
-        intent.putExtra(IntentHandler.EXTRA_OPEN_ADDITIONAL_URLS_IN_TAB_GROUP, true);
+        intent.putExtra(BrowserIntentUtils.EXTRA_OPEN_ADDITIONAL_URLS_IN_TAB_GROUP, true);
 
         if (!isSingleTab) {
             ArrayList<String> extraUrls =
                     Lists.newArrayList(
                             JUnitTestGURLs.URL_2.getSpec(), JUnitTestGURLs.URL_3.getSpec());
-            intent.putExtra(IntentHandler.EXTRA_ADDITIONAL_URLS, extraUrls);
+            intent.putExtra(BrowserIntentUtils.EXTRA_ADDITIONAL_URLS, extraUrls);
         }
         IntentUtils.setForceIsTrustedIntentForTesting(true);
 
@@ -1097,7 +1106,7 @@ public class ChromeTabbedActivityTest {
         intent.setClass(mActivity, ChromeTabbedActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         intent.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
-        intent.putExtra(IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_TAB, true);
+        intent.putExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB, true);
         IntentUtils.addTrustedIntentExtras(intent);
 
         final ChromeTabbedActivity incognitoWindowActivity =
@@ -1553,6 +1562,70 @@ public class ChromeTabbedActivityTest {
 
         Assert.assertTrue("Restoration should succeed", success);
         verify(mMockHeadlessSelector).moveTabToWindow(mMockTab, mActivity, -1);
+    }
+
+    @Test
+    @MediumTest
+    @RequiresRestart(
+            "TabWindowManagerSingleton.setTabWindowManagerForTesting() resets the singleton to null"
+                    + " on teardown, orphaning the shared ChromeTabbedActivity from the"
+                    + " TabWindowManager that created its TabModelSelector")
+    public void testRecentEntryWindowTabMenuItem_recordsReopen() {
+        triggerRecentEntryWindowTabMenuItem();
+
+        verify(mMockHeadlessSelector).moveTabToWindow(mMockTab, mActivity, -1);
+        assertReopenRecorded();
+
+        // Also verify reopen is recorded when restoration fails.
+        PrefService prefs = getRegularProfilePrefs();
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> prefs.setLong(Pref.RECENTLY_CLOSED_LAST_REOPEN_TIME_UNIX_EPOCH_MILLIS, 0L));
+        Mockito.clearInvocations(mMockHeadlessSelector);
+        when(mMockNormalModel.getTabById(TEST_SESSION_ID)).thenReturn(null);
+
+        triggerRecentEntryWindowTabMenuItem();
+
+        verify(mMockHeadlessSelector, never()).moveTabToWindow(any(), any(), anyInt());
+        assertReopenRecorded();
+    }
+
+    private PrefService getRegularProfilePrefs() {
+        return ThreadUtils.runOnUiThreadBlocking(
+                () ->
+                        UserPrefs.get(
+                                mActivity
+                                        .getTabModelSelector()
+                                        .getModel(/* incognito= */ false)
+                                        .getProfile()));
+    }
+
+    private void triggerRecentEntryWindowTabMenuItem() {
+        ThreadUtils.runOnUiThreadBlocking(
+                () ->
+                        TabWindowManagerSingleton.setTabWindowManagerForTesting(
+                                mMockTabWindowManager));
+        Bundle menuItemData = new Bundle();
+        menuItemData.putInt(
+                AppMenuPropertiesDelegateImpl.RECENT_ENTRY_SESSION_ID_BUNDLE_KEY, TEST_SESSION_ID);
+        menuItemData.putInt(AppMenuPropertiesDelegateImpl.RECENT_ENTRY_INSTANCE_ID_BUNDLE_KEY, 2);
+
+        ThreadUtils.runOnUiThreadBlocking(
+                () ->
+                        mActivity.onMenuOrKeyboardAction(
+                                R.id.recent_entry_window_tab_menu_item,
+                                /* fromMenu= */ true,
+                                menuItemData,
+                                /* triggeringMotion= */ null));
+    }
+
+    private void assertReopenRecorded() {
+        PrefService prefs = getRegularProfilePrefs();
+        long lastReopenTime =
+                ThreadUtils.runOnUiThreadBlocking(
+                        () ->
+                                prefs.getLong(
+                                        Pref.RECENTLY_CLOSED_LAST_REOPEN_TIME_UNIX_EPOCH_MILLIS));
+        Assert.assertTrue(lastReopenTime > 0);
     }
 
     @Test

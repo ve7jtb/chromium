@@ -146,6 +146,7 @@
 <translation id="1515901671075971249">ট্যাব নেভিগেশনের শর্টকাট</translation>
 <translation id="1516966594427080024">ছদ্মবেশী মোডে একটি নতুন উইন্ডো খুলুন</translation>
 <translation id="152204906462707884">আপনার ব্রাউজিং ইতিহাস দ্রুত মুছে দিন এবং আপনার গোপনীয়তা নিয়ন্ত্রণ করুন</translation>
+<translation id="1531038290222364269">ট্যাব দেখুন</translation>
 <translation id="153446405401665083">Chrome-এর নতুন ভার্সন উপলভ্য আছে</translation>
 <translation id="1537160738459068682">ডেভেলপার টুল এলিমেন্ট খুলুন</translation>
 <translation id="1540012742443808215">অ্যাড্রেস বার বর্তমানে একবারে উপরে রয়েছে</translation>
@@ -175,6 +176,7 @@
 <translation id="164269334534774161">আপনি <ph name="CREATION_TIME" /> তারিখের এই পৃষ্ঠার একটি অফলাইন কপি দেখছেন</translation>
 <translation id="1644574205037202324">ইতিহাস</translation>
 <translation id="1645262572857218659"><ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> দিয়ে সাইন-ইন করুন</translation>
+<translation id="1649481188309591322">ফটো তুলতে এবং সেগুলি Gemini-এর সাথে শেয়ার করতে, Chrome-কে আপনার ক্যামেরা ব্যবহার করার অনুমতি দিতে হবে। এছাড়াও, আপনি <ph name="BEGIN_LINK" />সেটিংস<ph name="END_LINK" /> থেকে এটি ম্যানেজ করতে পারবেন।</translation>
 <translation id="1650979352027263879">কেমন দেখাবে সেই বিষয়ে আপনার পছন্দ সরানো হয়েছে</translation>
 <translation id="1671236975893690980">ডাউনলোড মুলতবি হয়ে আছে...</translation>
 <translation id="1672586136351118594">আর দেখতে চাই না</translation>
@@ -461,7 +463,6 @@
 <translation id="2789486458103222910">ঠিক আছে</translation>
 <translation id="2791129728587938169">{NUM_PASSWORDS,plural, =1{Chrome, একই পাসওয়ার্ড যা আবার ব্যবহার করা হয়েছে এমন একটি পাসওয়ার্ড খুঁজে পেয়েছে, যা আপনি শক্তিশালী করতে পারবেন}one{Chrome, একই পাসওয়ার্ড যা আবার ব্যবহার করা হয়েছে এমন #টি পাসওয়ার্ড খুঁজে পেয়েছে, যা আপনি শক্তিশালী করতে পারবেন}other{Chrome, একই পাসওয়ার্ড যা আবার ব্যবহার করা হয়েছে এমন #টি পাসওয়ার্ড খুঁজে পেয়েছে, যা আপনি শক্তিশালী করতে পারবেন}}</translation>
 <translation id="2794551654724114396">Chrome থেকে সেরা অভিজ্ঞতা পেতে সহায়ক পরামর্শ পাওয়ার জন্য বিজ্ঞপ্তি চালু করুন</translation>
-<translation id="2798977804328097977">যেকোনও ডিভাইসে নির্বিঘ্নে চালিয়ে যান</translation>
 <translation id="2805210243313393104">আপনার সবকটি ডিভাইসে বুকমার্ক ও আরও অনেক কিছু পান</translation>
 <translation id="2820047235535485532">আপনার Google অ্যাকাউন্ট <ph name="ACCOUNT_EMAIL" />-এ কোন কোন ডেটা সেভ করা হবে তা আপনি বেছে নিতে পারেন।\nআপনার বুকমার্ক, পড়ার তালিকা অথবা পাসওয়ার্ড ম্যানেজারেও এইসব আইটেম দেখতে এবং ম্যানেজ করতে পারবেন।</translation>
 <translation id="2826576843404243001">যেসব সাইটে সুরক্ষিত কানেকশনের সুবিধা কাজ করে না, সেই সব সাইট দেখার আগে সতর্কতা পান। 'উন্নত সুরক্ষা' চালু করেছেন বলে, আপনি এই সেটিং পরিবর্তন করতে পারবেন না।</translation>
@@ -497,6 +498,7 @@
 <translation id="2909615210195135082">Google বিজ্ঞপ্তি প্ল্যাটফর্ম</translation>
 <translation id="2912247081180973411">উইন্ডো বন্ধ করুন</translation>
 <translation id="2912345083818861431">খোলা 'ছদ্মবেশী' ট্যাব দেখার জন্য স্ক্রিন লক ব্যবহার করুন</translation>
+<translation id="2916900049900975670"><ph name="FIRST_PART" />, <ph name="SECOND_PART" /></translation>
 <translation id="2918484639460781603">সেটিংসে যান</translation>
 <translation id="2920713489113095380"><ph name="TAB_TITLE" />, মিউট করা ট্যাব</translation>
 <translation id="2923908459366352541">নাম সঠিক নয়</translation>
@@ -514,7 +516,6 @@
 <translation id="2977350910003566746">শেষবার খোলা হয়েছে অনুযায়ী সাজানো হচ্ছে</translation>
 <translation id="297771753501244313">আগেরবার খোলার সময় অনুযায়ী সাজান</translation>
 <translation id="2979639724566107830">নতুন উইন্ডোতে খুলুন</translation>
-<translation id="2980545254049127870">মেসেজ, ডকুমেন্ট ও অন্যান্য অ্যাপ থেকে সহজেই লিঙ্ক খুলুন</translation>
 <translation id="2983398917942897288">চালু নেই (<ph name="ITEM_COUNT" />)</translation>
 <translation id="2983835398644161987">ছবির-মধ্যে-ছবি মোড থেকে বেরিয়ে আসুন</translation>
 <translation id="2984978667043170458">Google searches-এ কোনও কিছু সার্চ করার সময় সার্চের সাথে মেলে এমন টেক্সট অন্তর্ভুক্ত করুন</translation>
@@ -590,7 +591,6 @@
 <translation id="3265093782546847662"><ph name="DOMAIN" />-এর সব পৃষ্ঠা</translation>
 <translation id="3268048651973962414">সার্চ ফলাফল দেখতে, উপরের দিকে টানুন</translation>
 <translation id="3268205181992599708">মাইক চালু করে ভয়েস ব্যবহার করুন</translation>
-<translation id="3269093882174072735">ছবি লোড করুন</translation>
 <translation id="3280562213547448728">ভয়েস সার্চ</translation>
 <translation id="3282801380074962248">বিভাগ বড় করুন</translation>
 <translation id="3285065882678541460">{TAB_COUNT,plural, =1{<ph name="TAB_GROUPS_PART" />, <ph name="TAB_COUNT_ONE" />টি ট্যাব}one{<ph name="TAB_GROUPS_PART" />, <ph name="TAB_COUNT_MANY" />টি ট্যাব}other{<ph name="TAB_GROUPS_PART" />, <ph name="TAB_COUNT_MANY" />টি ট্যাব}}</translation>
@@ -771,6 +771,7 @@
 <translation id="4024768890073681126">আপনার অভিভাবক ব্রাউজার ম্যানেজ করছেন</translation>
 <translation id="4027569221211770437"><ph name="FOLDER_TITLE" /> ফোল্ডার</translation>
 <translation id="4034817413553209278">{HOURS,plural, =1{# ঘণ্টা}one{# ঘণ্টা}other{# ঘণ্টা}}</translation>
+<translation id="4035877632587724847">অনুমতি দেবেন না</translation>
 <translation id="4042941173059740150"><ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" />-এর সাথে <ph name="SITE_ETLD_PLUS_ONE" /> ব্যবহার করা চালিয়ে যান</translation>
 <translation id="4044708993631234325">স্ক্রিনের নিচে অ্যাটাচ করা শিট</translation>
 <translation id="4045441967987592849">আবার খুলুন</translation>
@@ -804,7 +805,6 @@
 <translation id="4150837143272125910">একটি আপডেট ডাউনলোড করা হয়েছে</translation>
 <translation id="4150903149492129817">আপনার সুবিধার্থে তৈরি করা Chrome-এর নতুন লুকের প্রিভিউ দেখুন</translation>
 <translation id="4162867837470729563">শেয়ার করার বিকল্পের তালিকা স্ক্রিন জুড়ে আছে।</translation>
-<translation id="4164642020717536140">দ্রুত ও সুরক্ষিত ওয়েব ব্রাউজিং</translation>
 <translation id="4165077084524712774">আরও টুল</translation>
 <translation id="4169156312706405526">Drive থেকে ফাইল অ্যাটাচ করুন</translation>
 <translation id="4170577491341606575">আপনার সাইন-ইন করার প্রসেস চলছে\u2026</translation>
@@ -941,6 +941,7 @@
 <translation id="4628972300801601502">৩৬০° স্টিরিওস্কোপিক</translation>
 <translation id="4634124774493850572">পাসওয়ার্ড ব্যবহার করুন</translation>
 <translation id="463471994228293091">{PASSWORDS_COUNT,plural, =1{১টি পাসওয়ার্ড ও অন্যান্য আইটেম শুধু এই ডিভাইসে সেভ করা হয়েছে। অন্যান্য ডিভাইসে ব্যবহার করতে, আপনার Google অ্যাকাউন্টে সেগুলি সেভ করুন।}one{#টি পাসওয়ার্ড ও অন্যান্য আইটেম শুধু এই ডিভাইসে সেভ করা হয়েছে। অন্যান্য ডিভাইসে ব্যবহার করতে, আপনার Google অ্যাকাউন্টে সেগুলি সেভ করুন।}other{#টি পাসওয়ার্ড ও অন্যান্য আইটেম শুধু এই ডিভাইসে সেভ করা হয়েছে। অন্যান্য ডিভাইসে ব্যবহার করতে, আপনার Google অ্যাকাউন্টে সেগুলি সেভ করুন।}}</translation>
+<translation id="4634967805680719927">আপনার ক্যামেরা ব্যবহার করার জন্য Gemini ও Chrome-কে অনুমতি দিতে হবে</translation>
 <translation id="4640331037679501949">{NUM_PASSWORDS,plural, =1{১টি চুরি হয়ে যাওয়া পাসওয়ার্ড}one{#টি চুরি হয়ে যাওয়া পাসওয়ার্ড}other{#টি চুরি হয়ে যাওয়া পাসওয়ার্ড}}</translation>
 <translation id="4641919525231168205">পরবর্তী পৃষ্ঠায় যান</translation>
 <translation id="4642472735733036929">দাম ট্র্যাকিং বন্ধ আছে</translation>
@@ -1043,6 +1044,7 @@
 <translation id="4996042648402406470">পান</translation>
 <translation id="4996095658297597226">সাজেস্ট করা পাসওয়ার্ড ব্যবহার করতে চান?</translation>
 <translation id="4996275162531289114">Google-এর সবচেয়ে সুরক্ষিত ব্রাউজিং অভিজ্ঞতা</translation>
+<translation id="4999530514893182271">প্রোফাইল ছবি পরিবর্তন করুন</translation>
 <translation id="5007392906805964215">পর্যালোচনা করুন</translation>
 <translation id="5010886807652684893">ভিজ্যুয়াল ভিউ</translation>
 <translation id="5011311129201317034"><ph name="SITE" /> এদের সঙ্গে সংযুক্ত হতে চায়</translation>
@@ -1063,6 +1065,7 @@
 <translation id="5075939510584558547">এনক্রিপশন না করে সেভ করুন</translation>
 <translation id="5078638979202084724">সকল ট্যাব বুকমার্ক করুন</translation>
 <translation id="5085038751173179818">আপনার ডিভাইসে আপনার বুকমার্ক ও আরও অনেক কিছু পেতে এই সাইট ও Chrome-এ সাইন-ইন করুন</translation>
+<translation id="5086082738160935172">HID</translation>
 <translation id="509429900233858213">একটি ত্রুটি ঘটেছে৷</translation>
 <translation id="5096775069898886423">যেসব সাইটে সুরক্ষিত কানেকশনের সুবিধা কাজ করে না, সেই সব সাইট দেখার আগে সতর্কতা পান</translation>
 <translation id="510275257476243843">১ ঘণ্টা বাকি আছে</translation>
@@ -1130,6 +1133,7 @@
 <translation id="5342314432463739672">অনুমতি দেওয়ার অনুরোধ</translation>
 <translation id="534580735623577507"><ph name="TIME_PERIOD" />-এর মধ্যে কোনও সাইট নেই</translation>
 <translation id="5355191726083956201">"উন্নত সুরক্ষা" ফিচার চালু করা আছে</translation>
+<translation id="536615642738399091">Gemini আপনার ক্যামেরা ব্যবহার করতে চায়</translation>
 <translation id="5370504953185181057"><ph name="TAB_TITLE" />, পিন করা শেয়ারিং ছদ্মবেশী ট্যাব</translation>
 <translation id="5375374982898812658">আপনি অবিলম্বে “<ph name="GROUP_NAME" />” ট্যাব গ্রুপের অ্যাক্সেস হারাবেন এবং আপনার সব ডিভাইস থেকে এটি মুছে দেওয়া হবে</translation>
 <translation id="537865165090710757">সেভ করে শেয়ার করুন</translation>
@@ -1430,6 +1434,7 @@
 <translation id="6481963882741794338">পছন্দমতো অভিজ্ঞতা এবং অন্যান্য সুবিধা পেতে Google-এর সব পরিষেবাগুলি সাথে Chrome লিঙ্ক করুন</translation>
 <translation id="6482749332252372425">স্টোরেজে জায়গার ঘাটতির কারণে <ph name="FILE_NAME" /> ডাউনলোড করা যায়নি।</translation>
 <translation id="6486420406192123355">অসুরক্ষিত কানেকশন ব্যবহার করে এমন কোনও সাইট থেকে এই পিডিএফ ফাইল পাওয়া গেছে</translation>
+<translation id="6492860247065516547">Gemini-র সাথে ফটো তুলতে ও শেয়ার করতে আপনার ক্যামেরা ব্যবহার করুন। আপনি Gemini-এর মাধ্যমে ফটো তুললে, সেইসব ফটো Gemini ইতিহাসে (যদি চালু থাকে) সেভ হয়। জেনারেটিভ AI মডেলের পারফর্ম্যান্স উন্নত করার জন্য আপনার ডেটা ব্যবহার করা হয়নি।</translation>
 <translation id="650224091954855786">{FILE_COUNT,plural, =1{ফাইল ডাউনলোড হয়েছে}one{#টি ডাউনলোড হয়ে গেছে}other{#টি ডাউনলোড হয়ে গেছে}}</translation>
 <translation id="6502991525169604759">আপনার করা এডিট ছাড়া</translation>
 <translation id="6508722015517270189">Chrome পুনরায় চালু করুন</translation>
@@ -1564,6 +1569,7 @@
 <translation id="6944854424004126054">উইন্ডো পুনরুদ্ধার করুন</translation>
 <translation id="6945221475159498467">নির্বাচন</translation>
 <translation id="6955535239952325894">ম্যানেজ করা ব্রাউজারে এই সেটিং কাজ করে না</translation>
+<translation id="6958021969402497717">আপনার সংস্থা অতিরিক্ত অ্যাকাউন্টের অনুমতি দেয় না</translation>
 <translation id="6963766334940102469">বুকমার্কগুলি মুছুন</translation>
 <translation id="6964300328304469089">বর্তমানে, <ph name="NAME" />, <ph name="EMAIL" /> আইডি বেছে নেওয়া হয়েছে। একটি অ্যাকাউন্ট বেছে নিন।</translation>
 <translation id="696447261358045621">ছদ্মবেশী মোড ছেড়ে বেরিয়ে আসুন</translation>
@@ -2133,7 +2139,6 @@
 <translation id="9015111999662965458">এই ডিভাইসের নিরাপদ ব্যবহার সুনিশ্চিত করতে, আপনার প্রতিষ্ঠানকে, ডিভাইসের অপারেটিং সিস্টেম, ব্রাউজার ও সেটিংস এবং এতে কোন কোন সফ্টওয়্যার ইনস্টল করা আছে, সে ব্যাপারে বিভিন্ন তথ্য দেখতে হতে পারে</translation>
 <translation id="9019199799064251516">গাড়ির প্রোফাইল লক ছাড়াই চালিয়ে যেতে চান?</translation>
 <translation id="9022774213089566801">আপনি প্রায়ই দেখেন</translation>
-<translation id="9024318700713112071">আপনার ডিফল্ট ব্রাউজার হিসেবে Chrome সেট করুন</translation>
 <translation id="9027728231343310283"><ph name="SITE" />-কে দেওয়া অনুমতি প্রত্যাহার করুন</translation>
 <translation id="9035378196785279980">এখানে যান\u2026</translation>
 <translation id="9038316201889095704">সেভ না করা পরিবর্তন থাকলে পৃষ্ঠায় খোঁজার সুবিধা বন্ধ থাকে।</translation>

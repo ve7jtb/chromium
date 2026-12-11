@@ -83,6 +83,7 @@ import org.chromium.base.test.RobolectricUtil;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
+import org.chromium.base.test.util.UserActionTester;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.ChromeTabbedActivity;
 import org.chromium.chrome.browser.IntentHandler;
@@ -90,6 +91,7 @@ import org.chromium.chrome.browser.app.tabmodel.TabModelOrchestrator;
 import org.chromium.chrome.browser.app.tabwindow.TabWindowManagerSingleton;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.incognito.IncognitoUtils;
+import org.chromium.chrome.browser.intents.BrowserIntentUtils;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceDataProto.InstanceData;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceDataProto.MultiInstanceData;
@@ -2549,7 +2551,8 @@ public class MultiInstanceManagerApi31UnitTest {
         assertNull(started.options);
         Intent intent = started.intent;
         assertNotNull(intent.getComponent());
-        assertFalse(intent.getBooleanExtra(IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_WINDOW, true));
+        assertFalse(
+                intent.getBooleanExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_WINDOW, true));
         assertEquals(
                 "New window source extra is incorrect.",
                 NewWindowAppSource.WINDOW_MANAGER,
@@ -2576,7 +2579,8 @@ public class MultiInstanceManagerApi31UnitTest {
         assertNull(started.options);
         Intent intent = started.intent;
         assertNotNull(intent.getComponent());
-        assertTrue(intent.getBooleanExtra(IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_WINDOW, false));
+        assertTrue(
+                intent.getBooleanExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_WINDOW, false));
         assertEquals(
                 "New window source extra is incorrect.",
                 NewWindowAppSource.WINDOW_MANAGER,
@@ -2603,7 +2607,8 @@ public class MultiInstanceManagerApi31UnitTest {
         assertNull(started.options);
         Intent intent = started.intent;
         assertNotNull(intent.getComponent());
-        assertFalse(intent.getBooleanExtra(IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_WINDOW, true));
+        assertFalse(
+                intent.getBooleanExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_WINDOW, true));
         assertEquals(
                 "New window source extra is incorrect.",
                 NewWindowAppSource.WINDOW_MANAGER,
@@ -3336,6 +3341,46 @@ public class MultiInstanceManagerApi31UnitTest {
 
         // Verify that initialize() clears the stale closureTime.
         assertEquals(0, ChromeMultiInstancePersistentStore.readClosureTime(instanceId));
+    }
+
+    @Test
+    public void testHandleMenuOrKeyboardAction_newIncognitoWindow_recordsUserAction() {
+        when(mTabModelOrchestrator.getTabModelSelector()).thenReturn(mTabModelSelector);
+        when(mTabModelSelector.getCurrentModel()).thenReturn(mNormalTabModel);
+        when(mProfile.getOrCreatePrimaryOtrProfile()).thenReturn(mIncognitoProfile);
+        when(mIncognitoProfile.isPrimaryOtrProfile()).thenReturn(true);
+        var userActionTester = new UserActionTester();
+        try {
+            // Incognito disabled should not record even when invoked from the menu.
+            IncognitoUtils.setEnabledForTesting(false);
+            assertTrue(
+                    mMultiInstanceManager.handleMenuOrKeyboardAction(
+                            R.id.new_incognito_window_menu_id, /* fromMenu= */ true));
+            assertEquals(0, userActionTester.getActionCount("MobileMenuNewIncognitoWindow"));
+
+            // Null profile should not record even when invoked from the menu.
+            IncognitoUtils.setEnabledForTesting(true);
+            when(mNormalTabModel.getProfile()).thenReturn(null);
+            assertTrue(
+                    mMultiInstanceManager.handleMenuOrKeyboardAction(
+                            R.id.new_incognito_window_menu_id, /* fromMenu= */ true));
+            assertEquals(0, userActionTester.getActionCount("MobileMenuNewIncognitoWindow"));
+
+            // Keyboard shortcut (fromMenu = false) should not record the menu action.
+            when(mNormalTabModel.getProfile()).thenReturn(mProfile);
+            assertTrue(
+                    mMultiInstanceManager.handleMenuOrKeyboardAction(
+                            R.id.new_incognito_window_menu_id, /* fromMenu= */ false));
+            assertEquals(0, userActionTester.getActionCount("MobileMenuNewIncognitoWindow"));
+
+            // Menu action with incognito enabled records MobileMenuNewIncognitoWindow once.
+            assertTrue(
+                    mMultiInstanceManager.handleMenuOrKeyboardAction(
+                            R.id.new_incognito_window_menu_id, /* fromMenu= */ true));
+            assertEquals(1, userActionTester.getActionCount("MobileMenuNewIncognitoWindow"));
+        } finally {
+            userActionTester.tearDown();
+        }
     }
 
     private TestActivity createActivity(int taskId) {

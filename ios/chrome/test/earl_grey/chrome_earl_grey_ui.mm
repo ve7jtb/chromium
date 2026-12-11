@@ -6,6 +6,8 @@
 
 #import <XCTest/XCTest.h>
 
+#import <algorithm>
+
 #import "base/ios/ios_util.h"
 #import "base/logging.h"
 #import "base/strings/sys_string_conversions.h"
@@ -437,10 +439,19 @@ const int kMaxNumberOfAttemptsAtTypingTextInOmnibox = 3;
 }
 
 - (void)waitForToolbarVisible:(BOOL)isVisible {
+  // In the iPhone Duo folded layout, the tools menu button is in the vertical
+  // sidebar, which doesn't collapse in fullscreen. Use the share button
+  // instead: it's the only toolbar button left in that layout (in the omnibox,
+  // or the toolbar in the five button layout) and fades out with the toolbar.
+  // The NTP hides the share button, and has no fullscreen.
+  id<GREYMatcher> toolbarButtonMatcher =
+      [ChromeEarlGrey isDuoFoldedLayout] && ![ChromeEarlGrey isCurrentTabNTP]
+          ? chrome_test_util::TabShareButton()
+          : chrome_test_util::ToolsMenuButton();
   ConditionBlock condition = ^{
     NSError* error = nil;
     id<GREYMatcher> visibleMatcher = isVisible ? grey_notNil() : grey_nil();
-    [[EarlGrey selectElementWithMatcher:chrome_test_util::ToolsMenuButton()]
+    [[EarlGrey selectElementWithMatcher:toolbarButtonMatcher]
         assertWithMatcher:visibleMatcher
                     error:&error];
     return error == nil;
@@ -482,6 +493,13 @@ const int kMaxNumberOfAttemptsAtTypingTextInOmnibox = 3;
 }
 
 - (void)tapOutsideElementWithMatcher:(id<GREYMatcher>)matcher {
+  [self tapOutsideElementWithMatcher:matcher excludingPresentedContainer:NO];
+}
+
+// Taps outside the view matching `matcher`, or outside the presented view
+// (e.g. popover) containing it if `excludingPresentedContainer` is YES.
+- (void)tapOutsideElementWithMatcher:(id<GREYMatcher>)matcher
+         excludingPresentedContainer:(BOOL)excludingPresentedContainer {
   // On iOS 27, EarlGrey's in-process taps do not reliably dismiss native UIKit
   // sheets or popovers, and tapping outside the safe area can hit the status
   // bar, Dynamic Island, or home indicator instead of the dismissing backdrop.
@@ -491,7 +509,8 @@ const int kMaxNumberOfAttemptsAtTypingTextInOmnibox = 3;
   [[EarlGrey selectElementWithMatcher:matcher]
       performAction:[ChromeEarlGreyAppInterface
                         actionToReadScreenFrame:elementFrame
-                                       safeArea:safeArea]];
+                                       safeArea:safeArea
+                             presentedContainer:excludingPresentedContainer]];
   EG_TEST_HELPER_ASSERT_TRUE(
       elementFrame.object && safeArea.object,
       ([NSString stringWithFormat:@"Missing screen bounds (frame=%@, "
@@ -502,7 +521,17 @@ const int kMaxNumberOfAttemptsAtTypingTextInOmnibox = 3;
   const CGRect windowSafeArea = safeArea.object.CGRectValue;
   XCUIApplication* app = [[XCUIApplication alloc] init];
   const CGRect appFrame = app.frame;
-  const CGRect tapRegion = CGRectIntersection(windowSafeArea, appFrame);
+  CGRect tapRegion = CGRectIntersection(windowSafeArea, appFrame);
+  // The keyboard window is above the popovers anchored to the keyboard, so a
+  // tap over the keyboard never reaches their dismissing backdrop.
+  XCUIElement* keyboard = app.keyboards.firstMatch;
+  if (keyboard.exists) {
+    const CGFloat keyboardTop = CGRectGetMinY(keyboard.frame);
+    if (keyboardTop > CGRectGetMinY(tapRegion)) {
+      tapRegion.size.height = std::min(CGRectGetHeight(tapRegion),
+                                       keyboardTop - CGRectGetMinY(tapRegion));
+    }
+  }
   EG_TEST_HELPER_ASSERT_TRUE(
       !CGRectIsNull(tapRegion) && !CGRectIsEmpty(tapRegion),
       ([NSString stringWithFormat:@"Safe tap region is empty (safeArea=%@, "
@@ -531,11 +560,7 @@ const int kMaxNumberOfAttemptsAtTypingTextInOmnibox = 3;
   id<GREYMatcher> parentMatcher = grey_descendant(matcher);
   id<GREYMatcher> windowMatcher = grey_allOf(classMatcher, parentMatcher, nil);
 
-  // Tap on a point outside of the popover.
-  // The way EarlGrey taps doesn't go through the window hierarchy. Because of
-  // this, the tap needs to be done in the same window as the popover.
-  [[EarlGrey selectElementWithMatcher:windowMatcher]
-      performAction:grey_tapAtPoint(CGPointMake(0, 0))];
+  [self tapOutsideElementWithMatcher:matcher excludingPresentedContainer:YES];
 
   // Verify the window is not visible.
   ConditionBlock condition = ^{

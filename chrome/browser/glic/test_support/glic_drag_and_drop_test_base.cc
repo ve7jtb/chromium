@@ -9,10 +9,7 @@
 #include "base/files/file_util.h"
 #include "base/test/run_until.h"
 #include "base/values.h"
-#include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
-#include "components/signin/public/identity_manager/identity_test_utils.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host.h"
@@ -82,12 +79,6 @@ void GlicDragAndDropTestBase::SetUpOnMainThread() {
   host_resolver()->AddRule("b.com", "127.0.0.1");
 
   GlicApiBrowserTest::SetUpOnMainThread();
-
-  signin::IdentityManager* identity_manager =
-      IdentityManagerFactory::GetForProfile(GetProfile());
-  signin::MakePrimaryAccountAvailable(identity_manager, "foo@google.com",
-                                      signin::ConsentLevel::kSignin);
-  signin::SetRefreshTokenForPrimaryAccount(identity_manager);
 }
 
 void GlicDragAndDropTestBase::TearDownOnMainThread() {
@@ -107,7 +98,7 @@ void GlicDragAndDropTestBase::PrepareGuestForDrag(Host& glic_host) {
   EXPECT_TRUE(content::WaitForLoadStop(guest_contents));
   ExecuteJsTest();
 
-  // Wait for `GlicNoWebviewContentsManager` to swap `active_web_contents()` to
+  // Wait for `GlicWebContentsManagerImpl` to swap `active_web_contents()` to
   // `guest_contents`.
   ASSERT_TRUE(base::test::RunUntil(
       [&]() { return glic_host.active_web_contents() == guest_contents; }));

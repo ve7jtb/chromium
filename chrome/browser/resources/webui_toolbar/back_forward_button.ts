@@ -31,7 +31,6 @@ const BackForwardButtonElementBase =
 export interface BackForwardButtonElement {
   $: {
     button: ToolbarChipButtonElement,
-    buttonWrapper: HTMLElement,
     icon: CrIconElement,
   };
 }
@@ -74,6 +73,14 @@ export class BackForwardButtonElement extends BackForwardButtonElementBase {
   accessor glowUpEnabled: boolean =
       loadTimeData.getBoolean('enableBackForwardGlowUp');
 
+  override willUpdate(changedProperties: PropertyValues<this>) {
+    super.willUpdate(changedProperties);
+    if (changedProperties.has('state')) {
+      this.pressHandler_.onContextMenuVisibilityChanged(
+          this.state.isContextMenuVisible);
+    }
+  }
+
   override updated(changedProperties: PropertyValues<this>) {
     super.updated(changedProperties);
     if (changedProperties.has('windowIsMaximizedOrFullscreen')) {
@@ -81,6 +88,12 @@ export class BackForwardButtonElement extends BackForwardButtonElementBase {
           'window-is-maximized-or-fullscreen',
           this.windowIsMaximizedOrFullscreen);
     }
+    // Show the tooltip where the inner button (which has the chip's title)
+    // isn't hovered: over the leading margin, and while disabled, since a
+    // disabled toolbar-chip-button ignores pointer events. Native shows
+    // tooltips on disabled buttons too. During an IPH, getTooltip_() returns
+    // '', and an empty title still hides any ancestor's title.
+    this.title = this.getTooltip_();
   }
 
   // True when the button is actively playing the Glow Up click animation.
@@ -198,13 +211,14 @@ export class BackForwardButtonElement extends BackForwardButtonElementBase {
 
   // Note on keyboard accessibility: Since the button inside
   // `<toolbar-chip-button>` is natively focusable, keyboard navigation
-  // (Space/Enter) targets the button directly rather than `#buttonWrapper`.
-  // Keyboard activations bypass `onPointerdown_` entirely (Fitts' law does not
-  // apply to keyboard navigation).
+  // (Space/Enter) activates it with a synthetic click (handled by `onClick_`)
+  // and bypasses `onPointerdown_` entirely (Fitts' law does not apply to
+  // keyboard navigation).
   //
-  // The Fitts' law area outside the visible button is the button's own
-  // leading margin (see back_forward_button.css), so pressing or hovering it
-  // shows the button's pressed and hover highlights without extra handling.
+  // In maximized windows, the Fitts' law area outside the visible button is
+  // the chip's own leading margin (see back_forward_button.css), so pressing
+  // or hovering it reaches these handlers on the chip and shows the button's
+  // pressed and hover highlights without extra handling.
   protected onPointerdown_(e: PointerEvent) {
     if (!this.state.enabled) {
       return;

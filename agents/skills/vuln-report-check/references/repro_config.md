@@ -11,7 +11,7 @@ is required; use JSON `null` for "none". Unknown extra keys only give a tip.
 | `version`          | `1`                                                                                                           |
 | `environment`      | `chrome-desktop` or `d8` (automated), or a manual environment (below)                                         |
 | `binary`           | `chrome` or `d8`; `null` for manual environments                                                              |
-| `build`            | `asan`, `release`; `dcheck`, `msan`, `ubsan`, `hwasan`, `official` go to a human                              |
+| `build`            | `asan`, `release`, `dcheck`; `msan`, `ubsan`, `hwasan`, `official` go to a human                              |
 | `flags`            | List of switches, may be `[]`. d8 puts `--run-as-security-poc` (or `--run-as-sandbox-security-poc`) first     |
 | `poc`              | Attached `poc.html`, `index.html`, or `poc.js`; `null` when `server` serves the page inline                   |
 | `server`           | `{"file": "server.py", "port": 8000}` or `null`                                                               |
@@ -22,7 +22,7 @@ is required; use JSON `null` for "none". Unknown extra keys only give a tip.
 | `chrome_version`   | `x.x.x.x`; d8 also accepts a V8 version `x.x.x`                                                               |
 | `crash_log`        | Attached symbolized trace (`asan.txt`, `logcat.txt`, `tombstone.txt`) or `null`; recommended, tip only        |
 | `preconditions`    | Short setup description (policy, profile, `chrome://flags`, `/etc/hosts`, hardware, other software) or `null` |
-| `user_interaction` | Each required gesture (click, permission grant, install) or `null`                                            |
+| `user_interaction` | `null` when the PoC needs no input with the listed `flags`; otherwise each gesture a person must make         |
 
 Rules worth knowing:
 
@@ -33,13 +33,29 @@ Rules worth knowing:
   `--no-zygote-sandbox`, `--disable-seccomp-filter-sandbox`,
   `--disable-namespace-sandbox`, `--disable-setuid-sandbox`) fails report
   quality only: a bug that needs the sandbox off is not a security bug.
+- Selecting SwiftShader in `flags` (`--use-angle=swiftshader`,
+  `--use-angle=swiftshader-webgl`, `--use-vulkan=swiftshader`,
+  `--enable-unsafe-swiftshader`) fails both report quality and automated
+  reproduction.
 - `debug` (`is_debug=true`) is not supported for `chrome` or `d8`. Use `dcheck`
   (`is_asan=false is_debug=false dcheck_always_on=false v8_dcheck_always_on=true`)
-  for V8 `DCHECK` crashes.
+  for V8 `DCHECK` crashes. `is_debug=true` in the report's build arguments fails
+  report quality.
+- An ASan build with `DCHECK`s on is not supported. `asan` with a `crash_log`
+  that shows only a V8 `DCHECK` failure fails, and `is_asan=true` next to
+  `dcheck_always_on=true` or `v8_dcheck_always_on=true` in the report's build
+  arguments fails report quality. Set `dcheck_always_on=false` in ASan and
+  release builds; it defaults to `true` in builds that are not official builds.
 - `release`, `official`, or `dcheck` with a sanitizer trace in `crash_log`
   fails.
 - `null` for `user_interaction` or `preconditions` fails when the report steps
   say "click" or edit `/etc/hosts`.
+- `user_interaction` is `null` when the PoC triggers with no input when run with
+  the listed `flags`. Otherwise it lists each gesture a person must make (click,
+  key press, permission grant, install). A text that says no gesture is needed
+  (`"None"`, `"None with these flags"`) fails; put explanations in the report.
+- For `chrome-desktop`, a `user_interaction` other than `null` routes the report
+  to a human (`auto_repro: MANUAL`). For `d8` it fails report quality.
 
 ## Attachment names
 
@@ -99,6 +115,7 @@ Changes for other setups (keep the other keys):
 
 ```json
 {"server": {"file": "server.py", "port": 8000}}
+{"user_interaction": "Click Allow in the permission prompt, then press Enter."}
 {"environment": "d8", "binary": "d8", "poc": "poc.js", "chrome_version": "13.2.152",
  "flags": ["--run-as-security-poc", "--allow-natives-syntax"]}
 {"environment": "chrome-android", "binary": null, "operating_system": ["Android"],

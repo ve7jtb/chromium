@@ -53,6 +53,7 @@ namespace actor {
 
 class ActionTrackerForMetrics;
 class ActorKeyedService;
+class ActuationFlowLogger;
 class EnterprisePolicyChecker;
 class TabObservationStrategy;
 
@@ -108,6 +109,12 @@ class ActorTask : public base::SupportsUserData {
   TaskId id() const { return id_; }
 
   const TaskSourceInfo& source_info() const { return source_info_; }
+
+  // ID of the transport session that started this task, or std::nullopt if the
+  // task was not created through the browser actuator transport layer.
+  const std::optional<std::string>& transport_session_id() const {
+    return transport_session_id_;
+  }
 
   // Used for late registration/backfilling of the source-defined ID (e.g. Glic
   // conversation ID or TTC session ID) when it is not yet known at task
@@ -312,26 +319,22 @@ class ActorTask : public base::SupportsUserData {
                        AddTabCallback callback);
   void RemoveActorSurface(ActorSurfaceHandle actor_surface_handle);
 
-  // Tab versions of the above.
+  // Tab version of AddActorSurface.
   void AddTab(tabs::TabHandle tab,
               bool stop_task_on_detach,
               AddTabCallback callback);
-  void RemoveTab(tabs::TabHandle tab);
 
   // Transient version of the above. The page will enter the same
   // simulated-visible state but only until the next call to Act. Until then it
   // will always be be included in the LastActedTabs set.
   void ObserveActorSurfaceOnce(ActorSurfaceHandle actor_surface_handle);
-  void ObserveTabOnce(tabs::TabHandle tab_handle);
 
-  // Returns true if the given surface or tab is part of this task's set.
+  // Returns true if the given surface is part of this task's set.
   bool HasActorSurface(ActorSurfaceHandle actor_surface_handle) const;
-  bool HasTab(tabs::TabHandle tab) const;
 
-  // Returns true if the given surface or tab is part of this task's controlled
-  // set and the task is under actor control.
+  // Returns true if the given surface is part of this task's controlled set
+  // and the task is under actor control.
   bool IsActingOnActorSurface(ActorSurfaceHandle actor_surface_handle) const;
-  bool IsActingOnTab(tabs::TabHandle tab) const;
 
   // Returns true if the surface's page was on `entry`, at its current URL,
   // while the actor controlled it, i.e. the entry was shared with the actor.
@@ -354,14 +357,6 @@ class ActorTask : public base::SupportsUserData {
   // preserved after task completion.
   ActorSurfaceHandle GetLastActuatedActorSurface() const;
 
-  using TabHandleSet = absl::flat_hash_set<tabs::TabHandle>;
-
-  // Tab versions of the above.
-  TabHandleSet GetTabs() const;
-  TabHandleSet GetLastActedTabs() const;
-  tabs::TabInterface* GetLastActuatedTab() const;
-  tabs::TabHandle GetLastActuatedTabHandle() const;
-
   base::WeakPtr<ActorTask> GetWeakPtr();
 
   Profile* GetProfile() const;
@@ -369,6 +364,10 @@ class ActorTask : public base::SupportsUserData {
   ActionTrackerForMetrics& action_tracker_for_metrics() const {
     return *action_tracker_for_metrics_;
   }
+
+  // Returns the browser actuator flow logger for this task, or nullptr for
+  // non-browser-actuator tasks or when flow logging is disabled.
+  ActuationFlowLogger* flow_logger() const { return flow_logger_.get(); }
 
   ActorKeyedService& actor_keyed_service() const { return service_.get(); }
   ui::UiEventDispatcher& ui_event_dispatcher() const {
@@ -396,7 +395,8 @@ class ActorTask : public base::SupportsUserData {
   // Method to be called when a surface this task acts on or observes is about
   // to go away: its tab is closing (ActorTabStripTrackerDesktop) or the
   // headless surface is being destroyed (ActorKeyedService). Stops the task if
-  // the surface was added with `stop_task_on_detach`.
+  // the surface was added with `stop_task_on_detach`; otherwise removes the
+  // surface from the task so the task keeps running and observers are notified.
   void OnActorSurfaceWillDetach(ActorSurfaceHandle actor_surface_handle);
 
   // Called when a headless surface in this task's set has become a tab
@@ -529,6 +529,8 @@ class ActorTask : public base::SupportsUserData {
                        base::OnceClosure on_actions_accepted,
                        std::vector<mojom::ActionResultPtr> add_tab_results);
 
+  void RecordFlowStateTransition(State old_state, State new_state);
+
   State state_ = State::kCreated;
 
   const raw_ref<ActorKeyedService> service_;
@@ -537,6 +539,8 @@ class ActorTask : public base::SupportsUserData {
 
   TaskSourceInfo source_info_;
 
+  const std::optional<std::string> transport_session_id_;
+
   // The time at which the task was created.
   base::TimeTicks create_time_;
 
@@ -544,6 +548,10 @@ class ActorTask : public base::SupportsUserData {
   base::Time end_time_;
 
   std::unique_ptr<ActionTrackerForMetrics> action_tracker_for_metrics_;
+
+  // Declared before `execution_engine_` so it outlives tool execution and
+  // flushes any remaining open flow steps on teardown.
+  std::unique_ptr<ActuationFlowLogger> flow_logger_;
 
   // This is used by and should be kept above `execution_engine_`.
   std::unique_ptr<ui::UiEventDispatcher> ui_event_dispatcher_;

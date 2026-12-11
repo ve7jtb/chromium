@@ -191,7 +191,8 @@ std::optional<TaskSourceInfo> ActorUiStateManager::GetActorTaskSourceInfo(
 ActorTask::TaskDuration ActorUiStateManager::GetDuration(
     const tabs::TabInterface* tab) {
   if (tab) {
-    if (ActorTask* task = actor_service_->GetTaskFromTab(*tab)) {
+    if (ActorTask* task = actor_service_->GetTaskFromActorSurface(
+            ActorSurfaceHandle::From(tab->GetHandle()))) {
       return task->get_task_duration();
     }
   }
@@ -215,7 +216,9 @@ UiTabState ActorUiStateManager::GetActorControlledUiTabState(TaskId task_id) {
 
 UiTabState ActorUiStateManager::GetActorControlledUiTabState(
     const tabs::TabInterface* tab) {
-  if (ActorTask* task = tab ? actor_service_->GetTaskFromTab(*tab) : nullptr) {
+  if (ActorTask* task = tab ? actor_service_->GetTaskFromActorSurface(
+                                  ActorSurfaceHandle::From(tab->GetHandle()))
+                            : nullptr) {
     return GetActorControlledUiTabState(task->id());
   }
   return kDefaultActorState;
@@ -658,6 +661,11 @@ void ActorUiStateManager::UpdateCursorChip(const SyncUiEvent& event) {
             if (e.state != kActing && e.state != kWaitingOnUser) {
               step_progress_.erase(e.task_id);
             }
+            // Keep the chip visible while reflecting; later state changes or
+            // task stop update or clear it.
+            if (e.state == kReflecting) {
+              return;
+            }
             auto it = step_progress_.find(e.task_id);
             const bool show = e.state == kActing && it != step_progress_.end();
             SetCursorChipForTask(e.task_id, show ? it->second.text : "");
@@ -693,7 +701,8 @@ void ActorUiStateManager::SetCursorChipForTask(TaskId task_id,
   if (!task) {
     return;
   }
-  const tabs::TabHandle target = task->GetLastActuatedTabHandle();
+  const tabs::TabHandle target =
+      task->GetLastActuatedActorSurface().GetTabHandle();
   for (tabs::TabInterface* tab : GetTabs(task_id)) {
     if (auto* tab_controller = ActorUiTabControllerInterface::From(tab)) {
       tab_controller->SetCursorChipText(tab->GetHandle() == target ? text : "");

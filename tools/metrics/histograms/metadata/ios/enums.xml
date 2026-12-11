@@ -120,9 +120,39 @@ chromium-metrics-reviews@google.com.
   <int value="3" label="ForcedByUser"/>
   <int value="4" label="BottomReached"/>
   <int value="5" label="NoChange"/>
+  <int value="6" label="Unknown"/>
+  <int value="7" label="ForcedByHideToolbars"/>
+  <int value="8" label="UserTappedCollapsedToolbar"/>
+  <int value="9" label="UserTappedStatusBar"/>
+  <int value="10" label="Navigation"/>
+  <int value="11" label="PageReload"/>
+  <int value="12" label="TabSwitch"/>
+  <int value="13" label="AppBackgrounded"/>
+  <int value="14" label="AppForegrounded"/>
+  <int value="15" label="ForcedByFindInPage"/>
+  <int value="16" label="ForcedByLensOverlay"/>
+  <int value="17" label="ForcedByAssistant"/>
+  <int value="18" label="ForcedByKeyboard"/>
+  <int value="19" label="LensOverlay"/>
+  <int value="20" label="Gemini"/>
+  <int value="21" label="TabGrid"/>
+  <int value="22" label="Composebox"/>
+  <int value="23" label="ShareSheet"/>
+  <int value="24" label="NewTabAnimation"/>
+  <int value="25" label="DisabledByShortContent"/>
+  <int value="26" label="DisabledByVoiceOver"/>
+  <int value="27" label="DisabledByBubble"/>
+  <int value="28" label="DisabledByContextualPanel"/>
+  <int value="29" label="DisabledByInfobar"/>
+  <int value="30" label="DisabledByGemini"/>
+  <int value="31" label="DisabledByLocationBarBadge"/>
+  <int value="32" label="DisabledByOverlay"/>
+  <int value="33" label="DisabledByOverscrollActions"/>
+  <int value="34" label="DisabledBySadTab"/>
+  <int value="35" label="DisabledBySideSwipe"/>
 </enum>
 
-<!-- LINT.ThenChange(//ios/chrome/browser/fullscreen/ui_bundled/fullscreen_metrics.h:FullscreenModeTransitionTrigger) -->
+<!-- LINT.ThenChange(//ios/chrome/browser/fullscreen/public/fullscreen_metrics.h:FullscreenModeTransitionTrigger) -->
 
 <!-- LINT.IfChange(GeminiAppSwitcherAccountStatus) -->
 
@@ -427,6 +457,7 @@ chromium-metrics-reviews@google.com.
   <int value="0" label="Unknown"/>
   <int value="1" label="Education"/>
   <int value="2" label="Shopping"/>
+  <int value="3" label="Travel"/>
 </enum>
 
 <!-- LINT.ThenChange(//ios/chrome/browser/intelligence/bwg/metrics/gemini_metrics.h:IOSContextualCueCategory) -->
@@ -589,12 +620,16 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//ios/chrome/browser/default_browser/model/utils.h:IOSDefaultBrowserPromoSurface) -->
 
+<!-- LINT.IfChange(IOSDefaultBrowserPromoType) -->
+
 <enum name="IOSDefaultBrowserPromoType">
   <int value="0" label="General"/>
   <int value="1" label="Made for iOS"/>
   <int value="2" label="Stay Safe"/>
   <int value="3" label="All Tabs"/>
 </enum>
+
+<!-- LINT.ThenChange(//ios/chrome/browser/default_browser/model/utils.h:IOSDefaultBrowserPromoType) -->
 
 <enum name="IOSDefaultBrowserSettingsPageUsage">
   <summary>
@@ -634,7 +669,10 @@ chromium-metrics-reviews@google.com.
   <int value="1" label="[0.1, 0.2) - 0.1 &lt;= Score &lt; 0.2"/>
   <int value="2" label="[0.2, 0.4) - 0.2 &lt;= Score &lt; 0.4"/>
   <int value="3" label="[0.4, 0.6) - 0.4 &lt;= Score &lt; 0.6"/>
-  <int value="4" label="[0.6, 1.0] - Score &gt;= 0.6 or fail-open"/>
+  <int value="4"
+      label="[0.6, 1.0] - Score &gt;= 0.6 (also fail-open on legacy
+             Opportunity)"/>
+  <int value="5" label="Model unavailable or execution failed"/>
 </enum>
 
 <!-- LINT.ThenChange(/ios/chrome/browser/default_browser/model/utils.h:IOSDefaultBrowserVideoPromoOpportunity) -->
@@ -739,6 +777,32 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(/ios/web/download/crw_web_view_download.h:IOSDownloadWebViewResult) -->
+
+<!-- LINT.IfChange(IOSDuoLayout) -->
+
+<enum name="IOSDuoLayout">
+  <int value="0" label="Folded (sidebar layout), portrait">
+    On the cover display, in Chrome's compact width layout with the vertical
+    sidebar, in portrait.
+  </int>
+  <int value="1" label="Folded (sidebar layout), landscape">
+    On the cover display, in Chrome's compact width layout with the vertical
+    sidebar, in landscape.
+  </int>
+  <int value="2" label="Unfolded (toolbar layout), portrait">
+    On the inner display with Chrome running as a single app, in Chrome's
+    regular width layout with horizontal toolbars, in portrait.
+  </int>
+  <int value="3" label="Unfolded (toolbar layout), landscape">
+    On the inner display with Chrome running as a single app, in Chrome's
+    regular width layout with horizontal toolbars, in landscape.
+  </int>
+  <int value="4" label="Multitasking">
+    Chrome shares the screen with another app (e.g. split view).
+  </int>
+</enum>
+
+<!-- LINT.ThenChange(/ios/chrome/browser/metrics/model/duo_layout_metrics.h:IOSDuoLayout) -->
 
 <enum name="IOSEditMenuActions">
   <int value="0" label="Invalid"/>
@@ -1059,6 +1123,7 @@ chromium-metrics-reviews@google.com.
   <int value="15" label="Contextual Cue Chip"/>
   <int value="16" label="Contextual Cue Infobar"/>
   <int value="17" label="Contextual Cue Edit Prompt"/>
+  <int value="18" label="Magic Stack Tip"/>
   <int value="100" label="Unknown"/>
 </enum>
 
@@ -1132,7 +1197,7 @@ chromium-metrics-reviews@google.com.
 <enum name="IOSGeminiFirstRunState">
   <summary>Current user state for the Gemini First Run.</summary>
   <int value="0" label="Pending"/>
-  <int value="1" label="Started"/>
+  <int value="1" label="(Obsolete) Started"/>
   <int value="2" label="Completed"/>
 </enum>
 
@@ -1437,7 +1502,10 @@ chromium-metrics-reviews@google.com.
   <int value="10" label="ContextualPanelEntryPointSample"/>
   <int value="11" label="(Obsolete) PriceInsights"/>
   <int value="12" label="ReaderMode"/>
+<!-- TODO(crbug.com/517561797): Rename 13 to AskGeminiChip and 14 to GeminiContextualCueChip. -->
+
   <int value="13" label="GeminiContextualCueChip"/>
+  <int value="14" label="GeminiServerContextualCueChip"/>
 </enum>
 
 <!-- LINT.ThenChange(//ios/chrome/browser/location_bar/badge/model/badge_type.h:LocationBarBadgeType) -->
@@ -1448,7 +1516,7 @@ chromium-metrics-reviews@google.com.
   <summary>The leading icon in the location bar</summary>
   <int value="0" label="None"/>
   <int value="1" label="Message (e.g. translate)"/>
-  <int value="2" label="Price insight"/>
+  <int value="2" label="(Obsolete) Price insight"/>
   <int value="3" label="Lens overlay"/>
   <int value="4" label="Reader mode"/>
 </enum>
@@ -2553,6 +2621,93 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(/ios/chrome/browser/home_customization/utils/home_customization_constants.h:UserUploadedImageError) -->
+
+<!-- Defined in downstream //ios_internal; LINT.ThenChange is omitted because
+     the backing enums live in an internal repository. Entries are append-only
+     and must never be renumbered or reused. -->
+
+<enum name="IOSVoiceSearchAutoSearchToggleAction">
+  <summary>
+    Direction and UI surface of an Auto-Search toggle change in the Voice Plate.
+  </summary>
+  <int value="0" label="Voice Plate: Turned off"/>
+  <int value="1" label="Voice Plate: Turned on"/>
+  <int value="2" label="Voice Plate Settings: Turned off"/>
+  <int value="3" label="Voice Plate Settings: Turned on"/>
+  <int value="4" label="Chrome Settings: Turned off"/>
+  <int value="5" label="Chrome Settings: Turned on"/>
+</enum>
+
+<enum name="IOSVoiceSearchEntryPoint">
+  <summary>
+    Surface from which an iOS voice search attempt was initiated.
+  </summary>
+  <int value="0" label="New Tab Page"/>
+  <int value="1" label="Omnibox"/>
+  <int value="2" label="Keyboard accessory"/>
+  <int value="3" label="Composebox"/>
+  <int value="4" label="Composebox with context"/>
+  <int value="5" label="Widget"/>
+  <int value="6" label="External"/>
+  <int value="7" label="Retry snackbar"/>
+  <int value="8" label="Other"/>
+</enum>
+
+<enum name="IOSVoiceSearchErrorCode">
+  <summary>
+    Error category reported when a speech recognition session terminates with a
+    recognition error on the Voice Plate.
+  </summary>
+  <int value="0" label="Unknown"/>
+  <int value="1" label="No match"/>
+  <int value="2" label="Network"/>
+  <int value="3" label="Audio capture"/>
+  <int value="4" label="Server"/>
+</enum>
+
+<enum name="IOSVoiceSearchManualHandoffOutcome">
+  <summary>
+    Post-handoff outcome in Composebox after a Stop-to-Edit exit from the Voice
+    Plate.
+  </summary>
+  <int value="0" label="Submitted unmodified to SRP"/>
+  <int value="1" label="Submitted unmodified to AIM"/>
+  <int value="2" label="Edited and submitted to SRP"/>
+  <int value="3" label="Edited and submitted to AIM"/>
+  <int value="4" label="Added context and submitted"/>
+  <int value="5" label="Navigated to URL"/>
+  <int value="6" label="Abandoned"/>
+</enum>
+
+<enum name="IOSVoiceSearchSessionOutcome">
+  <summary>
+    Terminal outcome of an iOS voice search attempt across both the legacy GLIF
+    voice search UI and the Voice Plate.
+  </summary>
+  <int value="0" label="Submitted automatically"/>
+  <int value="1" label="Submitted manually"/>
+  <int value="2" label="Stopped on manual idle timeout"/>
+  <int value="3" label="Stopped to edit"/>
+  <int value="4" label="Stopped with empty transcript"/>
+  <int value="5" label="Cancelled (Legacy)"/>
+  <int value="6" label="Cancelled before speech"/>
+  <int value="7" label="Cancelled after transcript"/>
+  <int value="8" label="Interrupted before speech"/>
+  <int value="9" label="Interrupted after transcript"/>
+  <int value="10" label="Microphone permission denied"/>
+  <int value="11" label="No speech timeout"/>
+  <int value="12" label="Transcribing timeout"/>
+  <int value="13" label="Recognition error"/>
+  <int value="14" label="Dismissed while offline"/>
+</enum>
+
+<enum name="IOSVoiceSearchSubmitMode">
+  <summary>
+    Persisted Auto-Search preference when the iOS voice search UI opens.
+  </summary>
+  <int value="0" label="Auto-Search on"/>
+  <int value="1" label="Auto-Search off"/>
+</enum>
 
 <enum name="IOSWebFileInputAttributes">
   <int value="0" label="No Accept"/>

@@ -275,6 +275,10 @@ id<GREYAction> grey_longPressWithDuration(base::TimeDelta duration);
 // Returns YES if running on an iPhone Duo simulator.
 - (BOOL)isDuoSimulator;
 
+// Returns YES if the key window uses the iPhone Duo folded layout, where the
+// vertical sidebar hosts the toolbar buttons.
+- (BOOL)isDuoFoldedLayout;
+
 // Sets the simulated `hingeStatus` posture on an iPhone Duo simulator.
 - (void)setSimulatedDuoHingeStatus:(UIHingeStatus)hingeStatus
     API_AVAILABLE(ios(27.1));
@@ -1085,6 +1089,16 @@ id<GREYAction> grey_longPressWithDuration(base::TimeDelta duration);
 
 // Returns whether the 5-button App Bar layout is enabled.
 - (BOOL)isFiveButtonAppBarLayoutEnabled;
+
+// Returns whether the toolbar's forward button is hidden, rather than shown
+// disabled, while there's no forward history.
+- (BOOL)isForwardButtonHiddenWhenDisabled;
+
+// Returns whether the App Bar hosts the toolbar buttons, including the Tab Grid
+// ones. This is the case with Chrome Next outside Regular x Regular size
+// classes and outside the iPhone Duo folded layout, where the vertical sidebar
+// replaces the App Bar.
+- (BOOL)isAppBarLayout;
 
 // Returns whether overflow menu refactoring on the NTP is enabled.
 - (BOOL)isOverflowMenuNTPRefactorEnabled;

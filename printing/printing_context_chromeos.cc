@@ -30,7 +30,6 @@
 #include "printing/metafile.h"
 #include "printing/mojom/print.mojom.h"
 #include "printing/page_setup.h"
-#include "printing/print_job_constants.h"
 #include "printing/print_settings.h"
 #include "printing/printing_utils.h"
 #include "printing/units.h"
@@ -303,7 +302,7 @@ ScopedIppPtr SettingsToIPPOptions(const PrintSettings& settings,
   std::string media_source;
   for (const auto& setting : settings.advanced_settings()) {
     const std::string& key = setting.first;
-    const std::string& value = setting.second.GetString();
+    std::string_view value = setting.second.GetStr();
     if (value.empty()) {
       continue;
     }
@@ -317,7 +316,7 @@ ScopedIppPtr SettingsToIPPOptions(const PrintSettings& settings,
     if (pos == std::string::npos) {
       // Regular value.
       ippAddString(options, IPP_TAG_JOB, IPP_TAG_KEYWORD, key.c_str(), nullptr,
-                   value.c_str());
+                   std::string(value).c_str());
       continue;
     }
     // Store selected enum values.
@@ -339,13 +338,6 @@ ScopedIppPtr SettingsToIPPOptions(const PrintSettings& settings,
   for (const auto& it : multival) {
     ippAddIntegers(options, IPP_TAG_JOB, IPP_TAG_ENUM, it.first.c_str(),
                    it.second.size(), it.second.data());
-  }
-
-  // OAuth access token
-  if (!settings.oauth_token().empty()) {
-    ippAddString(options, IPP_TAG_JOB, IPP_TAG_NAME,
-                 kSettingChromeOSAccessOAuthToken, nullptr,
-                 settings.oauth_token().c_str());
   }
 
   // IPP client-info attribute.

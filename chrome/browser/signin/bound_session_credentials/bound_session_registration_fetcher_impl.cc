@@ -172,6 +172,7 @@ void BoundSessionRegistrationFetcherImpl::StartFetchingRegistration(
           data: "Request includes cookies and a signed token proving that a"
                 " request comes from the same device as was registered before."
           destination: GOOGLE_OWNED_SERVICE
+          legacy_api_url: "https://accounts.google.com/RegisterSession"
           internal {
             contacts {
                 email: "chrome-signin-team@google.com"
@@ -204,11 +205,10 @@ void BoundSessionRegistrationFetcherImpl::StartFetchingRegistration(
 
   std::string content_type = "application/jwt";
 
-  url_loader_ = CreateSimpleURLLoaderWithVariationsHeaderUnknownSignedIn(
+  url_loader_ = variations::CreateSimpleURLLoaderWithVariationsHeader(
       std::move(request),
-      is_off_the_record_profile_ ? variations::InIncognito::kYes
-                                 : variations::InIncognito::kNo,
-      traffic_annotation);
+      variations::InIncognitoFromBool(is_off_the_record_profile_),
+      variations::SignedIn::kUnknown, traffic_annotation);
   url_loader_->AttachStringForUpload(registration_token, content_type);
   url_loader_->SetRetryOptions(
       3, network::SimpleURLLoader::RETRY_ON_NETWORK_CHANGE);

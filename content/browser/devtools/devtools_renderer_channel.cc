@@ -6,7 +6,6 @@
 
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
-#include "base/memory/safety_checks.h"
 #include "content/browser/bad_message.h"
 #include "content/browser/devtools/dedicated_worker_devtools_agent_host.h"
 #include "content/browser/devtools/devtools_agent_host_impl.h"
@@ -186,14 +185,9 @@ void DevToolsRendererChannel::ChildTargetCreated(
     mojo::PendingReceiver<blink::mojom::DevToolsAgentHost> host_receiver,
     const GURL& url,
     const std::string& name,
-    const base::UnguessableToken& devtools_worker_token,
+    const blink::DevToolsWorkerToken& devtools_worker_token,
     bool waiting_for_debugger,
     blink::mojom::DevToolsExecutionContextType context_type) {
-  // This function is known to be heap allocation heavy and performance
-  // critical. Extra memory safety checks can introduce regression
-  // (https://crbug.com/414710225) and these are disabled here.
-  base::ScopedSafetyChecksExclusion scoped_unsafe;
-
   RenderProcessHost* process = RenderProcessHost::FromID(process_id_);
   if (!process) {
     return;
@@ -209,7 +203,7 @@ void DevToolsRendererChannel::ChildTargetCreated(
       // browser process.
       DedicatedWorkerDevToolsAgentHost* dedicated_worker_agent_host =
           WorkerDevToolsManager::GetInstance().GetDevToolsHostFromToken(
-              devtools_worker_token);
+              devtools_worker_token.value());
       if (!dedicated_worker_agent_host ||
           dedicated_worker_agent_host->state_terminating()) {
         // If `dedicated_worker_agent_host` is nullptr or terminating, we can
@@ -238,6 +232,12 @@ void DevToolsRendererChannel::ChildTargetCreated(
       break;
     }
     case blink::mojom::DevToolsExecutionContextType::kWorklet:
+      // TODO(crbug.com/574921026): The renderer chooses the token of a worklet,
+      // and the token is the ID of the agent host of the worklet. This check
+      // finds only the agent hosts that exist now. An agent host that the
+      // browser creates later (for example, for a frame) can have the same ID.
+      // Make the DevTools token of a worklet in the browser, as for a
+      // dedicated worker.
       if (content::DevToolsAgentHost::GetForId(
               devtools_worker_token.ToString())) {
         mojo::ReportBadMessage("Workers should have unique tokens.");
@@ -245,8 +245,8 @@ void DevToolsRendererChannel::ChildTargetCreated(
       }
 
       agent_host = base::MakeRefCounted<WorkletDevToolsAgentHost>(
-          process_id_, filtered_url, std::move(name), devtools_worker_token,
-          owner_->GetId(),
+          process_id_, filtered_url, std::move(name),
+          devtools_worker_token.value(), owner_->GetId(),
           base::BindOnce(&DevToolsRendererChannel::ChildTargetDestroyed,
                          weak_factory_.GetWeakPtr()));
       break;

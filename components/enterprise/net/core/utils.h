@@ -45,13 +45,23 @@ net::ProxyServer::Scheme ParseProvisioningDomainProxyProtocol(
 // Supported variable placeholders:
 //   - `${profile_id}`
 //   - `${accept_language}`
+//   - `${is_isolated_mode}`
 //
 // If a `kVariable` header contains unsupported/unrecognized variable
 // placeholders, it will be dropped.
 net::HttpRequestHeaders ResolveExtraHeadersWithValues(
     const std::vector<ProxyExtraHeader>& extra_headers,
     const std::string& profile_id,
-    const std::string& accept_languages);
+    const std::string& accept_languages,
+    bool is_isolated_mode);
+
+// Returns true if `pvd_id` is a valid bare authority (`host` or `host:port`)
+// without a URL scheme, path, query, fragment, userinfo, percent-encoding, or
+// whitespace, whose host is either an IP literal or a DNS-compliant hostname.
+// `ProvisioningDomainFetcher` unconditionally prepends `"https://"` and
+// resolves `"/.well-known/pvd"`, so inputs like `"https://example.com"` would
+// otherwise resolve to `"https://https/.well-known/pvd"`.
+bool IsValidProvisioningDomainId(std::string_view pvd_id);
 
 // Parses a single "ProxyProvisioningDomains" policy entry dictionary into
 // a ProvisioningDomainConfig struct.

@@ -268,6 +268,7 @@ chromium-metrics-reviews@google.com.
   <variant name="TextClassifier" summary="Smart text selection"/>
   <variant name="TextEmbedder" summary="Generic Text Embedding"/>
   <variant name="TextSafety" summary="Classifies safety of the text"/>
+  <variant name="TravelClassifier" summary="Travel classifier"/>
   <variant name="URLVisitResumptionRanker"
       summary="URL Visit resumption ranker"/>
   <variant name="VisualSearchClassification"
@@ -961,7 +962,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.AnnotatedPageContent.TotalSize2.{AIPageContentMode}"
-    units="KB" expires_after="2027-04-04">
+    units="KB" expires_after="2027-06-06">
   <owner>khushalsagar@chromium.org</owner>
   <owner>abigailbklein@google.com</owner>
   <owner>gklassen@chromium.org</owner>
@@ -1222,6 +1223,19 @@ chromium-metrics-reviews@google.com.
     successfully received.
   </summary>
   <token key="ModelExecutionFeature" variants="ModelExecutionFeature"/>
+</histogram>
+
+<histogram name="OptimizationGuide.ModelExecution.AndroidConfigCompatibility"
+    enum="OptimizationGuideAndroidConfigCompatibility"
+    expires_after="2027-05-02">
+  <owner>holte@chromium.org</owner>
+  <owner>wittman@chromium.org</owner>
+  <owner>feich@microsoft.com</owner>
+  <summary>
+    Records whether the Android solution config delivered by Component Updater
+    matches the AICore model. Recorded for each selection attempt with a
+    component config; repeated attempts can record the same result.
+  </summary>
 </histogram>
 
 <histogram name="OptimizationGuide.ModelExecution.AndroidManifestLoadResult"
@@ -1985,6 +1999,25 @@ chromium-metrics-reviews@google.com.
   <token key="LogAiDataRequestFeature" variants="LogAiDataRequestFeature"/>
 </histogram>
 
+<histogram
+    name="OptimizationGuide.OnDeviceModel.ComponentDirectoryDeleteResult.{Operation}"
+    enum="PlatformFileError" expires_after="2027-06-01">
+  <owner>zekunjiang@google.com</owner>
+  <owner>wittman@chromium.org</owner>
+  <summary>
+    Records the negated base::File::Error (0 for OK) when component updater
+    attempts to delete an on-device model component version directory during
+    {Operation}. Recorded once per deletion attempt.
+  </summary>
+  <token key="Operation">
+    <variant name="DeleteUnselected"
+        summary="deleting unselected component version directories on
+                 registration"/>
+    <variant name="Uninstall"
+        summary="deleting component version directories during uninstallation"/>
+  </token>
+</histogram>
+
 <histogram name="OptimizationGuide.OnDeviceModel.DetectedVram" units="MB"
     expires_after="2027-04-14">
   <owner>zekunjiang@google.com</owner>
@@ -2052,6 +2085,17 @@ chromium-metrics-reviews@google.com.
     instantiated. This histogram helps compute the number of clients without an
     installed model, by subtracting from it the clients that have logged to
     `OptimizationGuide.OnDeviceModel.InstalledModel`.
+  </summary>
+</histogram>
+
+<histogram name="OptimizationGuide.OnDeviceModel.ManifestLoadOutcome"
+    enum="OnDeviceModelManifestLoadOutcome" expires_after="2027-06-10">
+  <owner>msw@chromium.org</owner>
+  <owner>wittman@chromium.org</owner>
+  <summary>
+    Records the outcome of reading, parsing, and validating the on-device model
+    manifest file. Recorded once per manifest load attempt when
+    `ManifestMonitor::OnManifestLoaded()` runs.
   </summary>
 </histogram>
 
@@ -2233,6 +2277,18 @@ chromium-metrics-reviews@google.com.
   <summary>
     Records the score (0-100) produced by the On Device Category Classifier for
     the Shopping category. Recorded once for every page load.
+  </summary>
+</histogram>
+
+<histogram
+    name="OptimizationGuide.PageContentAnnotations.CategoryClassifier.TravelScore"
+    units="%" expires_after="2027-12-01">
+  <owner>sophiechang@chromium.org</owner>
+  <owner>chrome-intelligence-core@google.com</owner>
+  <summary>
+    Records the score (0-100) produced by the On Device Category Classifier for
+    the Travel category. Recorded once for every page load classified by the
+    Travel classifier.
   </summary>
 </histogram>
 

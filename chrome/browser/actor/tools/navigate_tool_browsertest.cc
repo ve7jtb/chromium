@@ -17,6 +17,7 @@
 #include "chrome/common/actor.mojom.h"
 #include "chrome/common/chrome_features.h"
 #include "components/actor/core/actor_features.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/actor/public/mojom/actor_types.mojom.h"
 #include "components/optimization_guide/proto/features/actions_data.pb.h"
 #include "components/tabs/public/tab_interface.h"
@@ -24,6 +25,8 @@
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/test_navigation_observer.h"
+#include "net/test/embedded_test_server/http_request.h"
+#include "net/test/embedded_test_server/http_response.h"
 
 using base::test::TestFuture;
 using content::ChildFrameAt;
@@ -135,7 +138,7 @@ IN_PROC_BROWSER_TEST_F(ActorNavigateToolBrowserTest,
 // of tabs.
 IN_PROC_BROWSER_TEST_F(ActorNavigateToolBrowserTest,
                        NavigateTool_RecordActingOnTask) {
-  ASSERT_TRUE(actor_task().GetTabs().empty());
+  ASSERT_TRUE(actor_task().GetActorSurfaces().empty());
 
   const GURL url_target = embedded_https_test_server().GetURL(
       "example.com", "/actor/blank.html?target");
@@ -148,8 +151,9 @@ IN_PROC_BROWSER_TEST_F(ActorNavigateToolBrowserTest,
 
   EXPECT_EQ(web_contents()->GetURL(), url_target);
 
-  EXPECT_EQ(actor_task().GetTabs().size(), 1ul);
-  EXPECT_TRUE(actor_task().GetTabs().contains(active_tab()->GetHandle()));
+  EXPECT_EQ(actor_task().GetActorSurfaces().size(), 1ul);
+  EXPECT_TRUE(actor_task().GetActorSurfaces().contains(
+      ActorSurfaceHandle::From(active_tab()->GetHandle())));
 }
 
 // Returns a NavigateAction to `url` in a new tab.
@@ -187,13 +191,15 @@ IN_PROC_BROWSER_TEST_F(ActorNavigateToolBrowserTest,
   // Opening a new tab for navigation should not steal focus from `source_tab`.
   EXPECT_EQ(tab_list()->GetActiveTab(), source_tab);
 
-  ASSERT_EQ(actor_task().GetTabs().size(), 1ul);
-  tabs::TabInterface* new_tab = actor_task().GetTabs().begin()->Get();
+  ASSERT_EQ(actor_task().GetActorSurfaces().size(), 1ul);
+  tabs::TabInterface* new_tab =
+      actor_task().GetActorSurfaces().begin()->GetTabHandle().Get();
   ASSERT_TRUE(new_tab);
   EXPECT_NE(new_tab, source_tab);
   EXPECT_EQ(new_tab->GetBrowserWindowInterface(),
             source_tab->GetBrowserWindowInterface());
-  EXPECT_TRUE(actor_task().HasTab(new_tab->GetHandle()));
+  EXPECT_TRUE(actor_task().HasActorSurface(
+      ActorSurfaceHandle::From(new_tab->GetHandle())));
   EXPECT_EQ(new_tab->GetContents()->GetLastCommittedURL(), url_target);
   EXPECT_EQ(source_tab->GetContents()->GetLastCommittedURL(), url_start);
 }
@@ -314,6 +320,77 @@ IN_PROC_BROWSER_TEST_P(ActorNavigateToolRequestBrowserTest,
 INSTANTIATE_TEST_SUITE_P(All,
                          ActorNavigateToolRequestBrowserTest,
                          ::testing::Values(false, true));
+
+class ActorNavigateToolTimeoutBrowserTest : public ActorToolsTest {
+ public:
+  ActorNavigateToolTimeoutBrowserTest() {
+    // Use a larger timeout on sanitizer/debug builds so the recovery navigation
+    // to `url_target` has sufficient headroom.
+#if defined(ADDRESS_SANITIZER) || defined(MEMORY_SANITIZER) || \
+    defined(THREAD_SANITIZER) || !defined(NDEBUG)
+    constexpr char kTestTimeout[] = "5s";
+#else
+    constexpr char kTestTimeout[] = "2s";
+#endif
+    scoped_feature_list_.InitWithFeaturesAndParameters(
+        /*enabled_features=*/
+        {{features::kGlicActor, {}},
+         {kActorNavigateToolTimeout,
+          {{kActorNavigateToolTimeoutParam.name, kTestTimeout}}}},
+        /*disabled_features=*/{kGlicCrossOriginNavigationGating});
+  }
+  ~ActorNavigateToolTimeoutBrowserTest() override = default;
+
+  void SetUpOnMainThread() override {
+    ActorToolsTest::SetUpOnMainThread();
+    embedded_https_test_server().RegisterRequestHandler(base::BindRepeating(
+        [](const net::test_server::HttpRequest& request)
+            -> std::unique_ptr<net::test_server::HttpResponse> {
+          if (request.relative_url == "/hang") {
+            return std::make_unique<net::test_server::HungResponse>();
+          }
+          return nullptr;
+        }));
+    ASSERT_TRUE(embedded_test_server()->Start());
+    ASSERT_TRUE(embedded_https_test_server().Start());
+  }
+
+ private:
+  base::test::ScopedFeatureList scoped_feature_list_;
+};
+
+// Ensure that NavigateTool times out with kToolTimeout when a navigation never
+// receives response headers, and that subsequent navigations still succeed.
+IN_PROC_BROWSER_TEST_F(ActorNavigateToolTimeoutBrowserTest,
+                       TimesOutWhenNavigationHangs) {
+  const GURL url_start = embedded_https_test_server().GetURL(
+      "example.com", "/actor/blank.html?start");
+  const GURL url_hang =
+      embedded_https_test_server().GetURL("example.com", "/hang");
+  const GURL url_target = embedded_https_test_server().GetURL(
+      "example.com", "/actor/blank.html?target");
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), url_start));
+
+  {
+    std::unique_ptr<ToolRequest> action =
+        MakeNavigateRequest(*active_tab(), url_hang.spec());
+    ActResultFuture result;
+    actor_task().Act(ToRequestList(action), result.GetCallback());
+    ExpectErrorResult(result, mojom::ActionResultCode::kToolTimeout);
+    EXPECT_EQ(web_contents()->GetLastCommittedURL(), url_start);
+    EXPECT_FALSE(web_contents()->IsLoading());
+  }
+
+  // Subsequent navigation on the same tab should succeed.
+  {
+    std::unique_ptr<ToolRequest> action =
+        MakeNavigateRequest(*active_tab(), url_target.spec());
+    ActResultFuture result;
+    actor_task().Act(ToRequestList(action), result.GetCallback());
+    ExpectOkResult(result);
+    EXPECT_EQ(web_contents()->GetLastCommittedURL(), url_target);
+  }
+}
 
 }  // namespace
 }  // namespace actor

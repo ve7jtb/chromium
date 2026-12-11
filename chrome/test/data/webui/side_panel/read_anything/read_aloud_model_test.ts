@@ -409,6 +409,22 @@ suite('ReadAloudModel', () => {
     assertEquals('I can\'t provide. ', model.getCurrentTextContent());
   });
 
+  test('onNodeWillBeDeleted keeps other nodes with identical text', () => {
+    const paragraph1 = document.createElement('div');
+    paragraph1.textContent = 'Same text. ';
+    const paragraph2 = document.createElement('div');
+    paragraph2.textContent = 'Same text. ';
+    document.body.appendChild(paragraph1);
+    document.body.appendChild(paragraph2);
+
+    model.init(ReadAloudNode.create(document.body));
+    model.onNodeWillBeDeleted(paragraph1.firstChild!);
+
+    const segments = model.getCurrentTextSegments();
+    assertEquals(1, segments.length);
+    assertEquals(paragraph2.firstChild, segments[0]!.node.domNode());
+  });
+
   test('moveSpeechBackwards before init returns empty text', () => {
     model.moveSpeechBackwards();
     assertTextEmpty();
@@ -2131,6 +2147,71 @@ suite('ReadAloudModel', () => {
     const div = document.createElement('div');
     model.init(ReadAloudNode.create(div));
     assertTrue(model.isInitialized());
+  });
+
+  test('getAccessibleText when max length cuts off sentence', () => {
+    const firstSentence = 'This is a normal sentence. ';
+    const secondSentence = 'This is a second sentence.';
+    const combinedSentence = firstSentence + secondSentence;
+    const accessibleText =
+        model.getAccessibleText(combinedSentence, firstSentence.length - 3);
+    assertEquals('This is a normal ', accessibleText);
+  });
+
+  test('getAccessibleText when text longer than max length', () => {
+    const firstSentence = 'This is a normal sentence. ';
+    const secondSentence = 'This is a second sentence.';
+
+    const combinedSentence = firstSentence + secondSentence;
+    const accessibleText = model.getAccessibleText(
+        combinedSentence, firstSentence.length + secondSentence.length - 5);
+    assertEquals(firstSentence, accessibleText);
+  });
+
+  test(
+      'getAccessibleText with one sentence when max length cuts off sentence',
+      () => {
+        const sentence = 'Hello, this is a normal sentence.';
+
+        const accessibleText = model.getAccessibleText(sentence, 12);
+        assertEquals('Hello, ', accessibleText);
+      });
+
+  test('getAccessibleText for word', () => {
+    const text = 'Hello there.This/is\ntesting.';
+    const accessibleText = model.getAccessibleText(text, 1000);
+    assertEquals('Hello there.This/is\n', accessibleText);
+  });
+
+  suite('OpeningPunctuation', () => {
+    // Returns the sentences the model splits the given text into.
+    function getSentences(text: string): string[] {
+      const paragraph = document.createElement('p');
+      paragraph.textContent = text;
+      document.body.appendChild(paragraph);
+      model.init(ReadAloudNode.create(document.body));
+
+      const sentences: string[] = [];
+      while (model.getCurrentTextContent()) {
+        sentences.push(model.getCurrentTextContent().trim());
+        model.moveSpeechForward();
+      }
+      return sentences;
+    }
+
+    test('does not adjust mid-sentence punctuation', () => {
+      const text = 'hello, (goodbye)- how are you?';
+      assertDeepEquals([text], getSentences(text));
+    });
+
+    test(
+        'does not adjust mid-sentence punctuation with ending opening ' +
+            'punctuation',
+        () => {
+          assertDeepEquals(
+              ['hello, [goodbye]- what\'s up?', '[2]'],
+              getSentences('hello, [goodbye]- what\'s up?[2]'));
+        });
   });
 
   suite('PhraseHighlighting', () => {

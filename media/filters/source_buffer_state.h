@@ -91,6 +91,10 @@ class MEDIA_EXPORT SourceBufferState {
                         base::TimeDelta append_window_end,
                         base::TimeDelta* timestamp_offset);
 
+  // Forces a kConfigChanged boundary before any subsequently appended buffers
+  // on all streams managed by this object.
+  void ForceConfigChange();
+
   // Calls Remove(|start|, |end|, |duration|) on all
   // ChunkDemuxerStreams managed by this object.
   void Remove(base::TimeDelta start,
@@ -268,7 +272,8 @@ class MEDIA_EXPORT SourceBufferState {
 
   // Note that ChunkDemuxerStreams are created and owned by the parent
   // ChunkDemuxer. They are not owned by |this|.
-  using DemuxerStreamMap = std::map<StreamParser::TrackId, ChunkDemuxerStream*>;
+  using DemuxerStreamMap =
+      std::map<StreamParser::TrackId, raw_ptr<ChunkDemuxerStream>>;
   DemuxerStreamMap audio_streams_;
   DemuxerStreamMap video_streams_;
 

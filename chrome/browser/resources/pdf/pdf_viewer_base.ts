@@ -8,14 +8,13 @@ import {assert} from 'chrome://resources/js/assert.js';
 import {EventTracker} from 'chrome://resources/js/event_tracker.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import type {LoadTimeDataRaw} from 'chrome://resources/js/load_time_data.js';
-import {PromiseResolver} from 'chrome://resources/js/promise_resolver.js';
 import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 
 import type {BrowserApi} from './browser_api.js';
 import {ZoomBehavior} from './browser_api.js';
 import type {Point} from './constants.js';
 import {FittingType} from './constants.js';
-import type {ContentController, MessageData, SelectedTextData} from './controller.js';
+import type {MessageData, SelectedTextData} from './controller.js';
 import {PluginController, PluginControllerEventType} from './controller.js';
 import {record, recordFitTo, UserAction} from './metrics.js';
 import type {OpenPdfParams} from './open_pdf_params_parser.js';
@@ -74,18 +73,16 @@ export abstract class PdfViewerBaseElement extends HelpBubbleCrLitElementBase {
   }
 
   protected browserApi: BrowserApi|null = null;
-  protected currentController: ContentController|null = null;
   protected documentDimensions: DocumentDimensionsMessageData|null = null;
   protected isUserInitiatedEvent: boolean = true;
   protected lastViewportPosition: Point|null = null;
   protected originalUrl: string = '';
   protected paramsParser: OpenPdfParamsParser|null = null;
+  protected pluginController: PluginController = PluginController.getInstance();
   accessor showErrorDialog: boolean = false;
   protected accessor strings: LoadTimeDataRaw|undefined;
   protected tracker: EventTracker = new EventTracker();
   private delayedScriptingMessages_: MessageEvent[] = [];
-  private initialLoadComplete_: boolean = false;
-  private loaded_: PromiseResolver<void>|null = null;
   private loadState_: LoadState = LoadState.LOADING;
   private parentOrigin_: string|null = null;
   private parentWindow_: WindowProxy|null = null;
@@ -172,9 +169,9 @@ export abstract class PdfViewerBaseElement extends HelpBubbleCrLitElementBase {
         scroller, sizer, content, getScrollbarWidth(), defaultZoom);
     this.viewport_.setViewportChangedCallback(() => this.viewportChanged_());
     this.viewport_.setBeforeZoomCallback(
-        () => this.currentController!.beforeZoom());
+        () => this.pluginController.beforeZoom());
     this.viewport_.setAfterZoomCallback(() => {
-      this.currentController!.afterZoom();
+      this.pluginController.afterZoom();
       this.afterZoom(this.viewport_!.getZoom());
     });
     this.viewport_.setUserInitiatedCallback(
@@ -190,24 +187,22 @@ export abstract class PdfViewerBaseElement extends HelpBubbleCrLitElementBase {
     // Create the plugin.
     this.plugin_ = this.createPlugin_();
 
-    const pluginController = PluginController.getInstance();
-    pluginController.init(
+    this.pluginController.init(
         this.plugin_, this.viewport_, () => this.isUserInitiatedEvent);
-    pluginController.isActive = true;
-    this.currentController = pluginController;
+    this.pluginController.isActive = true;
 
     // Parse open pdf parameters.
     const getNamedDestinationCallback = (destination: string) => {
-      return PluginController.getInstance().getNamedDestination(destination);
+      return this.pluginController.getNamedDestination(destination);
     };
     const getPageBoundingBoxCallback = (page: number) => {
-      return PluginController.getInstance().getPageBoundingBox(page);
+      return this.pluginController.getPageBoundingBox(page);
     };
     this.paramsParser = new OpenPdfParamsParser(
         getNamedDestinationCallback, getPageBoundingBoxCallback);
 
     this.tracker.add(
-        pluginController.getEventTarget(),
+        this.pluginController.getEventTarget(),
         PluginControllerEventType.PLUGIN_MESSAGE,
         (e: Event) => this.handlePluginMessage(e as CustomEvent<MessageData>));
 
@@ -231,7 +226,7 @@ export abstract class PdfViewerBaseElement extends HelpBubbleCrLitElementBase {
 
   /**
    * Updates the loading progress of the document in response to a progress
-   * message being received from the content controller.
+   * message being received from the plugin controller.
    * @param progress The progress as a percentage.
    */
   updateProgress(progress: number) {
@@ -316,7 +311,7 @@ export abstract class PdfViewerBaseElement extends HelpBubbleCrLitElementBase {
       const token: string = message.data.token;
       if (token === this.browserApi!.getStreamInfo().streamUrl) {
         assert(message.ports[0] !== undefined);
-        PluginController.getInstance().bindMessageHandler(message.ports[0]);
+        this.pluginController.bindMessageHandler(message.ports[0]);
       } else {
         this.dispatchEvent(new CustomEvent('connection-denied-for-testing'));
       }
@@ -377,7 +372,7 @@ export abstract class PdfViewerBaseElement extends HelpBubbleCrLitElementBase {
    */
   protected abstract handleKeyEvent(e: KeyboardEvent): void;
 
-  /** Sets document dimensions from the current controller. */
+  /** Sets document dimensions from the plugin controller. */
   protected setDocumentDimensions(documentDimensions:
                                       DocumentDimensionsMessageData) {
     this.documentDimensions = documentDimensions;
@@ -388,24 +383,12 @@ export abstract class PdfViewerBaseElement extends HelpBubbleCrLitElementBase {
     this.isUserInitiatedEvent = true;
   }
 
-  /**
-   * @return Resolved when the load state reaches LOADED, rejects on FAILED.
-   *     Returns null if no promise has been created, which is the case for
-   *     initial load of the PDF.
-   */
-  get loaded(): Promise<void>|null {
-    return this.loaded_ ? this.loaded_.promise : null;
-  }
-
   get viewport(): Viewport {
     assert(this.viewport_);
     return this.viewport_;
   }
 
-  /**
-   * Updates the load state and triggers completion of the `loaded`
-   * promise if necessary.
-   */
+  /** Updates the load state. */
   protected setLoadState(loadState: LoadState) {
     if (this.loadState_ === loadState) {
       return;
@@ -414,17 +397,6 @@ export abstract class PdfViewerBaseElement extends HelpBubbleCrLitElementBase {
         loadState === LoadState.LOADING ||
         this.loadState_ === LoadState.LOADING);
     this.loadState_ = loadState;
-    if (!this.initialLoadComplete_) {
-      this.initialLoadComplete_ = true;
-      return;
-    }
-    if (loadState === LoadState.SUCCESS) {
-      this.loaded_!.resolve();
-    } else if (loadState === LoadState.FAILED) {
-      this.loaded_!.reject();
-    } else {
-      this.loaded_ = new PromiseResolver();
-    }
   }
 
   getLoadSucceededForTesting(): boolean {
@@ -554,11 +526,11 @@ export abstract class PdfViewerBaseElement extends HelpBubbleCrLitElementBase {
 
   protected rotateClockwise() {
     record(UserAction.ROTATE);
-    this.currentController!.rotateClockwise();
+    this.pluginController.rotateClockwise();
   }
 
   protected rotateCounterclockwise() {
     record(UserAction.ROTATE);
-    this.currentController!.rotateCounterclockwise();
+    this.pluginController.rotateCounterclockwise();
   }
 }

@@ -39,15 +39,17 @@ agents_flyout::mojom::AgentPtr ToMojo(const agents::Agent& agent) {
   mojo_agent->extension_id = agent.extension_id;
   for (const agents::Agent::Conversation& conversation : agent.conversations) {
     mojo_agent->conversations.push_back(agents_flyout::mojom::Conversation::New(
-        conversation.date.is_null() || conversation.date.is_inf()
+        conversation.id,
+        conversation.last_activity_time.is_null() ||
+                conversation.last_activity_time.is_inf()
             ? std::nullopt
-            : std::make_optional(conversation.date),
+            : std::make_optional(conversation.last_activity_time),
         base::UTF16ToUTF8(conversation.title),
         base::UTF16ToUTF8(conversation.subtitle), ToMojo(conversation.status)));
   }
   for (const agents::Agent::Shortcut& shortcut : agent.shortcuts) {
-    mojo_agent->shortcuts.push_back(
-        agents_flyout::mojom::Shortcut::New(base::UTF16ToUTF8(shortcut.title)));
+    mojo_agent->shortcuts.push_back(agents_flyout::mojom::Shortcut::New(
+        shortcut.id, base::UTF16ToUTF8(shortcut.title)));
   }
   return mojo_agent;
 }
@@ -57,10 +59,14 @@ agents_flyout::mojom::AgentPtr ToMojo(const agents::Agent& agent) {
 AgentsFlyoutPageHandler::AgentsFlyoutPageHandler(
     mojo::PendingReceiver<agents_flyout::mojom::PageHandler> receiver,
     Profile& profile,
-    base::RepeatingClosure show_ui_callback)
+    base::RepeatingClosure show_ui_callback,
+    base::RepeatingClosure close_ui_callback,
+    base::RepeatingCallback<std::optional<int>()> get_active_tab_id_callback)
     : receiver_(this, std::move(receiver)),
       profile_(profile),
-      show_ui_callback_(std::move(show_ui_callback)) {}
+      show_ui_callback_(std::move(show_ui_callback)),
+      close_ui_callback_(std::move(close_ui_callback)),
+      get_active_tab_id_callback_(std::move(get_active_tab_id_callback)) {}
 
 AgentsFlyoutPageHandler::~AgentsFlyoutPageHandler() = default;
 
@@ -77,4 +83,45 @@ void AgentsFlyoutPageHandler::GetAgents(GetAgentsCallback callback) {
 
 void AgentsFlyoutPageHandler::ShowUI() {
   show_ui_callback_.Run();
+}
+
+void AgentsFlyoutPageHandler::NewConversation(const std::string& extension_id) {
+  NotifyFlyoutActionAndClose(
+      extension_id,
+      {.type = agents::AgentService::FlyoutAction::Type::kNewConversation});
+}
+
+void AgentsFlyoutPageHandler::ChatAboutTab(const std::string& extension_id) {
+  NotifyFlyoutActionAndClose(
+      extension_id,
+      {.type = agents::AgentService::FlyoutAction::Type::kChatAboutTab,
+       .tab_id = get_active_tab_id_callback_.Run()});
+}
+
+void AgentsFlyoutPageHandler::OpenConversation(
+    const std::string& extension_id,
+    const std::string& conversation_id) {
+  NotifyFlyoutActionAndClose(
+      extension_id,
+      {.type = agents::AgentService::FlyoutAction::Type::kOpenConversation,
+       .id = conversation_id});
+}
+
+void AgentsFlyoutPageHandler::OpenShortcut(const std::string& extension_id,
+                                           const std::string& shortcut_id) {
+  NotifyFlyoutActionAndClose(
+      extension_id,
+      {.type = agents::AgentService::FlyoutAction::Type::kOpenShortcut,
+       .id = shortcut_id});
+}
+
+void AgentsFlyoutPageHandler::NotifyFlyoutActionAndClose(
+    const std::string& extension_id,
+    agents::AgentService::FlyoutAction action) {
+  // AgentService ignores unknown agents and IDs.
+  if (agents::AgentService* service =
+          agents::AgentServiceFactory::GetForProfile(&profile_.get())) {
+    service->NotifyFlyoutAction(extension_id, action);
+  }
+  close_ui_callback_.Run();
 }

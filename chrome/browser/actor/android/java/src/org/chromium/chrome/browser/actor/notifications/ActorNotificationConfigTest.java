@@ -42,10 +42,7 @@ import org.chromium.chrome.browser.actor.notifications.ActorNotificationConfig.T
 import org.chromium.chrome.browser.actor.ui.R;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 
-/**
- * Unit tests for {@link ActorNotificationConfig}. Every expectation encodes how {@link
- * ActorNotificationService} and {@link ActorNotificationFactory} build notifications today.
- */
+/** Unit tests for {@link ActorNotificationConfig}. */
 @RunWith(BaseRobolectricTestRunner.class)
 @Config(sdk = VERSION_CODES.BAKLAVA)
 @EnableFeatures(ChromeFeatureList.ACTOR_LIVE_NOTIFICATION)
@@ -95,6 +92,7 @@ public class ActorNotificationConfigTest {
                 TAB_ID,
                 CONVERSATION_ID,
                 taskState,
+                isExperimental,
                 isExperimental);
     }
 
@@ -353,6 +351,28 @@ public class ActorNotificationConfigTest {
             // The plain state is already shown, so leaving warning mode does not rebuild.
             assertFalse("Trigger " + trigger, left.shouldRebuild(plain));
         }
+    }
+
+    @Test
+    public void testIsNotificationCategoryChange() {
+        assertFalse(
+                ActorNotificationConfig.isNotificationCategoryChange(
+                        ActorTaskState.ACTING, ActorTaskState.REFLECTING));
+        assertTrue(
+                ActorNotificationConfig.isNotificationCategoryChange(
+                        ActorTaskState.CREATED, ActorTaskState.ACTING));
+        assertFalse(
+                ActorNotificationConfig.isNotificationCategoryChange(
+                        ActorTaskState.CREATED, ActorTaskState.CREATED));
+        assertTrue(
+                ActorNotificationConfig.isNotificationCategoryChange(
+                        ActorTaskState.ACTING, ActorTaskState.PAUSED_BY_USER));
+        assertFalse(
+                ActorNotificationConfig.isNotificationCategoryChange(
+                        ActorTaskState.PAUSED_BY_USER, ActorTaskState.PAUSED_BY_ACTOR));
+        assertFalse(
+                ActorNotificationConfig.isNotificationCategoryChange(
+                        ActorTaskState.CANCELLED, ActorTaskState.FAILED));
     }
 
     @Test
@@ -651,6 +671,7 @@ public class ActorNotificationConfigTest {
                         TAB_ID + 1,
                         CONVERSATION_ID,
                         ActorTaskState.ACTING,
+                        /* isExperimentalTriggering= */ false,
                         /* isExperimentalTriggeringSilenceEnabled= */ false);
 
         ActorNotificationConfig updatedTab =
@@ -732,6 +753,7 @@ public class ActorNotificationConfigTest {
                         TAB_ID + 1,
                         CONVERSATION_ID,
                         ActorTaskState.CREATED,
+                        /* isExperimentalTriggering= */ false,
                         /* isExperimentalTriggeringSilenceEnabled= */ false);
         ActorNotificationConfig rebuiltCreated =
                 forTask(created, updatedTab, Trigger.TASK_STATE_CHANGED, /* isTabVisible= */ false);
@@ -804,6 +826,7 @@ public class ActorNotificationConfigTest {
                         TAB_ID + 1,
                         CONVERSATION_ID,
                         ActorTaskState.CREATED,
+                        /* isExperimentalTriggering= */ false,
                         /* isExperimentalTriggeringSilenceEnabled= */ false);
         ActorNotificationConfig rebuiltCreated =
                 ActorNotificationConfig.forTask(
@@ -1109,24 +1132,18 @@ public class ActorNotificationConfigTest {
     }
 
     @Test
-    @EnableFeatures(ChromeFeatureList.ACTOR_STEP_PROGRESS_NOTIFICATION)
     public void testFactoryParity_LiveUpdatesEnabled() {
-        when(mTask.getId()).thenReturn(TASK_ID);
-        when(mTask.getTitle()).thenReturn(TASK_TITLE);
         when(mServiceController.createTrustedBringTabToFrontIntent(
-                        eq(TASK_ID), anyInt(), any(), anyInt()))
+                        eq(TASK_ID), anyInt(), any(), anyInt(), anyInt()))
                 .thenReturn(new Intent("DEFAULT_ACTION"));
-        when(mTask.getCurrentActionName()).thenReturn(STEP);
         assertFactoryParity(STEP);
     }
 
     @Test
     @DisableFeatures(ChromeFeatureList.ACTOR_LIVE_NOTIFICATION)
     public void testFactoryParity_LiveUpdatesDisabled() {
-        when(mTask.getId()).thenReturn(TASK_ID);
-        when(mTask.getTitle()).thenReturn(TASK_TITLE);
         when(mServiceController.createTrustedBringTabToFrontIntent(
-                        eq(TASK_ID), anyInt(), any(), anyInt()))
+                        eq(TASK_ID), anyInt(), any(), anyInt(), anyInt()))
                 .thenReturn(new Intent("DEFAULT_ACTION"));
         assertFactoryParity(/* stepProgressText= */ null);
     }
@@ -1148,9 +1165,7 @@ public class ActorNotificationConfigTest {
                                     isLiveUpdatesEnabled,
                                     /* isTabVisible= */ false);
                     Notification notification =
-                            ActorNotificationFactory.buildNotification(
-                                            mTask, state, config.isSilent(), isWarning, isLive)
-                                    .getNotification();
+                            ActorNotificationFactory.buildNotification(config).getNotification();
                     assertNotificationMatches(
                             "State " + state + ", warning " + isWarning + ", live " + isLive,
                             config,

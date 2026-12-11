@@ -19,15 +19,18 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/test/bind.h"
 #include "base/test/run_until.h"
+#include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/ttc/app/audio_controller_impl.h"
 #include "chrome/browser/ttc/core/session_controller.h"
 #include "chrome/browser/ttc/core/states.h"
 #include "chrome/test/base/testing_profile.h"
+#include "components/actor/core/tool_declaration.h"
 #include "components/ttc/app/public/error_codes.h"
 #include "components/ttc/app/public/page_context_types.h"
 #include "components/ttc/app/public/session_journal.h"
 #include "components/ttc/app/public/test_utils.h"
+#include "components/ttc/app/public/tool_types.h"
 #include "components/ttc/app/test_utils.h"
 #include "components/ttc/app/ttc_backend.h"
 #include "content/public/test/browser_task_environment.h"
@@ -162,9 +165,10 @@ class FakeSessionController : public SessionController {
   }
 
   void AddToolDefinition(const std::string& name) {
-    ToolDefinition tool;
-    tool.name = name;
-    tools_.push_back(std::move(tool));
+    tools_.emplace_back(
+        actor::ToolDeclaration(name, /*description=*/"", base::DictValue(), {}),
+        ToolDefinition::Behavior::kBlocking,
+        ToolDefinition::Verbalization::kSilentAction);
   }
 
  private:
@@ -497,6 +501,29 @@ TEST_F(ConversationImplTest, OnPlaybackCompletedReportsStatus) {
   run_loop.Run();
 }
 
+TEST_F(ConversationImplTest,
+       OnModelTurnStateUpdateForwardsOnlyTurnStartedToSessionController) {
+  ConversationImpl& conversation = CreateConversation();
+  conversation.Start();
+  EXPECT_EQ(session_controller_.turn_started_count(), 0);
+
+  conversation.OnModelTurnStateUpdate(ModelTurnStateUpdate::kTurnStarted,
+                                      /*generation_id=*/1);
+  EXPECT_EQ(session_controller_.turn_started_count(), 1);
+
+  conversation.OnModelTurnStateUpdate(
+      ModelTurnStateUpdate::kGenerationCompleted, /*generation_id=*/1);
+  conversation.OnModelTurnStateUpdate(ModelTurnStateUpdate::kInterrupted,
+                                      /*generation_id=*/1);
+  conversation.OnModelTurnStateUpdate(ModelTurnStateUpdate::kTurnCompleted,
+                                      /*generation_id=*/1);
+  EXPECT_EQ(session_controller_.turn_started_count(), 1);
+
+  conversation.OnModelTurnStateUpdate(ModelTurnStateUpdate::kTurnStarted,
+                                      /*generation_id=*/2);
+  EXPECT_EQ(session_controller_.turn_started_count(), 2);
+}
+
 TEST_F(ConversationImplTest, SendTextInputForwardsToBackend) {
   ConversationImpl& conversation = CreateConversation();
 
@@ -544,7 +571,7 @@ TEST_F(ConversationImplTest, BackendInitializedSendsToolSetUpdate) {
   EXPECT_CALL(backend(), SendToolSetUpdate(testing::_))
       .WillOnce([&sent_tool_names](const std::vector<ToolDefinition>& tools) {
         for (const ToolDefinition& tool : tools) {
-          sent_tool_names.push_back(tool.name);
+          sent_tool_names.push_back(tool.declaration.name);
         }
       });
   conversation.OnBackendInitialized();
@@ -1012,6 +1039,121 @@ TEST_F(ConversationImplTest, AudioCaptureTapReentrantUnregisterAndStop) {
   EXPECT_FALSE(tap_destroyed);
   conversation.Stop();
   EXPECT_TRUE(tap_destroyed);
+}
+
+TEST_F(ConversationImplTest,
+       SetMicMutedAfterAudioSentSendsAudioStreamEndImmediately) {
+  ConversationImpl& conversation = CreateConversation();
+  conversation.Start();
+  conversation.OnBackendInitialized();
+
+  EXPECT_CALL(backend(), SendAudioChunk(testing::_)).Times(1);
+  conversation.OnCapturedAudio(samples_, params_, 0.2f);
+
+  EXPECT_CALL(backend(), SendAudioStreamEnd()).Times(1);
+  conversation.SetMicMuted(true);
+  testing::Mock::VerifyAndClearExpectations(&backend());
+
+  // Duplicate mute without new audio does not double-send.
+  EXPECT_CALL(backend(), SendAudioStreamEnd()).Times(0);
+  conversation.SetMicMuted(true);
+}
+
+TEST_F(ConversationImplTest, MuteWithoutPriorAudioDoesNotSendAudioStreamEnd) {
+  ConversationImpl& conversation = CreateConversation();
+  conversation.Start();
+  conversation.OnBackendInitialized();
+
+  EXPECT_CALL(backend(), SendAudioStreamEnd()).Times(0);
+  conversation.SetMicMuted(true);
+}
+
+TEST_F(ConversationImplTest,
+       UnmuteAndRespeakSendsAudioStreamEndAgainOnNextMute) {
+  ConversationImpl& conversation = CreateConversation();
+  conversation.Start();
+  conversation.OnBackendInitialized();
+
+  EXPECT_CALL(backend(), SendAudioChunk(testing::_)).Times(1);
+  conversation.OnCapturedAudio(samples_, params_, 0.2f);
+  EXPECT_CALL(backend(), SendAudioStreamEnd()).Times(1);
+  conversation.SetMicMuted(true);
+  testing::Mock::VerifyAndClearExpectations(&backend());
+
+  EXPECT_CALL(backend(), SendAudioStreamEnd()).Times(0);
+  conversation.SetMicMuted(false);
+  EXPECT_CALL(backend(), SendAudioChunk(testing::_)).Times(1);
+  conversation.OnCapturedAudio(samples_, params_, 0.2f);
+  testing::Mock::VerifyAndClearExpectations(&backend());
+
+  EXPECT_CALL(backend(), SendAudioStreamEnd()).Times(1);
+  conversation.SetMicMuted(true);
+}
+
+TEST_F(ConversationImplTest,
+       SystemMicMuteSendsAudioStreamEndImmediatelyOnlyAfterStreamStart) {
+  ConversationImpl& conversation = CreateConversation();
+  conversation.Start();
+  conversation.OnBackendInitialized();
+
+  EXPECT_CALL(backend(), SendAudioChunk(testing::_)).Times(1);
+  conversation.OnCapturedAudio(samples_, params_, 0.2f);
+
+  // Muted at stream start must not send AudioStreamEnd.
+  EXPECT_CALL(backend(), SendAudioStreamEnd()).Times(0);
+  conversation.OnCaptureMuted(/*muted=*/true, /*at_stream_start=*/true);
+  conversation.OnCaptureMuted(/*muted=*/false, /*at_stream_start=*/false);
+  testing::Mock::VerifyAndClearExpectations(&backend());
+
+  // Mid-stream hardware mute sends immediately.
+  EXPECT_CALL(backend(), SendAudioStreamEnd()).Times(1);
+  conversation.OnCaptureMuted(/*muted=*/true, /*at_stream_start=*/false);
+  testing::Mock::VerifyAndClearExpectations(&backend());
+
+  // Unmuting does not send, and muting again without new audio does not send.
+  EXPECT_CALL(backend(), SendAudioStreamEnd()).Times(0);
+  conversation.OnCaptureMuted(/*muted=*/false, /*at_stream_start=*/false);
+  conversation.OnCaptureMuted(/*muted=*/true, /*at_stream_start=*/false);
+}
+
+TEST_F(ConversationImplTest,
+       SetHotlAudioSinkInterruptsSignallerAndSuppressesMuteWhileActive) {
+  ConversationImpl& conversation = CreateConversation();
+  conversation.Start();
+  conversation.OnBackendInitialized();
+
+  EXPECT_CALL(backend(), SendAudioChunk(testing::_)).Times(1);
+  conversation.OnCapturedAudio(samples_, params_, 0.2f);
+
+  conversation.SetHotlAudioSink(base::DoNothing());
+  conversation.OnCapturedAudio(samples_, params_, 0.2f);
+
+  EXPECT_CALL(backend(), SendAudioStreamEnd()).Times(0);
+  conversation.SetMicMuted(true);
+  conversation.SetMicMuted(false);
+  conversation.SetHotlAudioSink(base::NullCallback());
+
+  // Pre-HOTL audio was cleared by OnAudioInterrupted(), so muting before any
+  // new backend audio does not emit AudioStreamEnd.
+  conversation.SetMicMuted(true);
+}
+
+TEST_F(ConversationImplTest,
+       BackendClosedAndSessionFinishedDoNotSendAudioStreamEndOnMute) {
+  ConversationImpl& conversation = CreateConversation();
+  conversation.Start();
+  conversation.OnBackendInitialized();
+
+  EXPECT_CALL(backend(), SendAudioChunk(testing::_)).Times(1);
+  conversation.OnCapturedAudio(samples_, params_, 0.2f);
+
+  conversation.OnBackendClosed();
+  EXPECT_EQ(session_controller_.GetSessionLifecycle(),
+            SessionLifecycle::kFinished);
+
+  EXPECT_CALL(backend(), SendAudioStreamEnd()).Times(0);
+  conversation.SetMicMuted(true);
+  conversation.OnCaptureMuted(/*muted=*/true, /*at_stream_start=*/false);
 }
 
 }  // namespace ttc

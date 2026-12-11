@@ -19,6 +19,7 @@
 #include "base/run_loop.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
+#include "base/strings/string_view_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/test/bind.h"
@@ -525,7 +526,6 @@ class TemplateURLServiceUtilLoadTest : public testing::Test {
 
       GetSearchProvidersUsingLoadedEngines(
           keyword_web_data.get(),
-          &search_engines_test_environment_.pref_service(),
           search_engines_test_environment_.prepopulate_data_resolver(),
           template_urls,
           /*default_search_provider=*/nullptr, search_terms_data,
@@ -770,8 +770,7 @@ TEST_F(TemplateURLServiceUtilLoadTest, PrepopulatedDecryptionRecovery) {
       WDKeywordsResult::Metadata updated_metadata;
       std::set<std::string> removed_guids;
       GetSearchProvidersUsingKeywordResult(
-          result, /*service=*/nullptr,
-          &search_engines_test_environment_.pref_service(), resolver, &urls,
+          result, /*service=*/nullptr, resolver, &urls,
           &default_search_provider, SearchTermsData(), updated_metadata,
           &removed_guids);
 
@@ -843,8 +842,7 @@ TEST_F(TemplateURLServiceUtilLoadTest, StarterPackDecryptionRecovery) {
       WDKeywordsResult::Metadata updated_metadata;
       std::set<std::string> removed_guids;
       GetSearchProvidersUsingKeywordResult(
-          result, /*service=*/nullptr,
-          &search_engines_test_environment_.pref_service(), resolver, &urls,
+          result, /*service=*/nullptr, resolver, &urls,
           &default_search_provider, SearchTermsData(), updated_metadata,
           &removed_guids);
 
@@ -953,7 +951,7 @@ class TemplateURLServiceDecryptionLoadTest
     // services remain available when the keywords are loaded.
     const auto encrypted_hash =
         os_crypt_async::GetTestEncryptorForTesting()->EncryptString(
-            std::string(hash.begin(), hash.end()));
+            std::string(base::as_string_view(hash)));
     ASSERT_TRUE(encrypted_hash);
     database_->ScheduleDBTask(
         FROM_HERE, base::BindLambdaForTesting([&](WebDatabase* db) {

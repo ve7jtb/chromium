@@ -7,6 +7,8 @@ blink_core_sources_script_tools = [
   "dom_model_context.h",
   "dom_tool_manager.cc",
   "dom_tool_manager.h",
+  "json_helpers.cc",
+  "json_helpers.h",
   "model_context.cc",
   "model_context.h",
   "model_context_supplement.cc",
@@ -17,6 +19,8 @@ blink_core_sources_script_tools = [
   "script_tool_types.h",
   "tool.cc",
   "tool.h",
+  "utils.cc",
+  "utils.h",
 ]
 
 blink_core_tests_script_tools = [ "model_context_test.cc" ]

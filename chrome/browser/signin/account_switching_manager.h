@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_SIGNIN_ACCOUNT_SWITCHING_MANAGER_H_
 #define CHROME_BROWSER_SIGNIN_ACCOUNT_SWITCHING_MANAGER_H_
 
+#include <memory>
 #include <optional>
 
 #include "base/auto_reset.h"
@@ -13,13 +14,17 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/weak_ptr.h"
+#include "base/scoped_observation.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/signin/account_switching_profile_creator.h"
 #include "components/keyed_service/core/keyed_service.h"
+#include "components/signin/core/browser/account_preview_data.h"
 #include "components/signin/core/browser/account_preview_data_service.h"
 #include "components/signin/public/base/signin_buildflags.h"
 #include "components/signin/public/identity_manager/account_info.h"
+#include "components/signin/public/identity_manager/identity_manager.h"
+#include "components/signin/public/identity_manager/primary_account_change_event.h"
 #include "google_apis/gaia/core_account_id.h"
 #include "google_apis/gaia/gaia_id.h"
 
@@ -32,14 +37,13 @@ class PrefService;
 class Profile;
 class ProfileBrowserCollection;
 class SigninClient;
+struct AccountSwitchingBubbleData;
 
 namespace metrics {
 class ProfileMetricsService;
 }
 
 namespace signin {
-
-class IdentityManager;
 
 // Outcome of presenting the Desktop Smart Account Switching prompt bubble.
 enum class AccountSwitchingPromoResult {
@@ -67,12 +71,12 @@ enum class AccountSwitchingPromoResult {
 // single regular profile (controlled by
 // `switches::kEnableAccountPreviewSwitchingAccount`, which covers both
 // in-profile switching and creating a new profile).
-class AccountSwitchingManager : public KeyedService {
+class AccountSwitchingManager : public KeyedService,
+                                public IdentityManager::Observer {
  public:
   using ShowBubbleCallback = base::RepeatingCallback<base::ScopedClosureRunner(
       BrowserWindowInterface*,
-      const AccountInfo&,
-      const AccountInfo&,
+      const AccountSwitchingBubbleData&,
       base::OnceCallback<void(AccountSwitchingPromoResult)>)>;
   using NewProfileCreationCallback =
       base::RepeatingCallback<void(const CoreAccountId&,
@@ -85,7 +89,14 @@ class AccountSwitchingManager : public KeyedService {
   static constexpr base::TimeDelta kGlobalExplicitDismissalCooldown =
       base::Days(28);
   static constexpr base::TimeDelta kPostSwitchCooldown = base::Days(7);
+  static constexpr base::TimeDelta kSwitchBackWindowDuration = base::Days(7);
   static constexpr int kMaxPairExplicitDismissals = 2;
+  // Maximum time to wait on cold startup for an already in-flight
+  // `AccountPreviewDataService` batch refresh (e.g. a periodic refresh) to
+  // compute a fresh switching candidate before giving up for the session.
+  static constexpr base::TimeDelta kStartupSwitchingCandidateTimeout =
+      base::Seconds(5);
+  static constexpr base::TimeDelta kPreviewDataFetchTimeout = base::Seconds(5);
 
   static bool IsFeatureEnabled();
   static void RegisterProfilePrefs(PrefRegistrySimple* registry);
@@ -98,10 +109,16 @@ class AccountSwitchingManager : public KeyedService {
   // `profile_metrics_service` must be non-null and outlive `this`.
   // `local_state`, `account_preview_data_service`, and `browser_collection` may
   // be null (e.g. in tests) and must outlive `this` until `Shutdown()` if
-  // non-null. When `browser_collection` is non-null and the feature is enabled,
-  // cold-startup promo presentation is attempted once after
-  // `switches::kAccountPreviewSwitchingAccountStartupDelay` (skipping for the
-  // session if refresh tokens or an eligible browser window are not ready).
+  // non-null. When the feature is disabled or `browser_collection` is null, the
+  // constructor is a no-op. Otherwise, it observes `identity_manager`,
+  // validates any switch-back window, and evaluates cold-startup eligibility
+  // once refresh tokens finish loading (or immediately if already loaded),
+  // waiting up to `kStartupSwitchingCandidateTimeout` if
+  // `account_preview_data_service` has a batch refresh in progress. Only if
+  // eligible is the remaining
+  // `switches::kAccountPreviewSwitchingAccountStartupDelay` waited (or promo
+  // presentation attempted immediately if that delay already elapsed while
+  // waiting).
   // TODO(crbug.com/591135993): Temporarily accepts `profile` as an exception
   // for new-profile switching (`StartAccountSwitchingProfileCreation()`, Arm
   // 2). Decouple `DiceSignedInProfileCreator` / profile creation helpers from
@@ -127,13 +144,27 @@ class AccountSwitchingManager : public KeyedService {
   // KeyedService:
   void Shutdown() override;
 
+  // Returns the target account for the active 7-day Arm 1 Profile Menu
+  // switch-back row, or `std::nullopt` if no valid window is active or the
+  // target account cannot currently be switched to. Permanently clears expired
+  // or invalidated switch-back state from `SigninPrefs`.
+  std::optional<AccountInfo> GetSwitchBackTargetAccount();
+  // Executes an in-profile primary-account switch to the other account in the
+  // active 7-day Arm 1 switch-back pair using
+  // `signin_metrics::AccessPoint::kProfileMenuSwitchAccount`, keeping the
+  // original 7-day window start timestamp so the user can toggle `A <-> B`
+  // until expiration. Returns true if the switch succeeded.
+  bool SwitchBackAccount();
+
   bool CanShowPromoForTesting() const;
   void TriggerStartupEvaluationForTesting();
   void SetNewProfileCreationCallbackForTesting(
       NewProfileCreationCallback callback);
   void CompleteSwitchForTesting(bool success);
+  bool IsPromoFetchInProgressForTesting() const;
   bool IsPromoActiveForTesting() const;
   bool IsSwitchInProgressForTesting() const;
+  bool IsSwitchBackWindowActiveForTesting() const;
   bool HasCompletedStartupEvaluationForTesting() const;
 
  private:
@@ -144,6 +175,18 @@ class AccountSwitchingManager : public KeyedService {
     bool operator==(const AccountPair&) const = default;
   };
 
+  struct SwitchBackWindow {
+    AccountPair pair;
+    base::Time start_time;
+  };
+
+  // IdentityManager::Observer:
+  void OnPrimaryAccountChanged(const PrimaryAccountChangeEvent& event) override;
+  void OnRefreshTokensLoaded() override;
+  void OnRefreshTokenRemovedForAccount(
+      const CoreAccountId& account_id) override;
+  void OnExtendedAccountInfoRemoved(const AccountInfo& info) override;
+
   // Promo eligibility checks.
   std::optional<AccountPair> GetEligiblePromoPair(
       bool check_promo_eligibility = true) const;
@@ -151,6 +194,13 @@ class AccountSwitchingManager : public KeyedService {
   std::optional<AccountPreviewDataService::AccountPreviewPreference>
   GetEligibleAccountForSwitching() const;
   bool IsAccountEligible(const AccountInfo& account_info) const;
+  // Evaluates target-independent promo prerequisites (profile/switching
+  // eligibility, loaded refresh tokens, eligible primary account and its
+  // sign-in grace period, and global promo caps/cooldowns). Called early on
+  // startup to short-circuit before waiting on `AccountPreviewDataService` for
+  // a switching candidate, avoiding unnecessary waiting and checks for
+  // ineligible profiles.
+  bool PassesPreliminaryPromoChecks() const;
   bool CanShowPromoForPair(const AccountPair& pair) const;
 
   // Promo result handling and throttling state updates.
@@ -160,14 +210,30 @@ class AccountSwitchingManager : public KeyedService {
 
   // Account switching checks and execution.
   bool IsProfileEligibleForSwitching() const;
+  std::optional<SwitchBackWindow> FindSwitchBackWindow() const;
   bool IsSwitchBackWindowActive() const;
+  void ActivateSwitchBackWindow(const AccountPair& pair, base::Time start_time);
+  void ValidateOrClearSwitchBackWindow();
+  void ClearSwitchBackWindow();
   bool StartSwitching(AccountPair pair);
   void OnNewProfileCreated(AccountSwitchingProfileCreationResult result);
   void OnSwitchFinished(bool success);
 
-  // Cold-startup promo trigger and presentation.
+  // Cold-startup promo trigger, preview-data fetch, and presentation.
+  void MaybeEvaluateStartupEligibility();
+  void OnStartupSwitchingCandidateReady(
+      base::TimeTicks evaluation_start_time,
+      std::optional<AccountPreviewDataService::AccountPreviewPreference>
+          candidate);
   void TryShowStartupPromo();
-  void ShowPromo(BrowserWindowInterface* browser_window);
+  void FetchPreviewDataForPromo(BrowserWindowInterface* browser_window,
+                                const AccountPair& promo_pair);
+  void OnAccountPreviewDataFetched(bool is_primary,
+                                   base::OnceClosure barrier_closure,
+                                   std::optional<AccountPreviewData> data);
+  void OnAllPreviewDataFetchedShowPromo(
+      base::WeakPtr<BrowserWindowInterface> browser_window);
+  void CancelPendingPromoFetch();
 
   const raw_ref<PrefService> prefs_;
   const raw_ptr<const PrefService> local_state_;
@@ -183,11 +249,30 @@ class AccountSwitchingManager : public KeyedService {
   raw_ptr<Profile> profile_;
   NewProfileCreationCallback new_profile_creation_callback_for_testing_;
 
+  base::ScopedObservation<IdentityManager, IdentityManager::Observer>
+      identity_manager_observation_{this};
+
+  bool has_evaluated_startup_ = false;
+  bool is_waiting_for_startup_candidate_ = false;
   base::OneShotTimer startup_delay_timer_;
+  base::OneShotTimer preview_data_fetch_timeout_timer_;
+  std::unique_ptr<AccountSwitchingBubbleData> pending_promo_bubble_data_;
 
   std::optional<AccountPair> active_promo_;
   std::optional<AccountPair> active_switch_;
+  // True while `SwitchBackAccount()` is executing
+  // `SwitchPrimaryAccountWithinProfile()`. Prevents re-entrancy and stops our
+  // `IdentityManager::Observer` callbacks from clearing the switch-back window
+  // during the transient signed-out step (`RemovePrimaryAccountButKeepTokens`
+  // before `SetPrimaryAccount`). `OnAccountSwitchingPrimaryAccountSet()` still
+  // runs on `kSet` so `kSwitchedBack` tagging and switch-back metrics record.
+  bool is_switching_back_ = false;
   base::ScopedClosureRunner close_promo_bubble_;
+
+  // Invalidated when a pending preview-data fetch completes, times out, or is
+  // cancelled on `Shutdown()` so late callbacks are dropped.
+  base::WeakPtrFactory<AccountSwitchingManager> pending_fetch_weak_factory_{
+      this};
 
   // Declared last so pending promo callbacks are invalidated before
   // `close_promo_bubble_` closes any open bubble on destruction.

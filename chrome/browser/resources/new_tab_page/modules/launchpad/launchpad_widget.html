@@ -11,36 +11,49 @@
       alt="">
   <!-- TODO(b/585642638): Localize header refresh strings once UX copy is
        finalized. -->
-  <!-- TODO(b/585642152): Wire refresh button click to Launchpad Mojom. -->
   <div id="headerActions" slot="title-actions"
-      ?hidden="${this.isRunningInitialGeneration}">
-    <div id="refreshingStatus" ?hidden="${!this.isRefreshing}">
+      ?hidden="${this.isBodyHidden_()}">
+    <div id="refreshingStatus" ?hidden="${!this.isRefreshing_}">
       <span id="refreshSpinner" class="spinner" aria-hidden="true"></span>
       <span id="refreshingText">Refreshing…</span>
     </div>
     <span id="updatedText"
-        ?hidden="${this.isRefreshing || !this.lastUpdatedText}">
-      ${this.lastUpdatedText}
+        ?hidden="${this.isRefreshing_ || !this.lastUpdatedText_}">
+      ${this.lastUpdatedText_}
     </span>
     <cr-icon-button id="refreshButton" class="icon-refresh no-overlap"
         title="Refresh to-dos" aria-label="Refresh to-dos"
-        ?hidden="${this.isRefreshing}">
+        ?disabled="${this.isRefreshing_ || this.isRunningInitialGeneration_}"
+        ?hidden="${this.isRefreshing_}"
+        @click="${this.onRefreshButtonClick_}">
     </cr-icon-button>
   </div>
 </ntp-module-header>
-<!-- TODO(b/585642638): Localize greeting, generating, and empty state strings
-     once UX copy is finalized, and clean up the unused
+<!-- TODO(b/585642638): Localize error status once UX copy is finalized. -->
+<p id="errorStatus" ?hidden="${!this.hasError_}">Failed to update</p>
+<!-- TODO(b/585642638): Localize greeting, feedback, generating, and empty state
+     strings once UX copy is finalized, and clean up the unused
      modulesLaunchpadZeroStateGreeting /
      IDS_NTP_MODULES_LAUNCHPAD_ZERO_STATE_GREETING string. -->
-<div id="greeting" ?hidden="${this.isRunningInitialGeneration}">
-  ${this.getDisplayUserName_() ?
-    html`Hi ${this.getDisplayUserName_()} <span aria-hidden="true">👋</span> ` :
-    ''}${this.tasks.length === 0 ?
-    html`You’re <span id="caughtUpText">all caught up</span>` :
-    html`You have <span id="todoCount">${this.getTodoCountText_()}</span>
-        to catch up on`}
+<div id="greetingRow" ?hidden="${this.isBodyHidden_()}">
+  <div id="greeting">
+    ${this.userName_ ?
+      html`Hi ${this.userName_} <span aria-hidden="true">👋</span> ` :
+      ''}${this.totalActiveTaskCount_ === 0 ?
+      html`You’re <span id="caughtUpText">all caught up</span>` :
+      html`You have <span id="todoCount">${this.getTodoCountText_()}</span>
+          to catch up on`}
+  </div>
+  <a id="feedbackLink" href="${this.feedbackFormUrl_}" target="_blank"
+      rel="noopener" aria-label="Provide feedback for Chrome Launchpad"
+      ?hidden="${!this.feedbackFormUrl_}"
+      @click="${this.onFeedbackLinkClick_}">
+    <cr-icon id="feedbackIcon" icon="launchpad:feedback" aria-hidden="true">
+    </cr-icon>
+    <span>Provide feedback</span>
+  </a>
 </div>
-<div id="generatingCard" ?hidden="${!this.isRunningInitialGeneration}">
+<div id="generatingCard" ?hidden="${!this.isRunningInitialGeneration_}">
   <p id="generatingTitle">Generating your to-dos…</p>
   <p id="generatingDescription">
     Finding pending tasks in your connected sources.
@@ -52,7 +65,7 @@
   </div>
 </div>
 <div id="emptyStateCard"
-    ?hidden="${this.isRunningInitialGeneration || this.tasks.length > 0}">
+    ?hidden="${this.isBodyHidden_() || this.getDisplayedTasks_().length > 0}">
   <div id="emptyStateIconContainer" aria-hidden="true">
     <cr-icon id="emptyStateIcon" icon="cr:check-circle"></cr-icon>
   </div>
@@ -61,9 +74,21 @@
     Chrome Launchpad will surface new tasks from your connected apps as they
     come up.
   </p>
+  <div id="emptyStateActions">
+    <cr-button id="showSampleTodosButton" class="tonal-button"
+        @click="${this.onShowSampleTodosClick_}">
+      Show sample to-dos
+    </cr-button>
+    <cr-button id="debuggingDocButton" class="tonal-button"
+        ?hidden="${!this.debuggingDocUrl_}"
+        @click="${this.onDebuggingDocButtonClick_}">
+      Debugging doc
+    </cr-button>
+  </div>
 </div>
 <ntp-launchpad-task-list id="taskList"
-    .tasks="${this.tasks}"
-    .disableRunTask="${this.isRefreshing}"
-    ?hidden="${this.isRunningInitialGeneration || this.tasks.length === 0}">
+    .tasks="${this.getDisplayedTasks_()}"
+    .isRefreshing="${this.isRefreshing_}"
+    .controlsDisabled="${this.isShowingSampleTasks_()}"
+    ?hidden="${this.isBodyHidden_() || this.getDisplayedTasks_().length === 0}">
 </ntp-launchpad-task-list>

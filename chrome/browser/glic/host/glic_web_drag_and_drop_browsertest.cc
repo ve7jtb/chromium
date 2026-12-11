@@ -288,14 +288,14 @@ class GlicDragEligibilityBrowserTest : public GlicBrowserTest {
     content::WebContents* glic_guest =
         glic_instance->host().web_client_contents();
     EXPECT_TRUE(glic_guest);
-    EXPECT_TRUE(content::ExecJs(glic_guest, R"(
+    EXPECT_TRUE(content::ExecJs(glic_guest, R"js(
       (async () => {
         window.__capturedBlockedNotices = [];
         await window.client.getInitialized();
         window.client.browser.getDataTransferActionsBlockedNotices().subscribe(
             notice => window.__capturedBlockedNotices.push(notice));
       })()
-    )"));
+    )js"));
     return glic_guest;
   }
 
@@ -370,7 +370,7 @@ IN_PROC_BROWSER_TEST_F(GlicDragEligibilityBrowserTest,
 
   // `GlicDragEligibilityMonitor::TakeDragSourceInfo` consumes the entry on the
   // first lookup, so replaying the same `drag_id` must fail closed. Re-query
-  // `active_web_contents()` in case `GlicNoWebviewContentsManager` swapped out
+  // `active_web_contents()` in case `GlicWebContentsManagerImpl` swapped out
   // the loading overlay during `RunUntil`.
   glic_webui = glic_instance->host().active_web_contents();
   ASSERT_TRUE(glic_webui);

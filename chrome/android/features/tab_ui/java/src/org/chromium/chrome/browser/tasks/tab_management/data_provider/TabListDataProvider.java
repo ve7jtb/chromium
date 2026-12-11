@@ -14,12 +14,15 @@ import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabId;
+import org.chromium.chrome.browser.tabmodel.TabGroupColorUtils;
 import org.chromium.chrome.browser.tabmodel.TabGroupObserver;
+import org.chromium.chrome.browser.tabmodel.TabGroupTitleUtils;
 import org.chromium.chrome.browser.tabmodel.TabList;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelObserver;
 import org.chromium.chrome.browser.tabmodel.TabModelUtils;
 import org.chromium.chrome.browser.tasks.tab_management.data_provider.TabListDataObserver.PayloadType;
+import org.chromium.components.tab_groups.TabGroupColorId;
 import org.chromium.components.tab_groups.TabGroupId;
 
 import java.util.ArrayList;
@@ -128,6 +131,14 @@ public abstract class TabListDataProvider {
     }
 
     /**
+     * Returns whether the user can reorder this list. Subclasses that order cards with a comparator
+     * override this, since a reorder moves the tab in its {@link TabModel} but not its card.
+     */
+    public boolean supportsReorder() {
+        return true;
+    }
+
+    /**
      * Registers observers and starts observing changes to the supplied {@link TabModel}s. Must be
      * called at the end of the subclass constructor after subclass fields are initialized.
      *
@@ -143,6 +154,8 @@ public abstract class TabListDataProvider {
         // Without a supplier, the highlight would follow whichever model happens to be first.
         assert !supportsMultipleModels() || mHighlightTabModelSupplier != null
                 : "Showing several TabModels needs a highlight TabModel supplier.";
+        assert !supportsMultipleModels() || !supportsReorder()
+                : "Showing several TabModels doesn't support reordering.";
         assertModelsSupported(mTabModelListSupplier.get());
         mTabModelListSupplier.addSyncObserver(mOnTabModelsChanged);
         if (mHighlightTabModelSupplier != null) {
@@ -185,6 +198,32 @@ public abstract class TabListDataProvider {
     }
 
     /**
+     * Returns whether the TabModels this provider shows tabs from are incognito branded or false
+     * when there are none. {@link #haveSameProfile} asserts that all of them give the same answer,
+     * so the first model answers for all of them.
+     */
+    public boolean isIncognitoBranded() {
+        // The provider only attaches to models between requestDataReset() and stop(), but the
+        // mediator also asks while the list is hidden, so read the supplier's list instead.
+        List<TabModel> models = mTabModelListSupplier.get();
+        return !models.isEmpty() && models.get(0).isIncognitoBranded();
+    }
+
+    /**
+     * Returns the Profile of the TabModels this provider shows tabs from, or null when none has one
+     * yet (e.g. an incognito model with no tabs). {@link #haveSameProfile} asserts that every model
+     * with a Profile has the same one.
+     */
+    public @Nullable Profile getProfile() {
+        // Reads the supplier's list for the same reason as isIncognitoBranded().
+        for (TabModel model : mTabModelListSupplier.get()) {
+            Profile profile = model.getProfile();
+            if (profile != null) return profile;
+        }
+        return null;
+    }
+
+    /**
      * Returns the tab with {@code tabId} from the observed models, skipping models whose tab state
      * isn't initialized yet, or null if none has it.
      *
@@ -204,6 +243,84 @@ public abstract class TabListDataProvider {
     public @Nullable Tab getSelectedTab() {
         TabModel model = getHighlightTabModel();
         return model == null ? null : TabModelUtils.getCurrentTab(model);
+    }
+
+    /**
+     * Returns the observed model that holds the tab group with {@code tabGroupId}, skipping models
+     * whose tab state isn't initialized yet, or null if none has it.
+     *
+     * @param tabGroupId The ID of the tab group to find.
+     */
+    public @Nullable TabModel getTabModelForTabGroupId(TabGroupId tabGroupId) {
+        for (TabModel model : mAttachedTabModels) {
+            if (model.isTabStateInitialized() && model.containsTabGroup(tabGroupId)) return model;
+        }
+        return null;
+    }
+
+    /**
+     * Returns the tabs in the tab group with {@code tabGroupId} from the observed model that holds
+     * it, or an empty list if none has it. Asks each model directly instead of finding the owner
+     * first, so a single model costs one lookup.
+     *
+     * @param tabGroupId The ID of the tab group whose tabs to return.
+     */
+    public List<Tab> getTabsInGroup(TabGroupId tabGroupId) {
+        for (TabModel model : mAttachedTabModels) {
+            if (!model.isTabStateInitialized()) continue;
+            List<Tab> tabs = model.getTabsInGroup(tabGroupId);
+            if (!tabs.isEmpty()) return tabs;
+        }
+        return Collections.emptyList();
+    }
+
+    /**
+     * Returns how many tabs are in the tab group with {@code tabGroupId} in the observed model that
+     * holds it, or 0 if none has it. Asks each model directly instead of finding the owner first,
+     * so a single model costs one lookup.
+     *
+     * @param tabGroupId The ID of the tab group whose tabs to count.
+     */
+    public int getTabCountForGroup(TabGroupId tabGroupId) {
+        for (TabModel model : mAttachedTabModels) {
+            if (!model.isTabStateInitialized()) continue;
+            int count = model.getTabCountForGroup(tabGroupId);
+            if (count > 0) return count;
+        }
+        return 0;
+    }
+
+    /**
+     * Returns the color of the tab group with {@code tabGroupId} in the observed model that holds
+     * it, or {@link TabGroupColorId#GREY} if none has it. Asks each model directly instead of
+     * finding the owner first, so a single model costs one lookup.
+     *
+     * @param tabGroupId The ID of the tab group whose color to return.
+     */
+    public @TabGroupColorId int getTabGroupColor(TabGroupId tabGroupId) {
+        for (TabModel model : mAttachedTabModels) {
+            if (!model.isTabStateInitialized()) continue;
+            int color = model.getTabGroupColor(tabGroupId);
+            if (color != TabGroupColorUtils.INVALID_COLOR_ID) return color;
+        }
+        return TabGroupColorId.GREY;
+    }
+
+    /**
+     * Returns the title the user set for the tab group with {@code tabGroupId} in the observed
+     * model that holds it, or {@link TabGroupTitleUtils#UNSET_TAB_GROUP_TITLE} if none has it or no
+     * title is set. Asks each model directly instead of finding the owner first, so a single model
+     * costs one lookup.
+     *
+     * @param tabGroupId The ID of the tab group whose title to return.
+     */
+    public String getTabGroupTitle(TabGroupId tabGroupId) {
+        for (TabModel model : mAttachedTabModels) {
+            if (!model.isTabStateInitialized()) continue;
+            String title = model.getTabGroupTitle(tabGroupId);
+            if (!TabGroupTitleUtils.isTitleUnset(title)) return title;
+        }
+        return TabGroupTitleUtils.UNSET_TAB_GROUP_TITLE;
     }
 
     /** Rebuilds {@link #mItems} from the attached {@link TabModel}s. */
@@ -826,17 +943,21 @@ public abstract class TabListDataProvider {
     }
 
     /**
-     * Returns whether every model in {@code models} has the same off-the-record state, and every
-     * model that has a profile has the same one.
+     * Returns whether every model in {@code models} has the same off-the-record and incognito
+     * branded state, and every model that has a profile has the same one.
      */
     private static boolean haveSameProfile(List<TabModel> models) {
         if (models.isEmpty()) return true;
         // An incognito model has no profile until its first tab is created, but it already reports
         // that it's off the record, so compare that for every model and skip the null profile.
         boolean offTheRecord = models.get(0).isOffTheRecord();
+        // Some off-the-record models don't use the incognito look (e.g. ephemeral Custom Tabs), so
+        // compare that too.
+        boolean incognitoBranded = models.get(0).isIncognitoBranded();
         Profile profile = null;
         for (TabModel model : models) {
             if (model.isOffTheRecord() != offTheRecord) return false;
+            if (model.isIncognitoBranded() != incognitoBranded) return false;
             Profile modelProfile = model.getProfile();
             if (modelProfile == null) continue;
             if (profile == null) {

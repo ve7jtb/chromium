@@ -179,6 +179,28 @@ TEST_F(ProcessedStudyTest, InitInvalidForcingFlag) {
   ExpectInvalidStudyReason(InvalidStudyReason::kInvalidForcingFlag);
 }
 
+TEST_F(ProcessedStudyTest, InitInvalidUtf8ForcingFlag) {
+  Study study = CreateValidStudy();
+  auto* experiment = study.add_experiment();
+  experiment->set_name("Forced");
+  experiment->set_forcing_flag("\xfe");
+
+  ProcessedStudy processed_study;
+  EXPECT_FALSE(processed_study.Init(&study));
+  ExpectInvalidStudyReason(InvalidStudyReason::kInvalidForcingFlag);
+}
+
+TEST_F(ProcessedStudyTest, InitNonAsciiUtf8ForcingFlag) {
+  Study study = CreateValidStudy();
+  auto* experiment = study.add_experiment();
+  experiment->set_name("Forced");
+  experiment->set_forcing_flag("flag-\xc3\xa9");
+
+  ProcessedStudy processed_study;
+  EXPECT_FALSE(processed_study.Init(&study));
+  ExpectInvalidStudyReason(InvalidStudyReason::kInvalidForcingFlag);
+}
+
 // Verifies that a study with an expiry date is invalid.
 TEST_F(ProcessedStudyTest, InitUnsupportedExpiryDate) {
   Study study = CreateValidStudy();
@@ -294,6 +316,19 @@ TEST_F(ProcessedStudyTest, ActiveOnQueryStudyWithExperimentId) {
   Study study = CreateValidStudy();
   study.set_consistency(Study::PERMANENT);
   study.set_activation_type(Study::ACTIVATE_ON_QUERY);
+  Study::Experiment* experiment = AddExperiment("Group", 100, &study);
+  experiment->set_google_web_experiment_id(123);
+
+  ProcessedStudy processed_study;
+  EXPECT_FALSE(processed_study.Init(&study));
+  ExpectInvalidStudyReason(
+      InvalidStudyReason::kExperimentIdInActivateOnQueryStudy);
+}
+
+TEST_F(ProcessedStudyTest, ActivateOnQueryRuntimeInheritStudyWithExperimentId) {
+  Study study = CreateValidStudy();
+  study.set_consistency(Study::PERMANENT);
+  study.set_activation_type(Study::ACTIVATE_ON_QUERY_RUNTIME_INHERIT);
   Study::Experiment* experiment = AddExperiment("Group", 100, &study);
   experiment->set_google_web_experiment_id(123);
 

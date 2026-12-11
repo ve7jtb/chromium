@@ -30,12 +30,16 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
+#include "base/test/run_until.h"
 #include "base/thread_annotations.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "build/build_config.h"
 #include "content/browser/bad_message.h"
+#include "content/browser/preloading/prerender/prerender_host.h"
+#include "content/browser/preloading/prerender/prerender_host_registry.h"
 #include "content/browser/process_lock.h"
+#include "content/browser/renderer_host/cross_process_frame_connector.h"
 #include "content/browser/renderer_host/frame_tree_node.h"
 #include "content/browser/renderer_host/navigation_entry_restore_context_impl.h"
 #include "content/browser/renderer_host/navigation_request.h"
@@ -43,6 +47,7 @@
 #include "content/browser/renderer_host/render_frame_proxy_host.h"
 #include "content/browser/renderer_host/render_process_host_impl.h"
 #include "content/browser/renderer_host/render_view_host_impl.h"
+#include "content/browser/renderer_host/render_widget_host_view_child_frame.h"
 #include "content/browser/renderer_host/spare_render_process_host_manager_impl.h"
 #include "content/browser/security/cpsp/child_process_security_policy_impl.h"
 #include "content/browser/site_info.h"
@@ -59,6 +64,9 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_discard_reason.h"
 #include "content/public/browser/navigation_entry.h"
+#include "content/public/browser/preload_pipeline_info.h"
+#include "content/public/browser/preloading.h"
+#include "content/public/browser/prerender_handle.h"
 #include "content/public/browser/reload_type.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/security_principal.h"
@@ -80,6 +88,7 @@
 #include "content/public/test/content_browser_test_content_browser_client.h"
 #include "content/public/test/content_browser_test_utils.h"
 #include "content/public/test/navigation_handle_observer.h"
+#include "content/public/test/prerender_test_util.h"
 #include "content/public/test/test_frame_navigation_observer.h"
 #include "content/public/test/test_navigation_observer.h"
 #include "content/public/test/test_navigation_throttle.h"
@@ -7581,6 +7590,79 @@ IN_PROC_BROWSER_TEST_P(RenderFrameHostManagerTest,
   EXPECT_FALSE(instance2->GetSiteInfo().is_jit_disabled());
 }
 
+// Regression test for https://crbug.com/591012096.
+IN_PROC_BROWSER_TEST_P(RenderFrameHostManagerTest,
+                       BeforeUnloadCanceledDuringTakeNavigationRequest) {
+  IsolateAllSitesForTesting(base::CommandLine::ForCurrentProcess());
+  StartEmbeddedServer();
+
+  WebContentsImpl* web_contents =
+      static_cast<WebContentsImpl*>(shell()->web_contents());
+  FrameTreeNode* root = web_contents->GetPrimaryFrameTree().root();
+  GURL url_a(embedded_test_server()->GetURL("a.com", "/title1.html"));
+  GURL url_b(embedded_test_server()->GetURL("b.com", "/title1.html"));
+  GURL url_c(embedded_test_server()->GetURL("c.com", "/title1.html"));
+
+  EXPECT_TRUE(NavigateToURL(shell(), url_a));
+
+  // Start a navigation to `url_b` and pause it at response, so that it has a
+  // live speculative RenderFrameHost.
+  TestNavigationManager nav_b(web_contents, url_b);
+  shell()->LoadURL(url_b);
+  ASSERT_TRUE(nav_b.WaitForResponse());
+  RenderFrameHostImpl* spec_rfh_b =
+      root->render_manager()->speculative_frame_host();
+  ASSERT_TRUE(spec_rfh_b);
+  ASSERT_TRUE(spec_rfh_b->IsRenderFrameLive());
+
+  class RenderFrameDeletedCallbackObserver : public WebContentsObserver {
+   public:
+    RenderFrameDeletedCallbackObserver(WebContents* web_contents,
+                                       GlobalRenderFrameHostId target_rfh_id,
+                                       base::OnceClosure on_deleted)
+        : WebContentsObserver(web_contents),
+          target_rfh_id_(target_rfh_id),
+          on_deleted_(std::move(on_deleted)) {}
+
+    void RenderFrameDeleted(RenderFrameHost* render_frame_host) override {
+      if (on_deleted_ && render_frame_host->GetGlobalId() == target_rfh_id_) {
+        std::move(on_deleted_).Run();
+      }
+    }
+
+   private:
+    const GlobalRenderFrameHostId target_rfh_id_;
+    base::OnceClosure on_deleted_;
+  };
+
+  // Navigating to `url_c` discards `spec_rfh_b` from within
+  // `TakeNavigationRequest()`, after the new request has been installed in
+  // `root`. Simulate re-entrant embedder code cancelling a beforeunload dialog
+  // at that point. Previously, BeforeUnloadCanceled() reset the NOT_STARTED
+  // request while TakeNavigationRequest() was still setting it up, freeing it
+  // mid-use. Now it should be left alone and the navigation should commit.
+  bool canceled_during_discard = false;
+  RenderFrameDeletedCallbackObserver observer(
+      web_contents, spec_rfh_b->GetGlobalId(),
+      base::BindLambdaForTesting([&]() {
+        NavigationRequest* request = root->navigation_request();
+        ASSERT_TRUE(request);
+        ASSERT_EQ(NavigationRequest::NOT_STARTED, request->state());
+
+        root->BeforeUnloadCanceled();
+
+        EXPECT_EQ(request, root->navigation_request());
+        canceled_during_discard = true;
+      }));
+
+  TestNavigationObserver nav_c_observer(web_contents);
+  shell()->LoadURL(url_c);
+  EXPECT_TRUE(canceled_during_discard);
+  nav_c_observer.Wait();
+  EXPECT_TRUE(nav_c_observer.last_navigation_succeeded());
+  EXPECT_EQ(url_c, web_contents->GetLastCommittedURL());
+}
+
 class SwapBrowsingInstancesForDifferentProcessFlagsDisabledTest
     : public RenderFrameHostManagerTest {
  public:
@@ -7761,6 +7843,939 @@ IN_PROC_BROWSER_TEST_P(
   EXPECT_EQ(nullptr, c2_rfh->frame_tree_node()->opener());
 }
 
+// Tests that disable the early commit behavior when navigating out of a
+// crashed frame.
+class RenderFrameHostManagerNoEarlyCommitTest
+    : public RenderFrameHostManagerTest {
+ public:
+  RenderFrameHostManagerNoEarlyCommitTest() {
+    feature_list_.InitAndEnableFeature(
+        features::kSkipEarlyCommitPendingForCrashedFrame);
+  }
+  ~RenderFrameHostManagerNoEarlyCommitTest() override = default;
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+// Check that a same-site navigation in a crashed main frame will skip the
+// early commit and keep a speculative RFH and RVH until commit time.
+IN_PROC_BROWSER_TEST_P(RenderFrameHostManagerNoEarlyCommitTest,
+                       CrashRecovery_SameSiteMainFrame) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  GURL first_url(embedded_test_server()->GetURL("a.com", "/title1.html"));
+  EXPECT_TRUE(NavigateToURL(shell(), first_url));
+  WebContentsImpl* web_contents =
+      static_cast<WebContentsImpl*>(shell()->web_contents());
+  FrameTreeNode* root = web_contents->GetPrimaryFrameTree().root();
+  scoped_refptr<SiteInstanceImpl> first_site_instance(
+      web_contents->GetPrimaryMainFrame()->GetSiteInstance());
+  RenderFrameHostWrapper first_rfh(web_contents->GetPrimaryMainFrame());
+
+  // Terminate the current a.com process.
+  RenderProcessHost* first_process =
+      web_contents->GetPrimaryMainFrame()->GetProcess();
+  RenderProcessHostWatcher crash_observer(
+      first_process, RenderProcessHostWatcher::WATCH_FOR_PROCESS_EXIT);
+  EXPECT_TRUE(first_process->Shutdown(0));
+  crash_observer.Wait();
+  EXPECT_FALSE(web_contents->GetPrimaryMainFrame()->IsRenderFrameLive());
+  EXPECT_TRUE(first_rfh.IsRenderFrameDeleted());
+
+  // Start a new navigation by reloading the crashed tab and wait for request
+  // start.
+  TestNavigationManager manager(web_contents, first_url);
+  web_contents->GetController().Reload(ReloadType::NORMAL, false);
+  EXPECT_TRUE(manager.WaitForRequestStart());
+
+  // Since there was no early commit, the first RenderFrameHost should still be
+  // the current one, and there should be a different speculative RFH.
+  EXPECT_EQ(first_rfh.get(), web_contents->GetPrimaryMainFrame());
+  RenderFrameHostImpl* speculative_rfh =
+      root->render_manager()->speculative_frame_host();
+  ASSERT_TRUE(speculative_rfh);
+  EXPECT_NE(first_rfh.get(), speculative_rfh);
+  EXPECT_FALSE(first_rfh->IsRenderFrameLive());
+  EXPECT_TRUE(speculative_rfh->IsRenderFrameLive());
+
+  // The speculative RFH used for crash recovery should have its own
+  // speculative RenderViewHost.
+  EXPECT_NE(first_rfh->GetRenderViewHost(),
+            speculative_rfh->GetRenderViewHost());
+  EXPECT_TRUE(speculative_rfh->render_view_host()->is_speculative());
+
+  // Wait for the navigation to finish and ensure the speculative RFH commits
+  // successfully.
+  ASSERT_TRUE(manager.WaitForNavigationFinished());
+  RenderFrameHostImpl* second_rfh = web_contents->GetPrimaryMainFrame();
+  EXPECT_EQ(speculative_rfh, second_rfh);
+  EXPECT_FALSE(second_rfh->render_view_host()->is_speculative());
+
+  // Since `first_rfh` wasn't live, it won't need to run unload handlers and
+  // hence it should be destroyed immediately after commit, without entering
+  // pending deletion state.
+  EXPECT_TRUE(first_rfh.IsDestroyed());
+
+  // The reload should've stayed in the same SiteInstance and process.
+  EXPECT_TRUE(second_rfh->IsRenderFrameLive());
+  EXPECT_EQ(second_rfh->GetProcess(), first_process);
+  EXPECT_EQ(second_rfh->GetSiteInstance(), first_site_instance);
+  EXPECT_EQ(first_url, second_rfh->GetLastCommittedURL());
+}
+
+namespace {
+
+// Counts RenderViewReady() notifications for a WebContents.
+class RenderViewReadyCounter : public WebContentsObserver {
+ public:
+  explicit RenderViewReadyCounter(WebContents* web_contents)
+      : WebContentsObserver(web_contents) {}
+
+  // WebContentsObserver:
+  void RenderViewReady() override { ++count_; }
+
+  int count() const { return count_; }
+
+ private:
+  int count_ = 0;
+};
+
+}  // namespace
+
+// Check that observers get a RenderViewReady() notification after a crashed
+// main frame is reloaded without the early commit, just like they do with the
+// early commit.  The reload uses a speculative RenderViewHost, whose
+// RenderViewReady event fires before it becomes current.
+IN_PROC_BROWSER_TEST_P(RenderFrameHostManagerNoEarlyCommitTest,
+                       CrashRecovery_DispatchesRenderViewReady) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  GURL url(embedded_test_server()->GetURL("a.com", "/title1.html"));
+  EXPECT_TRUE(NavigateToURL(shell(), url));
+  WebContentsImpl* web_contents =
+      static_cast<WebContentsImpl*>(shell()->web_contents());
+  RenderFrameHostWrapper crashed_rfh(web_contents->GetPrimaryMainFrame());
+
+  // Terminate the current a.com process.
+  RenderProcessHost* process = crashed_rfh->GetProcess();
+  RenderProcessHostWatcher crash_observer(
+      process, RenderProcessHostWatcher::WATCH_FOR_PROCESS_EXIT);
+  EXPECT_TRUE(process->Shutdown(0));
+  crash_observer.Wait();
+
+  // Reload the crashed tab and wait for request start.  The reload should use
+  // a speculative RenderFrameHost with its own speculative RenderViewHost,
+  // whose RenderViewReady() isn't dispatched to observers while the crashed
+  // RenderFrameHost is still current.
+  RenderViewReadyCounter counter(web_contents);
+  TestNavigationManager manager(web_contents, url);
+  web_contents->GetController().Reload(ReloadType::NORMAL, false);
+  EXPECT_TRUE(manager.WaitForRequestStart());
+  RenderFrameHostImpl* speculative_rfh = web_contents->GetPrimaryFrameTree()
+                                             .root()
+                                             ->render_manager()
+                                             ->speculative_frame_host();
+  ASSERT_TRUE(speculative_rfh);
+  EXPECT_TRUE(speculative_rfh->render_view_host()->is_speculative());
+  EXPECT_NE(crashed_rfh->GetRenderViewHost(),
+            speculative_rfh->GetRenderViewHost());
+  EXPECT_EQ(0, counter.count());
+
+  // Once the reload commits, observers should get RenderViewReady().
+  ASSERT_TRUE(manager.WaitForNavigationFinished());
+  EXPECT_TRUE(manager.was_committed());
+  EXPECT_TRUE(crashed_rfh.IsDestroyed());
+  EXPECT_EQ(speculative_rfh, web_contents->GetPrimaryMainFrame());
+  // CommitPending() posts RenderViewReady() as a task, so it hasn't run yet
+  // when the navigation finishes.  Wait for it.
+  EXPECT_TRUE(base::test::RunUntil([&]() { return counter.count() > 0; }));
+}
+
+// Same as above, but for a cross-site navigation away from a crashed main
+// frame, which uses a new RenderViewHost that starts out with a main frame
+// proxy rather than a speculative RenderViewHost.
+IN_PROC_BROWSER_TEST_P(RenderFrameHostManagerNoEarlyCommitTest,
+                       CrashRecovery_DispatchesRenderViewReadyCrossSite) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  // Isolate b.com so that it doesn't share a SiteInstance with a.com, even
+  // without strict site isolation (e.g., on Android).
+  IsolateOriginsForTesting(embedded_test_server(), shell()->web_contents(),
+                           {"b.com"});
+  GURL url_a(embedded_test_server()->GetURL("a.com", "/title1.html"));
+  GURL url_b(embedded_test_server()->GetURL("b.com", "/title1.html"));
+  EXPECT_TRUE(NavigateToURL(shell(), url_a));
+  WebContentsImpl* web_contents =
+      static_cast<WebContentsImpl*>(shell()->web_contents());
+  RenderFrameHostWrapper crashed_rfh(web_contents->GetPrimaryMainFrame());
+
+  // Terminate the current a.com process.
+  RenderProcessHost* process = crashed_rfh->GetProcess();
+  RenderProcessHostWatcher crash_observer(
+      process, RenderProcessHostWatcher::WATCH_FOR_PROCESS_EXIT);
+  EXPECT_TRUE(process->Shutdown(0));
+  crash_observer.Wait();
+
+  // Navigate the crashed tab to b.com and wait for request start.  The new
+  // RenderViewHost isn't speculative and isn't active yet.
+  RenderViewReadyCounter counter(web_contents);
+  TestNavigationManager manager(web_contents, url_b);
+  shell()->LoadURL(url_b);
+  EXPECT_TRUE(manager.WaitForRequestStart());
+  RenderFrameHostImpl* speculative_rfh = web_contents->GetPrimaryFrameTree()
+                                             .root()
+                                             ->render_manager()
+                                             ->speculative_frame_host();
+  ASSERT_TRUE(speculative_rfh);
+  RenderViewHostImpl* new_rvh = speculative_rfh->render_view_host();
+  EXPECT_NE(crashed_rfh->GetRenderViewHost(), new_rvh);
+  EXPECT_FALSE(new_rvh->is_speculative());
+  EXPECT_FALSE(new_rvh->is_active());
+  EXPECT_EQ(0, counter.count());
+
+  // Once the navigation commits, observers should get RenderViewReady().
+  ASSERT_TRUE(manager.WaitForNavigationFinished());
+  EXPECT_TRUE(manager.was_committed());
+  EXPECT_TRUE(crashed_rfh.IsDestroyed());
+  EXPECT_EQ(speculative_rfh, web_contents->GetPrimaryMainFrame());
+  EXPECT_TRUE(base::test::RunUntil([&]() { return counter.count() > 0; }));
+}
+
+// Check that a cross-site navigation in a crashed main frame will skip the
+// early commit and keep a speculative RFH until commit time.  The speculative
+// RFH's RenderViewHost should be different from the crashed RFH's RVH.
+IN_PROC_BROWSER_TEST_P(RenderFrameHostManagerNoEarlyCommitTest,
+                       CrashRecovery_CrossSiteMainFrame) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  GURL first_url(embedded_test_server()->GetURL("a.com", "/title1.html"));
+  EXPECT_TRUE(NavigateToURL(shell(), first_url));
+  WebContentsImpl* web_contents =
+      static_cast<WebContentsImpl*>(shell()->web_contents());
+  FrameTreeNode* root = web_contents->GetPrimaryFrameTree().root();
+  scoped_refptr<SiteInstanceImpl> first_site_instance(
+      web_contents->GetPrimaryMainFrame()->GetSiteInstance());
+  RenderFrameHostWrapper first_rfh(web_contents->GetPrimaryMainFrame());
+
+  // Terminate the current a.com process.
+  RenderProcessHost* first_process =
+      web_contents->GetPrimaryMainFrame()->GetProcess();
+  RenderProcessHostWatcher crash_observer(
+      first_process, RenderProcessHostWatcher::WATCH_FOR_PROCESS_EXIT);
+  EXPECT_TRUE(first_process->Shutdown(0));
+  crash_observer.Wait();
+  EXPECT_FALSE(web_contents->GetPrimaryMainFrame()->IsRenderFrameLive());
+  EXPECT_TRUE(first_rfh.IsRenderFrameDeleted());
+
+  // Start a new cross-site navigation and wait for request start.
+  GURL second_url(embedded_test_server()->GetURL("b.com", "/title1.html"));
+  TestNavigationManager manager(web_contents, second_url);
+  web_contents->GetController().LoadURL(
+      second_url, Referrer(), ui::PageTransition::PAGE_TRANSITION_TYPED,
+      std::string());
+  EXPECT_TRUE(manager.WaitForRequestStart());
+
+  // Since there was no early commit, the first RenderFrameHost should still be
+  // the current one, and there should be a different speculative RFH.
+  EXPECT_EQ(first_rfh.get(), web_contents->GetPrimaryMainFrame());
+  RenderFrameHostImpl* speculative_rfh =
+      root->render_manager()->speculative_frame_host();
+  ASSERT_TRUE(speculative_rfh);
+  EXPECT_NE(first_rfh.get(), speculative_rfh);
+  EXPECT_FALSE(first_rfh->IsRenderFrameLive());
+  EXPECT_TRUE(speculative_rfh->IsRenderFrameLive());
+
+  // The speculative RFH used for crash recovery should have a new
+  // RenderViewHost.  If the navigation ends up in a new SiteInstance (true
+  // when strict site isolation is on), then that RVH should be a new,
+  // non-speculative RVH.  Otherwise, if the navigation stays in the old
+  // SiteInstance (e.g., on Android), the RVH should be a speculative one.
+  EXPECT_NE(first_rfh->GetRenderViewHost(),
+            speculative_rfh->GetRenderViewHost());
+  EXPECT_EQ(!AreAllSitesIsolatedForTesting(),
+            speculative_rfh->render_view_host()->is_speculative());
+
+  // Wait for the navigation to finish and ensure the speculative RFH commits
+  // successfully.
+  ASSERT_TRUE(manager.WaitForNavigationFinished());
+  RenderFrameHostImpl* second_rfh = web_contents->GetPrimaryMainFrame();
+  EXPECT_EQ(speculative_rfh, second_rfh);
+  EXPECT_FALSE(second_rfh->render_view_host()->is_speculative());
+
+  // Since `first_rfh` wasn't live, it won't need to run unload handlers and
+  // hence it should be destroyed immediately after commit, without entering
+  // pending deletion state.
+  EXPECT_TRUE(first_rfh.IsDestroyed());
+
+  // Check if the cross-site navigation ended up in a new SiteInstance
+  // and process, subject to strict site isolation being used.
+  EXPECT_TRUE(second_rfh->IsRenderFrameLive());
+  EXPECT_EQ(second_url, second_rfh->GetLastCommittedURL());
+  if (AreAllSitesIsolatedForTesting()) {
+    EXPECT_NE(second_rfh->GetProcess(), first_process);
+    EXPECT_NE(second_rfh->GetSiteInstance(), first_site_instance);
+  } else {
+    // Without strict site isolation, both sites should share the same
+    // SiteInstanceGroup (e.g., the default SiteInstanceGroup), though not
+    // necessarily the same SiteInstance.
+    EXPECT_EQ(second_rfh->GetProcess(), first_process);
+    EXPECT_EQ(second_rfh->GetSiteInstance()->group(),
+              first_site_instance->group());
+  }
+}
+
+// Check that when a crashed main frame navigates to a different
+// SiteInstanceGroup without the early commit, the navigation starts with a
+// main frame proxy in the new SiteInstanceGroup and does a remote-to-local
+// frame swap at commit time, just like a navigation from a live RenderFrameHost
+// would.
+IN_PROC_BROWSER_TEST_P(RenderFrameHostManagerNoEarlyCommitTest,
+                       CrashRecovery_CrossSiteInstanceGroupUsesProxy) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+
+  // Ensure that b.com is in a different SiteInstanceGroup than a.com.
+  IsolateOriginsForTesting(embedded_test_server(), shell()->web_contents(),
+                           {"b.com"});
+
+  GURL first_url(embedded_test_server()->GetURL("a.com", "/title1.html"));
+  EXPECT_TRUE(NavigateToURL(shell(), first_url));
+  WebContentsImpl* web_contents =
+      static_cast<WebContentsImpl*>(shell()->web_contents());
+  FrameTreeNode* root = web_contents->GetPrimaryFrameTree().root();
+  RenderFrameHostWrapper first_rfh(web_contents->GetPrimaryMainFrame());
+
+  // Terminate the current a.com process.
+  RenderProcessHost* first_process = first_rfh->GetProcess();
+  RenderProcessHostWatcher crash_observer(
+      first_process, RenderProcessHostWatcher::WATCH_FOR_PROCESS_EXIT);
+  EXPECT_TRUE(first_process->Shutdown(0));
+  crash_observer.Wait();
+  EXPECT_FALSE(first_rfh->IsRenderFrameLive());
+
+  // Start a navigation to b.com and wait for request start.
+  GURL second_url(embedded_test_server()->GetURL("b.com", "/title1.html"));
+  TestNavigationManager manager(web_contents, second_url);
+  web_contents->GetController().LoadURL(
+      second_url, Referrer(), ui::PageTransition::PAGE_TRANSITION_TYPED,
+      std::string());
+  EXPECT_TRUE(manager.WaitForRequestStart());
+
+  // The crashed RenderFrameHost should still be current, and the speculative
+  // RenderFrameHost should be in a different SiteInstanceGroup.
+  EXPECT_EQ(first_rfh.get(), web_contents->GetPrimaryMainFrame());
+  RenderFrameHostImpl* speculative_rfh =
+      root->render_manager()->speculative_frame_host();
+  ASSERT_TRUE(speculative_rfh);
+  SiteInstanceGroup* new_group = speculative_rfh->GetSiteInstance()->group();
+  EXPECT_NE(
+      static_cast<SiteInstanceImpl*>(first_rfh->GetSiteInstance())->group(),
+      new_group);
+
+  // There should be a live main frame proxy in the new SiteInstanceGroup,
+  // which the speculative RenderFrameHost will replace at commit time.
+  RenderFrameProxyHost* proxy =
+      speculative_rfh->browsing_context_state()->GetRenderFrameProxyHost(
+          new_group);
+  ASSERT_TRUE(proxy);
+  EXPECT_TRUE(proxy->is_render_frame_proxy_live());
+
+  // The navigation should commit successfully, and the proxy should go away.
+  ASSERT_TRUE(manager.WaitForNavigationFinished());
+  EXPECT_TRUE(manager.was_committed());
+  EXPECT_EQ(speculative_rfh, web_contents->GetPrimaryMainFrame());
+  EXPECT_TRUE(first_rfh.IsDestroyed());
+  EXPECT_FALSE(root->current_frame_host()
+                   ->browsing_context_state()
+                   ->GetRenderFrameProxyHost(new_group));
+}
+
+// Check crash recovery in subframes.  Ensure that a recovering subframe's
+// speculative RFH is not committed early, and that its RenderViewHost is
+// reused when the navigation stays in an existing SiteInstance. A speculative
+// RenderViewHost shouldn't be used, as it's only utilized for crash recovery
+// in main frames.
+IN_PROC_BROWSER_TEST_P(RenderFrameHostManagerNoEarlyCommitTest,
+                       CrashRecovery_SameSiteSubframe) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+
+  // This test requires subframes to be in OOPIFs.
+  IsolateOriginsForTesting(embedded_test_server(), shell()->web_contents(),
+                           {"b.com"});
+
+  // Navigate to a page with two OOPIFs on the same site.
+  GURL url(embedded_test_server()->GetURL(
+      "a.com", "/cross_site_iframe_factory.html?a(b,b)"));
+  EXPECT_TRUE(NavigateToURL(shell(), url));
+  WebContentsImpl* web_contents =
+      static_cast<WebContentsImpl*>(shell()->web_contents());
+  FrameTreeNode* root = web_contents->GetPrimaryFrameTree().root();
+  RenderFrameHostWrapper first_child_rfh(
+      root->child_at(0)->current_frame_host());
+  RenderFrameHostWrapper second_child_rfh(
+      root->child_at(1)->current_frame_host());
+  scoped_refptr<SiteInstance> child_site_instance(
+      first_child_rfh->GetSiteInstance());
+  EXPECT_NE(child_site_instance.get(),
+            web_contents->GetPrimaryMainFrame()->GetSiteInstance());
+  EXPECT_EQ(child_site_instance.get(), second_child_rfh->GetSiteInstance());
+
+  // Terminate the subframe process.
+  RenderProcessHost* child_process = first_child_rfh->GetProcess();
+  RenderProcessHostWatcher crash_observer(
+      child_process, RenderProcessHostWatcher::WATCH_FOR_PROCESS_EXIT);
+  EXPECT_TRUE(child_process->Shutdown(0));
+  crash_observer.Wait();
+  EXPECT_TRUE(web_contents->GetPrimaryMainFrame()->IsRenderFrameLive());
+  EXPECT_FALSE(first_child_rfh->IsRenderFrameLive());
+  EXPECT_FALSE(second_child_rfh->IsRenderFrameLive());
+  EXPECT_TRUE(first_child_rfh.IsRenderFrameDeleted());
+  EXPECT_TRUE(second_child_rfh.IsRenderFrameDeleted());
+
+  // Start a same-site navigation in the first child.
+  GURL new_url(embedded_test_server()->GetURL("b.com", "/title1.html"));
+  TestNavigationManager manager(web_contents, new_url);
+  ASSERT_TRUE(ExecJs(root, JsReplace("frames[0].location = $1", new_url)));
+  EXPECT_TRUE(manager.WaitForRequestStart());
+
+  // Since there was no early commit, the child's original
+  // RenderFrameHost should still be the current one, and there should be a
+  // different speculative RFH.
+  EXPECT_EQ(first_child_rfh.get(), root->child_at(0)->current_frame_host());
+  RenderFrameHostImpl* speculative_rfh =
+      root->child_at(0)->render_manager()->speculative_frame_host();
+  ASSERT_TRUE(speculative_rfh);
+  EXPECT_NE(first_child_rfh.get(), speculative_rfh);
+  EXPECT_FALSE(first_child_rfh->IsRenderFrameLive());
+  EXPECT_TRUE(speculative_rfh->IsRenderFrameLive());
+
+  // Double-check that the second child is not accidentally revived.
+  EXPECT_FALSE(second_child_rfh->IsRenderFrameLive());
+
+  // The speculative RFH used for crash recovery should reuse the old
+  // RenderViewHost.  With subframes, it is impossible to create a new
+  // RenderViewHost, since other subframes in the same SiteInstance may still
+  // be referencing the old RenderViewHost.
+  EXPECT_EQ(first_child_rfh->GetRenderViewHost(),
+            speculative_rfh->GetRenderViewHost());
+  EXPECT_FALSE(speculative_rfh->render_view_host()->is_speculative());
+  EXPECT_EQ(first_child_rfh->GetRenderViewHost(),
+            second_child_rfh->GetRenderViewHost());
+
+  // Wait for the navigation to finish and ensure the speculative RFH commits
+  // successfully.
+  ASSERT_TRUE(manager.WaitForNavigationFinished());
+  RenderFrameHostImpl* new_first_child_rfh =
+      root->child_at(0)->current_frame_host();
+  EXPECT_EQ(speculative_rfh, new_first_child_rfh);
+
+  // Since `first_child_rfh` wasn't live, it won't need to run unload handlers
+  // and hence it should be destroyed immediately after commit, without
+  // entering pending deletion state.
+  EXPECT_TRUE(first_child_rfh.IsDestroyed());
+
+  // Check that the navigation stayed in the old b.com SiteInstance.
+  EXPECT_TRUE(new_first_child_rfh->IsRenderFrameLive());
+  EXPECT_EQ(new_url, new_first_child_rfh->GetLastCommittedURL());
+  EXPECT_EQ(new_first_child_rfh->GetProcess(), child_process);
+  EXPECT_EQ(new_first_child_rfh->GetSiteInstance(), child_site_instance);
+  EXPECT_EQ(new_first_child_rfh->GetSiteInstance(),
+            second_child_rfh->GetSiteInstance());
+
+  // The second child should still not be live.
+  EXPECT_FALSE(second_child_rfh->IsRenderFrameLive());
+
+  // Now revive the second child as well and ensure this completes
+  // successfully.
+  TestNavigationObserver nav_observer(web_contents);
+  ASSERT_TRUE(ExecJs(root, JsReplace("frames[1].location = $1", new_url)));
+  nav_observer.Wait();
+  EXPECT_TRUE(second_child_rfh.IsDestroyed());
+  RenderFrameHostImpl* new_second_child_rfh =
+      root->child_at(1)->current_frame_host();
+  EXPECT_TRUE(new_second_child_rfh->IsRenderFrameLive());
+  EXPECT_EQ(new_url, new_second_child_rfh->GetLastCommittedURL());
+  EXPECT_EQ(new_second_child_rfh->GetSiteInstance(), child_site_instance);
+  EXPECT_EQ(new_second_child_rfh->GetRenderViewHost(),
+            new_first_child_rfh->GetRenderViewHost());
+}
+
+// Check that a popup's window.opener is preserved when the popup's main frame
+// recovers from a crash in the same SiteInstanceGroup without the early
+// commit.  In this case, the new main frame starts out as a provisional frame
+// that replaces a placeholder RemoteFrame in a new blink::WebView, and the
+// opener needs to be carried over to it.
+IN_PROC_BROWSER_TEST_P(RenderFrameHostManagerNoEarlyCommitTest,
+                       CrashRecovery_PreservesOpener) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+
+  // Ensure that the popup on b.com is in a different process than its opener,
+  // so that it can be crashed without crashing the opener.
+  IsolateOriginsForTesting(embedded_test_server(), shell()->web_contents(),
+                           {"b.com"});
+
+  GURL opener_url(embedded_test_server()->GetURL("a.com", "/title1.html"));
+  EXPECT_TRUE(NavigateToURL(shell(), opener_url));
+
+  // Open a cross-site popup.
+  GURL popup_url(embedded_test_server()->GetURL("b.com", "/title2.html"));
+  Shell* popup = OpenPopup(shell(), popup_url, "popup");
+  ASSERT_TRUE(popup);
+  WebContentsImpl* popup_contents =
+      static_cast<WebContentsImpl*>(popup->web_contents());
+  FrameTreeNode* popup_root = popup_contents->GetPrimaryFrameTree().root();
+  EXPECT_TRUE(popup_root->opener());
+  EXPECT_EQ(true, EvalJs(popup, "!!window.opener"));
+  RenderFrameHostWrapper first_rfh(popup_contents->GetPrimaryMainFrame());
+  EXPECT_NE(shell()->web_contents()->GetPrimaryMainFrame()->GetProcess(),
+            first_rfh->GetProcess());
+
+  // Terminate the popup's process.
+  RenderProcessHost* popup_process = first_rfh->GetProcess();
+  RenderProcessHostWatcher crash_observer(
+      popup_process, RenderProcessHostWatcher::WATCH_FOR_PROCESS_EXIT);
+  EXPECT_TRUE(popup_process->Shutdown(0));
+  crash_observer.Wait();
+  EXPECT_FALSE(first_rfh->IsRenderFrameLive());
+
+  // Reload the popup.  This should stay in the same SiteInstanceGroup and use
+  // a speculative RenderViewHost until commit.
+  TestNavigationManager manager(popup_contents, popup_url);
+  popup_contents->GetController().Reload(ReloadType::NORMAL, false);
+  EXPECT_TRUE(manager.WaitForRequestStart());
+  RenderFrameHostImpl* speculative_rfh =
+      popup_root->render_manager()->speculative_frame_host();
+  ASSERT_TRUE(speculative_rfh);
+  EXPECT_TRUE(speculative_rfh->render_view_host()->is_speculative());
+  ASSERT_TRUE(manager.WaitForNavigationFinished());
+  EXPECT_TRUE(manager.was_committed());
+
+  // The browser should still consider the popup to have an opener, and the
+  // renderer should agree.
+  EXPECT_TRUE(popup_root->opener());
+  EXPECT_EQ(true, EvalJs(popup, "!!window.opener"));
+
+  // The popup should be able to postMessage to its opener.
+  EXPECT_TRUE(ExecJs(shell(),
+                     "window.gotMessage = new Promise(resolve => {"
+                     "  window.onmessage = e => resolve(e.data);"
+                     "}); true;"));
+  EXPECT_TRUE(ExecJs(popup, "window.opener.postMessage('hello', '*');"));
+  EXPECT_EQ("hello", EvalJs(shell(), "window.gotMessage"));
+}
+
+// Check that an inner WebContents whose main frame recovers from a crash in
+// the same SiteInstanceGroup without the early commit gets reattached to its
+// outer WebContents when the recovery navigation commits.  The speculative
+// RenderFrameHost uses a speculative RenderViewHost, so the reattachment
+// happens when the speculative RenderViewHost becomes current.
+IN_PROC_BROWSER_TEST_P(RenderFrameHostManagerNoEarlyCommitTest,
+                       CrashRecovery_InnerWebContents) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  GURL main_url(embedded_test_server()->GetURL(
+      "a.com", "/cross_site_iframe_factory.html?a(a)"));
+  EXPECT_TRUE(NavigateToURL(shell(), main_url));
+  WebContentsImpl* web_contents =
+      static_cast<WebContentsImpl*>(shell()->web_contents());
+
+  // Attach an inner WebContents to the child frame and navigate it to b.com.
+  FrameTreeNode* child =
+      web_contents->GetPrimaryFrameTree().root()->child_at(0);
+  WebContentsImpl* inner_contents = static_cast<WebContentsImpl*>(
+      CreateAndAttachInnerContents(child->current_frame_host()));
+  FrameTreeNode* inner_root = inner_contents->GetPrimaryFrameTree().root();
+  GURL inner_url(embedded_test_server()->GetURL("b.com", "/title1.html"));
+  EXPECT_TRUE(NavigateToURLFromRenderer(inner_root, inner_url));
+  RenderFrameProxyHost* outer_proxy =
+      inner_root->render_manager()->GetProxyToOuterDelegate();
+  ASSERT_TRUE(outer_proxy);
+  CrossProcessFrameConnector* outer_connector =
+      outer_proxy->cross_process_frame_connector();
+  RenderWidgetHostViewChildFrame* first_view =
+      outer_connector->get_view_for_testing();
+  ASSERT_TRUE(first_view);
+  RenderFrameHostWrapper first_rfh(inner_contents->GetPrimaryMainFrame());
+
+  // Terminate the inner WebContents' process.
+  RenderProcessHost* inner_process = first_rfh->GetProcess();
+  RenderProcessHostWatcher crash_observer(
+      inner_process, RenderProcessHostWatcher::WATCH_FOR_PROCESS_EXIT);
+  EXPECT_TRUE(inner_process->Shutdown(0));
+  crash_observer.Wait();
+  EXPECT_FALSE(first_rfh->IsRenderFrameLive());
+
+  // Reload the inner WebContents and wait for request start.
+  TestNavigationManager manager(inner_contents, inner_url);
+  inner_contents->GetController().Reload(ReloadType::NORMAL, false);
+  EXPECT_TRUE(manager.WaitForRequestStart());
+
+  // Since there was no early commit, the crashed RenderFrameHost should still
+  // be current, and the speculative RenderFrameHost should have its own
+  // speculative RenderViewHost.
+  EXPECT_EQ(first_rfh.get(), inner_contents->GetPrimaryMainFrame());
+  RenderFrameHostImpl* speculative_rfh =
+      inner_root->render_manager()->speculative_frame_host();
+  ASSERT_TRUE(speculative_rfh);
+  EXPECT_TRUE(speculative_rfh->render_view_host()->is_speculative());
+
+  // After the navigation commits, the inner WebContents should be reattached
+  // to the outer WebContents with the new RenderFrameHost's view.
+  ASSERT_TRUE(manager.WaitForNavigationFinished());
+  EXPECT_TRUE(manager.was_committed());
+  EXPECT_EQ(speculative_rfh, inner_contents->GetPrimaryMainFrame());
+  EXPECT_TRUE(first_rfh.IsDestroyed());
+  EXPECT_TRUE(speculative_rfh->IsRenderFrameLive());
+  EXPECT_EQ(inner_contents, web_contents->GetInnerWebContents()[0]);
+  EXPECT_EQ(outer_proxy,
+            inner_root->render_manager()->GetProxyToOuterDelegate());
+  RenderWidgetHostViewChildFrame* new_view =
+      outer_connector->get_view_for_testing();
+  ASSERT_TRUE(new_view);
+  EXPECT_EQ(speculative_rfh->GetView(), new_view);
+}
+
+// Check that canceling a crash recovery navigation cleans up both the
+// speculative RenderFrameHost and speculative RenderViewHost.
+IN_PROC_BROWSER_TEST_P(RenderFrameHostManagerNoEarlyCommitTest,
+                       CrashRecovery_CanceledNavigation) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  GURL first_url(embedded_test_server()->GetURL("a.com", "/title1.html"));
+  EXPECT_TRUE(NavigateToURL(shell(), first_url));
+  WebContentsImpl* web_contents =
+      static_cast<WebContentsImpl*>(shell()->web_contents());
+  FrameTreeNode* root = web_contents->GetPrimaryFrameTree().root();
+  RenderFrameHostWrapper first_rfh(web_contents->GetPrimaryMainFrame());
+
+  // Terminate the current a.com process.
+  RenderProcessHost* first_process =
+      web_contents->GetPrimaryMainFrame()->GetProcess();
+  RenderProcessHostWatcher crash_observer(
+      first_process, RenderProcessHostWatcher::WATCH_FOR_PROCESS_EXIT);
+  EXPECT_TRUE(first_process->Shutdown(0));
+  crash_observer.Wait();
+  EXPECT_FALSE(web_contents->GetPrimaryMainFrame()->IsRenderFrameLive());
+  EXPECT_TRUE(first_rfh.IsRenderFrameDeleted());
+
+  // Start a new navigation by reloading the crashed tab and wait for request
+  // start.
+  TestNavigationManager manager(web_contents, first_url);
+  web_contents->GetController().Reload(ReloadType::NORMAL, false);
+  EXPECT_TRUE(manager.WaitForRequestStart());
+
+  // Since there was no early commit, the first RenderFrameHost should still be
+  // the current one, and there should be a different speculative RFH.
+  RenderFrameHostWrapper speculative_rfh(
+      root->render_manager()->speculative_frame_host());
+  ASSERT_TRUE(speculative_rfh.get());
+  EXPECT_NE(first_rfh.get(), speculative_rfh.get());
+  EXPECT_FALSE(first_rfh->IsRenderFrameLive());
+  EXPECT_TRUE(speculative_rfh->IsRenderFrameLive());
+
+  // The speculative RFH used for crash recovery should have its own
+  // speculative RenderViewHost.
+  auto speculative_rvh =
+      static_cast<RenderViewHostImpl*>(speculative_rfh->GetRenderViewHost())
+          ->GetWeakPtr();
+  EXPECT_NE(first_rfh->GetRenderViewHost(), speculative_rvh.get());
+  EXPECT_EQ(speculative_rvh.get(),
+            root->frame_tree().speculative_render_view_host());
+
+  // Cancel the pending main frame navigation. This should destroy the
+  // speculative RenderFrameHost.
+  root->navigator().CancelNavigation(
+      root, NavigationDiscardReason::kExplicitCancellation);
+  EXPECT_TRUE(manager.WaitForNavigationFinished());
+  EXPECT_FALSE(manager.was_committed());
+  EXPECT_FALSE(root->render_manager()->speculative_frame_host());
+  EXPECT_TRUE(speculative_rfh.IsDestroyed());
+
+  // The speculative RenderViewHost should be cleaned up as well.
+  EXPECT_FALSE(root->frame_tree().speculative_render_view_host());
+  EXPECT_TRUE(speculative_rvh.WasInvalidated());
+
+  // `first_rfh` should still be around and it shouldn't be live.
+  EXPECT_FALSE(first_rfh.IsDestroyed());
+  EXPECT_FALSE(first_rfh->IsRenderFrameLive());
+
+  // Reload the tab a second time, and ensure that this succeeds.
+  TestNavigationManager manager2(web_contents, first_url);
+  web_contents->GetController().Reload(ReloadType::NORMAL, false);
+  EXPECT_TRUE(manager2.WaitForRequestStart());
+
+  // The new speculative RFH should create a new speculative RenderViewHost.
+  auto* speculative_rfh2 = root->render_manager()->speculative_frame_host();
+  ASSERT_TRUE(speculative_rfh2);
+  EXPECT_NE(first_rfh.get(), speculative_rfh2);
+  auto* speculative_rvh2 = speculative_rfh2->GetRenderViewHost();
+  EXPECT_TRUE(speculative_rvh2);
+  EXPECT_EQ(speculative_rvh2,
+            root->frame_tree().speculative_render_view_host());
+
+  // Wait for the navigation to finish.  The speculative RVH should become the
+  // current RFH's RVH.
+  EXPECT_TRUE(manager2.WaitForNavigationFinished());
+  EXPECT_TRUE(manager2.was_committed());
+  EXPECT_FALSE(root->frame_tree().speculative_render_view_host());
+  EXPECT_EQ(web_contents->GetPrimaryMainFrame()->GetRenderViewHost(),
+            speculative_rvh2);
+}
+
+class PrewarmTestBrowserClient : public ContentBrowserTestContentBrowserClient {
+ public:
+  void set_allowed_reuse_path(std::string path) {
+    allowed_reuse_path_ = std::move(path);
+  }
+
+  bool ShouldReuseAnyExistingProcessForNewMainFrameSiteInstance(
+      content::BrowserContext* browser_context,
+      const GURL& site_instance_original_url) override {
+    return allowed_reuse_path_.empty() ||
+           site_instance_original_url.GetPath() == allowed_reuse_path_;
+  }
+
+ private:
+  std::string allowed_reuse_path_;
+};
+
+class RenderFrameHostManagerPrewarmBrowserTest
+    : public RenderFrameHostManagerTest {
+ public:
+  RenderFrameHostManagerPrewarmBrowserTest() {
+    prewarm_feature_list_.InitWithFeatures(
+        {features::kProcessPerSiteUpToMainFrameThreshold,
+         features::kPreferWarmRendererProcess,
+         features::kPrewarmNonPrerenderSpeculativeRFH},
+        {features::kReusePrerenderingProcessForMainFrames});
+  }
+
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    RenderFrameHostManagerTest::SetUpCommandLine(command_line);
+    // Isolate a.com from startup instead of via `IsolateOriginsForTesting()`,
+    // which navigates the tab to a site; a later about:blank navigation then
+    // stays in that site's SiteInstance unless BackForwardCache proactively
+    // swaps BrowsingInstances, making the tab ineligible for prewarming.
+    command_line->AppendSwitchASCII(switches::kIsolateOrigins, "http://a.com");
+  }
+
+  void SetUpOnMainThread() override {
+    RenderFrameHostManagerTest::SetUpOnMainThread();
+    test_client_ = std::make_unique<PrewarmTestBrowserClient>();
+  }
+
+  void TearDownOnMainThread() override {
+    test_client_.reset();
+    RenderFrameHostManagerTest::TearDownOnMainThread();
+  }
+
+ protected:
+  PrewarmTestBrowserClient* test_client() { return test_client_.get(); }
+
+  struct CommittedPrerender {
+    CommittedPrerender();
+    CommittedPrerender(CommittedPrerender&&);
+    CommittedPrerender& operator=(CommittedPrerender&&);
+    ~CommittedPrerender();
+
+    std::unique_ptr<PrerenderHandle> handle;
+    base::WeakPtr<PrerenderHost> host;
+  };
+
+  CommittedPrerender StartAndCommitPrerender(WebContentsImpl* web_contents,
+                                             const GURL& url) {
+    CommittedPrerender result;
+    result.handle = web_contents->StartPrerendering(
+        url, PreloadingTriggerType::kEmbedder, "EmbedderSuffixForTest",
+        net::HttpRequestHeaders(), /*no_vary_search_hint=*/std::nullopt,
+        ui::PageTransitionFromInt(ui::PAGE_TRANSITION_TYPED |
+                                  ui::PAGE_TRANSITION_FROM_ADDRESS_BAR),
+        /*should_warm_up_compositor=*/false,
+        /*should_prepare_paint_tree=*/true,
+        PreloadingHoldbackStatus::kUnspecified,
+        PreloadPipelineInfo::Create(
+            /*planned_max_preloading_type=*/PreloadingType::kPrerender),
+        /*preloading_attempt=*/nullptr,
+        /*url_match_predicate=*/{},
+        /*prerender_navigation_handle_callback=*/{},
+        /*allow_reuse=*/false, /*navigation_ui_data=*/nullptr);
+    EXPECT_TRUE(result.handle);
+    test::PrerenderTestHelper::WaitForPrerenderLoadCompletion(*web_contents,
+                                                              url);
+    PrerenderHost* host =
+        web_contents->GetPrerenderHostRegistry()->FindNonReservedHostById(
+            result.handle->GetPrerenderHostId());
+    EXPECT_TRUE(host);
+    if (host) {
+      result.host = host->GetWeakPtr();
+    }
+    return result;
+  }
+
+ private:
+  base::test::ScopedFeatureList prewarm_feature_list_;
+  std::unique_ptr<PrewarmTestBrowserClient> test_client_;
+};
+
+RenderFrameHostManagerPrewarmBrowserTest::CommittedPrerender::
+    CommittedPrerender() = default;
+RenderFrameHostManagerPrewarmBrowserTest::CommittedPrerender::
+    CommittedPrerender(CommittedPrerender&&) = default;
+RenderFrameHostManagerPrewarmBrowserTest::CommittedPrerender&
+RenderFrameHostManagerPrewarmBrowserTest::CommittedPrerender::operator=(
+    CommittedPrerender&&) = default;
+RenderFrameHostManagerPrewarmBrowserTest::CommittedPrerender::
+    ~CommittedPrerender() = default;
+
+IN_PROC_BROWSER_TEST_P(RenderFrameHostManagerPrewarmBrowserTest,
+                       CreateRenderFrameHostForPrewarmedProcess_Adopted) {
+  StartEmbeddedServer();
+
+  WebContentsImpl* web_contents =
+      static_cast<WebContentsImpl*>(shell()->web_contents());
+  ASSERT_TRUE(NavigateToURL(shell(), GURL(url::kAboutBlankURL)));
+  RenderFrameHostManager* manager =
+      web_contents->GetPrimaryFrameTree().root()->render_manager();
+  RenderFrameHostImpl* initial_rfh = manager->current_frame_host();
+
+  // Start and commit a prerender on a.com to obtain a warm locked renderer
+  // process.
+  const GURL kUrlA1 = embedded_test_server()->GetURL("a.com", "/title1.html");
+  CommittedPrerender prerender = StartAndCommitPrerender(web_contents, kUrlA1);
+  ASSERT_TRUE(prerender.host);
+  RenderProcessHost* warm_process =
+      prerender.host->GetPrerenderedMainFrameHost()->GetProcess();
+  ASSERT_TRUE(warm_process->GetProcessLock().IsLockedToSite());
+
+  // Pre-create a RenderFrameHost for a.com and verify it is stored in
+  // `prewarmed_speculative_rfh_` without touching `speculative_frame_host()`.
+  ASSERT_TRUE(
+      manager->CreateRenderFrameHostForPrewarmedProcess(*prerender.host));
+  EXPECT_EQ(manager->current_frame_host(), initial_rfh);
+  EXPECT_EQ(manager->speculative_frame_host(), nullptr);
+  RenderFrameHostImpl* prewarmed_rfh =
+      manager->prewarmed_speculative_frame_host();
+  ASSERT_TRUE(prewarmed_rfh);
+  EXPECT_EQ(prewarmed_rfh->GetProcess(), warm_process);
+
+  // Navigate to a.com/title2.html and verify `prewarmed_rfh` is adopted as the
+  // speculative RFH and commits without creating a new speculative RFH.
+  base::HistogramTester histogram_tester;
+  const GURL kUrlA2 = embedded_test_server()->GetURL("a.com", "/title2.html");
+  EXPECT_TRUE(NavigateToURL(shell(), kUrlA2));
+  EXPECT_EQ(manager->current_frame_host(), prewarmed_rfh);
+  EXPECT_EQ(manager->prewarmed_speculative_frame_host(), nullptr);
+  histogram_tester.ExpectTotalCount("Navigation.CreateSpeculativeRFH", 0);
+}
+
+IN_PROC_BROWSER_TEST_P(
+    RenderFrameHostManagerPrewarmBrowserTest,
+    CreateRenderFrameHostForPrewarmedProcess_UseCurrentRFHAndCrossSiteDiscard) {
+  StartEmbeddedServer();
+
+  WebContentsImpl* web_contents =
+      static_cast<WebContentsImpl*>(shell()->web_contents());
+  ASSERT_TRUE(NavigateToURL(shell(), GURL(url::kAboutBlankURL)));
+  RenderFrameHostManager* manager =
+      web_contents->GetPrimaryFrameTree().root()->render_manager();
+
+  const GURL kUrlA1 = embedded_test_server()->GetURL("a.com", "/title1.html");
+  CommittedPrerender prerender = StartAndCommitPrerender(web_contents, kUrlA1);
+  ASSERT_TRUE(prerender.host);
+  ASSERT_TRUE(prerender.host->GetPrerenderedMainFrameHost()
+                  ->GetProcess()
+                  ->GetProcessLock()
+                  .IsLockedToSite());
+
+  ASSERT_TRUE(
+      manager->CreateRenderFrameHostForPrewarmedProcess(*prerender.host));
+  RenderFrameHostImpl* prewarmed_rfh =
+      manager->prewarmed_speculative_frame_host();
+  ASSERT_TRUE(prewarmed_rfh);
+  RenderFrameDeletedObserver prewarmed_deleted_observer(prewarmed_rfh);
+
+  // Same-document navigation on about:blank (`use_current_rfh` is true) retains
+  // `prewarmed_rfh`.
+  EXPECT_TRUE(NavigateToURL(shell(), GURL("about:blank#fragment")));
+  EXPECT_FALSE(prewarmed_deleted_observer.deleted());
+  EXPECT_EQ(manager->prewarmed_speculative_frame_host(), prewarmed_rfh);
+
+  // Navigating from about:blank to b.com discards `prewarmed_rfh` whether b.com
+  // reuses `current_frame_host()` (partial site isolation without
+  // RenderDocument swap) or creates a new speculative RFH.
+  const GURL kUrlB1 = embedded_test_server()->GetURL("b.com", "/title1.html");
+  EXPECT_TRUE(NavigateToURL(shell(), kUrlB1));
+  prewarmed_deleted_observer.WaitUntilDeleted();
+  EXPECT_EQ(manager->prewarmed_speculative_frame_host(), nullptr);
+}
+
+IN_PROC_BROWSER_TEST_P(
+    RenderFrameHostManagerPrewarmBrowserTest,
+    CreateRenderFrameHostForPrewarmedProcess_UrlScopedReuseRejectsIneligiblePath) {
+  StartEmbeddedServer();
+  test_client()->set_allowed_reuse_path("/title1.html");
+
+  const GURL kPrerenderUrl =
+      embedded_test_server()->GetURL("a.com", "/title1.html?prewarm=1");
+  const GURL kEligibleUrl =
+      embedded_test_server()->GetURL("a.com", "/title1.html");
+  const GURL kIneligibleUrl =
+      embedded_test_server()->GetURL("a.com", "/title2.html");
+
+  // Navigating to a same-origin URL whose path is ineligible for process reuse
+  // must discard the prewarmed RFH rather than adopting the warm process or
+  // reusing its pre-bound SiteInstance.
+  {
+    Shell* test_shell = CreateBrowser();
+    ASSERT_TRUE(NavigateToURL(test_shell, GURL(url::kAboutBlankURL)));
+    WebContentsImpl* test_contents =
+        static_cast<WebContentsImpl*>(test_shell->web_contents());
+    CommittedPrerender prerender =
+        StartAndCommitPrerender(test_contents, kPrerenderUrl);
+    ASSERT_TRUE(prerender.host);
+    RenderProcessHost* warm_process =
+        prerender.host->GetPrerenderedMainFrameHost()->GetProcess();
+    ASSERT_TRUE(warm_process->GetProcessLock().IsLockedToSite());
+
+    RenderFrameHostManager* manager =
+        test_contents->GetPrimaryFrameTree().root()->render_manager();
+    ASSERT_TRUE(
+        manager->CreateRenderFrameHostForPrewarmedProcess(*prerender.host));
+    RenderFrameHostImpl* prewarmed_rfh =
+        manager->prewarmed_speculative_frame_host();
+    ASSERT_TRUE(prewarmed_rfh);
+    ASSERT_EQ(prewarmed_rfh->GetProcess(), warm_process);
+    const SiteInstanceId prewarmed_si_id =
+        prewarmed_rfh->GetSiteInstance()->GetId();
+    RenderFrameDeletedObserver prewarmed_deleted(prewarmed_rfh);
+
+    EXPECT_TRUE(NavigateToURL(test_shell, kIneligibleUrl));
+    prewarmed_deleted.WaitUntilDeleted();
+    EXPECT_EQ(manager->prewarmed_speculative_frame_host(), nullptr);
+    EXPECT_NE(manager->current_frame_host()->GetProcess(), warm_process);
+    EXPECT_NE(manager->current_frame_host()->GetSiteInstance()->GetId(),
+              prewarmed_si_id);
+    test_shell->Close();
+  }
+
+  // Navigating to the eligible path still adopts `prewarmed_rfh`.
+  ASSERT_TRUE(NavigateToURL(shell(), GURL(url::kAboutBlankURL)));
+  WebContentsImpl* web_contents =
+      static_cast<WebContentsImpl*>(shell()->web_contents());
+  CommittedPrerender prerender =
+      StartAndCommitPrerender(web_contents, kPrerenderUrl);
+  ASSERT_TRUE(prerender.host);
+  RenderFrameHostManager* manager =
+      web_contents->GetPrimaryFrameTree().root()->render_manager();
+  ASSERT_TRUE(
+      manager->CreateRenderFrameHostForPrewarmedProcess(*prerender.host));
+  RenderFrameHostImpl* eligible_prewarmed =
+      manager->prewarmed_speculative_frame_host();
+  ASSERT_TRUE(eligible_prewarmed);
+  RenderProcessHost* eligible_process = eligible_prewarmed->GetProcess();
+  EXPECT_TRUE(NavigateToURL(shell(), kEligibleUrl));
+  EXPECT_EQ(manager->current_frame_host(), eligible_prewarmed);
+  EXPECT_EQ(manager->current_frame_host()->GetProcess(), eligible_process);
+}
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         RenderFrameHostManagerPrewarmBrowserTest,
+                         testing::ValuesIn(RenderDocumentFeatureLevelValues()));
+
 INSTANTIATE_TEST_SUITE_P(All,
                          RenderFrameHostManagerTest,
                          testing::ValuesIn(RenderDocumentFeatureLevelValues()));
@@ -7789,5 +8804,8 @@ INSTANTIATE_TEST_SUITE_P(
     testing::ValuesIn(RenderDocumentFeatureLevelValues()));
 INSTANTIATE_TEST_SUITE_P(All,
                          RenderFrameHostManagerClearWindowNameTest,
+                         testing::ValuesIn(RenderDocumentFeatureLevelValues()));
+INSTANTIATE_TEST_SUITE_P(All,
+                         RenderFrameHostManagerNoEarlyCommitTest,
                          testing::ValuesIn(RenderDocumentFeatureLevelValues()));
 }  // namespace content

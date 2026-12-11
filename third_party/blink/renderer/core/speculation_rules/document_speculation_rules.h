@@ -140,10 +140,32 @@ class CORE_EXPORT DocumentSpeculationRules final
   // `DocumentStyleUpdated`.
   void UpdateSpeculationCandidates();
 
+  // Appends candidates populated from list rules (rules with explicit "urls")
+  // across all rule sets.
+  void AddListBasedSpeculationCandidates(
+      HeapVector<Member<SpeculationCandidate>>& candidates);
+
   // Appends all candidates populated from links in the document (based on
   // document rules in all the rule sets).
   void AddLinkBasedSpeculationCandidates(
       HeapVector<Member<SpeculationCandidate>>& candidates);
+
+  // Appends candidates for a single eligible `link` matching document rules
+  // across `rule_sets_`.
+  void MatchLinkAgainstRuleSets(
+      HTMLAnchorElementBase& link,
+      const KURL& href_url,
+      HeapVector<Member<SpeculationCandidate>>& out_candidates);
+
+  // Returns true if `link` (with `href_url`) has a valid HTTP-family URL, a
+  // computed style, and is not under a display-locked ancestor.
+  bool IsLinkEligibleForSpeculation(const HTMLAnchorElementBase& link,
+                                    const KURL& href_url) const;
+
+  // Records newly sent candidates (and immediate activations) for the
+  // SpeculationMeasurement API and renderer-driven heuristic enactment.
+  void RecordSentCandidates(
+      const HeapVector<Member<SpeculationCandidate>>& candidates);
 
   // Initializes link tracking by adding all links in the document (in
   // shadow-including tree order) to |pending_links_|.
@@ -220,7 +242,7 @@ class CORE_EXPORT DocumentSpeculationRules final
 
   // Links with ComputedStyle that wasn't updated after the most recent style
   // update (due to having a display-locked ancestor).
-  HeapHashSet<Member<HTMLAnchorElementBase>> stale_links_;
+  HeapHashSet<Member<const HTMLAnchorElementBase>> stale_links_;
   HeapHashSet<Member<Element>> elements_blocking_child_style_recalc_;
 
   // Collects every CSS selector from every CSS selector document rule predicate

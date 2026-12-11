@@ -50,14 +50,17 @@ APK-wide OS APIs.
   encode which profile to use.
 - **Preferences:** Prefer `UserPrefs.get(profile)` (`PrefService`) for
   per-profile prefs (sync, policy, OTR, and deletion work automatically) unless
-  accessed off the UI thread or before native; otherwise use
-  `ProfileSharedPreferences.get(profile)` /
+  accessed off the UI thread or before native, or would be annoying to migrate;
+  otherwise use `ProfileSharedPreferences.get(profile)` /
   `getSideStore(profile, baseFileName)`. Keep
   `ChromeSharedPreferences.getInstance()` and
   `ChromeSharedPreferences.getSideStore(fileName)` strictly for device/app-wide
   state. Never bypass via `ContextUtils.getAppSharedPreferences()`, direct
   `context.getSharedPreferences(name, ...)`, or `//base`'s
-  `SharedPreferencesManager` directly.
+  `SharedPreferencesManager` directly. If converting an old SharedPreferences,
+  be wary of migrating data and prefer `ProfileSharedPreferences` unless the
+  migration is trivial or would be extremely low impact on users to lose this
+  data.
 - **Disk / cache paths:** Key by `profile.getBaseName()` (`"Default"`,
   `"Profile 1"`). Note `chrome::GetUserCacheDirectory()` maps `"Default"` to
   bare `Context.getCacheDir()` and secondary profiles to
@@ -204,14 +207,15 @@ but not all bug fixes or tiny changes need this level of coverage.
     in (or create) a profile, and check `chrome://version` (`Profile Path`) to
     verify which profile a window is using.
   - **Preferred: Java instrumentation tests (Public Transit):** Follow
-    `MultiProfileWindowTest` under `chrome/android/javatests/.../profiles/`
-    (`@DoNotBatch`, `@MinAndroidSdkLevel(VERSION_CODES.S)`,
+    `MultiProfileWindowTest` under `chrome/android/javatests/.../profiles/` (
+    `@MinAndroidSdkLevel(VERSION_CODES.S)`,
     `@Restriction(DeviceRestriction.RESTRICTION_TYPE_NON_AUTO)`,
     `ANDROID_MULTIPROFILE`, `station.getOriginalProfile()`,
     `openNewWindowInNewProfileFast(name)`, and
-    `BasePageStation.Builder#inNewWindow(profile)`). Beware legacy helpers
-    (`SigninTestRule`, `SigninTestUtil`, `SyncTestUtil`, `BookmarkTestUtil`)
-    that call `getLastUsedRegularProfile()`.
+    `BasePageStation.Builder#inNewWindow(profile)`. In order to
+    `@Batch(Batch.PER_CLASS)`, you need `MultiProfileCleanupRule`). Beware
+    legacy helpers (`SigninTestRule`, `SigninTestUtil`, `SyncTestUtil`,
+    `BookmarkTestUtil`) that call `getLastUsedRegularProfile()`.
   - **Robolectric (Java unit tests):** Use two real profiles —
     `TestProfile.createRegular("Default")` and
     `TestProfile.createRegular("Profile 1")` (plus

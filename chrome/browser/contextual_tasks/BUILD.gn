@@ -58,6 +58,7 @@ source_set("contextual_tasks") {
     "//extensions/buildflags",
     "//net",
     "//ui/base/unowned_user_data",
+    "//ui/gfx/geometry",
   ]
 
   public_deps = [
@@ -262,10 +263,10 @@ source_set("impl") {
       "//chrome/browser/ui/lens",
       "//chrome/browser/ui/lens:backend_logic_impl",
       "//chrome/browser/ui/views/contextual_tasks",
-      "//chrome/browser/ui/views/permissions:permission_prompt_observer",
       "//chrome/browser/ui/webui:webui_util",
       "//chrome/browser/ui/webui/cr_components/searchbox",
       "//chrome/browser/ui/webui/omnibox_popup:dogfood_feedback",
+      "//components/permissions:permission_prompt_observer",
       "//components/policy/core/browser",
       "//components/strings:components_strings",
       "//ui/webui/tracked_element",
@@ -489,6 +490,7 @@ source_set("ui_impl") {
     "//chrome/browser/feedback",
     "//chrome/browser/feedback:feedback_enum",
     "//chrome/browser/glic/browser_ui",
+    "//chrome/browser/media/webrtc",
     "//chrome/browser/optimization_guide",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
@@ -561,7 +563,6 @@ source_set("ui_impl") {
       ":jni_headers",
       "//chrome/browser/android:tabs_public",
       "//chrome/browser/context_sharing/tab_bottom_sheet/android",
-      "//chrome/browser/media/webrtc",
       "//chrome/browser/ui/side_panel/android",
       "//components/messages/android",
     ]
@@ -581,7 +582,6 @@ source_set("ui_impl") {
       "//chrome/browser/resources/contextual_tasks:resources",
       "//chrome/browser/resources/webui_toolbar_shared:resources",
       "//chrome/browser/tab_list",
-      "//chrome/browser/ui:accelerator_table",
       "//chrome/browser/ui:browser_actions",
       "//chrome/browser/ui:browser_content_setting_bubble_model_delegate",
       "//chrome/browser/ui/interaction",
@@ -609,7 +609,6 @@ source_set("ui_impl") {
       "//third_party/lens_server_proto:lens_overlay_proto",
       "//third_party/protobuf:protobuf_lite",
       "//ui/base",
-      "//ui/content_accelerators",
       "//ui/views/controls/webview",
       "//url",
     ]
@@ -657,6 +656,7 @@ source_set("ui_impl") {
     deps += [
       "//chrome/browser/ui:browser_window_header",
       "//chrome/browser/ui/views/frame:browser_view_header",
+      "//chrome/browser/ui/views/frame:top_container_view",
     ]
   }
 }
@@ -756,6 +756,8 @@ if (!is_android) {
       "//chrome/browser/page_content_annotations",
       "//chrome/browser/page_content_annotations:extraction_service",
       "//chrome/browser/profiles:profile",
+      "//chrome/browser/profiles:profile_manager",
+      "//chrome/browser/profiles:profile_test_util",
       "//chrome/browser/search_engines",
       "//chrome/browser/signin",
       "//chrome/browser/tab_list",
@@ -787,6 +789,7 @@ if (!is_android) {
       "//chrome/test/base:browser_test_waiters",
       "//chrome/test/permissions",
       "//components/content_settings/browser",
+      "//components/contextual_search:prefs",
       "//components/contextual_search:test_support",
       "//components/contextual_tasks/public:feature_list",
       "//components/contextual_tasks/public:test_support",
@@ -873,9 +876,11 @@ source_set("unit_tests") {
     sources += [
       "android/contextual_tasks_bridge_unittest.cc",
       "android/contextual_tasks_omnibox_query_helper_unittest.cc",
+      "android/contextual_tasks_panel_host_desktop_android_unittest.cc",
     ]
   } else {
     sources += [
+      "contextual_tasks_composebox_handler_unittest.cc",
       "contextual_tasks_onboarding_tooltip_controller_unittest.cc",
       "contextual_tasks_panel_host_desktop_unittest.cc",
       "contextual_tasks_permission_controller_unittest.cc",
@@ -950,6 +955,7 @@ source_set("unit_tests") {
     "//components/permissions",
     "//components/permissions:test_support",
     "//components/search_engines:test_support",
+    "//components/tabs:public",
     "//components/tabs:test_support",
     "//components/variations:test_support",
     "//components/vector_icons",
@@ -970,7 +976,9 @@ source_set("unit_tests") {
     "//ui/webui/tracked_element",
   ]
 
-  if (!is_android) {
+  if (is_android) {
+    deps += [ "//ui/android" ]
+  } else {
     deps += [
       "//chrome/app:branded_strings",
       "//chrome/app:generated_resources",
@@ -988,6 +996,7 @@ source_set("unit_tests") {
       "//chrome/test/user_education:impl",
       "//components/feature_engagement/public",
       "//components/feature_engagement/test:test_support",
+      "//components/lens:features",
       "//components/omnibox/browser:test_support",
       "//components/passage_embeddings/core",
       "//components/strings:components_strings",
@@ -997,6 +1006,10 @@ source_set("unit_tests") {
       "//ui/views",
       "//ui/views:test_support",
     ]
+
+    if (is_chromeos) {
+      deps += [ "//chromeos/ash/components/network:test_support" ]
+    }
   }
 
   if (enable_extensions_core) {
@@ -1147,6 +1160,7 @@ source_set("interactive_ui_tests") {
       "//chrome/browser/contextual_cueing",
       "//chrome/browser/extensions",
       "//chrome/browser/infobars",
+      "//chrome/browser/media/webrtc",
       "//chrome/browser/signin",
       "//chrome/browser/signin:test_support",
       "//chrome/browser/ui/omnibox",
@@ -1367,5 +1381,6 @@ source_set("test_support") {
     "//testing/gmock",
     "//testing/gtest",
     "//third_party/omnibox_proto",
+    "//ui/gfx/geometry",
   ]
 }

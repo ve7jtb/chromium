@@ -10,6 +10,7 @@ source_set("js_messaging") {
   deps = [
     ":frame_listeners_js",
     ":frame_tree_js",
+    ":frame_tree_listeners_js",
     ":java_script_content_world_header",
     ":java_script_content_world_util",
     ":java_script_feature_manager_header",
@@ -196,20 +197,50 @@ optimize_ts("frame_listeners_js") {
   ]
 }
 
+compile_ts("frame_tree_constants") {
+  sources = [ "resources/frame_tree_constants.ts" ]
+}
+
 optimize_ts("frame_tree_js") {
   visibility = [ ":js_messaging" ]
 
   sources = [ "resources/frame_tree.ts" ]
 
   deps = [
+    ":frame_tree_constants",
     "//ios/web/public/js_messaging:gcrweb",
     "//ios/web/public/js_messaging:util_scripts",
+  ]
+}
+
+optimize_ts("frame_tree_listeners_js") {
+  visibility = [ ":js_messaging" ]
+
+  sources = [ "resources/frame_tree_listeners.ts" ]
+
+  deps = [
+    ":frame_tree_constants",
+    "//ios/web/public/js_messaging:gcrweb",
+    "//ios/web/public/js_messaging:util_scripts",
+  ]
+}
+
+optimize_ts("frame_tree_utils_test_api") {
+  testonly = true
+  visibility = [ ":unittests" ]
+
+  sources = [ "resources/frame_tree_utils_test_api.ts" ]
+
+  deps = [
+    "//ios/web/public/js_messaging:frame_tree_utils",
+    "//ios/web/public/js_messaging:gcrweb",
   ]
 }
 
 source_set("unittests") {
   testonly = true
   deps = [
+    ":frame_tree_utils_test_api",
     ":java_script_content_world_util",
     ":java_script_feature",
     ":java_script_feature_util",
@@ -226,17 +257,20 @@ source_set("unittests") {
     "//ios/web/public/test",
     "//ios/web/public/test:javascript_test",
     "//ios/web/public/test:test_fixture",
+    "//ios/web/public/test:util",
     "//ios/web/public/test/fakes",
     "//ios/web/test:js_test_util_internal",
     "//ios/web/test/fakes",
     "//ios/web/web_state:web_state_impl_header",
     "//ios/web/web_state/ui:web_controller_header",
     "//ios/web/web_state/ui:wk_web_view_configuration_provider",
+    "//net:test_support",
     "//testing/gtest",
     "//third_party/ocmock",
   ]
 
   sources = [
+    "frame_tree_utils_javascript_test.mm",
     "java_script_content_world_unittest.mm",
     "java_script_content_world_util_unittest.mm",
     "java_script_feature_manager_unittest.mm",

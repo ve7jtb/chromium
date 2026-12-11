@@ -138,7 +138,6 @@
 <translation id="1227224963052638717">Невядомая палітыка.</translation>
 <translation id="1227677022489889280">Укажыце, па якой прычыне вы хочаце перамясціць файл (абавязкова)</translation>
 <translation id="1228893227497259893">Няправільны ідэнтыфікатар аб’екта</translation>
-<translation id="122989279399348496">Пакуль выкананы ўваход, <ph name="DOMAIN" /> можа спраўджваць адрас электроннай пошты <ph name="EMAIL" /> на сайтах, якія падтрымліваюць такую магчымасць, каб вам не трэба было правяраць паштовую скрыню</translation>
 <translation id="1230244617745022071"><ph name="SOURCE" /> (вызначана аўтаматычна)</translation>
 <translation id="1232569758102978740">Без назвы</translation>
 <translation id="1234539281285007945">Поле "<ph name="FIELD_1" />" павінна быць запоўнена</translation>
@@ -204,7 +203,6 @@
           <ph name="LIST_ITEM" />інтэрнэт-правайдару.
         <ph name="END_LIST" /></translation>
 <translation id="133753543318803399">Краіна выдачы</translation>
-<translation id="1337692097987160377">Абагуліць гэту ўкладку</translation>
 <translation id="1339601241726513588">Дамен рэгістрацыі:</translation>
 <translation id="1340482604681802745">Адрас прыняцця</translation>
 <translation id="1343830902827845050">Увайдзіце ў Chrome</translation>
@@ -547,7 +545,6 @@
 <translation id="1919367280705858090">Дапамога пры асобных паведамленнях аб памылцы</translation>
 <translation id="1919526244108283799">400 x 600 мм</translation>
 <translation id="192020519938775529">{COUNT,plural, =0{Няма}=1{1 сайт}one{# сайт}few{# сайты}many{# сайтаў}other{# сайта}}</translation>
-<translation id="192095259937375524">Кнопка "Абагуліць гэту ўкладку". Каб абагуліць гэту ўкладку (абагуліць спасылку, стварыць QR-код, трансліраваць яе і г. д.), націсніце яе.</translation>
 <translation id="1924727005275031552">Новая форма</translation>
 <translation id="1927930548546198515">Chrome рэгіструе, як вы выкарыстоўваеце гэту функцыю, у прыватнасці вашы запыты і дзеянні, калі вы прымаеце або ігнаруеце прапановы</translation>
 <translation id="1932098463447129402">Не раней</translation>
@@ -2913,6 +2910,7 @@
 <translation id="5841007907672481419">Крыніца: <ph name="TYPE_1" /></translation>
 <translation id="5843987376989109187">Гэта мова пакуль што не падтрымліваецца.
     <ph name="BEGIN_LINK" />Даведацца больш<ph name="END_LINK" /></translation>
+<translation id="5847430652732393677">Ваша арганізацыя адсочвае сеткавы трафік</translation>
 <translation id="5848445080378515710">Пасля таго як вы прагледзіце заказ, трэба будзе ўвайсці ва ўліковы запіс сэрвісу "<ph name="BNPL_ISSUER_NAME" />" або стварыць новы, калі ў вас яго няма. Гэты ўліковы запіс будзе аўтаматычна прывязаны ў Google Кашальку.</translation>
 <translation id="5848916806551637625">Уліковы запіс Pix будзе прывязаны да ўліковага запісу <ph name="ACCOUNT_EMAIL" />. Каб выключыць выяўленне кода Pix, перайдзіце ў <ph name="BEGIN_LINK1" />налады Chrome<ph name="END_LINK1" />.</translation>
 <translation id="5851548754964597211">Спіс укладак</translation>
@@ -3341,6 +3339,7 @@
 <translation id="654687379535971584"><ph name="ORIGIN" /> – <ph name="DESTINATION" /></translation>
 <translation id="6547208576736763147">Дзве дзіркі злева</translation>
 <translation id="6550245281449521513">Блакіроўка мышы не дазволена</translation>
+<translation id="6550289909915742225">Прапановы і бонусы</translation>
 <translation id="6551737294564628267"><ph name="ATTRIBUTE_NAME" />, новае</translation>
 <translation id="6552244083450538912">Вашы дзеянні могуць быць бачнымі для: вэб-сайтаў, якія вы наведваеце, вашага работадаўцы або навучальнай установы, вашага інтэрнэт-правайдара</translation>
 <translation id="6552566579578780089">Даныя для плацяжоў</translation>
@@ -3828,7 +3827,6 @@
 <translation id="7399616692258236448">Запыты геаданых аўтаматычна блакіруюцца для ўсіх сайтаў, акрамя тых, якім вы далі дазвол</translation>
 <translation id="7400418766976504921">URL-адрас</translation>
 <translation id="7402375256128852434">Дадаць нядаўнія ўкладкі</translation>
-<translation id="7403392780200267761">Абагуліць гэту ўкладку (абагуліць спасылку, стварыць QR-код, трансліраваць яе і г. д.)</translation>
 <translation id="7403591733719184120">Прылада "<ph name="DEVICE_NAME" />" знаходзіцца пад кіраваннем</translation>
 <translation id="7404785524901232736">{NUM_SOURCES,plural, =1{Прапанова выдалена. Зыходная крыніца не будзе выдалена.}one{Прапанова выдалена. Зыходныя крыніцы не будуць выдалены.}few{Прапанова выдалена. Зыходныя крыніцы не будуць выдалены.}many{Прапанова выдалена. Зыходныя крыніцы не будуць выдалены.}other{Прапанова выдалена. Зыходныя крыніцы не будуць выдалены.}}</translation>
 <translation id="7405878640835614059">Даменам <ph name="ENROLLMENT_DOMAIN" /> былі ўсталяваны праграмы для дадатковых функцый. Праграмы маюць доступ да некаторых вашых даных.</translation>
@@ -4632,6 +4630,7 @@
 <translation id="8755125092386286553">A4x9</translation>
 <translation id="875657606603537618">убудаванае змесціва</translation>
 <translation id="8757526089434340176">Прапанова Google Pay даступная</translation>
+<translation id="8757610766390556726">Запаўняць прапановы і бонусы</translation>
 <translation id="8758529215314160755">Вы можаце змяніць імя ва <ph name="BEGIN_LINK" />Уліковым запісе Google<ph name="END_LINK" /> <ph name="ACCOUNT" /></translation>
 <translation id="8759274551635299824">Тэрмін дзеяння гэтай карткі скончыўся</translation>
 <translation id="87601671197631245">Гэты сайт выкарыстоўвае ўстарэлую канфігурацыю бяспекі, таму звесткі пра вас (напрыклад, паролі, паведамленні або нумары крэдытных картак) пры іх адпраўцы на гэты сайт могуць быць раскрыты.</translation>
@@ -4782,7 +4781,6 @@
 <translation id="901834265349196618">электронная пошта</translation>
 <translation id="90196294733273307">Паказана дыялогавае акно з рэквізітамі крэдытнай карткі</translation>
 <translation id="9020742383383852663">A8</translation>
-<translation id="9021429684248523859"><ph name="SHARE_THIS_PAGE_FOCUSED_FRIENDLY_MATCH_TEXT" />. Каб абагуліць гэту ўкладку (абагуліць спасылку, стварыць QR-код, трансліраваць яе і г. д.), націсніце Tab, затым Enter</translation>
 <translation id="902590795160480390">Ідзе загрузка PDF</translation>
 <translation id="9026253329950610248">Сайты Google</translation>
 <translation id="9027020981272345766">Паспрабуйце Chrome Enterprise Core</translation>

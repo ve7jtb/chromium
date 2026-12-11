@@ -74,6 +74,7 @@
 #         mesa_ge_21.0
 #         mesa_ge_23.2
 #         mesa_ge_24.2
+#         mesa_ge_25.0
 #         nvidia_ge_31.0.15.4601 nvidia_lt_31.0.15.4601
 #         nvidia_ge_32.0.15.8180 nvidia_lt_32.0.15.8180
 #         nvidia_ge_32.0.16.1074 nvidia_lt_32.0.16.1074
@@ -214,8 +215,6 @@ crbug.com/1416920 [ win debug ] GpuCrash_SoftwareFallbackDisabled [ Failure ]
 
 
 
-crbug.com/536066868 [ mac apple-angle-metal-renderer:-apple-m2 asan ] * [ RetryOnFailure ]
-crbug.com/536066868 [ mac apple-angle-metal-renderer:-apple-m2 asan ] ContextLost_WebGLContextRestoredInHiddenTab [ Failure ]
 
 
 crbug.com/575550007 [ mac apple-angle-metal-renderer:-apple-m1 ] ContextLost_WebGLContextNotLostFromFullscreenChange [ RetryOnFailure ]

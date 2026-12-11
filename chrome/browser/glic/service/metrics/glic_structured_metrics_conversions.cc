@@ -78,6 +78,10 @@ ToStructuredClientLoadErrorReason(ClientLoadErrorReason reason) {
       return Reason::GUEST_ORIGIN_BLOCKED_NON_HTTP;
     case ClientLoadErrorReason::kGuestOriginBlockedGoogleDomain:
       return Reason::GUEST_ORIGIN_BLOCKED_GOOGLE_DOMAIN;
+    case ClientLoadErrorReason::kGuestErrorPage:
+      return Reason::GUEST_ERROR_PAGE;
+    case ClientLoadErrorReason::kAssistantChoicePrompt:
+      return Reason::ASSISTANT_CHOICE_PROMPT;
   }
 }
 // LINT.ThenChange(//chrome/browser/glic/glic_enums.h:ClientLoadErrorReason)

@@ -61,7 +61,6 @@ suite('GeicSubpage', function() {
   }: Partial<CreatePageOptions> = {}): Promise<void> {
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
     loadTimeData.overrideValues({
-      showGeicDevicePolicyToggle: showDevicePolicyToggle,
       ...(isWebActuationDisabledForEnterprise === undefined ?
               {} :
               {isWebActuationDisabledForEnterprise}),
@@ -73,6 +72,7 @@ suite('GeicSubpage', function() {
     glicBrowserProxy.setWebActuationToggleVisibilityResponse(
         webActuationVisible);
     glicBrowserProxy.setWebActuationEnabledResponse(webActuationEnabled);
+    glicBrowserProxy.setShowGeicDevicePolicyToggle(showDevicePolicyToggle);
     GlicBrowserProxyImpl.setInstance(glicBrowserProxy);
 
     page = document.createElement('settings-geic-subpage');
@@ -80,6 +80,7 @@ suite('GeicSubpage', function() {
     await Promise.all([
       glicBrowserProxy.whenCalled('getWebActuationToggleVisibility'),
       glicBrowserProxy.whenCalled('getWebActuationEnabled'),
+      glicBrowserProxy.whenCalled('getShowGeicDevicePolicyToggle'),
     ]);
     await microtasksFinished();
     const webActuationSection = getSection();
@@ -129,13 +130,19 @@ suite('GeicSubpage', function() {
 
   suite('Default', () => {
     test('DefaultTabAccessToggleLearnMoreLink', async () => {
-      const toggle = page.shadowRoot.querySelector<SettingsToggleButtonElement>(
-          '#defaultTabAccessToggle');
-      assertTrue(!!toggle);
+      const expandRow = page.shadowRoot.querySelector<HTMLElement>(
+          '#defaultTabAccessExpandRow');
+      const infoCollapse = page.shadowRoot.querySelector<CrCollapseElement>(
+          '#defaultTabAccessInfoCollapse');
+      assertTrue(!!expandRow);
+      assertTrue(!!infoCollapse);
+      assertFalse(infoCollapse.opened);
 
-      const link = toggle.shadowRoot.querySelector('a');
+      const link = expandRow.querySelector('a');
       assertTrue(!!link);
       link.click();
+      await microtasksFinished();
+      assertFalse(infoCollapse.opened);
 
       const url = await openWindowProxy.whenCalled('openUrl');
       assertTrue(
@@ -181,12 +188,15 @@ suite('GeicSubpage', function() {
     });
 
     test('DefaultTabAccessExpand', async () => {
+      const expandRow = page.shadowRoot.querySelector<HTMLElement>(
+          '#defaultTabAccessExpandRow');
       const toggle = page.shadowRoot.querySelector<SettingsToggleButtonElement>(
           '#defaultTabAccessToggle');
       const expandButton = page.shadowRoot.querySelector<CrExpandButtonElement>(
           '#defaultTabAccessExpandButton');
       const infoCollapse = page.shadowRoot.querySelector<CrCollapseElement>(
           '#defaultTabAccessInfoCollapse');
+      assertTrue(!!expandRow);
       assertTrue(!!toggle);
       assertTrue(!!expandButton);
       assertTrue(!!infoCollapse);
@@ -195,18 +205,49 @@ suite('GeicSubpage', function() {
       await microtasksFinished();
       assertFalse(infoCollapse.opened);
 
-      // Clicking the toggle's host element expands and collapses the info
-      // without changing the pref.
-      toggle.click();
+      // Clicking the expand row expands and collapses the info without
+      // changing the pref.
+      expandRow.click();
       await microtasksFinished();
       assertTrue(infoCollapse.opened);
       assertFalse(
           prefService.getPref<boolean>(PrefName.DEFAULT_TAB_CONTEXT_ENABLED)
               .value);
 
-      toggle.click();
+      expandRow.click();
       await microtasksFinished();
       assertFalse(infoCollapse.opened);
+      assertFalse(
+          prefService.getPref<boolean>(PrefName.DEFAULT_TAB_CONTEXT_ENABLED)
+              .value);
+
+      // Clicking the sublabel text outside the link also expands and collapses
+      // without changing the pref or opening the learn-more URL.
+      const subLabel =
+          expandRow.querySelector<HTMLElement>('.cr-secondary-text');
+      assertTrue(!!subLabel);
+      subLabel.click();
+      await microtasksFinished();
+      assertTrue(infoCollapse.opened);
+      assertFalse(
+          prefService.getPref<boolean>(PrefName.DEFAULT_TAB_CONTEXT_ENABLED)
+              .value);
+      assertEquals(0, openWindowProxy.getCallCount('openUrl'));
+
+      subLabel.click();
+      await microtasksFinished();
+      assertFalse(infoCollapse.opened);
+      assertEquals(0, openWindowProxy.getCallCount('openUrl'));
+
+      // Clicking anywhere on the toggle button host (right of the divider)
+      // toggles the pref.
+      toggle.click();
+      await microtasksFinished();
+      assertTrue(
+          prefService.getPref<boolean>(PrefName.DEFAULT_TAB_CONTEXT_ENABLED)
+              .value);
+      toggle.click();
+      await microtasksFinished();
       assertFalse(
           prefService.getPref<boolean>(PrefName.DEFAULT_TAB_CONTEXT_ENABLED)
               .value);
@@ -261,6 +302,21 @@ suite('GeicSubpage', function() {
       assertEquals(GlicAssistantSelection.CONSUMER, switcher.targetSelection);
     });
 
+    test('DevicePolicySwitcherUpdatesWhenVisibilityChanges', async () => {
+      await createPage({showDevicePolicyToggle: false});
+      assertFalse(!!page.shadowRoot.querySelector('#assistantSwitcher'));
+
+      webUIListenerCallback('show-geic-device-policy-toggle-changed', true);
+      await microtasksFinished();
+      assertTrue(isVisible(
+          page.shadowRoot.querySelector<SettingsGeicAssistantSwitcherElement>(
+              '#assistantSwitcher')));
+
+      webUIListenerCallback('show-geic-device-policy-toggle-changed', false);
+      await microtasksFinished();
+      assertFalse(!!page.shadowRoot.querySelector('#assistantSwitcher'));
+    });
+
     test('WebActuationSectionHiddenByDefault', async () => {
       const section = getSection();
       assertTrue(section.hidden);
@@ -308,9 +364,14 @@ suite('GeicSubpage', function() {
       assertTrue(!!infoCard);
       assertFalse(infoCard.opened);
 
-      const link = toggle.shadowRoot.querySelector('a');
+      const expandRow = section.shadowRoot.querySelector<HTMLElement>(
+          '#webActuationExpandRow');
+      assertTrue(!!expandRow);
+      const link = expandRow.querySelector('a');
       assertTrue(!!link);
       link.click();
+      await microtasksFinished();
+      assertFalse(infoCard.opened);
       assertEquals(
           'Settings.AiPage.Geic.WebActuationToggleLearnMoreClicked',
           await metricsBrowserProxy.whenCalled('recordAction'));
@@ -375,11 +436,11 @@ suite('GeicSubpage', function() {
 
   suite('LearnMoreEnabled', () => {
     test('DefaultTabAccessToggleLearnMoreOverride', async () => {
-      const toggle = page.shadowRoot.querySelector<SettingsToggleButtonElement>(
-          '#defaultTabAccessToggle');
-      assertTrue(!!toggle);
+      const expandRow = page.shadowRoot.querySelector<HTMLElement>(
+          '#defaultTabAccessExpandRow');
+      assertTrue(!!expandRow);
 
-      const link = toggle.shadowRoot.querySelector('a');
+      const link = expandRow.querySelector('a');
       assertTrue(!!link);
       link.click();
 

@@ -58,6 +58,7 @@
 #include "chrome/browser/ui/side_panel/side_panel_entry_key.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/toolbar/app_menu_model.h"
 #include "chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.h"
 #include "chrome/browser/ui/toolbar/toolbar_action_view_model.h"
 #include "chrome/browser/ui/toolbar/toolbar_actions_model.h"
@@ -2877,8 +2878,7 @@ class WebUIToolbarFocusInteractiveUiTestBase
               return curr.getAttribute('data-native-id');
             }
             if (curr.id && curr.id !== 'container' &&
-                curr.id !== 'buttonWrapper' && curr.id !== 'textInput' &&
-                curr.id !== 'button') {
+                curr.id !== 'textInput' && curr.id !== 'button') {
               return curr.id;
             }
             let parent = curr.parentElement || curr.parentNode;
@@ -3150,6 +3150,9 @@ class WebUIToolbarFocusWithBubblesInteractiveUiTest
     : public WebUIToolbarFocusFullInteractiveUiTest {
  public:
   WebUIToolbarFocusWithBubblesInteractiveUiTest() { SetNeedsBubbles(); }
+
+ protected:
+  content::BrowserTestClipboardScope test_clipboard_scope_;
 };
 
 // Test that we don't end up throwing on arrow press after a button
@@ -3215,6 +3218,62 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusFullInteractiveUiTest,
       // The omnibox is what should end up focused; on non-Mac it's one right of
       // the location icon. On Mac, it's the only thing that is focusable.
       ExpectFocusedWebUIElement("omnibox-text-input"));
+}
+
+// Make sure copying from Omnibox via app menu works; focus trouble has
+// broken that in the past. (crbug.com/584271641)
+IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusWithBubblesInteractiveUiTest,
+                       AppMenuCopy) {
+  test_clipboard_scope_.SetText("not a URL");
+
+  ui::ElementIdentifier submenu_with_copy =
+      base::FeatureList::IsEnabled(features::kChroMenuSearch)
+          ? AppMenuModel::kMoreToolsMenuItem
+          : AppMenuModel::kFindAndEditMenuItem;
+
+  RunTestSequence(
+      // 1. Wait for toolbar to load.
+      WaitForToolbarLoaded(),
+
+      // Wait for Lit rendering to complete (until Back button is rendered in
+      // shadow DOM).
+      WaitForElementVisible(WebUIToolbarId(),
+                            DeepQuery({"toolbar-app", "#back"})),
+
+      // Focus the location bar.
+      Do(base::BindLambdaForTesting([this]() {
+        chrome::BrowserCommandController::From(browser())->ExecuteCommand(
+            IDC_FOCUS_LOCATION);
+      })),
+      ExpectFocusedWebUIElement("omnibox-text-input"),
+
+      // Open the app menu, and use the copy menu item.
+      MoveMouseTo(kToolbarAppMenuButtonElementId), ClickMouse(),
+
+      WaitForShow(submenu_with_copy), ScrollIntoView(submenu_with_copy),
+      SelectMenuItem(submenu_with_copy),
+
+      WaitForShow(AppMenuModel::kCopyMenuItem),
+      ScrollIntoView(AppMenuModel::kCopyMenuItem),
+      SelectMenuItem(AppMenuModel::kCopyMenuItem),
+
+      ObserveState(kClipboardText,
+                   []() { return ui::ClipboardMonitor::GetInstance(); }),
+      WaitForState(kClipboardText, u"about:blank"),
+      StopObservingState(kClipboardText),
+
+      // Middle-clicking the app menu shouldn't paste into the omnibox on
+      // X11/Wayland, which is conveniently also the expected behavior on
+      // platforms without middle-click paste.
+      //
+      // (We do it twice since the first paste will just overwrite the
+      //  selected about:blank with about:blank).
+      MoveMouseTo(kToolbarAppMenuButtonElementId),
+      ClickMouse(ui_controls::MIDDLE), ClickMouse(ui_controls::MIDDLE),
+
+      // Check the contents of the omnibox by navigation to it.
+      SendKeyPress(WebUIToolbarId(), ui::VKEY_RETURN),
+      WaitForWebContentsNavigation(TabId(), GURL("about:blank")));
 }
 
 IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusUptoPinnedInteractiveUiTest,
@@ -5673,8 +5732,8 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledInteractiveUiTest,
   EXPECT_EQ(ax::mojom::Role::kPopUpButton, data->role);
   EXPECT_EQ(overflow_name,
             data->GetStringAttribute(ax::mojom::StringAttribute::kName));
-  EXPECT_EQ(overflow_name,
-            data->GetStringAttribute(ax::mojom::StringAttribute::kDescription));
+  EXPECT_TRUE(data->GetStringAttribute(ax::mojom::StringAttribute::kDescription)
+                  .empty());
   EXPECT_EQ(static_cast<int>(ax::mojom::HasPopup::kMenu),
             data->GetIntAttribute(ax::mojom::IntAttribute::kHasPopup));
   EXPECT_FALSE(data->HasState(ax::mojom::State::kExpanded));
@@ -5696,8 +5755,8 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledInteractiveUiTest,
   EXPECT_EQ(ax::mojom::Role::kPopUpButton, data->role);
   EXPECT_EQ(overflow_name,
             data->GetStringAttribute(ax::mojom::StringAttribute::kName));
-  EXPECT_EQ(overflow_name,
-            data->GetStringAttribute(ax::mojom::StringAttribute::kDescription));
+  EXPECT_TRUE(data->GetStringAttribute(ax::mojom::StringAttribute::kDescription)
+                  .empty());
   EXPECT_EQ(static_cast<int>(ax::mojom::HasPopup::kMenu),
             data->GetIntAttribute(ax::mojom::IntAttribute::kHasPopup));
   EXPECT_TRUE(data->HasState(ax::mojom::State::kExpanded));
@@ -5718,8 +5777,8 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledInteractiveUiTest,
   EXPECT_EQ(ax::mojom::Role::kPopUpButton, data->role);
   EXPECT_EQ(overflow_name,
             data->GetStringAttribute(ax::mojom::StringAttribute::kName));
-  EXPECT_EQ(overflow_name,
-            data->GetStringAttribute(ax::mojom::StringAttribute::kDescription));
+  EXPECT_TRUE(data->GetStringAttribute(ax::mojom::StringAttribute::kDescription)
+                  .empty());
   EXPECT_EQ(static_cast<int>(ax::mojom::HasPopup::kMenu),
             data->GetIntAttribute(ax::mojom::IntAttribute::kHasPopup));
   EXPECT_FALSE(data->HasState(ax::mojom::State::kExpanded));

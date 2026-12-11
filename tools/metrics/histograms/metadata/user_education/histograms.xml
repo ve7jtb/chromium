@@ -123,6 +123,7 @@ chromium-metrics-reviews@google.com.
 <variants name="WhatsNewModule">
   <variant name="archive"
       summary="the permanent module for What's New archive"/>
+  <variant name="ChroMenuSearch" summary="the module for Chrome menu search"/>
   <variant name="ContextualTasks" summary="the module for contextual tasks"/>
   <variant name="FamilyLink" summary="the module for Family Link"/>
   <variant name="GANslate" summary="the module for GANslate"/>
@@ -321,20 +322,8 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="UserEducation.MessageNotShown.DesktopReEngagement.NoBrowser"
-    units="tries" expires_after="2025-02-21">
-  <owner>dfried@chromium.org</owner>
-  <owner>frizzle-team@google.com</owner>
-  <summary>
-    Deprecated. Records when the re-engagement promo is not shown because there
-    is no eligible browser. This is recorded on a new User Education session.
-    The value is the number of times the promo had attempted to show; typical
-    values are low (1-2) as the number of retries is limited.
-  </summary>
-</histogram>
-
 <histogram name="UserEducation.MessageNotShown.TimeInQueue" units="ms"
-    expires_after="2026-12-27">
+    expires_after="2027-04-11">
   <owner>dfried@chromium.org</owner>
   <owner>frizzle-team@google.com</owner>
   <summary>

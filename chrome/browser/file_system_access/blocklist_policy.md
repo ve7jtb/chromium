@@ -50,8 +50,11 @@ software once a user explicitly grants a site access to a directory.
 - **User-profile configuration and credentials**: All direct dot-files and
   dot-directories under the home directory (`DIR_HOME/.*`, including `~/.ssh`,
   `~/.gnupg`, `~/.config`, `~/.cache`, `~/.pki`, `~/.dbus`, `~/.local/share`,
-  shell startup scripts, and Vim startup files), Windows non-dot Vim config
-  files (`vimfiles`, `_vimrc`, `_gvimrc`, `_exrc`), Windows `AppData` and
+  shell startup scripts, and Vim startup files), `~/bin` (prepended to `PATH`
+  by Debian/Ubuntu's default `~/.profile` and Git Bash on Windows, and commonly
+  added on macOS), Windows non-dot Vim config files (`vimfiles`, `_vimrc`,
+  `_gvimrc`, `_exrc`), Windows PowerShell profile and module directories
+  (`Documents\WindowsPowerShell`, `Documents\PowerShell`), Windows `AppData` and
   `ProgramData`, macOS `~/Library` (with narrow carve-outs for `CloudStorage`,
   `Containers`, and iCloud `Mobile Documents`), Linux/ChromeOS/Android
   `DIR_CACHE`, and Android app data.

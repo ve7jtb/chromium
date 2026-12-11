@@ -9,12 +9,14 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 
 #include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
 #include "base/scoped_observation.h"
+#include "base/time/time.h"
 #include "build/build_config.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_panel_controller.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_panel_host.h"
@@ -62,6 +64,10 @@ class ContextualSearchSessionHandle;
 namespace content {
 class NavigationHandle;
 }  // namespace content
+
+namespace gfx {
+class Size;
+}  // namespace gfx
 
 namespace contextual_tasks {
 
@@ -148,6 +154,10 @@ class ContextualTasksSidePanelCoordinator
     // Number of links clicked in this task's panel during the current open
     // session.
     size_t link_click_count = 0;
+
+    // The time when the most recent link was clicked in this task's panel
+    // during the current open session. Null if no link has been clicked.
+    base::TimeTicks last_link_click_time_ticks;
 
     // Number of queries submitted from this task's panel during the current
     // open session.
@@ -243,6 +253,7 @@ class ContextualTasksSidePanelCoordinator
   void OnLogoPointerDown() override;
   ContextualTasksPermissionController* permission_controller() override;
   void AnnounceAlert(const std::u16string& text) override;
+  gfx::Size GetContentViewportSize() const override;
 #if !BUILDFLAG(IS_ANDROID)
   ContextualTasksOnboardingTooltipController*
   onboarding_controller_for_testing() {
@@ -524,14 +535,15 @@ class ContextualTasksSidePanelCoordinator
   // in-panel webview navigation.
   bool suppress_hide_on_contextual_tasks_url_for_testing_ = false;
 
-  // Used to save the entry source that triggered a task's panel when the panel
-  // is being closed so that it can be logged.
-  std::optional<ContextualTasksPanelController::EntrySource>
-      closing_entry_source_;
-
-  // Used to save whether a link was clicked in the task's panel during the open
-  // session when the panel is being closed so that it can be logged.
-  std::optional<bool> closing_had_link_click_;
+  // Snapshot of session metrics captured when `Close()` starts so they can be
+  // logged once `OnSurfaceStateChanged(kClosed, ...)` fires.
+  struct ClosingMetrics {
+    ContextualTasksPanelController::EntrySource entry_source =
+        ContextualTasksPanelController::EntrySource::kOther;
+    bool had_link_click = false;
+    std::optional<base::TimeDelta> time_since_last_link_click;
+  };
+  std::optional<ClosingMetrics> closing_metrics_;
 
   // Tabs on which the panel was closed while the tab stays associated with its
   // task, so that the panel stays open on other tabs of the same task. Only
@@ -602,6 +614,14 @@ class ContextualTasksSidePanelCoordinator
   base::WeakPtrFactory<ContextualTasksSidePanelCoordinator> weak_ptr_factory_{
       this};
 };
+
+// Returns the name of the grouped entry point bucket used to slice side panel
+// metrics by how the panel was opened. `entry_point` takes precedence, and
+// `entry_source` is the fallback for opens that don't carry a specific
+// `entry_point`.
+std::string_view GetEntryPointMetricVariant(
+    omnibox::ChromeAimEntryPoint entry_point,
+    ContextualTasksPanelController::EntrySource entry_source);
 
 }  // namespace contextual_tasks
 

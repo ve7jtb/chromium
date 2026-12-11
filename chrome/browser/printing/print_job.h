@@ -6,7 +6,6 @@
 #define CHROME_BROWSER_PRINTING_PRINT_JOB_H_
 
 #include <memory>
-#include <optional>
 #include <vector>
 
 #include "base/functional/callback.h"
@@ -23,6 +22,10 @@
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include <string>
+#endif
+
+#if BUILDFLAG(IS_WIN)
+#include <optional>
 #endif
 
 #if BUILDFLAG(IS_WIN)
@@ -160,6 +163,9 @@ class PrintJob : public base::RefCountedThreadSafe<PrintJob> {
   // Access stored settings.
   const PrintSettings& settings() const;
 
+  // Returns the ID of the RenderFrameHost that owns this print job.
+  content::GlobalRenderFrameHostId rfh_id() const { return rfh_id_; }
+
 #if BUILDFLAG(IS_CHROMEOS)
   // Sets the component which initiated the print job.
   void SetSource(Source source, const std::string& source_id);
@@ -199,6 +205,10 @@ class PrintJob : public base::RefCountedThreadSafe<PrintJob> {
   PrintJob();
 
   void set_job_pending_for_testing(bool pending);
+
+  void set_rfh_id_for_testing(content::GlobalRenderFrameHostId rfh_id) {
+    rfh_id_ = rfh_id;
+  }
 
   // Updates `document_` to a new instance. Protected so that tests can access
   // it.
@@ -280,9 +290,6 @@ class PrintJob : public base::RefCountedThreadSafe<PrintJob> {
 
   // The printed document.
   scoped_refptr<PrintedDocument> document_;
-
-  // Time at start of printing.  Used for metrics.
-  std::optional<base::TimeTicks> printing_start_time_;
 
   // Is the worker thread printing.
   bool is_job_pending_ = false;

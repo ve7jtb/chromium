@@ -4,9 +4,6 @@
 
 package org.chromium.content.browser.input;
 
-import android.content.ClipData;
-import android.content.ClipboardManager;
-import android.content.Context;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.SystemClock;
@@ -688,7 +685,8 @@ public class ImeTest {
         mRule.assertWaitForSelectActionBarStatus(true);
 
         // Long press will first change selection region, and then trigger IME app to show up.
-        // See RenderFrameImpl::didChangeSelection() and RenderWidget::didHandleGestureEvent().
+        // See WebLocalFrameImpl::DidChangeSelection() and
+        // WebFrameWidgetImpl::DidHandleGestureEvent().
         mRule.waitAndVerifyUpdateSelection(1, 0, 24, 0, 29);
 
         // Now IME app wants to finish composing text because an external selection
@@ -848,13 +846,7 @@ public class ImeTest {
     @SmallTest
     @Feature({"TextInput"})
     public void testImePaste() throws Exception {
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    ClipboardManager clipboardManager =
-                            (ClipboardManager)
-                                    mRule.getActivity().getSystemService(Context.CLIPBOARD_SERVICE);
-                    clipboardManager.setPrimaryClip(ClipData.newPlainText("blarg", "blarg"));
-                });
+        mRule.setClip("blarg");
 
         mRule.paste();
         // Paste is a two step process when there is a non-zero selection.

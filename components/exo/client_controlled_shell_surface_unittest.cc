@@ -73,6 +73,7 @@
 #include "ui/decoration/decoration.h"
 #include "ui/decoration/shadow.h"
 #include "ui/display/display.h"
+#include "ui/display/screen.h"
 #include "ui/display/test/display_manager_test_api.h"
 #include "ui/display/types/display_constants.h"
 #include "ui/display/util/display_util.h"
@@ -86,6 +87,7 @@
 #include "ui/views/test/test_widget_builder.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/window/caption_button_types.h"
+#include "ui/wm/core/cursor_manager.h"
 #include "ui/wm/core/decoration_controller.h"
 #include "ui/wm/core/shadow_types.h"
 

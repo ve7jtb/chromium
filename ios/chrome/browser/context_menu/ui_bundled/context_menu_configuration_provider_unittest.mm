@@ -7,7 +7,6 @@
 #import "base/apple/foundation_util.h"
 #import "base/ios/ios_util.h"
 #import "base/json/json_reader.h"
-#import "base/memory/raw_ptr.h"
 #import "base/test/metrics/histogram_tester.h"
 #import "base/test/scoped_feature_list.h"
 #import "components/enterprise/connectors/core/common.h"
@@ -57,6 +56,7 @@
 #import "ios/chrome/browser/web/model/image_fetch/image_fetch_java_script_feature.h"
 #import "ios/chrome/browser/web/model/image_fetch/image_fetch_tab_helper.h"
 #import "ios/chrome/grit/ios_strings.h"
+#import "ios/chrome/test/app/uikit_test_util.h"
 #import "ios/chrome/test/ios_chrome_scoped_testing_local_state.h"
 #import "ios/chrome/test/providers/intelligence/proto_wrappers/test_page_context_wrapper_api.h"
 #import "ios/web/public/test/fakes/fake_web_frame.h"
@@ -131,40 +131,6 @@ web::ContextMenuParams GetContextMenuParamsWithLinkURL(const char* link_url,
   return params;
 }
 
-// `FakeWebState` subclass that retains a `WebStateDelegate`.
-class TestWebStateWithDelegate : public web::FakeWebState {
- public:
-  web::WebStateDelegate* GetDelegate() override { return delegate_.get(); }
-
-  void SetDelegate(web::WebStateDelegate* delegate) override {
-    delegate_ = delegate;
-  }
-
- private:
-  raw_ptr<web::WebStateDelegate> delegate_ = nullptr;
-};
-
-// RAII helper that attaches a `WebStateDelegate` to a
-// `TestWebStateWithDelegate` and clears it on scope exit if the `WebState` is
-// still alive.
-class ScopedTestWebStateDelegate {
- public:
-  ScopedTestWebStateDelegate(TestWebStateWithDelegate* web_state,
-                             web::WebStateDelegate* delegate)
-      : web_state_(web_state->GetWeakPtr()) {
-    web_state->SetDelegate(delegate);
-  }
-
-  ~ScopedTestWebStateDelegate() {
-    if (web_state_) {
-      web_state_->SetDelegate(nullptr);
-    }
-  }
-
- private:
-  base::WeakPtr<web::WebState> web_state_;
-};
-
 // `WebStateDelegate` that defers `ShouldAllowCopy` callbacks until resolved.
 class DeferredCopyWebStateDelegate : public web::WebStateDelegate {
  public:
@@ -182,23 +148,6 @@ class DeferredCopyWebStateDelegate : public web::WebStateDelegate {
  private:
   base::OnceCallback<void(bool)> pending_callback_;
 };
-
-// Recursively locates a `UIAction` with `title` inside `menu`.
-UIAction* FindActionWithTitle(UIMenu* menu, NSString* title) {
-  for (UIMenuElement* element in menu.children) {
-    if (UIAction* action = base::apple::ObjCCast<UIAction>(element)) {
-      if ([action.title isEqualToString:title]) {
-        return action;
-      }
-    } else if (UIMenu* submenu = base::apple::ObjCCast<UIMenu>(element)) {
-      UIAction* found = FindActionWithTitle(submenu, title);
-      if (found) {
-        return found;
-      }
-    }
-  }
-  return nil;
-}
 
 // Fake `ImageFetchTabHelper` that records `GetImageData` calls and optionally
 // defers completion callbacks without executing JavaScript or network requests.
@@ -288,7 +237,7 @@ class ContextMenuConfigurationProviderTest : public PlatformTest {
         ios::TemplateURLServiceFactory::GetDefaultFactory());
     profile_ = std::move(builder).Build();
     browser_ = std::make_unique<TestBrowser>(profile_.get());
-    auto web_state = std::make_unique<TestWebStateWithDelegate>();
+    auto web_state = std::make_unique<web::FakeWebState>();
     web_state->SetBrowserState(profile_.get());
     data_controls::DataControlsTabHelper::CreateForWebState(web_state.get());
     browser_->GetWebStateList()->InsertWebState(
@@ -390,19 +339,13 @@ class ContextMenuConfigurationProviderTest : public PlatformTest {
     UIAction* gemini = nil;
   };
 
-  // Returns the browser's active `TestWebStateWithDelegate`.
-  TestWebStateWithDelegate* GetActiveTestWebState() {
-    return static_cast<TestWebStateWithDelegate*>(
-        browser_->GetWebStateList()->GetActiveWebState());
-  }
-
-  // Inserts and activates a new `TestWebStateWithDelegate` navigated to `url`.
-  TestWebStateWithDelegate* InsertAndActivateNewWebState(const GURL& url) {
-    auto web_state = std::make_unique<TestWebStateWithDelegate>();
+  // Inserts and activates a new `web::FakeWebState` navigated to `url`.
+  web::FakeWebState* InsertAndActivateNewWebState(const GURL& url) {
+    auto web_state = std::make_unique<web::FakeWebState>();
     web_state->SetBrowserState(profile_.get());
     web_state->SetCurrentURL(url);
     data_controls::DataControlsTabHelper::CreateForWebState(web_state.get());
-    TestWebStateWithDelegate* raw_web_state = web_state.get();
+    web::FakeWebState* raw_web_state = web_state.get();
     browser_->GetWebStateList()->InsertWebState(
         std::move(web_state),
         WebStateList::InsertionParams::Automatic().Activate());
@@ -449,10 +392,10 @@ class ContextMenuConfigurationProviderTest : public PlatformTest {
   void ExtractImageSearchActions(ImageSearchActions* actions) {
     UIMenu* menu =
         GetContextMenuForParams(GetContextMenuParamsWithImageUrl(kImageUrl));
-    actions->search = FindActionWithTitle(
+    actions->search = chrome_test_util::FindActionWithTitle(
         menu, l10n_util::GetNSStringF(IDS_IOS_CONTEXT_MENU_SEARCHWEBFORIMAGE,
                                       kTestSearchEngineName));
-    actions->gemini = FindActionWithTitle(
+    actions->gemini = chrome_test_util::FindActionWithTitle(
         menu,
         l10n_util::GetNSString(IDS_IOS_GEMINI_IMAGE_CONTEXT_MENU_ENTRY_POINT));
     ASSERT_NE(actions->search, nil);
@@ -462,7 +405,7 @@ class ContextMenuConfigurationProviderTest : public PlatformTest {
   // Configures `web_state`, extracts the image search and Gemini actions,
   // performs `teardown_step`, and verifies invoking both actions is a safe
   // no-op.
-  void RunImageSearchTeardownNoOpCase(TestWebStateWithDelegate* web_state,
+  void RunImageSearchTeardownNoOpCase(web::FakeWebState* web_state,
                                       TeardownStep teardown_step) {
     FakeImageFetchTabHelper* image_fetch_helper =
         ConfigureWebStateForImageMenu(web_state);
@@ -497,7 +440,7 @@ class ContextMenuConfigurationProviderTest : public PlatformTest {
   // Starts deferred image search and Gemini fetches on `web_state`, either
   // stops the provider or switches tabs, and resolves the fetches to verify
   // their completions are ignored.
-  void RunAsyncImageFetchIgnoredCase(TestWebStateWithDelegate* web_state,
+  void RunAsyncImageFetchIgnoredCase(web::FakeWebState* web_state,
                                      TeardownStep teardown_step) {
     FakeImageFetchTabHelper* image_fetch_helper =
         ConfigureWebStateForImageMenu(web_state);
@@ -1057,7 +1000,7 @@ TEST_F(ContextMenuConfigurationProviderTest,
 
   // Case A: Invoke actions after the originating `web::WebState` is closed.
   ASSERT_NO_FATAL_FAILURE(RunImageSearchTeardownNoOpCase(
-      GetActiveTestWebState(), TeardownStep::kCloseTab));
+      GetActiveWebState(), TeardownStep::kCloseTab));
 
   // Case B: Invoke actions after switching away to another tab.
   ASSERT_NO_FATAL_FAILURE(RunImageSearchTeardownNoOpCase(
@@ -1079,7 +1022,7 @@ TEST_F(ContextMenuConfigurationProviderTest,
 
   // Case A: Switch tabs while `GetImageData` requests are in flight.
   ASSERT_NO_FATAL_FAILURE(RunAsyncImageFetchIgnoredCase(
-      GetActiveTestWebState(), TeardownStep::kSwitchTab));
+      GetActiveWebState(), TeardownStep::kSwitchTab));
 
   // Case B: Call `-stop` while `GetImageData` requests are in flight.
   ASSERT_NO_FATAL_FAILURE(RunAsyncImageFetchIgnoredCase(
@@ -1093,25 +1036,25 @@ TEST_F(ContextMenuConfigurationProviderTest,
 TEST_F(ContextMenuConfigurationProviderTest,
        CopyImageUsesOriginatingWebStateAfterPolicyCheck) {
   StubHideGeminiFloaty();
-  TestWebStateWithDelegate* web_state = GetActiveTestWebState();
+  web::FakeWebState* web_state = GetActiveWebState();
   web_state->SetCurrentURL(GURL(kTestUrl));
   FakeImageFetchTabHelper* image_fetch_helper =
       FakeImageFetchTabHelper::CreateForWebState(web_state);
   DeferredCopyWebStateDelegate copy_delegate;
-  ScopedTestWebStateDelegate scoped_delegate(web_state, &copy_delegate);
+  web_state->SetDelegate(&copy_delegate);
   NSString* copy_image_title =
       l10n_util::GetNSString(IDS_IOS_CONTENT_CONTEXT_COPYIMAGE);
 
   // Tab switch while the policy check is pending: the copy still targets the
   // originating tab.
-  UIAction* copy_image = FindActionWithTitle(
+  UIAction* copy_image = chrome_test_util::FindActionWithTitle(
       GetContextMenuForParams(GetContextMenuParamsWithImageUrl(kImageUrl)),
       copy_image_title);
   ASSERT_NE(copy_image, nil);
   [copy_image performWithSender:nil target:nil];
   ASSERT_TRUE(copy_delegate.has_pending_callback());
 
-  TestWebStateWithDelegate* other_web_state =
+  web::FakeWebState* other_web_state =
       InsertAndActivateNewWebState(GURL(kTestUrl));
   FakeImageFetchTabHelper* other_image_fetch_helper =
       FakeImageFetchTabHelper::CreateForWebState(other_web_state);
@@ -1124,7 +1067,7 @@ TEST_F(ContextMenuConfigurationProviderTest,
   const int index = browser_->GetWebStateList()->GetIndexOfWebState(web_state);
   ASSERT_NE(WebStateList::kInvalidIndex, index);
   browser_->GetWebStateList()->ActivateWebStateAt(index);
-  copy_image = FindActionWithTitle(
+  copy_image = chrome_test_util::FindActionWithTitle(
       GetContextMenuForParams(GetContextMenuParamsWithImageUrl(kImageUrl)),
       copy_image_title);
   ASSERT_NE(copy_image, nil);
@@ -1161,11 +1104,13 @@ TEST_F(ContextMenuConfigurationProviderTest,
 
   UIMenu* crash_menu = GetContextMenuForParams(
       GetContextMenuParamsWithImageUrl("chrome://inducebrowsercrashforrealz/"));
-  EXPECT_EQ(nil, FindActionWithTitle(crash_menu, open_image_title));
+  EXPECT_EQ(
+      nil, chrome_test_util::FindActionWithTitle(crash_menu, open_image_title));
 
   UIMenu* image_menu =
       GetContextMenuForParams(GetContextMenuParamsWithImageUrl(kImageUrl));
-  EXPECT_NE(nil, FindActionWithTitle(image_menu, open_image_title));
+  EXPECT_NE(
+      nil, chrome_test_util::FindActionWithTitle(image_menu, open_image_title));
 }
 
 // Tests that `URLToLoad` is only populated for valid link URLs with web
@@ -1229,8 +1174,11 @@ TEST_F(ContextMenuConfigurationProviderTest,
                         params:params
                       scenario:kMenuScenarioHistogramContextMenuImage];
     ASSERT_TRUE(menu) << raw_url;
-    EXPECT_NE(nil, FindActionWithTitle(menu, open_image_title)) << raw_url;
-    EXPECT_NE(nil, FindActionWithTitle(menu, open_image_in_new_tab_title))
+    EXPECT_NE(nil,
+              chrome_test_util::FindActionWithTitle(menu, open_image_title))
+        << raw_url;
+    EXPECT_NE(nil, chrome_test_util::FindActionWithTitle(
+                       menu, open_image_in_new_tab_title))
         << raw_url;
   }
 
@@ -1246,8 +1194,11 @@ TEST_F(ContextMenuConfigurationProviderTest,
                         params:params
                       scenario:kMenuScenarioHistogramContextMenuImage];
     ASSERT_TRUE(menu) << raw_url;
-    EXPECT_EQ(nil, FindActionWithTitle(menu, open_image_title)) << raw_url;
-    EXPECT_EQ(nil, FindActionWithTitle(menu, open_image_in_new_tab_title))
+    EXPECT_EQ(nil,
+              chrome_test_util::FindActionWithTitle(menu, open_image_title))
+        << raw_url;
+    EXPECT_EQ(nil, chrome_test_util::FindActionWithTitle(
+                       menu, open_image_in_new_tab_title))
         << raw_url;
   }
 }

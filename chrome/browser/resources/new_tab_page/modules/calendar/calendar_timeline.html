@@ -1,0 +1,21 @@
+<div id="track">
+  ${this.blocks_.map(item => html`
+    <div class="event-block"
+        style="${this.getBlockStyle_(item)}"
+        ?expanded="${item.isExpanded}"
+        ?past="${item.isPast}"
+        title="${item.title}">
+    </div>
+  `)}
+  ${this.nowPercent_ !== null ? html`
+    <div id="nowLine" style="--now-position: ${this.nowPercent_}%;"></div>
+  ` : ''}
+</div>
+<div id="labels" aria-hidden="true">
+  ${this.labels_.map((item, index) => html`
+    <span class="label"
+        style="--label-position: ${this.getLabelPosition_(index)}%;">
+      ${item}
+    </span>
+  `)}
+</div>

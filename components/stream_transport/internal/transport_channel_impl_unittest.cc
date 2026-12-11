@@ -14,23 +14,28 @@
 #include <utility>
 #include <vector>
 
+#include "base/check_deref.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/raw_ref.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/scoped_observation.h"
 #include "base/test/bind.h"
 #include "base/test/run_until.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_future.h"
 #include "components/signin/public/identity_manager/identity_test_environment.h"
 #include "components/stream_transport/internal/control_transport_handler.h"
 #include "components/stream_transport/internal/downstream_message_sequencer.h"
+#include "components/stream_transport/internal/features.h"
 #include "components/stream_transport/internal/proto/transport_messages.pb.h"
 #include "components/stream_transport/internal/transport_message_observer.h"
 #include "components/stream_transport/internal/transport_session_impl.h"
 #include "components/stream_transport/internal/transport_session_registry_impl.h"
 #include "components/stream_transport/internal/upstream_message_client/upstream_message_client.h"
+#include "components/stream_transport/internal/upstream_replay_buffer.h"
 #include "components/stream_transport/public/common.h"
 #include "components/stream_transport/public/payload_type_mapping.h"
 #include "components/stream_transport/public/proto_stream/message_stream_client.h"
@@ -52,6 +57,17 @@
 #include "url/gurl.h"
 
 namespace stream_transport {
+
+class TransportChannelImplTestPeer {
+ public:
+  static void DispatchResendUpstreamMessage(
+      TransportChannelImpl& channel,
+      const browser_actuator::ActuatorUpstreamMessage& envelope,
+      TransportChannelImpl::SendCompleteCallback callback) {
+    channel.DispatchResendUpstreamMessage(envelope, std::move(callback));
+  }
+};
+
 namespace {
 
 constexpr char kTestSendSessionMessageEndpoint[] =
@@ -74,7 +90,6 @@ class FakeMessageStreamClient : public MessageStreamClient {
   void Disconnect() override {
     is_connected_ = false;
     disconnect_count_++;
-    disconnected_called_ = true;
   }
   bool IsConnected() const override { return is_connected_; }
   void AddObserver(Observer* observer) override { observer_ = observer; }
@@ -93,14 +108,11 @@ class FakeMessageStreamClient : public MessageStreamClient {
     observer_->OnStreamMessage(message);
   }
 
-  bool disconnected_called() const { return disconnected_called_; }
-
   base::WeakPtr<FakeMessageStreamClient> GetWeakPtr() {
     return weak_factory_.GetWeakPtr();
   }
 
  private:
-  bool disconnected_called_ = false;
   raw_ptr<Observer> observer_ = nullptr;
   bool is_connected_ = false;
   int connect_count_ = 0;
@@ -289,7 +301,7 @@ TEST_F(TransportChannelImplTest, AdvanceIsMonotonicAndIgnoresNonPositive) {
   fake_client_->Dispatch(SerializedDownstream("s1", 0));   // Late wake retry.
   fake_client_->Dispatch(SerializedDownstream("s1", -1));  // Invalid.
   fake_client_->Dispatch(SerializedDownstream("s1", 4));   // Gap (3 missing).
-  EXPECT_EQ(fake_client_->disconnect_count(), 0);
+  EXPECT_EQ(fake_client_->disconnect_count(), 1);
 
   body = ResumeBody();
   ASSERT_EQ(body.sessions_size(), 1);
@@ -345,8 +357,24 @@ TEST_F(TransportChannelImplTest,
   GetSessionRegistryImpl()->CreateSession("s1",
                                           InitIngressSource::kUnspecified);
 
-  EXPECT_EQ(fake_client_->disconnect_count(), 0);
+  EXPECT_EQ(fake_client_->disconnect_count(), 1);
   EXPECT_EQ(fake_client_->connect_count(), 1);
+}
+
+TEST_F(TransportChannelImplTest,
+       DisconnectsBeforeConnectingWhenNewSessionRegisteredWhileConnecting) {
+  GetSessionRegistryImpl()->CreateSession("s1",
+                                          InitIngressSource::kUnspecified);
+  // Simulate an in-flight connection attempt where HTTP response headers have
+  // not yet arrived (`IsConnected()` is false).
+  fake_client_->set_connected(false);
+
+  GetSessionRegistryImpl()->CreateSession("s2",
+                                          InitIngressSource::kUnspecified);
+
+  EXPECT_EQ(fake_client_->disconnect_count(), 2);
+  EXPECT_EQ(fake_client_->connect_count(), 2);
+  EXPECT_TRUE(fake_client_->IsConnected());
 }
 
 struct TestPayload {
@@ -499,7 +527,6 @@ TEST_F(TransportChannelImplTest, ControlCommandCloseSessionDestroysSession) {
 TEST_F(TransportChannelImplTest, ControlCommandCloseChannelDisconnectsStream) {
   GetSessionRegistryImpl()->CreateSession("s1",
                                           InitIngressSource::kUnspecified);
-  EXPECT_FALSE(fake_client_->disconnected_called());
 
   browser_actuator::ControlCommand command;
   command.mutable_close_channel();
@@ -510,7 +537,8 @@ TEST_F(TransportChannelImplTest, ControlCommandCloseChannelDisconnectsStream) {
         command.SerializeAsString()}}));
 
   // The CloseChannel command triggers Disconnect on the stream client.
-  EXPECT_TRUE(fake_client_->disconnected_called());
+  EXPECT_EQ(fake_client_->disconnect_count(), 2);
+  EXPECT_FALSE(fake_client_->IsConnected());
 }
 
 TEST_F(TransportChannelImplTest, PassesSequenceNumberToSession) {
@@ -1082,7 +1110,7 @@ TEST_F(TransportChannelImplTest,
                                           InitIngressSource::kUnspecified);
   fake_client_->Dispatch(SerializedDownstream("s1", 1));
   EXPECT_EQ(fake_client_->connect_count(), 1);
-  EXPECT_EQ(fake_client_->disconnect_count(), 0);
+  EXPECT_EQ(fake_client_->disconnect_count(), 1);
   ASSERT_EQ(observer.received_downstream.size(), 1u);
   EXPECT_EQ(observer.received_downstream_status[0],
             DownstreamDeliveryStatus::kSuccess);
@@ -1094,7 +1122,7 @@ TEST_F(TransportChannelImplTest,
         SerializedDownstream("s1", static_cast<int64_t>(i + 3)));
   }
   EXPECT_EQ(fake_client_->connect_count(), 1);
-  EXPECT_EQ(fake_client_->disconnect_count(), 0);
+  EXPECT_EQ(fake_client_->disconnect_count(), 1);
   {
     browser_actuator::WatchSessionsRequest body = ResumeBody();
     ASSERT_EQ(body.sessions_size(), 1);
@@ -1110,7 +1138,7 @@ TEST_F(TransportChannelImplTest,
   const int64_t overflow_seq = static_cast<int64_t>(
       DownstreamMessageSequencer::kDefaultMaxBufferedMessages + 3);
   fake_client_->Dispatch(SerializedDownstream("s1", overflow_seq));
-  EXPECT_EQ(fake_client_->disconnect_count(), 1);
+  EXPECT_EQ(fake_client_->disconnect_count(), 2);
   EXPECT_EQ(fake_client_->connect_count(), 2);
   {
     browser_actuator::WatchSessionsRequest body = ResumeBody();
@@ -1325,14 +1353,14 @@ TEST_F(TransportChannelImplTest,
                                           InitIngressSource::kUnspecified);
   fake_client_->Dispatch(SerializedDownstream("s1", 1));
   EXPECT_EQ(fake_client_->connect_count(), 1);
-  EXPECT_EQ(fake_client_->disconnect_count(), 0);
+  EXPECT_EQ(fake_client_->disconnect_count(), 1);
 
   TransportSession* session = channel_->GetSessionRegistry()->GetSession("s1");
   ASSERT_NE(session, nullptr);
   session->Close();
 
   EXPECT_EQ(channel_->GetSessionRegistry()->GetSession("s1"), nullptr);
-  EXPECT_EQ(fake_client_->disconnect_count(), 1);
+  EXPECT_EQ(fake_client_->disconnect_count(), 2);
   EXPECT_EQ(fake_client_->connect_count(), 1);
   EXPECT_EQ(channel_->downstream_connection_state(),
             DownstreamConnectionState::kDisconnected);
@@ -1363,7 +1391,7 @@ TEST_F(TransportChannelImplTest,
 
   EXPECT_EQ(channel_->GetSessionRegistry()->GetSession("s1"), nullptr);
   EXPECT_EQ(fake_client_->connect_count(), 1);
-  EXPECT_EQ(fake_client_->disconnect_count(), 1);
+  EXPECT_EQ(fake_client_->disconnect_count(), 2);
 }
 
 TEST_F(TransportChannelImplTest,
@@ -1375,14 +1403,14 @@ TEST_F(TransportChannelImplTest,
   fake_client_->Dispatch(SerializedDownstream("s1", 1));
   fake_client_->Dispatch(SerializedDownstream("s2", 1));
   EXPECT_EQ(fake_client_->connect_count(), 2);
-  EXPECT_EQ(fake_client_->disconnect_count(), 1);
+  EXPECT_EQ(fake_client_->disconnect_count(), 2);
 
   TransportSession* s1 = channel_->GetSessionRegistry()->GetSession("s1");
   ASSERT_NE(s1, nullptr);
   s1->Close();
 
   // Because "s2" is still active, the stream reconnects watching only "s2".
-  EXPECT_EQ(fake_client_->disconnect_count(), 2);
+  EXPECT_EQ(fake_client_->disconnect_count(), 3);
   EXPECT_EQ(fake_client_->connect_count(), 3);
   browser_actuator::WatchSessionsRequest body = ResumeBody();
   ASSERT_EQ(body.sessions_size(), 1);
@@ -1393,7 +1421,7 @@ TEST_F(TransportChannelImplTest,
   TransportSession* s2 = channel_->GetSessionRegistry()->GetSession("s2");
   ASSERT_NE(s2, nullptr);
   s2->Close();
-  EXPECT_EQ(fake_client_->disconnect_count(), 3);
+  EXPECT_EQ(fake_client_->disconnect_count(), 4);
   EXPECT_EQ(fake_client_->connect_count(), 3);
   EXPECT_EQ(channel_->downstream_connection_state(),
             DownstreamConnectionState::kDisconnected);
@@ -1470,6 +1498,256 @@ TEST_F(TransportChannelImplNoAuthTest,
   ASSERT_EQ(observer.received_http_response_codes.size(), 2u);
   EXPECT_EQ(observer.received_http_response_codes[0], 0);
   EXPECT_EQ(observer.received_http_response_codes[1], -1);
+}
+
+browser_actuator::ControlCommand MakeStartSessionAckCommand() {
+  browser_actuator::ControlCommand command;
+  command.mutable_start_session_ack();
+  return command;
+}
+
+TEST_F(TransportChannelImplTest,
+       DispatchUpstreamMessageBuffersBeforeNotifyingObservers) {
+  TransportSessionImpl* session = GetSessionRegistryImpl()->CreateSession(
+      "s1", InitIngressSource::kUnspecified);
+  ASSERT_NE(session, nullptr);
+
+  class BufferCheckingObserver : public TransportMessageObserver {
+   public:
+    // `session` must be non-null and outlive this observer.
+    explicit BufferCheckingObserver(TransportSessionImpl* session)
+        : session_(CHECK_DEREF(session)) {}
+    void OnDownstreamMessage(std::string_view /*session_id*/,
+                             const browser_actuator::ActuatorDownstreamMessage&,
+                             DownstreamDeliveryStatus) override {}
+    void OnUpstreamMessage(std::string_view /*session_id*/,
+                           const browser_actuator::ActuatorUpstreamMessage& msg,
+                           int http_response_code) override {
+      if (http_response_code == 0) {
+        const UpstreamReplayBuffer::Stats stats =
+            session_->replay_buffer_for_testing().GetStats();
+        buffered_at_dispatch_time_ = stats.buffered_entries;
+        newest_seq_at_dispatch_time_ = stats.newest_sequence_number;
+        EXPECT_EQ(newest_seq_at_dispatch_time_, msg.client_sequence_number());
+      }
+    }
+
+    size_t buffered_at_dispatch_time() const {
+      return buffered_at_dispatch_time_;
+    }
+    int64_t newest_seq_at_dispatch_time() const {
+      return newest_seq_at_dispatch_time_;
+    }
+
+   private:
+    const raw_ref<TransportSessionImpl> session_;
+    size_t buffered_at_dispatch_time_ = 0;
+    int64_t newest_seq_at_dispatch_time_ = 0;
+  };
+
+  BufferCheckingObserver observer(session);
+  base::ScopedObservation<TransportChannelImpl, TransportMessageObserver>
+      observation(&observer);
+  observation.Observe(channel_.get());
+
+  channel_->SendUpstreamMessage("s1", PayloadType::kControl,
+                                MakeStartSessionAckCommand(),
+                                /*responding_to_sequence_number=*/std::nullopt);
+
+  EXPECT_EQ(observer.buffered_at_dispatch_time(), 1u);
+  EXPECT_EQ(observer.newest_seq_at_dispatch_time(), 1);
+
+  const browser_actuator::ActuatorUpstreamMessage* found =
+      session->replay_buffer_for_testing().Find(/*sequence_number=*/1);
+  ASSERT_NE(found, nullptr);
+  EXPECT_EQ(found->session_id(), "s1");
+  EXPECT_EQ(found->client_sequence_number(), 1);
+}
+
+TEST_F(TransportChannelImplNoAuthTest,
+       DispatchUpstreamMessageBuffersLocallyFailedSend) {
+  TransportSessionImpl* session = GetSessionRegistryImpl()->CreateSession(
+      "s1", InitIngressSource::kUnspecified);
+  ASSERT_NE(session, nullptr);
+
+  RecordingMessageObserver observer;
+  base::ScopedObservation<TransportChannelImpl, TransportMessageObserver>
+      observation(&observer);
+  observation.Observe(channel_.get());
+
+  channel_->SendUpstreamMessage("s1", PayloadType::kControl,
+                                MakeStartSessionAckCommand(),
+                                /*responding_to_sequence_number=*/std::nullopt);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return observer.received_http_response_codes.size() >= 2u; }));
+
+  EXPECT_THAT(observer.received_http_response_codes,
+              testing::ElementsAre(0, -1));
+
+  const browser_actuator::ActuatorUpstreamMessage* found =
+      session->replay_buffer_for_testing().Find(/*sequence_number=*/1);
+  ASSERT_NE(found, nullptr);
+  EXPECT_EQ(found->client_sequence_number(), 1);
+}
+
+TEST_F(TransportChannelImplTest, SendUnregisteredUpstreamMessageIsNotBuffered) {
+  TransportSessionImpl* session = GetSessionRegistryImpl()->CreateSession(
+      "s1", InitIngressSource::kUnspecified);
+  ASSERT_NE(session, nullptr);
+
+  browser_actuator::ControlCommand command;
+  command.mutable_close_session();
+  channel_->SendUnregisteredUpstreamMessage("s1", /*client_sequence_number=*/2,
+                                            PayloadType::kControl, command);
+
+  EXPECT_EQ(session->replay_buffer_for_testing().GetStats().buffered_entries,
+            0u);
+}
+
+struct DisableUpstreamReplayFeature {
+  DisableUpstreamReplayFeature() {
+    feature_list.InitAndDisableFeature(kBrowserActuatorUpstreamReplay);
+  }
+  base::test::ScopedFeatureList feature_list;
+};
+
+class TransportChannelImplUpstreamReplayDisabledTest
+    : private DisableUpstreamReplayFeature,
+      public TransportChannelImplTest {};
+
+TEST_F(TransportChannelImplUpstreamReplayDisabledTest,
+       DispatchUpstreamMessageDoesNotBufferWhenFeatureDisabled) {
+  TransportSessionImpl* session = GetSessionRegistryImpl()->CreateSession(
+      "s1", InitIngressSource::kUnspecified);
+  ASSERT_NE(session, nullptr);
+
+  channel_->SendUpstreamMessage("s1", PayloadType::kControl,
+                                MakeStartSessionAckCommand(),
+                                /*responding_to_sequence_number=*/std::nullopt);
+
+  EXPECT_EQ(session->replay_buffer_for_testing().GetStats().buffered_entries,
+            0u);
+}
+
+TEST_F(TransportChannelImplTest,
+       DispatchResendUpstreamMessageForwardsWithoutRebuffering) {
+  TransportSessionImpl* session = GetSessionRegistryImpl()->CreateSession(
+      "s1", InitIngressSource::kUnspecified);
+  ASSERT_NE(session, nullptr);
+
+  RecordingMessageObserver observer;
+  base::ScopedObservation<TransportChannelImpl, TransportMessageObserver>
+      observation(&observer);
+  observation.Observe(channel_.get());
+
+  test_url_loader_factory_.AddResponse(kTestSendSessionMessageEndpoint, "",
+                                       net::HTTP_OK);
+
+  browser_actuator::ActuatorUpstreamMessage envelope;
+  envelope.set_session_id("s1");
+  envelope.set_client_sequence_number(7);
+  envelope.set_resend_attempt(1);
+
+  base::test::TestFuture<int> status_future;
+  TransportChannelImplTestPeer::DispatchResendUpstreamMessage(
+      *channel_, envelope, status_future.GetCallback());
+
+  EXPECT_EQ(status_future.Take(), net::HTTP_OK);
+  EXPECT_EQ(session->replay_buffer_for_testing().GetStats().buffered_entries,
+            0u);
+  EXPECT_THAT(observer.received_http_response_codes,
+              testing::ElementsAre(0, net::HTTP_OK));
+  ASSERT_EQ(observer.received.size(), 2u);
+  EXPECT_EQ(observer.received[0].second.client_sequence_number(), 7);
+  EXPECT_EQ(observer.received[0].second.resend_attempt(), 1);
+  EXPECT_EQ(observer.received[1].second.client_sequence_number(), 7);
+  EXPECT_EQ(observer.received[1].second.resend_attempt(), 1);
+}
+
+TEST_F(TransportChannelImplNoAuthTest,
+       DispatchResendUpstreamMessageHandlesSynchronousLocalFailure) {
+  TransportSessionImpl* session = GetSessionRegistryImpl()->CreateSession(
+      "s1", InitIngressSource::kUnspecified);
+  ASSERT_NE(session, nullptr);
+
+  RecordingMessageObserver observer;
+  base::ScopedObservation<TransportChannelImpl, TransportMessageObserver>
+      observation(&observer);
+  observation.Observe(channel_.get());
+
+  browser_actuator::ActuatorUpstreamMessage envelope;
+  envelope.set_session_id("s1");
+  envelope.set_client_sequence_number(9);
+  envelope.set_resend_attempt(2);
+
+  base::test::TestFuture<int> status_future;
+  TransportChannelImplTestPeer::DispatchResendUpstreamMessage(
+      *channel_, envelope, status_future.GetCallback());
+
+  EXPECT_EQ(status_future.Take(), -1);
+  EXPECT_EQ(session->replay_buffer_for_testing().GetStats().buffered_entries,
+            0u);
+  EXPECT_THAT(observer.received_http_response_codes,
+              testing::ElementsAre(0, -1));
+  ASSERT_EQ(observer.received.size(), 2u);
+  EXPECT_EQ(observer.received[0].second.resend_attempt(), 2);
+  EXPECT_EQ(observer.received[1].second.resend_attempt(), 2);
+}
+
+TEST_F(TransportChannelImplTest,
+       DownstreamEnvelopeAckThroughAppliesBeforeSequencingAndOnlyMovesForward) {
+  TransportSessionImpl* session = GetSessionRegistryImpl()->CreateSession(
+      "s1", InitIngressSource::kUnspecified);
+  ASSERT_NE(session, nullptr);
+
+  // Send 4 upstream messages so seqs 1..4 are buffered.
+  const auto command = MakeStartSessionAckCommand();
+  for (int i = 0; i < 4; ++i) {
+    channel_->SendUpstreamMessage(
+        "s1", PayloadType::kControl, command,
+        /*responding_to_sequence_number=*/std::nullopt);
+  }
+  ASSERT_EQ(session->replay_buffer_for_testing().GetStats().buffered_entries,
+            4u);
+
+  auto serialized_downstream_with_ack = [](std::string_view session_id,
+                                           int64_t seq, int64_t ack_seq) {
+    browser_actuator::WatchSessionsResponse response;
+    browser_actuator::ActuatorDownstreamMessage* message =
+        response.mutable_actuator_downstream_message();
+    message->set_session_id(std::string(session_id));
+    message->set_sequence_number(seq);
+    message->set_last_consumed_upstream_sequence_number(ack_seq);
+    return response.SerializeAsString();
+  };
+
+  // Out-of-order downstream envelope (seq 3 before seq 1) still applies ack=2.
+  fake_client_->Dispatch(
+      serialized_downstream_with_ack("s1", /*seq=*/3, /*ack_seq=*/2));
+  EXPECT_EQ(session->last_seen_sequence_number(), -1);
+  UpstreamReplayBuffer::Stats stats =
+      session->replay_buffer_for_testing().GetStats();
+  EXPECT_EQ(stats.buffered_entries, 2u);
+  EXPECT_EQ(stats.oldest_sequence_number, 3);
+  EXPECT_EQ(stats.newest_sequence_number, 4);
+  EXPECT_EQ(stats.acked_through_sequence_number, 2);
+
+  // Lower ack (1) does not move the watermark backward.
+  fake_client_->Dispatch(
+      serialized_downstream_with_ack("s1", /*seq=*/1, /*ack_seq=*/1));
+  EXPECT_EQ(session->last_seen_sequence_number(), 1);
+  stats = session->replay_buffer_for_testing().GetStats();
+  EXPECT_EQ(stats.acked_through_sequence_number, 2);
+  EXPECT_EQ(stats.buffered_entries, 2u);
+
+  // Unknown session and invalid downstream seq (-1) are ignored.
+  fake_client_->Dispatch(
+      serialized_downstream_with_ack("unknown", /*seq=*/1, /*ack_seq=*/99));
+  fake_client_->Dispatch(
+      serialized_downstream_with_ack("s1", /*seq=*/-1, /*ack_seq=*/4));
+  stats = session->replay_buffer_for_testing().GetStats();
+  EXPECT_EQ(stats.acked_through_sequence_number, 2);
+  EXPECT_EQ(stats.buffered_entries, 2u);
 }
 
 }  // namespace

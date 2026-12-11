@@ -92,24 +92,25 @@ export const ToolbarActionMixin =
                   }
                 });
           },
-          getOptions: () => ({
-            secondaryId: this.getSecondaryElementId(),
-            onHighlightChanged:
-                (highlighted: boolean) => {
-                  this.highlightTracker.onHighlightChanged(highlighted);
-                  this.trackedHighlighted = highlighted;
-                },
-            onHelpBubbleShown:
-                () => {
-                  this.hasHelpBubble = true;
-                },
-            // Another anchor registered on `this` (e.g. ExtensionElement's
-            // pinned-by-default IPH) may still have an open help bubble.
-            onHelpBubbleHidden:
-                () => {
-                  this.hasHelpBubble = this.isHelpBubbleShowing();
-                },
-          }),
+          getOptions:
+              () => {
+                return {
+                  secondaryId: this.getSecondaryElementId(),
+                  onHighlightChanged: (highlighted: boolean) => {
+                    this.highlightTracker.onHighlightChanged(highlighted);
+                    this.trackedHighlighted = highlighted;
+                  },
+                  onHelpBubbleShown: () => {
+                    this.hasHelpBubble = true;
+                  },
+                  // Another anchor registered on `this` (e.g.
+                  // ExtensionElement's pinned-by-default IPH) may still have an
+                  // open help bubble.
+                  onHelpBubbleHidden: () => {
+                    this.hasHelpBubble = this.isHelpBubbleShowing();
+                  },
+                };
+              },
           onReset:
               () => {
                 this.highlightTracker.onHighlightChanged(false);
@@ -218,6 +219,14 @@ export const ToolbarActionMixin =
           }
           e.preventDefault();
           e.stopPropagation();
+
+          // Items that can't be reordered (e.g. popped-out pinned actions)
+          // ignore reorder keys, matching the Views toolbar. The event is
+          // still consumed so it isn't treated as plain arrow key navigation.
+          if (!this.isDraggable()) {
+            return;
+          }
+
           const delta = e.key === 'ArrowLeft' ? -1 : 1;
 
           // Notify the parent container that a keyboard reorder is occurring.

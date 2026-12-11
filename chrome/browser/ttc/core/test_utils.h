@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_TTC_CORE_TEST_UTILS_H_
 #define CHROME_BROWSER_TTC_CORE_TEST_UTILS_H_
 
+#include <memory>
 #include <string>
 
 #include "base/memory/raw_ptr.h"
@@ -58,6 +59,7 @@ class FakeSessionViewDelegate : public SessionViewDelegate {
   // SessionViewDelegate:
   Profile* GetProfile() override;
   BrowserWindowInterface* GetBrowserWindowInterface() override;
+  content::WebContents* GetVoiceFocusedWebContents() override;
   void EndSessionAsync() override;
   SessionLifecycle GetSessionLifecycle() const override;
   bool SetMicMuted(bool muted) override;
@@ -73,6 +75,25 @@ class FakeSessionViewDelegate : public SessionViewDelegate {
   SessionLifecycle session_lifecycle_ = SessionLifecycle::kInitializing;
   bool app_mic_muted_ = false;
 };
+
+// Suppresses OutputVolumeMonitor creation in unrelated tests so they do not
+// read host OS audio mixers (macOS/Windows/Linux) or emit fake-CRAS journal
+// noise and timers (ChromeOS).
+class ScopedNullOutputVolumeMonitor {
+ public:
+  ScopedNullOutputVolumeMonitor();
+  ScopedNullOutputVolumeMonitor(const ScopedNullOutputVolumeMonitor&) = delete;
+  ScopedNullOutputVolumeMonitor& operator=(
+      const ScopedNullOutputVolumeMonitor&) = delete;
+  ~ScopedNullOutputVolumeMonitor();
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+// Flushes all tasks currently queued on the default sequenced task runner.
+void FlushMessageLoop();
 
 // Runs the message loop for a short amount of time. Useful to check something
 // doesn't happen but, since it can't prove the thing won't happen later, use

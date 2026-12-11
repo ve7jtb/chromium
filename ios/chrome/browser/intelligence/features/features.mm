@@ -11,6 +11,8 @@
 #import <string_view>
 
 #import "base/check.h"
+#import "base/containers/fixed_flat_set.h"
+#import "base/i18n/language_tag.h"
 #import "base/ios/ios_util.h"
 #import "base/metrics/field_trial_params.h"
 #import "base/notreached.h"
@@ -74,20 +76,69 @@ constexpr std::array<std::string_view, 186> kDefaultEnabledCountries = {
 
 // Default enabled locales for PageActionMenu. Locales are
 // matching desktop in chrome/browser/glic/public/glic_enabling.cc.
-// All locales have been converted to lower case with '-' where it's
-// applicable.
-constexpr std::array<std::string_view, 51> kDefaultEnabledLocales = {
-    "af", "am",     "bg",    "bn",    "ca",    "cs",    "da",    "de", "el",
-    "es", "es-419", "et",    "fi",    "fil",   "fr",    "gu",    "hi", "hr",
-    "hu", "id",     "it",    "ja",    "kn",    "ko",    "lt",    "lv", "ml",
-    "mr", "ms",     "nl",    "no",    "pl",    "pt-br", "pt-pt", "ro", "ru",
-    "sk", "sl",     "sr",    "sv",    "sw",    "ta",    "te",    "th", "tr",
-    "uk", "vi",     "zh-cn", "zh-tw", "en-gb", "en-us"};
+constexpr auto kDefaultEnabledLocales =
+    base::MakeFixedFlatSet<base::i18n::LanguageTag>({
+        base::i18n::GetKnownLanguageTag("af"),
+        base::i18n::GetKnownLanguageTag("am"),
+        base::i18n::GetKnownLanguageTag("bg"),
+        base::i18n::GetKnownLanguageTag("bn"),
+        base::i18n::GetKnownLanguageTag("ca"),
+        base::i18n::GetKnownLanguageTag("cs"),
+        base::i18n::GetKnownLanguageTag("da"),
+        base::i18n::GetKnownLanguageTag("de"),
+        base::i18n::GetKnownLanguageTag("el"),
+        base::i18n::GetKnownLanguageTag("es"),
+        base::i18n::GetKnownLanguageTag("es-419"),
+        base::i18n::GetKnownLanguageTag("et"),
+        base::i18n::GetKnownLanguageTag("fi"),
+        base::i18n::GetKnownLanguageTag("fil"),
+        base::i18n::GetKnownLanguageTag("fr"),
+        base::i18n::GetKnownLanguageTag("gu"),
+        base::i18n::GetKnownLanguageTag("hi"),
+        base::i18n::GetKnownLanguageTag("hr"),
+        base::i18n::GetKnownLanguageTag("hu"),
+        base::i18n::GetKnownLanguageTag("id"),
+        base::i18n::GetKnownLanguageTag("it"),
+        base::i18n::GetKnownLanguageTag("ja"),
+        base::i18n::GetKnownLanguageTag("kn"),
+        base::i18n::GetKnownLanguageTag("ko"),
+        base::i18n::GetKnownLanguageTag("lt"),
+        base::i18n::GetKnownLanguageTag("lv"),
+        base::i18n::GetKnownLanguageTag("ml"),
+        base::i18n::GetKnownLanguageTag("mr"),
+        base::i18n::GetKnownLanguageTag("ms"),
+        base::i18n::GetKnownLanguageTag("nl"),
+        base::i18n::GetKnownLanguageTag("no"),
+        base::i18n::GetKnownLanguageTag("pl"),
+        base::i18n::GetKnownLanguageTag("pt-BR"),
+        base::i18n::GetKnownLanguageTag("pt-PT"),
+        base::i18n::GetKnownLanguageTag("ro"),
+        base::i18n::GetKnownLanguageTag("ru"),
+        base::i18n::GetKnownLanguageTag("sk"),
+        base::i18n::GetKnownLanguageTag("sl"),
+        base::i18n::GetKnownLanguageTag("sr"),
+        base::i18n::GetKnownLanguageTag("sv"),
+        base::i18n::GetKnownLanguageTag("sw"),
+        base::i18n::GetKnownLanguageTag("ta"),
+        base::i18n::GetKnownLanguageTag("te"),
+        base::i18n::GetKnownLanguageTag("th"),
+        base::i18n::GetKnownLanguageTag("tr"),
+        base::i18n::GetKnownLanguageTag("uk"),
+        base::i18n::GetKnownLanguageTag("vi"),
+        base::i18n::GetKnownLanguageTag("zh-CN"),
+        base::i18n::GetKnownLanguageTag("zh-TW"),
+        base::i18n::GetKnownLanguageTag("en-GB"),
+        base::i18n::GetKnownLanguageTag("en-US"),
+    });
 
 // Default enabled locales that are iOS-specific. These are not shared with the
 // desktop list as iOS locales have slight differences.
-constexpr std::array<std::string_view, 3> kDefaultEnabledLocalesiOSOnly = {
-    "es-mx", "pt", "nb"};
+constexpr auto kDefaultEnabledLocalesiOSOnly =
+    base::MakeFixedFlatSet<base::i18n::LanguageTag>({
+        base::i18n::GetKnownLanguageTag("es-MX"),
+        base::i18n::GetKnownLanguageTag("pt"),
+        base::i18n::GetKnownLanguageTag("nb"),
+    });
 
 const char kPageActionMenuDirectEntryPointParam[] =
     "PageActionMenuDirectEntryPoint";
@@ -109,18 +160,13 @@ bool IsPageActionMenuEnabled() {
 
   ApplicationLocaleStorage* locale_storage =
       GetApplicationContext()->GetApplicationLocaleStorage();
-  std::string locale =
-      locale_storage ? base::ToLowerASCII(locale_storage->GetTag().tag_string())
-                     : "";
-
-  std::string normalized_locale;
-  base::ReplaceChars(locale, "_", "-", &normalized_locale);
 
   bool is_launched_country =
       std::ranges::contains(kDefaultEnabledCountries, country);
   bool is_launched_locale =
-      std::ranges::contains(kDefaultEnabledLocales, normalized_locale) ||
-      std::ranges::contains(kDefaultEnabledLocalesiOSOnly, normalized_locale);
+      locale_storage &&
+      (kDefaultEnabledLocales.contains(locale_storage->GetTag()) ||
+       kDefaultEnabledLocalesiOSOnly.contains(locale_storage->GetTag()));
 
   if (is_launched_country && is_launched_locale) {
     return true;
@@ -317,8 +363,8 @@ bool IsZeroStateSuggestionsWCGDEnabled() {
   ApplicationLocaleStorage* locale_storage =
       GetApplicationContext()->GetApplicationLocaleStorage();
   bool is_launched_locale =
-      locale_storage && base::EqualsCaseInsensitiveASCII(
-                            locale_storage->GetTag().tag_string(), "en-us");
+      locale_storage &&
+      locale_storage->GetTag() == base::i18n::GetKnownLanguageTag("en-US");
 
   if (is_launched_country && is_launched_locale) {
     return true;
@@ -562,6 +608,50 @@ bool ActorDisablesInputDuringActuation() {
   return IsActorEnabled() && kActorDisableInputDuringActuation.Get();
 }
 
+const char kActorToolsEnabledByDefaultForEnterpriseParam[] =
+    "EnabledByDefaultForEnterprise";
+
+// Mirrors the enabled/disabled defaults of desktop's
+// `kGlicActorEnterprisePrefDefault` parameter in
+// chrome/common/chrome_features.cc. The forced-disabled state is a separate
+// parameter on `kActorTools` so existing Finch configs setting
+// `EnabledByDefaultForEnterprise` remain compatible.
+BASE_FEATURE_PARAM(bool,
+                   kActorEnabledByDefaultForEnterprise,
+                   &kActorTools,
+                   kActorToolsEnabledByDefaultForEnterpriseParam,
+                   false);
+
+const char kActorToolsForceDisabledForEnterpriseParam[] =
+    "ForceDisabledForEnterprise";
+
+BASE_FEATURE_PARAM(bool,
+                   kActorForceDisabledForEnterprise,
+                   &kActorTools,
+                   kActorToolsForceDisabledForEnterpriseParam,
+                   false);
+
+bool IsActorForceDisabledForEnterprise() {
+  return IsActorEnabled() && kActorForceDisabledForEnterprise.Get();
+}
+
+bool IsActorEnabledByDefaultForEnterprise() {
+  return IsActorEnabled() && !kActorForceDisabledForEnterprise.Get() &&
+         kActorEnabledByDefaultForEnterprise.Get();
+}
+
+// Enabled by default; kept on a feature parameter so it can be used as a
+// killswitch if needed.
+BASE_FEATURE_PARAM(bool,
+                   kActorTimeOfUseValidationEnabled,
+                   &kActorTools,
+                   kActorToolsTimeOfUseValidationParam,
+                   true);
+
+bool IsActorTimeOfUseValidationEnabled() {
+  return IsActorEnabled() && kActorTimeOfUseValidationEnabled.Get();
+}
+
 BASE_FEATURE(kActorSuppressDialogs, base::FEATURE_ENABLED_BY_DEFAULT);
 
 bool IsActorSuppressDialogsEnabled() {
@@ -574,7 +664,7 @@ BASE_FEATURE_PARAM(bool,
                    kActorSuppressDialogsPermissionsParam,
                    true);
 
-BASE_FEATURE(kActorOriginGating, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kActorOriginGating, base::FEATURE_ENABLED_BY_DEFAULT);
 
 bool IsActorOriginGatingEnabled() {
   return base::FeatureList::IsEnabled(kActorOriginGating);
@@ -618,12 +708,11 @@ bool ShouldPromptUserForActorNavigationToNewOrigins() {
          kActorOriginGatingPromptUserForNavigationToNewOrigins.Get();
 }
 
-BASE_FEATURE(kActorBackgroundedSceneRenderingMode,
-             base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kActorSustainedPageMode, base::FEATURE_DISABLED_BY_DEFAULT);
 
-bool IsActorBackgroundedSceneRenderingModeEnabled() {
+bool IsActorSustainedPageModeEnabled() {
   return IsActorEnabled() &&
-         base::FeatureList::IsEnabled(kActorBackgroundedSceneRenderingMode);
+         base::FeatureList::IsEnabled(kActorSustainedPageMode);
 }
 
 BASE_FEATURE(kModelBasedPageClassification, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -649,8 +738,8 @@ bool IsModelBasedPageClassificationEnabled() {
   ApplicationLocaleStorage* locale_storage =
       GetApplicationContext()->GetApplicationLocaleStorage();
   bool is_launched_locale =
-      locale_storage && base::EqualsCaseInsensitiveASCII(
-                            locale_storage->GetTag().tag_string(), "en-us");
+      locale_storage &&
+      locale_storage->GetTag() == base::i18n::GetKnownLanguageTag("en-US");
 
   if (!is_launched_country || !is_launched_locale) {
     return false;
@@ -701,6 +790,8 @@ bool IsGeminiAureusForegroundQuotaRefreshEnabled() {
 
 BASE_FEATURE(kGeminiActor, base::FEATURE_DISABLED_BY_DEFAULT);
 
+BASE_FEATURE(kGeminiActorFRE, base::FEATURE_DISABLED_BY_DEFAULT);
+
 const char kGeminiActorBackgroundingParam[] = "backgrounding_enabled";
 
 BASE_FEATURE_PARAM(bool,
@@ -750,6 +841,11 @@ bool IsGeminiActorEnabled() {
   }
 
   return base::FeatureList::IsEnabled(kGeminiActor);
+}
+
+bool IsGeminiActorFREEnabled() {
+  return IsGeminiActorEnabled() &&
+         base::FeatureList::IsEnabled(kGeminiActorFRE);
 }
 
 bool IsGeminiActorBackgroundingEnabled() {
@@ -882,14 +978,6 @@ BWGPromoConsentVariations BWGPromoConsentVariationsParam() {
   return BWGPromoConsentVariations::kDisabled;
 }
 
-bool ShouldForceBWGPromo() {
-  if (!IsPageActionMenuEnabled()) {
-    return false;
-  }
-  return BWGPromoConsentVariationsParam() ==
-         BWGPromoConsentVariations::kForceFRE;
-}
-
 bool ShouldForceGeminiLiveFRE() {
   return BWGPromoConsentVariationsParam() ==
          BWGPromoConsentVariations::kForceLiveFRE;
@@ -926,22 +1014,10 @@ bool ShouldOpenGeminiQuizzesInNewTab() {
              kGeminiQuizzes, kGeminiQuizzesOpenInNewTabParam, false);
 }
 
-BASE_FEATURE(kGeminiFRERefactor, base::FEATURE_ENABLED_BY_DEFAULT);
-
-bool IsGeminiFRERefactorEnabled() {
-  return base::FeatureList::IsEnabled(kGeminiFRERefactor);
-}
-
 BASE_FEATURE(kGeminiCoordinatorTeardownFix, base::FEATURE_ENABLED_BY_DEFAULT);
 
 bool IsGeminiCoordinatorTeardownFixEnabled() {
   return base::FeatureList::IsEnabled(kGeminiCoordinatorTeardownFix);
-}
-
-BASE_FEATURE(kGeminiFREExperiment, base::FEATURE_ENABLED_BY_DEFAULT);
-
-bool IsGeminiFREExperimentEnabled() {
-  return base::FeatureList::IsEnabled(kGeminiFREExperiment);
 }
 
 // Meant for experiments only.
@@ -1023,4 +1099,11 @@ BASE_FEATURE(kGeminiModelQualityClientID, base::FEATURE_DISABLED_BY_DEFAULT);
 
 bool IsGeminiModelQualityClientIDEnabled() {
   return base::FeatureList::IsEnabled(kGeminiModelQualityClientID);
+}
+
+BASE_FEATURE(kGeminiActuationScreenshotEncryption,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+bool IsGeminiActuationScreenshotEncryptionEnabled() {
+  return base::FeatureList::IsEnabled(kGeminiActuationScreenshotEncryption);
 }

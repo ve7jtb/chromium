@@ -150,6 +150,11 @@ class CORE_EXPORT ContainerNode : public Node {
                     ExceptionState&);
   Node* InsertBefore(Node* new_child, Node* ref_child, ExceptionState&);
   Node* InsertBefore(Node* new_child, Node* ref_child);
+
+  // Atomically moves `node` from its current parent into `this` before
+  // `ref_child` (or appends if `ref_child` is null). Preconditions must
+  // already be validated by `Node::moveBefore()`.
+  void MoveNode(Node& node, Node* ref_child);
   void ReplaceChild(const VectorOf<Node>& new_children,
                     Node* old_child,
                     ExceptionState&);
@@ -212,7 +217,7 @@ class CORE_EXPORT ContainerNode : public Node {
 
   using Node::DetachLayoutTree;
   void AttachLayoutTree(AttachContext&) override;
-  void DetachLayoutTree(bool performing_reattach) override;
+  void DetachLayoutTree(DetachReason reason) override;
   PhysicalRect BoundingBox() const final;
 
   void RemovedFrom(ContainerNode& insertion_point) override;
@@ -349,6 +354,12 @@ class CORE_EXPORT ContainerNode : public Node {
     }
 
     bool ByParser() const { return by_parser == ChildrenChangeSource::kParser; }
+
+    // Returns true if this change is the removal or insertion of the node
+    // currently being moved by `Node::moveBefore()`. Always false for
+    // `kAllChildrenRemoved` (since `RemoveChildren()` is never an atomic move),
+    // `kTextChanged`, and `kFinishedBuildingDocumentFragmentTree`.
+    bool IsStatePreservingAtomicMove() const;
 
     const ChildrenChangeType type;
     const ChildrenChangeSource by_parser;
@@ -560,9 +571,17 @@ class CORE_EXPORT ContainerNode : public Node {
 
   void NotifyNodeInserted(Node&,
                           ChildrenChangeSource = ChildrenChangeSource::kAPI);
-  void NotifyNodeInsertedInternal(
+  void NotifyNodeInsertedWithSlotChangeSignal(
       Node&,
-      NodeVector& post_insertion_notification_targets);
+      NodeVector* post_insertion_notification_targets);
+  // Notifies `root` and its shadow-including descendants via `InsertedInto()`.
+  // `post_insertion_notification_targets` should be null when `root` is being
+  // moved by `Node::moveBefore()`, so post-insertion steps
+  // (`DidNotifySubtreeInsertionsToDocument()`) are not queued (they can run
+  // script or modify the frame tree).
+  void NotifyNodeInsertedInternal(
+      Node& root,
+      NodeVector* post_insertion_notification_targets);
   void NotifyNodeRemoved(Node&);
 
   // Defined in node-inl.h.

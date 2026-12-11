@@ -346,6 +346,9 @@ public class MultiInstanceManagerImpl extends MultiInstanceManager
 
             Tab currentTab = tabModelSelector.getCurrentTab();
             if (currentTab != null) {
+                if (fromMenu) {
+                    RecordUserAction.record("MobileMenuMoveToOtherWindow");
+                }
                 MultiInstanceOrchestratorFactory.getInstance()
                         .moveTabsToOtherWindow(Collections.singletonList(currentTab), appSource);
             }
@@ -378,6 +381,9 @@ public class MultiInstanceManagerImpl extends MultiInstanceManager
                 } else if (targetProfile.isOffTheRecord()) {
                     targetProfile = targetProfile.getOriginalProfile();
                 }
+            }
+            if (fromMenu) {
+                RecordUserAction.record("MobileMenuNewWindow");
             }
             mMultiInstanceOrchestrator.createNewWindow(
                     mActivity,

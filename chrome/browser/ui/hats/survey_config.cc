@@ -175,11 +175,6 @@ std::vector<hats::SurveyConfig> GetAllSurveyConfigs() {
                                "ContextualTasksEnableLensInContextualTasks",
                                "ContextualTasksTabAutoSuggestionChipEnabled"});
 
-  // NTP Photos module opt-out survey.
-  survey_configs.emplace_back(
-      &features::kHappinessTrackingSurveysForNtpPhotosOptOut,
-      kHatsSurveyTriggerNtpPhotosModuleOptOut);
-
   // Trust & Safety Sentiment surveys.
   survey_configs.emplace_back(
       &features::kTrustSafetySentimentSurvey,
@@ -762,6 +757,13 @@ std::vector<hats::SurveyConfig> GetAllSurveyConfigs() {
       &metrics::kHappinessTrackingSurveysForFocusModeJourney,
       metrics::kHatsSurveyTriggerFocusModeJourney,
       /*presupplied_trigger_id=*/"3yyNn5c7t0ugnJ3q1cK0YPkmCCXa",
+      /*product_specific_bits_data_fields=*/std::vector<std::string>{},
+      /*product_specific_string_data_fields=*/cuj_string_psd_fields);
+
+  survey_configs.emplace_back(
+      &metrics::kHappinessTrackingSurveysForPickUpJourney,
+      metrics::kHatsSurveyTriggerPickUpJourney,
+      /*presupplied_trigger_id=*/"tVsCZ2mLS0ugnJ3q1cK0RT87iGKb",
       /*product_specific_bits_data_fields=*/std::vector<std::string>{},
       /*product_specific_string_data_fields=*/cuj_string_psd_fields);
 

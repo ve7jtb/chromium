@@ -281,7 +281,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Login.SessionExitType" enum="LoginSessionExitType"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>iby@chromium.org</owner>
   <summary>
     Tracks whether a ChromeOS user was logged out because Chrome repeatedly
@@ -312,19 +312,6 @@ chromium-metrics-reviews@google.com.
   <owner>antrim@chromium.org</owner>
   <owner>cros-lurs@google.com</owner>
   <summary>Chrome OS login success reason.</summary>
-</histogram>
-
-<histogram name="Login.SwitchToFeatureFlagMappingStatus"
-    enum="LoginFeatureFlagMappingStatus" expires_after="2022-04-10">
-  <owner>hidehiko@chromium.org</owner>
-  <owner>junis@google.com</owner>
-  <summary>
-    Tracks whether switches were mapped to feature flags in session_manager for
-    compatibility. session_manager does this and emits UMA samples when
-    encountering old device settings files that still contain feature
-    configuration in command line switch representation. This data will inform
-    the decision when to remove this compatibility code.
-  </summary>
 </histogram>
 
 <histogram name="Login.TokenCheckResponseTime" units="ms"

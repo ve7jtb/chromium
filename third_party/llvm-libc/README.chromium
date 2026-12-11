@@ -1,7 +1,7 @@
 Name: llvm-libc
 URL: https://libc.llvm.org/
 Version: N/A
-Revision: d41b6c52f62d4b2b5046e03fc5b4fa6cb9a34428
+Revision: 754f144b16c5952b51d95028f8e105e2cbfbc636
 Update Mechanism: Autoroll
 License: Apache-with-LLVM-Exception, NCSA
 License File: src/LICENSE.TXT

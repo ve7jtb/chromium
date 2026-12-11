@@ -280,9 +280,8 @@ ScrollJankV4FrameStageCalculator::CreateScrollUpdatesStageForScrollId(
   bool had_real_input = false;
   base::TimeTicks first_real_input_generation_ts = base::TimeTicks::Max();
   base::TimeTicks last_real_input_generation_ts = base::TimeTicks::Min();
-  bool has_real_inertial_input = false;
   float total_real_raw_delta_pixels = 0;
-  float max_abs_real_inertial_raw_delta_pixels = 0;
+  std::optional<float> max_abs_real_inertial_raw_delta_pixels = std::nullopt;
   std::optional<EventMetrics::TraceId> first_real_input_trace_id = std::nullopt;
 
   // Synthetic scroll updates.
@@ -325,9 +324,8 @@ ScrollJankV4FrameStageCalculator::CreateScrollUpdatesStageForScrollId(
         first_real_input_trace_id = scroll_update->trace_id();
       }
       if (is_inertial) {
-        has_real_inertial_input = true;
         max_abs_real_inertial_raw_delta_pixels =
-            std::max(max_abs_real_inertial_raw_delta_pixels,
+            std::max(max_abs_real_inertial_raw_delta_pixels.value_or(0.0f),
                      std::abs(scroll_update->delta()));
       }
     }
@@ -336,15 +334,13 @@ ScrollJankV4FrameStageCalculator::CreateScrollUpdatesStageForScrollId(
   CHECK(had_real_input || had_synthetic_input);
   std::optional<ScrollJankV4Frame::Stage::ScrollUpdates::Real> real_updates =
       had_real_input
-          ? std::make_optional(ScrollJankV4Frame::Stage::ScrollUpdates::Real{
-                .first_input_generation_ts = first_real_input_generation_ts,
-                .last_input_generation_ts = last_real_input_generation_ts,
-                .has_inertial_input = has_real_inertial_input,
-                .total_raw_delta_pixels = total_real_raw_delta_pixels,
-                .max_abs_inertial_raw_delta_pixels =
-                    max_abs_real_inertial_raw_delta_pixels,
-                .first_input_trace_id = first_real_input_trace_id,
-            })
+          ? std::make_optional(ScrollJankV4Frame::Stage::ScrollUpdates::Real(
+                /*first_input_generation_ts=*/first_real_input_generation_ts,
+                /*last_input_generation_ts=*/last_real_input_generation_ts,
+                /*total_raw_delta_pixels=*/total_real_raw_delta_pixels,
+                /*max_abs_inertial_raw_delta_pixels=*/
+                max_abs_real_inertial_raw_delta_pixels,
+                /*first_input_trace_id=*/first_real_input_trace_id))
           : std::nullopt;
   std::optional<ScrollJankV4Frame::Stage::ScrollUpdates::Synthetic>
       synthetic_updates =

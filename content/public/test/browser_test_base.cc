@@ -552,6 +552,12 @@ void BrowserTestBase::SetUp() {
   // interference. This GPU process is launched 120 seconds after chrome starts.
   command_line->AppendSwitch(switches::kDisableGpuProcessForDX12InfoCollection);
 
+  // Disable the on-disk GPU shader cache by default to avoid per-test disk I/O
+  // against ephemeral user data directories.
+  if (!enable_gpu_shader_disk_cache_) {
+    command_line->AppendSwitch(switches::kDisableGpuShaderDiskCache);
+  }
+
   // Disable activation of accessibility from interactions with the platform's
   // accessibility integration since it leads to flaky tests.
   command_line->AppendSwitch(
@@ -677,10 +683,10 @@ void BrowserTestBase::SetUp() {
     ui::RegisterPathProvider();
 
     delegate->PreSandboxStartup();
-    delegate->SandboxInitialized("");
 
     const ContentMainDelegate::InvokedInBrowserProcess invoked_in_browser{
         .is_running_test = true};
+    delegate->SandboxInitialized(invoked_in_browser);
     DCHECK(!field_trial_list_);
     if (delegate->ShouldCreateFeatureList(invoked_in_browser))
       field_trial_list_ = SetUpFieldTrialsAndFeatureList();
@@ -813,6 +819,7 @@ void BrowserTestBase::SetUp() {
     base::ScopedAllowBaseSyncPrimitivesForTesting allow_wait;
     // Shutting these down will block the thread.
     ShutDownNetworkService();
+    StopNetworkServiceDedicatedThread();
     ipc_support.reset();
   }
 
@@ -1067,8 +1074,7 @@ void BrowserTestBase::ProxyRunTestOnMainThreadLoop() {
   }
   if (get_ghost_count() > 0u) {
     base::RepeatingTimer pump_timer;
-    pump_timer.Start(FROM_HERE, TestTimeouts::tiny_timeout(),
-                     base::DoNothing());
+    pump_timer.Start(FROM_HERE, base::Milliseconds(10), base::DoNothing());
     EXPECT_TRUE(base::test::RunUntil([&] { return get_ghost_count() == 0u; }))
         << "Timed out waiting for Windows accessibility test teardown; "
         << get_ghost_count()
@@ -1165,6 +1171,11 @@ void BrowserTestBase::PostTaskToInProcessRendererAndWait(
 void BrowserTestBase::EnablePixelOutput(float force_device_scale_factor) {
   enable_pixel_output_ = true;
   force_device_scale_factor_ = force_device_scale_factor;
+}
+
+void BrowserTestBase::EnableGpuShaderDiskCache() {
+  CHECK(!set_up_called_);
+  enable_gpu_shader_disk_cache_ = true;
 }
 
 void BrowserTestBase::SetUseFakeMediaStreamDevices(

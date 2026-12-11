@@ -77,7 +77,6 @@
 <translation id="1217294226280635614">Widok dzielony</translation>
 <translation id="1218730690561976633">Włącz lub wyłącz weryfikację użytkownika w ulepszonym autouzupełnianiu</translation>
 <translation id="1219674500290482172">Nie można połączyć się z internetem.</translation>
-<translation id="1223498995510244364">Streść</translation>
 <translation id="1227113644794103810">Nieaktywne karty</translation>
 <translation id="1231733316453485619">Włączyć synchronizację?</translation>
 <translation id="1238794841176717085">Udostępnij tę stronę</translation>
@@ -183,7 +182,6 @@
 <translation id="1513858653616922153">Usuń hasło</translation>
 <translation id="1517166097004694782">Ukryj opcję „Kontynuuj na tej karcie”</translation>
 <translation id="1520027731907768768">Otrzymuj alerty o obniżkach cen produktów, które śledzisz.</translation>
-<translation id="1521366073263497277">Otwórz siatkę kart</translation>
 <translation id="1523567067736644845">Odblokuj, aby pokazać hasło</translation>
 <translation id="1524563461097350801">Nie, dziękuję</translation>
 <translation id="1531038290222364269">Pokaż karty</translation>
@@ -202,6 +200,7 @@
 <translation id="1558391695376153246">Zamknij karty incognito</translation>
 <translation id="1560153516220021659">Przycisk zwiniętego dodatkowego paska narzędzi</translation>
 <translation id="1562601408588733317">Zarządzaj znajdowaniem i wypełnianiem informacji z Gemini</translation>
+<translation id="156345786953026804">Zawartość strony i adresy URL, których Gemini używa podczas wykonywania zadania, będą udostępniane Google.</translation>
 <translation id="1565371473877914088">Nowa karta incognito</translation>
 <translation id="1567960978791353852">Pokaż Tryb czytania</translation>
 <translation id="1571780780926010134">Karty incognito</translation>
@@ -420,7 +419,6 @@
 <translation id="222798989929574238">Do wyszukiwania użyto ponad 20 zdjęć</translation>
 <translation id="2230173723195178503">Wczytano stronę internetową</translation>
 <translation id="2236949375853147973">Moja aktywność</translation>
-<translation id="2237869114829007407">Podsumuj dowolną stronę lub temat i uzyskaj najważniejsze informacje</translation>
 <translation id="2240256190924001613">Dostępny jest profil konfiguracji</translation>
 <translation id="2245007488813216650">Tłumaczę…</translation>
 <translation id="2246445006133863463">Dzięki temu możesz rozmawiać z Gemini głosowo</translation>
@@ -441,7 +439,6 @@
 <translation id="2273327106802955778">Menu Więcej</translation>
 <translation id="2274179746480077483">Autouzupełnianie informacji z aplikacji takich jak Gmail i Zdjęcia. Funkcja oparta na spersonalizowanej inteligencji.</translation>
 <translation id="2287614783861766820">{count,plural, =1{Ten adres zostanie usunięty z tego urządzenia.}few{Te adresy zostaną usunięte z tego urządzenia.}many{Te adresy zostaną usunięte z tego urządzenia.}other{Te adresy zostaną usunięte z tego urządzenia.}}</translation>
-<translation id="2295236662082735391">Przytrzymaj obraz na stronie, aby zacząć go edytować w Gemini</translation>
 <translation id="2297989278479054870">Po wylogowaniu z tego urządzenia zostaną usunięte zakładki, hasła i inne ustawienia na koncie Google.</translation>
 <translation id="2299218006564889602">Przed zapisaniem w menedżerze haseł Google hasła są szyfrowane na urządzeniu.</translation>
 <translation id="2306265833370324042">Pokaż szczegóły <ph name="SEARCH_ENGINE_NAME" /></translation>
@@ -772,7 +769,6 @@
 <translation id="3378214228000661758">Tworzenie klucza dostępu dla:</translation>
 <translation id="3380352560400387991">Ta witryna próbuje otworzyć aplikację. Spowoduje to wyjście z trybu incognito.</translation>
 <translation id="3391765987934722383">Nie przegap obniżki ceny</translation>
-<translation id="3392923070107623576">Większy porządek dzięki grupom kart</translation>
 <translation id="3404232721752787413">Zapisz w Zdjęciach Google</translation>
 <translation id="3406506285180498376">Udostępnij stronę…</translation>
 <translation id="340669334496430859">Ostatnia modyfikacja</translation>
@@ -787,7 +783,6 @@
 <translation id="3441673211568148613">Zadbaj o prywatność podczas przeglądania</translation>
 <translation id="3445288400492335833"><ph name="MINUTES" /> min</translation>
 <translation id="344589138074534176">Więcej informacji o Obiektywie Google</translation>
-<translation id="3449029510150690417">Utwórz nową grupę kart, nadając jej nazwę i kolor</translation>
 <translation id="345348365500626747">Adres znaleziony</translation>
 <translation id="3453878468834191501">Gdy rozpoczynasz nowy czat, bieżąca karta jest udostępniana Gemini. <ph name="BEGIN_LINK" />Więcej informacji o AI i prywatności<ph name="END_LINK" /></translation>
 <translation id="3459644598174926977">Rozmawiaj w trybie Live z Gemini, aby zadawać pytania o stronę, przeprowadzać burzę mózgów i prowadzić dyskusje.</translation>
@@ -847,6 +842,7 @@
 <translation id="3610866916973186448">Tak, usuń</translation>
 <translation id="3616161326314492065">Rób zdjęcia i udostępniaj je Gemini, aby tworzyć i remiksować obrazy.</translation>
 <translation id="3622175633937495219">Historia wyszukiwania (liczba wyników: <ph name="COUNT" />)</translation>
+<translation id="3622367523017909177">Gemini potrzebuje Twojej pomocy w tym kroku</translation>
 <translation id="3625008969091706597">Aby wrócić, możesz przesunąć palcem po krawędzi.</translation>
 <translation id="362709345066740529">Tutaj możesz dostosować karty, kanał i inne elementy</translation>
 <translation id="3630104167004786843">Nie otrzymuj powiadomień</translation>
@@ -950,7 +946,6 @@
 <translation id="395377504920307820">Używaj bez konta</translation>
 <translation id="3955740319737378355">Gotowe</translation>
 <translation id="3955822496205734389">Masz słabe hasła.</translation>
-<translation id="3957016963627617921">Odkryj więcej możliwości dzięki Gemini w Chrome</translation>
 <translation id="3957737662589242353"><ph name="NAME" />, <ph name="EMAIL" />, subskrypcja Google.</translation>
 <translation id="3958312024468322930">Przeciągnij ją do Docka u dołu ekranu głównego</translation>
 <translation id="3962326069546168954">Zapisz</translation>
@@ -1005,7 +1000,6 @@
 <translation id="4154753961803534698">Wyszukaj przy użyciu aparatu</translation>
 <translation id="4158491215857439601">Menedżer haseł</translation>
 <translation id="4159430626587776301">Wyświetlaj opinie o ostatnio przeglądanych produktach</translation>
-<translation id="4161488339191275792">Twórz grupy kart, aby porządkować otwarte karty</translation>
 <translation id="4163699139741158298">{count,plural, =1{Zakładka została zapisana w folderze „{title}” tylko na tym urządzeniu.}few{{count} zakładki zostały zapisane w folderze „{title}” tylko na tym urządzeniu.}many{{count} zakładek zostało zapisanych w folderze „{title}” tylko na tym urządzeniu.}other{{count} zakładki zostało zapisane w folderze „{title}” tylko na tym urządzeniu.}}</translation>
 <translation id="4164514562270305824">Automatycznie usuwaj pobrane pliki</translation>
 <translation id="4165986682804962316">Ustawienia witryn</translation>
@@ -1016,6 +1010,7 @@
 <translation id="417273154673973994">{count,plural, =1{Zamknięto i zapisano 1 grupę kart}few{Zamknięto i zapisano {count} grupy kart}many{Zamknięto i zapisano {count} grup kart}other{Zamknięto i zapisano {count} grupy kart}}</translation>
 <translation id="4180726336228139707">Tylko na tym urządzeniu</translation>
 <translation id="4181841719683918333">Języki</translation>
+<translation id="4182186201916145900">Jeśli zamkniesz tę kartę, zadanie zostanie zakończone. Jeśli nie chcesz, aby zadanie zostało zakończone, gdy odwiedzasz inne witryny, otwórz nową kartę.</translation>
 <translation id="4183350924949589798">Więcej ustawień bezpieczeństwa?</translation>
 <translation id="4184063163998877398">{count,plural, =1{{count} słabe hasło}few{{count} słabe hasła}many{{count} słabych haseł}other{{count} słabego hasła}}</translation>
 <translation id="4196758674971560031">Grupy kart, które tworzysz, są zapisywane w sekcji grup kart i aktualizowane na wszystkich Twoich urządzeniach.</translation>
@@ -1558,7 +1553,6 @@ Funkcja Handoff musi być też włączona w sekcji Ogólne w Ustawieniach, a urz
 <translation id="5859715514067755465">Dalej</translation>
 <translation id="5860491529813859533">Włącz</translation>
 <translation id="5868644772996939262">Autouzupełnianie haseł i kluczy dostępu</translation>
-<translation id="5873179562631407582">Naciśnij i przytrzymaj dowolne otwarte karty</translation>
 <translation id="5887400589839399685">Zapisano kartę</translation>
 <translation id="5888889603768021126">Zalogowano za pomocą</translation>
 <translation id="5889333064153755823">Usuń dane przeglądania</translation>
@@ -1614,7 +1608,6 @@ Funkcja Handoff musi być też włączona w sekcji Ogólne w Ustawieniach, a urz
 <translation id="6052269326659653305">Przełącz profil</translation>
 <translation id="605721222689873409">RR</translation>
 <translation id="6059830886158432458">Tutaj możesz zarządzać wyświetlanymi wiadomościami i aktywnością</translation>
-<translation id="6063802271331271857">Zremiksuj obraz</translation>
 <translation id="6066301408025741299">Kliknij, by anulować.</translation>
 <translation id="6074656473835429958">Otrzymuj powiadomienia</translation>
 <translation id="607620096698446287">Nie udało się przesłać pliku <ph name="FILENAME" /> (<ph name="FILESIZE" />)</translation>
@@ -1630,7 +1623,6 @@ Funkcja Handoff musi być też włączona w sekcji Ogólne w Ustawieniach, a urz
 <translation id="6099466082815574659">Ten iPad jest skonfigurowany dla dziecka</translation>
 <translation id="6100617279104942061">Zalogowano jako <ph name="USER_EMAIL" />. Otwiera ustawienia.</translation>
 <translation id="6100676328067737810">Twoje dane zostaną zapisane na koncie Google <ph name="USER_EMAIL" /></translation>
-<translation id="610083648014322104">Otrzymuj trafne odpowiedzi na podstawie treści strony, którą przeglądasz</translation>
 <translation id="6103540626693881831">Szyfrowanie na urządzeniu</translation>
 <translation id="611361228753138223">Witryny, które ostatnio odwiedziłeś(-aś) na tym urządzeniu</translation>
 <translation id="611705554202268369">Przytrzymaj, aby dodać do grupy kart</translation>
@@ -1660,7 +1652,6 @@ Funkcja Handoff musi być też włączona w sekcji Ogólne w Ustawieniach, a urz
 <translation id="6187302354554850004">Ostatnia synchronizacja: <ph name="LAST_USED_TIME" /></translation>
 <translation id="6188737759358894319">Utworzono <ph name="DATE" /></translation>
 <translation id="6189413832092199491">Nieprzeczytane</translation>
-<translation id="6192388920090306326">Podróż do Tokio</translation>
 <translation id="6193448654517602979">Wybierz karty</translation>
 <translation id="6196207969502475924">Wyszukiwanie głosowe</translation>
 <translation id="6198252989419008588">Zmień kod PIN</translation>
@@ -1881,7 +1872,6 @@ Funkcja Handoff musi być też włączona w sekcji Ogólne w Ustawieniach, a urz
 <translation id="6782311720357312958">Zapytaj Google</translation>
 <translation id="6782531425936234573">Eksportuj dane</translation>
 <translation id="6789665473250283877">Usuń <ph name="TOOL_NAME" /></translation>
-<translation id="6791425686608802741">Kliknij „Dodaj kartę do nowej grupy”</translation>
 <translation id="6794476726485507147">Wybierz datę i godzinę, o której chcesz otrzymać przypomnienie, aby powrócić tę stronę</translation>
 <translation id="6797543908718012274">Włącz Tryb czytania</translation>
 <translation id="6806550742467879742">Narzędzia strony</translation>
@@ -1949,7 +1939,6 @@ Aby kontynuować na komputerze, przełącz się na <ph name="OTHER_EMAIL" />. B�
 <translation id="6979737339423435258">Od początku</translation>
 <translation id="6980507581230208647">Motyw różowy</translation>
 <translation id="6983306615164277634">Możesz też kliknąć i przytrzymać pasek adresu, aby zmienić jego pozycję.</translation>
-<translation id="6989636517316575338">Zadawaj pytania dotyczące dowolnej strony</translation>
 <translation id="6990519590575500580">FaceTime</translation>
 <translation id="6998236305642926573">Wszystkie zadania</translation>
 <translation id="7004032350256606903">Twoja organizacja wymaga przeglądania prywatnego.
@@ -2068,6 +2057,7 @@ Możesz to wznowić w dowolnym momencie.</translation>
 <translation id="741204030948306876">Tak</translation>
 <translation id="7419565702166471774">Zawsze używaj bezpiecznych połączeń</translation>
 <translation id="7423098979219808738">Najpierw zapytaj</translation>
+<translation id="7424722281312397605">Zakończ to zadanie</translation>
 <translation id="7425053386765766120">Dodaj formę płatności…</translation>
 <translation id="7425346204213733349">Zmiany w zakładkach, historii, hasłach i innych ustawieniach nie będą już synchronizowane z kontem Google. Twoje obecne dane będą jednak nadal na nim przechowywane.</translation>
 <translation id="742664698522525515">Zachować grupę?</translation>
@@ -2120,7 +2110,6 @@ Możesz to wznowić w dowolnym momencie.</translation>
 <translation id="754655535278952384">Sprawdzono <ph name="TIME" /></translation>
 <translation id="7554645225856321710">Zamknij wszystko</translation>
 <translation id="7557508262441527045">Wylogowano</translation>
-<translation id="7561196759112975576">Zawsze</translation>
 <translation id="7561982940498449837">Zamknij menu</translation>
 <translation id="7562347727679121642">Dodaj obraz do wyszukiwania</translation>
 <translation id="7566349809380613217">Otwórz: <ph name="GROUP_TITLE" />, udostępniona grupa <ph name="NUMBER_OF_TABS" />, <ph name="CREATION_TEXT" /></translation>
@@ -2207,7 +2196,6 @@ Możesz to wznowić w dowolnym momencie.</translation>
 <translation id="7812377703891978671">Aby uzyskać dostęp do całej historii przeglądania, wybierz <ph name="HISTORY_BUTTON_ACCESSIBILITY_LABEL" />.</translation>
 <translation id="78146569776629510">Pobrane</translation>
 <translation id="7815852444315004084">Na razie ukryj</translation>
-<translation id="7825973332242257878">Grupy kart</translation>
 <translation id="7828344837949522075">Pokaż sugestię</translation>
 <translation id="7839994177130598711">Członkowie grupy rodzinnej mogą teraz korzystać z Twojej nazwy użytkownika i Twojego hasła podczas logowania się na stronie <ph name="BEGIN_BOLD" /><ph name="WEBSITE" /><ph name="END_BOLD" /> za pomocą Menedżera haseł Google.</translation>
 <translation id="7841180087127694526">Wyszukaj skopiowany tekst</translation>
@@ -2641,7 +2629,6 @@ Możesz to wznowić w dowolnym momencie.</translation>
 <translation id="9090979472668095374">Odpowiadaj głosowo</translation>
 <translation id="9094033019050270033">Aktualizuj hasło</translation>
 <translation id="9098541895599151034">Usunąć hasła (<ph name="NUMBER_OF_ACCOUNTS" />)?</translation>
-<translation id="909874878420399003">Automatyczne przesyłanie</translation>
 <translation id="9099233023029360602">Za każdym razem pytaj, którego konta używać</translation>
 <translation id="9099821309562615674">Zadbaj o to, aby tłumaczony tekst był wyraźny i mieścił się w kadrze.</translation>
 <translation id="9100610230175265781">Wymagane jest hasło wielowyrazowe</translation>
@@ -2660,7 +2647,6 @@ Możesz to wznowić w dowolnym momencie.</translation>
 <translation id="9144230693397287797">Otrzymuj powiadomienia o przypomnieniach, które ustawiasz, i kartach z innych urządzeń</translation>
 <translation id="914781932147356857">Oznacz wszystko…</translation>
 <translation id="9148126808321036104">Zaloguj się ponownie</translation>
-<translation id="914964947703922647">Sprawdź zadanie</translation>
 <translation id="9149866541089851383">Edytuj...</translation>
 <translation id="9152637745605628097">Wybierz motyw lub kolor albo prześlij obraz</translation>
 <translation id="9153159728062222866">Pomiń kopiowanie i wklejanie</translation>
@@ -2711,6 +2697,7 @@ Możesz to wznowić w dowolnym momencie.</translation>
 <translation id="973788791897303708">Ta grupa kart jest pełna</translation>
 <translation id="981498610235328462">Twoja organizacja pozwala logować się tylko na określone konta. Niedozwolone konta zostały ukryte.</translation>
 <translation id="984275831282074731">Formy płatności</translation>
+<translation id="98469283110283864">Zamknąć kartę i zakończyć zadanie?</translation>
 <translation id="985379595344853742">Zamknij wszystkie karty incognito</translation>
 <translation id="988141524645182168">Inne urządzenia</translation>
 <translation id="994184244350700431">W Portfelu Google na koncie <ph name="USER_EMAIL" /></translation>

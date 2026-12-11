@@ -9,15 +9,16 @@
 
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/notreached.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/values.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/glic/public/glic_keyed_service.h"
 #include "chrome/browser/glic/public/glic_keyed_service_factory.h"
-#include "chrome/browser/glic/public/glic_provider_spec.h"
 #include "chrome/browser/pdf/pdf_pref_names.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/pdf/edit_pdf_cuj_controller.h"
 #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
 #include "chrome/common/extensions/api/pdf_viewer_private.h"
 #include "chrome/common/pref_names.h"
@@ -28,6 +29,7 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
+#include "content/public/browser/web_contents.h"
 #include "extensions/browser/api/constants.h"
 #include "extensions/browser/guest_view/mime_handler_view/mime_handler_view_guest.h"
 #include "extensions/browser/mime_handler/mime_handler_stream_manager.h"
@@ -64,6 +66,9 @@ namespace SetPdfPluginAttributes =
     api::pdf_viewer_private::SetPdfPluginAttributes;
 
 namespace SetPdfDocumentTitle = api::pdf_viewer_private::SetPdfDocumentTitle;
+
+namespace ReportEditPdfCujEvent =
+    api::pdf_viewer_private::ReportEditPdfCujEvent;
 
 // Check if the current URL is allowed based on a list of allowlisted domains.
 bool IsUrlAllowedToEmbedLocalFiles(const GURL& current_url,
@@ -351,32 +356,18 @@ ExtensionFunction::ResponseAction PdfViewerPrivateGlicSummarizeFunction::Run() {
           contents->GetBrowserContext());
   CHECK(glic_service);
 
-  int arm =
-      glic::GetGlicProviderSpec(profile).GetPdfSummarizeFeatureParams().arm;
-  bool has_consented = glic::GlicEnabling::HasConsentedForProfile(
-      Profile::FromBrowserContext(contents->GetBrowserContext()));
-
   glic::GlicInvokeOptions options(
       glic::Target(*tab_interface, glic::NewConversation()),
       glic::mojom::InvocationSource::kPdfSummarizeButton);
   options.prompts.push_back(
       l10n_util::GetStringUTF8(IDS_PDF_GLIC_SUMMARIZE_PROMPT));
 
-  if (has_consented) {
-    glic_service->InvokeWithAutoSubmit(
-        glic::InvokeWithAutoSubmitPasskeyProvider::GetPassKey(),
-        std::move(options));
-  } else {
-    if (arm == 3) {
-      options.fre_override = glic::mojom::FreOverride::kTrustFirstInline;
-      glic_service->InvokeWithAutoSubmit(
-          glic::InvokeWithAutoSubmitPasskeyProvider::GetPassKey(),
-          std::move(options));
-    } else {
-      options.fre_override = glic::mojom::FreOverride::kTrustFirstText;
-      glic_service->Invoke(std::move(options));
-    }
+  if (!glic::GlicEnabling::HasConsentedForProfile(profile)) {
+    options.fre_override = glic::mojom::FreOverride::kTrustFirstInline;
   }
+  glic_service->InvokeWithAutoSubmit(
+      glic::InvokeWithAutoSubmitPasskeyProvider::GetPassKey(),
+      std::move(options));
 
   if (auto* user_education =
           BrowserUserEducationInterface::MaybeGetForWebContentsInTab(
@@ -387,6 +378,61 @@ ExtensionFunction::ResponseAction PdfViewerPrivateGlicSummarizeFunction::Run() {
   }
 
   success = true;
+  return RespondNow(NoArguments());
+}
+
+PdfViewerPrivateReportEditPdfCujEventFunction::
+    PdfViewerPrivateReportEditPdfCujEventFunction() = default;
+
+PdfViewerPrivateReportEditPdfCujEventFunction::
+    ~PdfViewerPrivateReportEditPdfCujEventFunction() = default;
+
+ExtensionFunction::ResponseAction
+PdfViewerPrivateReportEditPdfCujEventFunction::Run() {
+  std::optional<ReportEditPdfCujEvent::Params> params =
+      ReportEditPdfCujEvent::Params::Create(args());
+  EXTENSION_FUNCTION_VALIDATE(params);
+
+  content::RenderFrameHost* const rfh = render_frame_host();
+  if (!rfh) {
+    return RespondNow(NoArguments());
+  }
+  base::WeakPtr<StreamContainer> stream = GetStreamContainer(rfh);
+  // Silently ignore embedded PDFs, legacy GuestView (!IsOopifPdfEnabled()),
+  // and teardown races; callers fire-and-forget.
+  if (!stream || stream->embedded()) {
+    return RespondNow(NoArguments());
+  }
+
+  content::WebContents* const wc =
+      content::WebContents::FromRenderFrameHost(rfh);
+  switch (params->event) {
+    case api::pdf_viewer_private::EditPdfCujEvent::kEnteredDrawMode:
+      pdf::EditPdfCujController::OnEnteredAnnotationMode(
+          wc, pdf::EditPdfCujController::EntryMode::kDraw);
+      break;
+    case api::pdf_viewer_private::EditPdfCujEvent::kEnteredTextMode:
+      pdf::EditPdfCujController::OnEnteredAnnotationMode(
+          wc, pdf::EditPdfCujController::EntryMode::kText);
+      break;
+    case api::pdf_viewer_private::EditPdfCujEvent::kExitedAnnotationMode:
+      pdf::EditPdfCujController::OnExitedAnnotationMode(wc);
+      break;
+    case api::pdf_viewer_private::EditPdfCujEvent::kMarkedDirty:
+      pdf::EditPdfCujController::OnDirtyStateChanged(wc, true);
+      break;
+    case api::pdf_viewer_private::EditPdfCujEvent::kMarkedClean:
+      pdf::EditPdfCujController::OnDirtyStateChanged(wc, false);
+      break;
+    case api::pdf_viewer_private::EditPdfCujEvent::kEditedSaveSucceeded:
+      pdf::EditPdfCujController::OnEditedSaveSucceeded(wc);
+      break;
+    case api::pdf_viewer_private::EditPdfCujEvent::kSaveOriginalClicked:
+      pdf::EditPdfCujController::OnSaveOriginalClicked(wc);
+      break;
+    case api::pdf_viewer_private::EditPdfCujEvent::kNone:
+      NOTREACHED();
+  }
   return RespondNow(NoArguments());
 }
 

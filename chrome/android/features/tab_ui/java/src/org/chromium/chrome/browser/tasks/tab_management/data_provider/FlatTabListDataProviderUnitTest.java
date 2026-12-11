@@ -7,6 +7,7 @@ package org.chromium.chrome.browser.tasks.tab_management.data_provider;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -40,6 +41,7 @@ import org.chromium.chrome.browser.tabmodel.TabGroupObserver;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelObserver;
 import org.chromium.chrome.browser.tasks.tab_management.data_provider.TabListDataObserver.PayloadType;
+import org.chromium.components.tab_groups.TabGroupColorId;
 import org.chromium.components.tab_groups.TabGroupId;
 
 import java.util.Comparator;
@@ -105,6 +107,8 @@ public class FlatTabListDataProviderUnitTest extends TabListDataProviderTestBase
         mProvider.requestDataReset();
 
         assertResetWithItems();
+        assertFalse(mProvider.isIncognitoBranded());
+        assertNull(mProvider.getProfile());
     }
 
     @Test
@@ -965,6 +969,36 @@ public class FlatTabListDataProviderUnitTest extends TabListDataProviderTestBase
     }
 
     @Test
+    public void testMultipleModels_IncognitoModels_IsIncognitoBrandedAndGetProfile() {
+        // The first is like an incognito model before its first tab: no Profile yet.
+        when(mTabModel.isOffTheRecord()).thenReturn(true);
+        when(mTabModel.isIncognitoBranded()).thenReturn(true);
+        when(mOtherTabModel.isOffTheRecord()).thenReturn(true);
+        when(mOtherTabModel.isIncognitoBranded()).thenReturn(true);
+        when(mOtherTabModel.getProfile()).thenReturn(mProfile);
+        setUpSortedProvider(mTabModel, mOtherTabModel);
+
+        assertTrue(mProvider.isIncognitoBranded());
+        assertEquals(mProfile, mProvider.getProfile());
+
+        // Still answers once the provider stops observing the models.
+        mProvider.stop();
+        assertTrue(mProvider.isIncognitoBranded());
+        assertEquals(mProfile, mProvider.getProfile());
+    }
+
+    @Test
+    public void testMultipleModels_DifferentIncognitoBranding_Asserts() {
+        // Both off the record, but only one uses the incognito look (like an ephemeral Custom Tab
+        // next to an incognito tab).
+        when(mTabModel.isOffTheRecord()).thenReturn(true);
+        when(mOtherTabModel.isOffTheRecord()).thenReturn(true);
+        when(mOtherTabModel.isIncognitoBranded()).thenReturn(true);
+
+        assertThrows(AssertionError.class, () -> setUpSortedProvider(mTabModel, mOtherTabModel));
+    }
+
+    @Test
     public void testMultipleModels_DuplicateModels_Asserts() {
         List<TabModel> duplicateModels = List.of(mTabModel, mTabModel);
         mTabModelListSupplier = ObservableSuppliers.createNonNull(duplicateModels);
@@ -1040,6 +1074,29 @@ public class FlatTabListDataProviderUnitTest extends TabListDataProviderTestBase
         setUpSortedProvider(mTabModel);
 
         assertItems(item(TAB3_ID), item(TAB2_ID), item(TAB1_ID));
+    }
+
+    @Test
+    public void testComparator_SupportsReorder_OnlyWithoutComparator() {
+        FlatTabListDataProvider unsortedProvider =
+                new FlatTabListDataProvider(
+                        ObservableSuppliers.createNonNull(List.of(mTabModel)),
+                        /* highlightTabModelSupplier= */ null,
+                        /* filter= */ null,
+                        /* comparator= */ null,
+                        /* supportsMultipleModels= */ false);
+        assertTrue(unsortedProvider.supportsReorder());
+        unsortedProvider.destroy();
+
+        FlatTabListDataProvider sortedProvider =
+                new FlatTabListDataProvider(
+                        ObservableSuppliers.createNonNull(List.of(mTabModel)),
+                        /* highlightTabModelSupplier= */ null,
+                        /* filter= */ null,
+                        (a, b) -> Integer.compare(b.getId(), a.getId()),
+                        /* supportsMultipleModels= */ false);
+        assertFalse(sortedProvider.supportsReorder());
+        sortedProvider.destroy();
     }
 
     @Test
@@ -1260,6 +1317,55 @@ public class FlatTabListDataProviderUnitTest extends TabListDataProviderTestBase
         clearInvocations(mObserver);
         mTabModelObserver.restoreCompleted();
         verifyNoInteractions(mObserver);
+    }
+
+    // ============================================================================================
+    // Multiple Models: Group lookups
+    // ============================================================================================
+
+    @Test
+    public void testGetTabsInGroup_GroupInSecondModel_ReturnsItsTabs() {
+        TabGroupId groupId = TabGroupId.fromRawToken(TAB_GROUP_ID);
+        mTab3.setTabGroupId(groupId);
+        mTab4.setTabGroupId(groupId);
+        mModelTabs.add(mTab1);
+        mOtherModelTabs.addAll(List.of(mTab3, mTab4));
+        when(mOtherTabModel.getTabGroupColor(TabGroupId.fromRawToken(TAB_GROUP_ID)))
+                .thenReturn(TabGroupColorId.BLUE);
+        when(mOtherTabModel.getTabGroupTitle(groupId)).thenReturn("Work");
+        setUpSortedProvider(mTabModel, mOtherTabModel);
+
+        assertEquals(List.of(mTab3, mTab4), mProvider.getTabsInGroup(groupId));
+        assertEquals(2, mProvider.getTabCountForGroup(groupId));
+        assertEquals(TabGroupColorId.BLUE, mProvider.getTabGroupColor(groupId));
+        assertEquals("Work", mProvider.getTabGroupTitle(groupId));
+        assertSame(mOtherTabModel, mProvider.getTabModelForTabGroupId(groupId));
+    }
+
+    @Test
+    public void testGetTabsInGroup_GroupInLoadingModelOrUnknown_ReturnsEmpty() {
+        TabGroupId groupId = TabGroupId.fromRawToken(TAB_GROUP_ID);
+        TabGroupId groupId2 = TabGroupId.fromRawToken(TAB_GROUP_ID_2);
+        mTab3.setTabGroupId(groupId);
+        mModelTabs.add(mTab1);
+        mOtherModelTabs.add(mTab3);
+        when(mOtherTabModel.isTabStateInitialized()).thenReturn(false);
+        when(mOtherTabModel.getTabGroupColor(TabGroupId.fromRawToken(TAB_GROUP_ID)))
+                .thenReturn(TabGroupColorId.BLUE);
+        when(mOtherTabModel.getTabGroupTitle(groupId)).thenReturn("Work");
+        setUpSortedProvider(mTabModel, mOtherTabModel);
+
+        // The only model holding the group is still loading.
+        assertTrue(mProvider.getTabsInGroup(groupId).isEmpty());
+        assertEquals(0, mProvider.getTabCountForGroup(groupId));
+        assertEquals(TabGroupColorId.GREY, mProvider.getTabGroupColor(groupId));
+        assertEquals("", mProvider.getTabGroupTitle(groupId));
+        assertNull(mProvider.getTabModelForTabGroupId(groupId));
+        // No model holds this group.
+        assertTrue(mProvider.getTabsInGroup(groupId2).isEmpty());
+        assertEquals(0, mProvider.getTabCountForGroup(groupId2));
+        assertEquals(TabGroupColorId.GREY, mProvider.getTabGroupColor(groupId2));
+        assertEquals("", mProvider.getTabGroupTitle(groupId2));
     }
 
     // ============================================================================================

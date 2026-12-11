@@ -34,6 +34,8 @@ void ConfirmNavigationToOrigin(
 
 void ResetGemini() {}
 
+void StopGeminiResponse(NSString* conversation_id) {}
+
 void UpdatePageAttachmentState(
     GeminiPageContextAttachmentState gemini_attachment_state) {}
 
@@ -108,6 +110,8 @@ UIView* GetLiveVoiceCaptionsView() {
 void SetShouldShowSuggestionChips(bool should_show) {}
 
 void SetShouldShowInputPlate(bool should_show) {}
+
+void SetShouldShowHeader(bool should_show) {}
 
 void SetBlockQuerySubmissionWhileLoading(bool block_submission) {}
 

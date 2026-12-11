@@ -38,6 +38,8 @@
 #include "third_party/blink/renderer/core/frame/local_frame.h"
 #include "third_party/blink/renderer/core/frame/page_scale_constraints_set.h"
 #include "third_party/blink/renderer/core/frame/settings.h"
+#include "third_party/blink/renderer/core/html/forms/html_form_control_element.h"
+#include "third_party/blink/renderer/core/html/forms/text_control_element.h"
 #include "third_party/blink/renderer/core/inspector/console_message.h"
 #include "third_party/blink/renderer/core/layout/adjust_for_absolute_zoom.h"
 #include "third_party/blink/renderer/core/layout/geometry/box_strut.h"
@@ -154,6 +156,25 @@ CSSPropertyID FromTransitionPropertyId(
     return CSSPropertyID::k##id;
   switch (id) { FOR_EACH_CSS_PROPERTY(FROM_TRANSITION_PROPERTY_ID) }
   return CSSPropertyID::kInvalid;
+}
+
+// Returns true if `element` is inside a previewed form control's UA shadow
+// tree (not the host itself).
+bool IsInAutofillPreviewUAShadow(const Element& element) {
+  if (!element.IsInUserAgentShadowRoot()) {
+    return false;
+  }
+  const auto* control =
+      DynamicTo<HTMLFormControlElement>(element.OwnerShadowHost());
+  if (!control) {
+    return false;
+  }
+  if (control->IsPreviewed()) {
+    return true;
+  }
+  // Password autofill holds a suggested value while marked `kAutofilled`.
+  const auto* text_control = DynamicTo<TextControlElement>(control);
+  return text_control && !text_control->SuggestedValue().empty();
 }
 
 // Computes and returns the start offset for element's painting in horizontal or
@@ -776,8 +797,11 @@ void ViewTransitionStyleTracker::AddTransitionElementsFromCSSRecursive(
     // e.g. devtools.
     auto* relevant_tree_scope = view_transition_name->GetTreeScope();
 
+    // Exclude autofill-previewed user-agent shadow descendants; child paint
+    // layers are still visited below for slotted light-DOM elements.
     if (is_in_flat_tree_scope &&
-        IsParticipatingTreeScope(relevant_tree_scope)) {
+        IsParticipatingTreeScope(relevant_tree_scope) &&
+        !IsInAutofillPreviewUAShadow(*element)) {
       switch (view_transition_name->GetType()) {
         case StyleViewTransitionName::Type::kAuto:
           current_name = GenerateAutoName(*element, relevant_tree_scope,
@@ -1531,7 +1555,8 @@ PseudoElement* ViewTransitionStyleTracker::CreatePseudoElement(
   }
 }
 
-bool ViewTransitionStyleTracker::RunPostPrePaintSteps() {
+ViewTransitionStyleTracker::PostPrePaintResult
+ViewTransitionStyleTracker::RunPostPrePaintSteps() {
   DCHECK_GE(document_->Lifecycle().GetState(),
             DocumentLifecycle::kPrePaintClean);
   CHECK_NE(state_, State::kFinished);
@@ -1539,7 +1564,7 @@ bool ViewTransitionStyleTracker::RunPostPrePaintSteps() {
   // Abort if the originating element is not there.
   Element* scope = Scope();
   if (!scope) {
-    return false;
+    return PostPrePaintResult::kFailed;
   }
 
   const LayoutObject* layout_object = scope->GetLayoutObject();
@@ -1550,7 +1575,7 @@ bool ViewTransitionStyleTracker::RunPostPrePaintSteps() {
           : IsA<LayoutBox>(layout_object);
   if (!has_valid_layout) {
     if (is_element_scoped) {
-      return false;
+      return PostPrePaintResult::kFailed;
     }
     // If we have any view transition elements, while not having a valid layout
     // for the document element, we should abort. Target elements are only set
@@ -1559,21 +1584,21 @@ bool ViewTransitionStyleTracker::RunPostPrePaintSteps() {
     for (auto& entry : element_data_map_) {
       auto& element_data = entry.value;
       if (element_data->target_element) {
-        return false;
+        return PostPrePaintResult::kFailed;
       }
     }
-    return true;
+    return PostPrePaintResult::kClean;
   }
 
   DCHECK(scope && scope->GetLayoutObject());
   // We don't support changing device pixel ratio, because it's uncommon and
   // textures may have already been captured at a different size.
   if (device_pixel_ratio_ != DevicePixelRatioFromDocument(*document_)) {
-    return false;
+    return PostPrePaintResult::kFailed;
   }
 
   if (SnapshotRootDidChangeSize()) {
-    return false;
+    return PostPrePaintResult::kFailed;
   }
 
   // If we haven't captured the snapshot root size yet, we can't compute the
@@ -1583,7 +1608,8 @@ bool ViewTransitionStyleTracker::RunPostPrePaintSteps() {
   // (i.e. before capture has even started). If we are past the idle state but
   // don't have the size, we should abort the transition.
   if (!snapshot_root_layout_size_at_capture_.has_value()) {
-    return state_ == State::kIdle;
+    return state_ == State::kIdle ? PostPrePaintResult::kClean
+                                  : PostPrePaintResult::kFailed;
   }
 
   const int max_capture_size_in_layout = ComputeMaxCaptureSize(
@@ -1602,7 +1628,7 @@ bool ViewTransitionStyleTracker::RunPostPrePaintSteps() {
     // rather than skipping (and that would comply better with the spec).
     // Note that this can also happen for main frames, both in WebView and
     // on Android Chrome. See crbug.com/365502351
-    return false;
+    return PostPrePaintResult::kFailed;
   }
 
   bool needs_style_invalidation = false;
@@ -1614,20 +1640,26 @@ bool ViewTransitionStyleTracker::RunPostPrePaintSteps() {
     ElementData* entry = element_data_map_.at(tag);
     if (!RunPostPrePaintStepsForElement(tag, entry, max_capture_size_in_layout,
                                         needs_style_invalidation)) {
-      return false;
+      return PostPrePaintResult::kFailed;
     }
   }
 
+  bool snapshot_style_changed = false;
   if (LayoutViewTransitionRoot* snapshot_containing_block =
           document_->GetLayoutView()->GetViewTransitionRoot()) {
-    snapshot_containing_block->UpdateSnapshotStyle(*this);
+    snapshot_style_changed =
+        snapshot_containing_block->UpdateSnapshotStyle(*this);
   }
 
   if (needs_style_invalidation) {
     InvalidateStyleAndCompositing();
   }
 
-  return true;
+  if (needs_style_invalidation || snapshot_style_changed) {
+    return PostPrePaintResult::kNeedsLifecycleRepeat;
+  }
+
+  return PostPrePaintResult::kClean;
 }
 
 bool ViewTransitionStyleTracker::RemapSnapshotMatrixToNewParentSpace(
@@ -1698,6 +1730,11 @@ bool ViewTransitionStyleTracker::RunPostPrePaintStepsForElement(
   DCHECK(scope);
   auto* layout_object = element_data->target_element->GetLayoutObject();
   if (!layout_object) {
+    return false;
+  }
+
+  // End the transition if the element's form control entered autofill preview.
+  if (IsInAutofillPreviewUAShadow(*element_data->target_element)) {
     return false;
   }
 
@@ -2312,9 +2349,9 @@ void ViewTransitionStyleTracker::InvalidatePseudoStyle() {
 }
 
 void ViewTransitionStyleTracker::InvalidateStyleAndCompositing() {
-  // This is needed even if the pseudo-element tree isn't generated, since it
-  // ensures that the lifecycle reruns to apply the paint property updates
-  // below (e.g. if the root is the only participant).
+  // Invalidate style on the scope element to update the pseudo-element tree
+  // (if any) and schedule a visual update when called outside a lifecycle
+  // update (e.g., Abort() or CaptureResolved()).
   if (auto* scope = Scope()) {
     scope->SetNeedsStyleRecalc(kLocalStyleChange,
                                StyleChangeReasonForTracing::Create(

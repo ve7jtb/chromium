@@ -4,7 +4,6 @@
 
 package org.chromium.chrome.browser.bookmarks;
 
-import android.content.SharedPreferences.Editor;
 import android.text.TextUtils;
 
 import androidx.annotation.VisibleForTesting;
@@ -15,6 +14,7 @@ import org.jni_zero.CalledByNative;
 import org.jni_zero.JniType;
 import org.jni_zero.NativeMethods;
 
+import org.chromium.base.Callback;
 import org.chromium.base.ContextUtils;
 import org.chromium.base.ObserverList;
 import org.chromium.base.ThreadUtils;
@@ -24,8 +24,6 @@ import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.partnerbookmarks.PartnerBookmark.BookmarkIterator;
 import org.chromium.chrome.browser.partnerbookmarks.PartnerBookmarksShim;
-import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
-import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.components.bookmarks.BookmarkId;
 import org.chromium.components.bookmarks.BookmarkItem;
@@ -700,6 +698,35 @@ class BookmarkBridge {
     }
 
     /**
+     * Checks whether the clipboard contains bookmarks or URLs that can be pasted into the given
+     * parent folder.
+     *
+     * @param parentId The ID of the target parent folder.
+     * @param callback Invoked with {@code true} if pasting into {@code parentId} is possible.
+     */
+    public void canPasteFromClipboard(BookmarkId parentId, Callback<Boolean> callback) {
+        ThreadUtils.assertOnUiThread();
+        if (mNativeBookmarkBridge == 0 || !mIsNativeBookmarkModelLoaded) {
+            callback.onResult(false);
+            return;
+        }
+        BookmarkBridgeJni.get().canPasteFromClipboard(mNativeBookmarkBridge, parentId, callback);
+    }
+
+    /**
+     * Pastes bookmarks or URLs from the clipboard into the given parent folder at {@code index}.
+     * Passing a negative index appends at the end of {@code parentId}.
+     *
+     * @param parentId The ID of the target parent folder.
+     * @param index The insertion index within {@code parentId}, or negative to append at the end.
+     */
+    public void pasteFromClipboard(BookmarkId parentId, int index) {
+        ThreadUtils.assertOnUiThread();
+        if (mNativeBookmarkBridge == 0 || !mIsNativeBookmarkModelLoaded) return;
+        BookmarkBridgeJni.get().pasteFromClipboard(mNativeBookmarkBridge, parentId, index);
+    }
+
+    /**
      * Removes all the non-permanent bookmark nodes that are editable by the user. Observers are
      * only notified when all nodes have been removed. There is no notification for individual node
      * removals.
@@ -1090,13 +1117,9 @@ class BookmarkBridge {
         depthList.add(depth);
     }
 
-    @CalledByNative
-    @VisibleForTesting
-    public static void clearLastUsedParent() {
-        Editor editor = ChromeSharedPreferences.getInstance().getEditor();
-        editor.remove(ChromePreferenceKeys.BOOKMARKS_LAST_USED_PARENT);
-        editor.remove(ChromePreferenceKeys.BOOKMARKS_LAST_USED_URL);
-        editor.apply();
+    /** Returns the profile this bookmark model was created for. */
+    Profile getProfile() {
+        return mProfile;
     }
 
     @VisibleForTesting(otherwise = VisibleForTesting.PACKAGE_PRIVATE)
@@ -1189,6 +1212,13 @@ class BookmarkBridge {
 
         void cutToClipboard(
                 long nativeBookmarkBridge, BookmarkId bookmarkId, boolean isOffTheRecord);
+
+        void canPasteFromClipboard(
+                long nativeBookmarkBridge,
+                BookmarkId parentId,
+                @JniType("base::OnceCallback<void(bool)>") Callback<Boolean> callback);
+
+        void pasteFromClipboard(long nativeBookmarkBridge, BookmarkId parentId, int index);
 
         void removeAllUserBookmarks(long nativeBookmarkBridge);
 

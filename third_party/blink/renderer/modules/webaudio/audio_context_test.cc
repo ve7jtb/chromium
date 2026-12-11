@@ -7,9 +7,15 @@
 #include <array>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "base/check.h"
+#include "base/functional/callback.h"
+#include "base/functional/function_ref.h"
+#include "base/memory/stack_allocated.h"
 #include "base/synchronization/waitable_event.h"
+#include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
@@ -36,16 +42,19 @@
 #include "third_party/blink/renderer/bindings/core/v8/serialization/serialized_script_value.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_testing.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_dom_exception.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_initializer.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_worklet_options.h"
 #include "third_party/blink/renderer/bindings/core/v8/worker_or_worklet_script_controller.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_audio_sink_options.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_union_audiocontextlatencycategory_double.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_union_audiocontextrendersizecategory_unsignedlong.h"
+#include "third_party/blink/renderer/bindings/modules/v8/v8_union_audiosinkoptions_string.h"
 #include "third_party/blink/renderer/core/core_initializer.h"
 #include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/dom/dom_high_res_time_stamp.h"
 #include "third_party/blink/renderer/core/dom/events/native_event_listener.h"
 #include "third_party/blink/renderer/core/event_type_names.h"
+#include "third_party/blink/renderer/core/execution_context/security_context.h"
 #include "third_party/blink/renderer/core/frame/frame_test_helpers.h"
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
 #include "third_party/blink/renderer/core/frame/local_frame.h"
@@ -87,8 +96,14 @@
 #include "third_party/blink/renderer/platform/testing/scoped_mocked_url.h"
 #include "third_party/blink/renderer/platform/testing/testing_platform_support.h"
 #include "third_party/blink/renderer/platform/testing/unit_test_helpers.h"
+#include "third_party/blink/renderer/platform/weborigin/security_origin.h"
 #include "third_party/blink/renderer/platform/wtf/cross_thread_functional.h"
 #include "third_party/blink/renderer/platform/wtf/text/strcat.h"
+#include "third_party/blink/renderer/platform/wtf/text/string_view.h"
+#include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
+#include "v8/include/v8-isolate.h"
+#include "v8/include/v8-local-handle.h"
+#include "v8/include/v8-promise.h"
 
 namespace blink {
 
@@ -473,6 +488,48 @@ void RecordWhenSettled(ScriptState* script_state,
                MakeGarbageCollected<RecordRejection>(log, name));
 }
 
+v8::Local<v8::Promise> SetSinkIdPromise(AudioContext* context,
+                                        ScriptState* script_state,
+                                        const StringView& sink_id) {
+  return context
+      ->setSinkId(script_state,
+                  MakeGarbageCollected<V8UnionAudioSinkOptionsOrString>(
+                      sink_id.ToString()),
+                  ASSERT_NO_EXCEPTION)
+      .V8Promise();
+}
+
+// Runs `callback` once on the first promise rejected without a handler.
+class ScopedPromiseRejectCallback {
+  STACK_ALLOCATED();
+
+ public:
+  ScopedPromiseRejectCallback(v8::Isolate* isolate, base::OnceClosure callback)
+      : isolate_(isolate), callback_(std::move(callback)) {
+    CHECK(!current_);
+    current_ = this;
+    isolate_->SetPromiseRejectCallback(&OnPromiseReject);
+  }
+  ~ScopedPromiseRejectCallback() {
+    isolate_->SetPromiseRejectCallback(
+        &V8Initializer::PromiseRejectHandlerInMainThread);
+    current_ = nullptr;
+  }
+
+ private:
+  static void OnPromiseReject(v8::PromiseRejectMessage message) {
+    ScopedPromiseRejectCallback* self = current_;
+    if (self && message.GetEvent() == v8::kPromiseRejectWithNoHandler) {
+      current_ = nullptr;
+      std::move(self->callback_).Run();
+    }
+  }
+
+  v8::Isolate* const isolate_;
+  base::OnceClosure callback_;
+  static inline ScopedPromiseRejectCallback* current_ = nullptr;
+};
+
 }  // namespace
 
 class AudioContextTest : public PageTestBase {
@@ -614,6 +671,48 @@ class AudioContextTest : public PageTestBase {
         network::mojom::PermissionsPolicyFeature::
             kMediaPlaybackWhileNotVisible));
     ASSERT_FALSE(GetFrame().IsHiddenForMediaPlayback().has_value());
+  }
+
+  // Defers two resume() calls, runs `trigger`, and runs `on_reject` on the
+  // first rejection. Expects both promises to be rejected in call order.
+  void RejectDeferredResume(base::FunctionRef<void(AudioContext*)> trigger,
+                            base::FunctionRef<void(AudioContext*)> on_reject) {
+    ASSERT_NO_FATAL_FAILURE(DisableMediaPlaybackWhileNotVisible());
+    ScriptState* script_state = ToScriptStateForMainWorld(&GetFrame());
+    ScriptState::Scope scope(script_state);
+    auto* context = AudioContext::Create(GetFrame().DomWindow(),
+                                         AudioContextOptions::Create(),
+                                         ASSERT_NO_EXCEPTION);
+    ExpectContextBecomesRunningAsync(context);
+    v8::Local<v8::Promise> first =
+        context->resumeContext(script_state, ASSERT_NO_EXCEPTION).V8Promise();
+    v8::Local<v8::Promise> second =
+        context->resumeContext(script_state, ASSERT_NO_EXCEPTION).V8Promise();
+    ASSERT_EQ(first->State(), v8::Promise::kPending);
+    ASSERT_EQ(second->State(), v8::Promise::kPending);
+    bool on_reject_called = false;
+    {
+      ScopedPromiseRejectCallback scoped(
+          script_state->GetIsolate(), base::BindLambdaForTesting([&] {
+            EXPECT_EQ(second->State(), v8::Promise::kPending);
+            on_reject_called = true;
+            on_reject(context);
+          }));
+      trigger(context);
+    }
+    EXPECT_TRUE(on_reject_called);
+    EXPECT_EQ(first->State(), v8::Promise::kRejected);
+    EXPECT_EQ(second->State(), v8::Promise::kRejected);
+  }
+
+  AudioContext* CreateAudioContextWithSecurityOrigin() {
+    LocalDOMWindow* window = GetFrame().DomWindow();
+    SecurityContext& security_context = window->GetSecurityContext();
+    security_context.SetSecurityOriginForTesting(nullptr);
+    security_context.SetSecurityOrigin(
+        SecurityOrigin::CreateFromString(kSecurityOrigin));
+    return AudioContext::Create(window, AudioContextOptions::Create(),
+                                ASSERT_NO_EXCEPTION);
   }
 
   struct CallSettlementsTestCase {
@@ -4548,6 +4647,31 @@ TEST_F(AudioContextTest, DeferredResumeSettlesBeforeLaterSuspend) {
   EXPECT_EQ(audio_context->PendingPromiseResolverCountForTesting(), 0u);
 }
 
+// Deferred resume() promises are rejected when the frame becomes hidden.
+TEST_F(AudioContextTest, DeferredResumeRejectedWhenFrameHidden) {
+  ScriptState* script_state = ToScriptStateForMainWorld(&GetFrame());
+  RejectDeferredResume(
+      [&](AudioContext* context) {
+        GetFrame().OnFrameVisibilityChangedForMediaPlayback(/*is_hidden=*/true);
+        EXPECT_EQ(context->ContextState(), V8AudioContextState::Enum::kClosed);
+      },
+      [&](AudioContext* context) {
+        context->closeContext(script_state, ASSERT_NO_EXCEPTION);
+      });
+}
+
+// close() rejects deferred resume() promises and reports the closure once.
+TEST_F(AudioContextTest, CloseRejectsDeferredResume) {
+  ScriptState* script_state = ToScriptStateForMainWorld(&GetFrame());
+  RejectDeferredResume(
+      [&](AudioContext* context) {
+        context->closeContext(script_state, ASSERT_NO_EXCEPTION);
+      },
+      [](AudioContext* context) { context->ContextDestroyed(); });
+  test::RunPendingTasks();
+  EXPECT_EQ(mock_audio_context_manager()->closed_count(), 1);
+}
+
 TEST_F(AudioContextTest, SetSinkIdPermissionsPolicy) {
   ScriptState* script_state = ToScriptStateForMainWorld(&GetFrame());
   ScriptState::Scope scope(script_state);
@@ -4609,6 +4733,106 @@ TEST_F(AudioContextTest, SetSinkIdPermissionsPolicy) {
   }
 }
 
+// An invalid setSinkId() request rejects while another request is queued.
+TEST_F(AudioContextTest, InvalidSetSinkIdRejectsWithQueuedRequest) {
+  ScriptState* script_state = ToScriptStateForMainWorld(&GetFrame());
+  ScriptState::Scope scope(script_state);
+  AudioContext* context = CreateAudioContextWithSecurityOrigin();
+
+  // Queue an invalid sink followed by a valid sink while device enumeration is
+  // pending, so flushing triggers rejection of `first` with `second` queued.
+  v8::Local<v8::Promise> first =
+      SetSinkIdPromise(context, script_state, kInvalidAudioOutput);
+  v8::Local<v8::Promise> second =
+      SetSinkIdPromise(context, script_state, kFakeAudioOutput2);
+  ASSERT_EQ(first->State(), v8::Promise::kPending);
+  ASSERT_EQ(second->State(), v8::Promise::kPending);
+
+  bool did_call_on_reject = false;
+  {
+    ScopedPromiseRejectCallback scoped(
+        script_state->GetIsolate(), base::BindLambdaForTesting([&] {
+          EXPECT_EQ(second->State(), v8::Promise::kPending);
+          did_call_on_reject = true;
+          context->closeContext(script_state, ASSERT_NO_EXCEPTION);
+        }));
+    FlushMediaDevicesDispatcherHost();
+  }
+  test::RunPendingTasks();
+  EXPECT_TRUE(did_call_on_reject);
+  EXPECT_EQ(first->State(), v8::Promise::kRejected);
+  EXPECT_EQ(second->State(), v8::Promise::kRejected);
+  EXPECT_EQ(context->ContextState(), V8AudioContextState::Enum::kClosed);
+  EXPECT_TRUE(context->GetSetSinkIdResolver().empty());
+}
+
+// close() rejects pending setSinkId() promises and reports the closure once.
+TEST_F(AudioContextTest, CloseRejectsPendingSetSinkId) {
+  ScriptState* script_state = ToScriptStateForMainWorld(&GetFrame());
+  ScriptState::Scope scope(script_state);
+  AudioContext* context = CreateAudioContextWithSecurityOrigin();
+
+  v8::Local<v8::Promise> first =
+      SetSinkIdPromise(context, script_state, kFakeAudioOutput1);
+  v8::Local<v8::Promise> second =
+      SetSinkIdPromise(context, script_state, kFakeAudioOutput2);
+  ASSERT_EQ(first->State(), v8::Promise::kPending);
+  ASSERT_EQ(second->State(), v8::Promise::kPending);
+
+  bool did_call_on_reject = false;
+  {
+    ScopedPromiseRejectCallback scoped(
+        script_state->GetIsolate(), base::BindLambdaForTesting([&] {
+          EXPECT_EQ(second->State(), v8::Promise::kPending);
+          EXPECT_TRUE(context->GetSetSinkIdResolver().empty());
+          did_call_on_reject = true;
+          context->ContextDestroyed();
+        }));
+    context->closeContext(script_state, ASSERT_NO_EXCEPTION);
+  }
+  test::RunPendingTasks();
+  EXPECT_TRUE(did_call_on_reject);
+  EXPECT_EQ(first->State(), v8::Promise::kRejected);
+  EXPECT_EQ(second->State(), v8::Promise::kRejected);
+  EXPECT_TRUE(context->GetSetSinkIdResolver().empty());
+  EXPECT_EQ(mock_audio_context_manager()->closed_count(), 1);
+}
+
+// close() rejects pending suspend() and deferred resume() promises.
+TEST_F(AudioContextTest, CloseRejectsSuspendAndDeferredResume) {
+  ScopedAudioContextAsyncStateTransitionsForTest scoped_feature(true);
+  ASSERT_NO_FATAL_FAILURE(DisableMediaPlaybackWhileNotVisible());
+  ScriptState* script_state = ToScriptStateForMainWorld(&GetFrame());
+  ScriptState::Scope scope(script_state);
+  auto* context =
+      AudioContext::Create(GetFrame().DomWindow(),
+                           AudioContextOptions::Create(), ASSERT_NO_EXCEPTION);
+  ExpectContextBecomesRunningAsync(context);
+
+  v8::Local<v8::Promise> suspend_promise =
+      context->suspendContext(script_state, ASSERT_NO_EXCEPTION).V8Promise();
+  v8::Local<v8::Promise> deferred_resume_promise =
+      context->resumeContext(script_state, ASSERT_NO_EXCEPTION).V8Promise();
+  ASSERT_EQ(suspend_promise->State(), v8::Promise::kPending);
+  ASSERT_EQ(deferred_resume_promise->State(), v8::Promise::kPending);
+
+  bool did_call_on_reject = false;
+  {
+    ScopedPromiseRejectCallback scoped(
+        script_state->GetIsolate(), base::BindLambdaForTesting([&] {
+          did_call_on_reject = true;
+          GetFrame().OnFrameVisibilityChangedForMediaPlayback(
+              /*is_hidden=*/false);
+        }));
+    context->closeContext(script_state, ASSERT_NO_EXCEPTION);
+  }
+  test::RunPendingTasks();
+  EXPECT_TRUE(did_call_on_reject);
+  EXPECT_EQ(suspend_promise->State(), v8::Promise::kRejected);
+  EXPECT_EQ(deferred_resume_promise->State(), v8::Promise::kRejected);
+  EXPECT_EQ(context->PendingPromiseResolverCountForTesting(), 0u);
+}
+
 TEST_F(AudioContextTest, AudioContextGCWhilePendingPromise) {
   ScopedAudioContextAsyncStateTransitionsForTest scoped_feature(true);
   V8TestingScope scope;
@@ -4625,6 +4849,54 @@ TEST_F(AudioContextTest, AudioContextGCWhilePendingPromise) {
   // path since AudioContext::HasPendingActivity() keeps AudioContext alive
   // while unclosed.
   ThreadState::Current()->CollectAllGarbageForTesting();
+}
+
+// Verifies resuming while hidden stops rendering and clears audibility state.
+TEST_F(AudioContextTest, ResumeWhileHiddenStopsRenderingAndClearsAudibility) {
+  ScopedAudioContextAsyncStateTransitionsForTest scoped_feature(true);
+  ASSERT_NO_FATAL_FAILURE(DisableMediaPlaybackWhileNotVisible());
+  ScriptState* script_state = ToScriptStateForMainWorld(&GetFrame());
+  ScriptState::Scope scope(script_state);
+
+  AudioContext* audio_context =
+      AudioContext::Create(GetFrame().DomWindow(),
+                           AudioContextOptions::Create(), ASSERT_NO_EXCEPTION);
+  ASSERT_EQ(audio_context->ContextState(),
+            V8AudioContextState::Enum::kSuspended);
+  ASSERT_TRUE(audio_context->destinationNode()
+                  ->GetAudioDestinationHandler()
+                  .get_platform_destination_is_playing_for_testing());
+  ASSERT_TRUE(audio_context->IsPullingAudioGraph());
+
+  FakeAudioThread audio_thread;
+  scoped_refptr<AudioBus> audible_bus = AudioBus::Create(1, 128);
+  audible_bus->Channel(0)->MutableSpan()[0] = 1.0f;
+  auto feed_audible = [&]() {
+    audio_thread.RunOnAudioThreadWithContext(
+        audio_context,
+        CrossThreadBindOnce(&AudioContext::HandleAudibility,
+                            WrapCrossThreadPersistent(audio_context),
+                            CrossThreadUnretained(audible_bus.get())));
+  };
+  feed_audible();
+
+  audio_context->OnFrameHidden();
+  ScriptPromiseTester resume_tester(
+      script_state,
+      audio_context->resumeContext(script_state, ASSERT_NO_EXCEPTION));
+  resume_tester.WaitUntilSettled();
+
+  EXPECT_TRUE(resume_tester.IsRejected());
+  EXPECT_EQ(mock_audio_context_manager()->started_count(), 0);
+  ExpectContextInterrupted(audio_context);
+  EXPECT_FALSE(audio_context->IsPullingAudioGraph());
+
+  audio_context->OnFrameShown();
+  ExpectContextRunning(audio_context);
+
+  feed_audible();
+  EXPECT_TRUE(base::test::RunUntil(
+      [&]() { return mock_audio_context_manager()->started_count() == 1; }));
 }
 
 }  // namespace blink

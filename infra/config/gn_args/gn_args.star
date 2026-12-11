@@ -151,16 +151,6 @@ gn_args.config(
 )
 
 gn_args.config(
-    name = "arm-generic",
-    args_file = "//build/args/chromeos/arm-generic.gni",
-)
-
-gn_args.config(
-    name = "arm-generic-crostoolchain",
-    args_file = "//build/args/chromeos/arm-generic-crostoolchain.gni",
-)
-
-gn_args.config(
     name = "arm64",
     args = {
         "target_cpu": "arm64",
@@ -1379,13 +1369,6 @@ gn_args.config(
     args = {
         "tint_build_mesa": True,
         "tint_build_fuzzer_vulkan_support": True,
-    },
-)
-
-gn_args.config(
-    name = "translate_kit_mock_library",
-    args = {
-        "translate_kit_android_use_mock_library": True,
     },
 )
 

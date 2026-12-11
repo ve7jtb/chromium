@@ -39,6 +39,7 @@
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/glic/glic_selection_observer.h"
 #include "chrome/browser/glic/glic_warming_checks.h"
+#include "chrome/browser/glic/host/glic.mojom.h"
 #include "chrome/browser/glic/host/glic_web_contents_warming_pool.h"
 #include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/public/glic_keyed_service.h"
@@ -85,6 +86,7 @@
 #include "chrome/test/base/search_test_utils.h"
 #include "chrome/test/mojom/echo.test-mojom.h"
 #include "components/contextual_tasks/public/contextual_task.h"
+#include "components/enterprise/buildflags/buildflags.h"
 #include "components/input/native_web_keyboard_event.h"
 #include "components/lens/lens_features.h"
 #include "components/optimization_guide/content/browser/no_response_ai_page_content_agent.h"
@@ -122,6 +124,7 @@
 #include "mojo/public/cpp/bindings/pending_associated_receiver.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
+#include "mojo/public/cpp/bindings/receiver.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "mojo/public/cpp/test_support/fake_message_dispatch_context.h"
 #include "mojo/public/cpp/test_support/test_utils.h"
@@ -149,6 +152,14 @@
 #include "ash/wm/window_pin_util.h"
 #include "chrome/browser/ui/browser_command_controller.h"
 #include "ui/gfx/native_ui_types.h"
+#endif
+
+#if BUILDFLAG(ENTERPRISE_DATA_CONTROLS)
+#include "components/enterprise/data_controls/core/browser/test_utils.h"
+#endif
+
+#if BUILDFLAG(ENTERPRISE_SCREENSHOT_PROTECTION)
+#include "chrome/browser/enterprise/data_protection/data_protection_navigation_controller.h"
 #endif
 
 namespace glic {
@@ -408,6 +419,184 @@ IN_PROC_BROWSER_TEST_F(SelectionOverlayLockedFullscreenBrowserTest,
 }  // namespace
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
+#if BUILDFLAG(ENTERPRISE_DATA_CONTROLS) || \
+    BUILDFLAG(ENTERPRISE_SCREENSHOT_PROTECTION)
+namespace {
+
+class TestCaptureRegionObserver : public mojom::CaptureRegionObserver {
+ public:
+  TestCaptureRegionObserver() = default;
+  ~TestCaptureRegionObserver() override = default;
+
+  mojo::PendingRemote<mojom::CaptureRegionObserver> BindNewPipeAndPassRemote() {
+    return receiver_.BindNewPipeAndPassRemote();
+  }
+
+  // `mojom::CaptureRegionObserver`:
+  void OnUpdate(
+      mojom::CaptureRegionResultPtr result,
+      std::optional<mojom::CaptureRegionErrorReason> reason) override {
+    last_error_reason_ = reason;
+  }
+
+  std::optional<mojom::CaptureRegionErrorReason> last_error_reason() const {
+    return last_error_reason_;
+  }
+
+ private:
+  mojo::Receiver<mojom::CaptureRegionObserver> receiver_{this};
+  std::optional<mojom::CaptureRegionErrorReason> last_error_reason_;
+};
+
+}  // namespace
+#endif  // BUILDFLAG(ENTERPRISE_DATA_CONTROLS) ||
+        // BUILDFLAG(ENTERPRISE_SCREENSHOT_PROTECTION)
+
+#if BUILDFLAG(ENTERPRISE_DATA_CONTROLS)
+namespace {
+
+constexpr char kBlockScreenshotsDataControlsRule[] = R"({
+  "sources": {
+    "urls": ["127.0.0.1"]
+  },
+  "restrictions": [
+    {"class": "SCREENSHOT", "level": "BLOCK"}
+  ]
+})";
+
+}  // namespace
+
+IN_PROC_BROWSER_TEST_F(SelectionOverlayBrowserTest,
+                       CanStartSessionBlockedByScreenshotDataControls) {
+  tabs::TabInterface* tab = CreateAndActivateTab(GetSimpleTestUrl());
+  content::WebContents* web_contents = tab->GetContents();
+  auto* controller =
+      SelectionOverlayController::FromTabWebContents(web_contents);
+  ASSERT_TRUE(controller);
+
+  data_controls::SetDataControls(tab->GetProfile()->GetPrefs(),
+                                 {kBlockScreenshotsDataControlsRule});
+
+  EXPECT_FALSE(SelectionOverlayController::IsTabEligibleForSession(*tab));
+  EXPECT_FALSE(controller->CanStartSession());
+  controller->Show(/*options=*/nullptr,
+                   ::selection::EntryPoint::kKeyboardShortcut);
+  EXPECT_EQ(controller->state(), SelectionOverlayController::State::kOff);
+}
+
+IN_PROC_BROWSER_TEST_F(
+    SelectionOverlayBrowserTest,
+    OverlayClosesWhenBlockedMidSessionByScreenshotDataControls) {
+  tabs::TabInterface* tab = CreateAndActivateTab(GetSimpleTestUrl());
+  ASSERT_OK_AND_ASSIGN(auto* instance, OpenGlicForActiveTab());
+
+  content::WebContents* web_contents = tab->GetContents();
+  auto* controller =
+      SelectionOverlayController::FromTabWebContents(web_contents);
+  ASSERT_TRUE(controller);
+  TestCaptureRegionObserver observer;
+  SelectionOverlayController::CaptureRegion(
+      tab, instance->GetSharingManagerInternal(),
+      observer.BindNewPipeAndPassRemote(), /*options=*/nullptr);
+  ASSERT_OK(RunUntilEqual(
+      [&]() { return controller->state(); },
+      SelectionOverlayController::State::kOverlay,
+      "Timeout waiting for SelectionOverlayController state to be kOverlay"));
+
+  data_controls::SetDataControls(tab->GetProfile()->GetPrefs(),
+                                 {kBlockScreenshotsDataControlsRule});
+
+  EXPECT_EQ(controller->state(), SelectionOverlayController::State::kOff);
+  ASSERT_OK(
+      RunUntilEqual([&]() { return observer.last_error_reason(); },
+                    std::optional<mojom::CaptureRegionErrorReason>(
+                        mojom::CaptureRegionErrorReason::kUnknown),
+                    "Timeout waiting for CaptureRegionErrorReason::kUnknown"));
+}
+
+IN_PROC_BROWSER_TEST_F(
+    SelectionOverlayBrowserTest,
+    OverlayClosesOnSameDocumentNavigationBlockedByScreenshotDataControls) {
+  tabs::TabInterface* tab = CreateAndActivateTab(GetSimpleTestUrl());
+  ASSERT_OK_AND_ASSIGN(auto* instance, OpenGlicForActiveTab());
+
+  static constexpr char kBlockSubpathScreenshotsRule[] = R"({
+    "sources": {
+      "urls": ["127.0.0.1/blocked"]
+    },
+    "restrictions": [
+      {"class": "SCREENSHOT", "level": "BLOCK"}
+    ]
+  })";
+  data_controls::SetDataControls(tab->GetProfile()->GetPrefs(),
+                                 {kBlockSubpathScreenshotsRule});
+
+  content::WebContents* web_contents = tab->GetContents();
+  auto* controller =
+      SelectionOverlayController::FromTabWebContents(web_contents);
+  ASSERT_TRUE(controller);
+  TestCaptureRegionObserver observer;
+  SelectionOverlayController::CaptureRegion(
+      tab, instance->GetSharingManagerInternal(),
+      observer.BindNewPipeAndPassRemote(), /*options=*/nullptr);
+  ASSERT_OK(RunUntilEqual(
+      [&]() { return controller->state(); },
+      SelectionOverlayController::State::kOverlay,
+      "Timeout waiting for SelectionOverlayController state to be kOverlay"));
+
+  ASSERT_TRUE(
+      content::ExecJs(web_contents, "history.pushState({}, '', '/blocked');"));
+
+  ASSERT_OK(RunUntilEqual(
+      [&]() { return controller->state(); },
+      SelectionOverlayController::State::kOff,
+      "Timeout waiting for SelectionOverlayController state to be kOff"));
+  ASSERT_OK(
+      RunUntilEqual([&]() { return observer.last_error_reason(); },
+                    std::optional<mojom::CaptureRegionErrorReason>(
+                        mojom::CaptureRegionErrorReason::kUnknown),
+                    "Timeout waiting for CaptureRegionErrorReason::kUnknown"));
+}
+#endif  // BUILDFLAG(ENTERPRISE_DATA_CONTROLS)
+
+#if BUILDFLAG(ENTERPRISE_SCREENSHOT_PROTECTION)
+IN_PROC_BROWSER_TEST_F(SelectionOverlayBrowserTest,
+                       OverlayClosesOnDataProtectionScreenshotAllowedUpdate) {
+  tabs::TabInterface* tab = CreateAndActivateTab(GetSimpleTestUrl());
+  ASSERT_OK_AND_ASSIGN(auto* instance, OpenGlicForActiveTab());
+
+  content::WebContents* web_contents = tab->GetContents();
+  auto* controller =
+      SelectionOverlayController::FromTabWebContents(web_contents);
+  ASSERT_TRUE(controller);
+  TestCaptureRegionObserver observer;
+  SelectionOverlayController::CaptureRegion(
+      tab, instance->GetSharingManagerInternal(),
+      observer.BindNewPipeAndPassRemote(), /*options=*/nullptr);
+  ASSERT_OK(RunUntilEqual(
+      [&]() { return controller->state(); },
+      SelectionOverlayController::State::kOverlay,
+      "Timeout waiting for SelectionOverlayController state to be kOverlay"));
+
+  auto* dp_controller = enterprise_data_protection::
+      DataProtectionNavigationController::FromWebContents(web_contents);
+  ASSERT_TRUE(dp_controller);
+  dp_controller->SetScreenshotAllowedForTesting(true);
+  EXPECT_EQ(controller->state(), SelectionOverlayController::State::kOverlay);
+
+  dp_controller->SetScreenshotAllowedForTesting(false);
+  ASSERT_OK(RunUntilEqual(
+      [&]() { return controller->state(); },
+      SelectionOverlayController::State::kOff,
+      "Timeout waiting for SelectionOverlayController state to be kOff"));
+  ASSERT_OK(
+      RunUntilEqual([&]() { return observer.last_error_reason(); },
+                    std::optional<mojom::CaptureRegionErrorReason>(
+                        mojom::CaptureRegionErrorReason::kUnknown),
+                    "Timeout waiting for CaptureRegionErrorReason::kUnknown"));
+}
+#endif  // BUILDFLAG(ENTERPRISE_SCREENSHOT_PROTECTION)
+
 namespace {
 
 class TestSuggestedActionsListener {
@@ -486,12 +675,12 @@ class SelectionOverlayEligibilityBrowserTest
       const GURL& url,
       optimization_guide::PageContextEligibilityStatus expected) {
     tabs::TabInterface* tab = CreateAndActivateTab(url);
-    CHECK(content::ExecJs(
-        tab->GetContents(),
-        content::JsReplace("const f = document.createElement('iframe');"
-                           "f.src = $1;"
-                           "document.body.appendChild(f);",
-                           url)));
+    CHECK(content::ExecJs(tab->GetContents(), content::JsReplace(R"js(
+          const f = document.createElement('iframe');
+          f.src = $1;
+          document.body.appendChild(f);
+        )js",
+                                                                 url)));
     CHECK(content::WaitForLoadStop(tab->GetContents()));
     auto* helper = tabs::PageContextEligibilityHelper::From(tab);
     CHECK(helper);
@@ -505,10 +694,10 @@ class SelectionOverlayEligibilityBrowserTest
   // `PageContextEligibilityObserver::RenderFrameCreated` re-evaluates
   // eligibility immediately without navigating the primary main frame.
   void MakePageIneligible(tabs::TabInterface* tab) {
-    content::ExecuteScriptAsync(
-        tab->GetContents(),
-        "window[0].history.replaceState(null, '', '/ineligible');"
-        "document.body.appendChild(document.createElement('iframe'));");
+    content::ExecuteScriptAsync(tab->GetContents(), R"js(
+      window[0].history.replaceState(null, '', '/ineligible');
+      document.body.appendChild(document.createElement('iframe'));
+    )js");
   }
 
  private:
@@ -1086,7 +1275,7 @@ IN_PROC_BROWSER_TEST_F(SelectionOverlayQuickAnswersSuggestionsBrowserTest,
   tabs::TabInterface* tab = CreateAndActivateTab(GetSimpleTestUrl());
   content::WebContents* web_contents = tab->GetContents();
 
-  ASSERT_TRUE(content::ExecJs(web_contents, R"(
+  ASSERT_TRUE(content::ExecJs(web_contents, R"js(
     document.body.innerText = 'Before text Selected target After text';
     const textNode = document.body.firstChild;
     const range = document.createRange();
@@ -1095,7 +1284,7 @@ IN_PROC_BROWSER_TEST_F(SelectionOverlayQuickAnswersSuggestionsBrowserTest,
     const selection = window.getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
-  )"));
+  )js"));
 
   auto* controller =
       SelectionOverlayController::FromTabWebContents(web_contents);
@@ -1164,7 +1353,7 @@ IN_PROC_BROWSER_TEST_F(SelectionOverlayQuickAnswersSuggestionsBrowserTest,
   tabs::TabInterface* tab = CreateAndActivateTab(GetSimpleTestUrl());
   content::WebContents* web_contents = tab->GetContents();
 
-  ASSERT_TRUE(content::ExecJs(web_contents, R"(
+  ASSERT_TRUE(content::ExecJs(web_contents, R"js(
     document.body.innerText = 'Before text Selected target After text';
     const textNode = document.body.firstChild;
     const range = document.createRange();
@@ -1173,7 +1362,7 @@ IN_PROC_BROWSER_TEST_F(SelectionOverlayQuickAnswersSuggestionsBrowserTest,
     const selection = window.getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
-  )"));
+  )js"));
 
   auto* controller =
       SelectionOverlayController::FromTabWebContents(web_contents);
@@ -1220,7 +1409,7 @@ IN_PROC_BROWSER_TEST_F(SelectionOverlayQuickAnswersSuggestionsBrowserTest,
 
   ActivateTab(tab1);
   content::WebContents* web_contents = tab1->GetContents();
-  ASSERT_TRUE(content::ExecJs(web_contents, R"(
+  ASSERT_TRUE(content::ExecJs(web_contents, R"js(
     document.body.innerText = 'Before text Selected target After text';
     const textNode = document.body.firstChild;
     const range = document.createRange();
@@ -1229,7 +1418,7 @@ IN_PROC_BROWSER_TEST_F(SelectionOverlayQuickAnswersSuggestionsBrowserTest,
     const selection = window.getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
-  )"));
+  )js"));
 
   auto* controller =
       SelectionOverlayController::FromTabWebContents(web_contents);
@@ -1291,7 +1480,7 @@ IN_PROC_BROWSER_TEST_F(
   tabs::TabInterface* tab = CreateAndActivateTab(GetSimpleTestUrl());
   content::WebContents* web_contents = tab->GetContents();
 
-  ASSERT_TRUE(content::ExecJs(web_contents, R"(
+  ASSERT_TRUE(content::ExecJs(web_contents, R"js(
     document.body.innerText = 'Before text Selected target After text';
     const textNode = document.body.firstChild;
     const range = document.createRange();
@@ -1300,7 +1489,7 @@ IN_PROC_BROWSER_TEST_F(
     const selection = window.getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
-  )"));
+  )js"));
 
   AddServerSuggestionsForTesting(
       tab, {{optimization_guide::proto::SMART_SELECTION_TOOL_QUICK_ANSWERS,
@@ -1341,7 +1530,7 @@ IN_PROC_BROWSER_TEST_F(
   AddQuickAnswersHint(eligible_url, /*is_eligible=*/true);
   ASSERT_TRUE(content::NavigateToURL(web_contents, eligible_url));
 
-  ASSERT_TRUE(content::ExecJs(web_contents, R"(
+  ASSERT_TRUE(content::ExecJs(web_contents, R"js(
     document.body.innerText = 'Before text Selected target After text';
     const textNode = document.body.firstChild;
     const range = document.createRange();
@@ -1350,7 +1539,7 @@ IN_PROC_BROWSER_TEST_F(
     const selection = window.getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
-  )"));
+  )js"));
 
   AddServerSuggestionsForTesting(
       tab, {{optimization_guide::proto::SMART_SELECTION_TOOL_QUICK_ANSWERS,
@@ -1454,6 +1643,50 @@ IN_PROC_BROWSER_TEST_F(SelectionOverlayPromptBrowserTest,
 
   controller->Close();
   EXPECT_EQ(controller->GetSelectedRegionCount(), 0u);
+}
+
+IN_PROC_BROWSER_TEST_F(
+    SelectionOverlayPromptBrowserTest,
+    ShowWithSelectionIgnoresOffscreenBoundsAndKeepsDefaultOptions) {
+  tabs::TabInterface* tab = CreateAndActivateTab(GetSimpleTestUrl());
+  content::WebContents* web_contents = tab->GetContents();
+  auto* controller =
+      SelectionOverlayController::FromTabWebContents(web_contents);
+  ASSERT_TRUE(controller);
+
+  // Place the rect within kSelectionPaddingDip (5 DIPs) above the view so
+  // padding would pull it onscreen if not rejected beforehand.
+  const gfx::Rect view_bounds = web_contents->GetViewBounds();
+  const gfx::Rect offscreen_bounds(view_bounds.x() + 10, view_bounds.y() - 23,
+                                   100, 20);
+  controller->ShowWithSelection(
+      web_contents->GetPrimaryMainFrame(), offscreen_bounds,
+      selection::InteractionOptions::New(/*hide_handles=*/true,
+                                         /*skip_intro_animation=*/true),
+      ::selection::EntryPoint::kContextMenuText);
+
+  ASSERT_OK(RunUntilEqual([controller]() { return controller->state(); },
+                          SelectionOverlayController::State::kOverlay,
+                          "Timed out waiting for the selection overlay."));
+  EXPECT_EQ(controller->GetSelectedRegionCount(), 0u);
+
+  content::RenderFrameHost* overlay_frame = controller->GetOverlayMainFrame();
+  ASSERT_TRUE(overlay_frame);
+  ASSERT_TRUE(base::test::RunUntil([overlay_frame]() {
+    return content::EvalJs(overlay_frame, R"js(
+      (() => {
+        const app = document.querySelector('selection-overlay-app');
+        const overlay =
+            app?.shadowRoot?.querySelector('glic-selection-overlay');
+        return !!app?.getScreenshotForTesting() && !!overlay &&
+               !overlay.hideHandles && !overlay.skipIntroAnimation;
+      })();
+    )js")
+        .ExtractBool();
+  }));
+
+  controller->Close();
+  EXPECT_EQ(controller->state(), SelectionOverlayController::State::kOff);
 }
 
 IN_PROC_BROWSER_TEST_F(SelectionOverlayPromptBrowserTest,
@@ -2818,6 +3051,59 @@ IN_PROC_BROWSER_TEST_F(SelectionOverlayTextSelectionBrowserTest,
   EXPECT_EQ(controller->GetSelectedRegionCount(), 0u);
 }
 
+IN_PROC_BROWSER_TEST_F(SelectionOverlayTextSelectionBrowserTest,
+                       CaptureRegionIgnoresOffscreenTextSelection) {
+  tabs::TabInterface* tab = CreateAndActivateTab(GetSimpleTestUrl());
+  content::WebContents* web_contents = tab->GetContents();
+  auto* controller =
+      SelectionOverlayController::FromTabWebContents(web_contents);
+  ASSERT_TRUE(controller);
+  auto* selection_observer = GlicSelectionObserver::From(tab);
+  ASSERT_TRUE(selection_observer);
+
+  ASSERT_TRUE(content::ExecJs(web_contents, R"js(
+    document.body.style.margin = '0';
+    const target = document.createElement('p');
+    target.id = 'target';
+    target.style.fontSize = '40px';
+    target.style.lineHeight = '50px';
+    target.style.marginTop = '40px';
+    target.textContent = 'Selected text';
+    document.body.replaceChildren(target);
+  )js"));
+  ASSERT_TRUE(SelectAllAndWaitForBounds(web_contents));
+  ASSERT_TRUE(base::test::RunUntil([selection_observer]() {
+    return selection_observer->GetCurrentSelectionBounds().has_value();
+  }));
+
+  // SelectAll() spans <body>, so narrow the range to #target before adding the
+  // spacer; otherwise the spacer stays inside the selection bounds.
+  ASSERT_TRUE(content::ExecJs(web_contents, R"js(
+    const target = document.getElementById('target');
+    const spacer = document.createElement('div');
+    spacer.style.height = '3000px';
+    document.body.appendChild(spacer);
+    const range = document.createRange();
+    range.selectNodeContents(target);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    window.scrollTo(0, 2000);
+  )js"));
+  ASSERT_TRUE(base::test::RunUntil([selection_observer]() {
+    return !selection_observer->GetCurrentSelectionBounds().has_value();
+  }));
+  // Ensure bounds became nullopt due to offscreen clipping rather than the
+  // selection frame being cleared.
+  EXPECT_EQ(selection_observer->GetSelectedFrame(),
+            web_contents->GetPrimaryMainFrame());
+  ASSERT_TRUE(OpenGlicForActiveTab().has_value());
+
+  StartCaptureRegion(tab);
+  EXPECT_EQ(controller->GetSelectedRegionCount(), 0u);
+  controller->Close();
+}
+
 IN_PROC_BROWSER_TEST_F(SelectionOverlayTextSelectionNoSmallChipBrowserTest,
                        CaptureRegionIgnoresSelectionWithoutSmallChip) {
   tabs::TabInterface* tab = CreateAndActivateTab(GetSimpleTestUrl());
@@ -3053,7 +3339,7 @@ IN_PROC_BROWSER_TEST_F(SelectionOverlayPromptBrowserTest,
   CountingSelectionSuggestionTool counting_tool(tab);
   ScopedToolRegistration registration(suggestion_service, &counting_tool);
 
-  ASSERT_TRUE(content::ExecJs(web_contents, R"(
+  ASSERT_TRUE(content::ExecJs(web_contents, R"js(
     document.body.innerText = 'Before text Selected target After text';
     const textNode = document.body.firstChild;
     const range = document.createRange();
@@ -3062,7 +3348,7 @@ IN_PROC_BROWSER_TEST_F(SelectionOverlayPromptBrowserTest,
     const selection = window.getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
-  )"));
+  )js"));
 
   auto* controller =
       SelectionOverlayController::FromTabWebContents(web_contents);
@@ -3101,7 +3387,7 @@ IN_PROC_BROWSER_TEST_F(
   CountingSelectionSuggestionTool counting_tool(tab);
   ScopedToolRegistration registration(suggestion_service, &counting_tool);
 
-  ASSERT_TRUE(content::ExecJs(web_contents, R"(
+  ASSERT_TRUE(content::ExecJs(web_contents, R"js(
     document.body.innerText = 'Before text Selected target After text';
     const textNode = document.body.firstChild;
     const range = document.createRange();
@@ -3110,7 +3396,7 @@ IN_PROC_BROWSER_TEST_F(
     const selection = window.getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
-  )"));
+  )js"));
 
   auto* controller =
       SelectionOverlayController::FromTabWebContents(web_contents);
@@ -4555,13 +4841,13 @@ class SelectionOverlayVoiceInputBrowserTest : public GlicBrowserTest {
  protected:
   RecordingPromptEndpoint* prompt_endpoint() const { return prompt_endpoint_; }
 
-  static constexpr char kOverlayRootJs[] = R"(
+  static constexpr char kOverlayRootJs[] = R"js(
     (() => {
       const app = document.querySelector('selection-overlay-app');
       const overlay = app?.shadowRoot?.querySelector('glic-selection-overlay');
       return overlay?.shadowRoot ?? null;
     })()
-  )";
+  )js";
 
   struct OpenOverlayResult {
     STACK_ALLOCATED();
@@ -4748,13 +5034,13 @@ IN_PROC_BROWSER_TEST_F(SelectionOverlayVoiceInputBrowserTest,
                                            "partial text");
   EXPECT_EQ(GetPromptInputValue(overlay_contents), "");
 
-  ASSERT_TRUE(content::ExecJs(overlay_contents, R"(
+  ASSERT_TRUE(content::ExecJs(overlay_contents, R"js(
     document.dispatchEvent(new KeyboardEvent('keydown', {
       key: 'Enter',
       bubbles: true,
       cancelable: true,
     }));
-  )"));
+  )js"));
   dictation::ExtensionWaitForStreamEnd(GetProfile(), stream_id);
   EXPECT_EQ(GetPromptInputValue(overlay_contents), "");
 

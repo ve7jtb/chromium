@@ -12,6 +12,7 @@
 #include "base/at_exit.h"
 #include "base/debug/invalid_access_win.h"
 #include "base/process/kill.h"
+#include "base/process/process_handle.h"
 #include "base/test/multiprocess_test.h"
 #include "base/test/test_timeouts.h"
 #include "base/threading/platform_thread.h"
@@ -328,6 +329,16 @@ TEST_F(ProcessTest, GetProcessExecutablePath) {
   // names or substituted drives.
   EXPECT_TRUE(FilePath::CompareEqualIgnoreCase(path.BaseName().value(),
                                                exe.BaseName().value()));
+}
+
+TEST_F(ProcessTest, GetProcessExecutablePathPreservesQueryError) {
+  Process process = Process::OpenWithAccess(GetCurrentProcId(), SYNCHRONIZE);
+  ASSERT_TRUE(process.IsValid());
+  ::SetLastError(ERROR_SUCCESS);
+  const FilePath path = GetProcessExecutablePath(process.Handle());
+  const DWORD error = ::GetLastError();
+  EXPECT_TRUE(path.empty());
+  EXPECT_EQ(DWORD{ERROR_ACCESS_DENIED}, error);
 }
 #endif  // BUILDFLAG(IS_WIN)
 

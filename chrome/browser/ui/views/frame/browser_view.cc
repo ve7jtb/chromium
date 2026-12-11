@@ -35,6 +35,7 @@
 #include "base/strings/stringprintf.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/time/time.h"
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
@@ -61,7 +62,6 @@
 #include "chrome/browser/profiles/profile_window.h"
 #include "chrome/browser/profiles/profiles_state.h"
 #include "chrome/browser/sessions/tab_restore_service_factory.h"
-#include "chrome/browser/sharing_hub/sharing_hub_features.h"
 #include "chrome/browser/signin/chrome_signin_helper.h"
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/browser/themes/theme_properties.h"
@@ -115,8 +115,6 @@
 #include "chrome/browser/ui/profiles/profile_view_utils.h"
 #include "chrome/browser/ui/recently_audible_helper.h"
 #include "chrome/browser/ui/sad_tab_helper.h"
-#include "chrome/browser/ui/sharing_hub/sharing_hub_bubble_controller.h"
-#include "chrome/browser/ui/sharing_hub/sharing_hub_bubble_view.h"
 #include "chrome/browser/ui/side_panel/side_panel_action_callback.h"
 #include "chrome/browser/ui/side_panel/side_panel_enums.h"
 #include "chrome/browser/ui/side_panel/side_panel_registry.h"
@@ -203,8 +201,6 @@
 #include "chrome/browser/ui/views/profiles/avatar_toolbar_button.h"
 #include "chrome/browser/ui/views/profiles/profile_menu_coordinator.h"
 #include "chrome/browser/ui/views/sharing/sharing_dialog_view.h"
-#include "chrome/browser/ui/views/sharing_hub/screenshot/screenshot_captured_bubble.h"
-#include "chrome/browser/ui/views/sharing_hub/sharing_hub_bubble_view_impl.h"
 #include "chrome/browser/ui/views/side_panel/side_panel.h"
 #include "chrome/browser/ui/views/side_panel/side_panel_animation_content_view.h"
 #include "chrome/browser/ui/views/side_panel/side_panel_coordinator.h"
@@ -236,7 +232,6 @@
 #include "chrome/browser/ui/views/update_recommended_message_box.h"
 #include "chrome/browser/ui/views/user_education/browser_user_education_service.h"
 #include "chrome/browser/ui/views/web_apps/frame_toolbar/web_app_frame_toolbar_view.h"
-#include "chrome/browser/ui/waap/initial_web_ui_manager.h"
 #include "chrome/browser/ui/waap/initial_webui_window_metrics_manager.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/browser/ui/webui/top_chrome/webui_contents_preload_manager.h"
@@ -376,6 +371,8 @@
 #include "ash/wm/window_properties.h"
 #include "chrome/browser/ash/boca/on_task/on_task_locked_controller.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"  // nogncheck
+#include "chrome/browser/platform_util.h"
+#include "chrome/browser/ui/chromeos/locked_state/locked_state_controller.h"
 #include "chrome/browser/ui/views/frame/browser_frame_view_chromeos.h"
 #include "chrome/browser/ui/views/frame/immersive_mode_controller_chromeos.h"
 #include "chrome/browser/ui/views/frame/top_controls_slide_controller_chromeos.h"
@@ -1428,11 +1425,8 @@ void BrowserView::Show() {
     return;
   }
 
-  if (auto* manager = InitialWebUIManager::From(browser())) {
-    if (manager->RequestDeferShow(base::BindOnce(
-            &BrowserView::Show, weak_ptr_factory_.GetWeakPtr()))) {
-      return;
-    }
+  if (auto* manager = InitialWebUIWindowMetricsManager::From(browser())) {
+    manager->OnBrowserWindowShowRequested(base::TimeTicks::Now());
   }
 
 #if !BUILDFLAG(IS_WIN) && !BUILDFLAG(IS_CHROMEOS)
@@ -1513,11 +1507,8 @@ void BrowserView::ShowInactive() {
     return;
   }
 
-  if (auto* manager = InitialWebUIManager::From(browser())) {
-    if (manager->RequestDeferShow(base::BindOnce(
-            &BrowserView::ShowInactive, weak_ptr_factory_.GetWeakPtr()))) {
-      return;
-    }
+  if (auto* manager = InitialWebUIWindowMetricsManager::From(browser())) {
+    manager->OnBrowserWindowShowRequested(base::TimeTicks::Now());
   }
 
   // An inactive window can be the first window shown too. Such a window is
@@ -1581,11 +1572,8 @@ void BrowserView::Activate() {
     return;
   }
 
-  if (auto* manager = InitialWebUIManager::From(browser())) {
-    if (manager->RequestDeferShow(base::BindOnce(
-            &BrowserView::Activate, weak_ptr_factory_.GetWeakPtr()))) {
-      return;
-    }
+  if (auto* manager = InitialWebUIWindowMetricsManager::From(browser())) {
+    manager->OnBrowserWindowShowRequested(base::TimeTicks::Now());
   }
 
 #if BUILDFLAG(IS_LINUX)
@@ -1951,7 +1939,7 @@ void BrowserView::OnActiveTabChanged(content::WebContents* old_contents,
 
     const tabs::TabInterface* active_tab =
         tabs::TabInterface::GetFromContents(new_contents);
-    if (active_tab->IsSplit()) {
+    if (ShouldShowSplitView(active_tab)) {
       ShowSplitView(/*focus_active_view=*/false);
     } else {
       if (multi_contents_view_->IsInSplitView()) {
@@ -2226,13 +2214,14 @@ void BrowserView::FullscreenStateChanged() {
       ->WindowFullscreenStateChanged();
 
   if (base::FeatureList::IsEnabled(features::kAsyncFullscreenWindowState)) {
+    const bool was_in_split_view = IsInSplitView();
     ToolbarSizeChanged(false);
     GetFrameView()->OnFullscreenStateChanged();
 
     // Reshow the split view after completing the toolbar sizing.
     const tabs::TabInterface* active_tab =
         browser_->GetTabStripModel()->GetActiveTab();
-    if (!IsFullscreen() && active_tab && active_tab->IsSplit()) {
+    if (!was_in_split_view && ShouldShowSplitView(active_tab)) {
       ShowSplitView(GetActiveContentsWebView()->HasFocus() ||
                     !GetFocusManager()->GetFocusedView());
     }
@@ -2459,6 +2448,20 @@ bool BrowserView::IsLockedFullscreen() const {
 }
 
 #endif
+
+bool BrowserView::IsExtensionLockedFullscreen() const {
+#if BUILDFLAG(IS_CHROMEOS)
+  if (features::IsUseUnifiedLockedStateControllerEnabled()) {
+    return chromeos::LockedStateController::From(browser_)
+        ->IsLockedFullscreen();
+  }
+  return platform_util::IsBrowserLockedFullscreen(browser_) &&
+         !ash::boca::OnTaskLockedController::From(browser_)
+              ->is_locked_for_on_task();
+#else
+  return false;
+#endif
+}
 
 base::CallbackListSubscription BrowserView::AddOnLinkOpeningFromGestureCallback(
     OnLinkOpeningFromGestureCallback callback) {
@@ -3446,7 +3449,7 @@ void BrowserView::OnSplitTabChanged(const SplitTabChange& change) {
     case SplitTabChange::Type::kAdded: {
       const tabs::TabInterface* active_tab =
           browser_->GetTabStripModel()->GetActiveTab();
-      if (active_tab->IsSplit()) {
+      if (ShouldShowSplitView(active_tab)) {
         ShowSplitView(GetActiveContentsWebView()->HasFocus() ||
                       !GetFocusManager()->GetFocusedView());
       }
@@ -3479,7 +3482,7 @@ void BrowserView::OnSplitTabChanged(const SplitTabChange& change) {
       const tabs::TabInterface* active_tab =
           browser_->GetTabStripModel()->GetActiveTab();
 
-      if (active_tab->GetSplit() == change.split_id) {
+      if (IsInSplitView() && active_tab->GetSplit() == change.split_id) {
         multi_contents_view_->SwapContentsInSplitView();
       }
       break;
@@ -4539,12 +4542,20 @@ bool BrowserView::ShouldDescendIntoChildForEventHandling(
            WidgetOwnedByAnchorContainsPoint(point_in_browser_view_coords);
   }
 
-  if (organizer_tray_ && organizer_tray_->GetVisible()) {
-    const gfx::Point point_in_tray_coords = views::View::ConvertPointToTarget(
-        GetWidget()->GetRootView(), organizer_tray_, location);
-    if (organizer_tray_->HitTestPoint(point_in_tray_coords) &&
-        organizer_tray_->IsPositionInWindowCaption(point_in_tray_coords)) {
-      return false;
+  if (vertical_tab_strip_region_view_ &&
+      vertical_tab_strip_region_view_->GetVisible()) {
+    gfx::Point point_in_vertical_tab_strip_coords(location);
+    if (ConvertedHitTest(GetWidget()->GetRootView(),
+                         vertical_tab_strip_region_view_,
+                         &point_in_vertical_tab_strip_coords) &&
+        vertical_tab_strip_region_view_->IsPositionInWindowCaption(
+            point_in_vertical_tab_strip_coords)) {
+      // Draggable regions should be ignored for clicks into any browser view's
+      // owned widgets, for example alerts, permission prompts or find bar.
+      gfx::Point point_in_browser_view_coords(location);
+      views::View::ConvertPointToTarget(GetWidget()->GetRootView(), this,
+                                        &point_in_browser_view_coords);
+      return WidgetOwnedByAnchorContainsPoint(point_in_browser_view_coords);
     }
   }
 
@@ -4861,6 +4872,38 @@ gfx::Size BrowserView::GetMinimumSize() const {
   return layout ? layout->GetMinimumSize(this) : gfx::Size();
 }
 
+#if BUILDFLAG(IS_LINUX)
+void BrowserView::UpdateWindowRoundedCorners(
+    const gfx::RoundedCornersF& window_radii) {
+  window_scrim_view_->SetRoundedCorners(window_radii);
+
+  const bool round_top = IsWindowControlsOverlayEnabled();
+  const gfx::Rect contents_bounds = multi_contents_view_->bounds();
+  const bool touches_bottom = contents_bounds.bottom() >= height();
+  const bool touches_leading = contents_bounds.x() <= 0;
+  const bool touches_trailing = contents_bounds.right() >= width();
+  const bool is_rtl = base::i18n::IsRTL();
+
+  // Express corners in leading/trailing order. NativeViewHostAura and
+  // GetLayerRoundedCorners() map them to physical corners in RTL.
+  const gfx::RoundedCornersF multi_contents_radii(
+      round_top && touches_leading
+          ? (is_rtl ? window_radii.upper_right() : window_radii.upper_left())
+          : 0,
+      round_top && touches_trailing
+          ? (is_rtl ? window_radii.upper_left() : window_radii.upper_right())
+          : 0,
+      touches_bottom && touches_trailing
+          ? (is_rtl ? window_radii.lower_left() : window_radii.lower_right())
+          : 0,
+      touches_bottom && touches_leading
+          ? (is_rtl ? window_radii.lower_right() : window_radii.lower_left())
+          : 0);
+
+  multi_contents_view_->SetBackgroundRadii(multi_contents_radii);
+}
+#endif
+
 ///////////////////////////////////////////////////////////////////////////////
 // BrowserView, views::View overrides:
 
@@ -4947,10 +4990,11 @@ void BrowserView::Layout(PassKey) {
     // This needs to be enough that any bubble is visually overlapping the
     // toolbar, to keep it from rendering entirely in the contents area.
     constexpr int kAdditionalDialogToolbarOverlap = 3;
-    gfx::Rect rect(GetBrowserViewLayout()
-                       ->GetWebContentsModalDialogHost()
-                       ->GetDialogPosition(gfx::Size()),
-                   gfx::Size());
+    gfx::Point dialog_pos = GetBrowserViewLayout()
+                                ->GetWebContentsModalDialogHost()
+                                ->GetDialogPosition(gfx::Size());
+    views::View::ConvertPointFromWidget(this, &dialog_pos);
+    gfx::Rect rect(dialog_pos, gfx::Size());
     // Move up and make its size nonzero.
     rect.Outset(gfx::Outsets::TLBR(1, 1, 0, 1));
 
@@ -4985,6 +5029,12 @@ void BrowserView::Layout(PassKey) {
 
   layout_deferred_while_invisible_ = false;
   last_laid_out_size_ = size();
+
+#if BUILDFLAG(IS_LINUX)
+  if (auto* const frame_view = GetFrameView()) {
+    frame_view->UpdateWindowRoundedCorners();
+  }
+#endif
 }
 
 void BrowserView::OnGestureEvent(ui::GestureEvent* event) {
@@ -5424,14 +5474,27 @@ bool BrowserView::MaybeShowInfoBar(WebContents* contents) {
   return true;
 }
 
+bool BrowserView::ShouldShowSplitView(const tabs::TabInterface* tab) const {
+  if (!tab || !tab->IsSplit()) {
+    return false;
+  }
+  if (auto* const exclusive_access_manager =
+          ExclusiveAccessManager::From(browser_);
+      exclusive_access_manager &&
+      exclusive_access_manager->fullscreen_controller()->IsTabFullscreen()) {
+    return false;
+  }
+  // Extension locked fullscreen restricts the user to a single tab and must not
+  // expose side-by-side split views. OnTask sessions are excluded since Boca
+  // manages its own SWA window and tab strip.
+  return !IsExtensionLockedFullscreen();
+}
+
 bool BrowserView::MaybeUpdateSplitView(content::WebContents* contents) {
   const bool current_state = multi_contents_view_->IsInSplitView();
   const tabs::TabInterface* const new_tab =
       contents ? tabs::TabInterface::GetFromContents(contents) : nullptr;
-  const bool updated_state = new_tab && new_tab->IsSplit() &&
-                             !ExclusiveAccessManager::From(browser_)
-                                  ->fullscreen_controller()
-                                  ->IsTabFullscreen();
+  const bool updated_state = ShouldShowSplitView(new_tab);
 
   if (updated_state) {
     split_tabs::SplitTabData* split_data =
@@ -5557,6 +5620,10 @@ void BrowserView::PrepareFullscreen(bool fullscreen) {
             FullscreenControlHost::From(browser_.get())) {
       fullscreen_control_host->OnEnterFullscreen();
     }
+
+    if (BrowserWindowFullscreenController::IsLockedFullscreen(browser_)) {
+      multi_contents_view_->ResetDropTarget();
+    }
   } else {
     // Hide the fullscreen bubble as soon as possible, since the mode toggle can
     // take enough time for the user to notice.
@@ -5569,11 +5636,15 @@ void BrowserView::PrepareFullscreen(bool fullscreen) {
       fullscreen_control_host->OnExitFullscreen();
     }
 
-    // Clear the active web contents when exiting a tab fullscreen to prepare
-    // to reshow the split view after toolbar sizing.
+    // Clear the active web contents when exiting fullscreen to prepare to
+    // reshow the split view after toolbar sizing. Check `active_tab->IsSplit()`
+    // rather than `ShouldShowSplitView()` because `IsTabFullscreen()` is not
+    // cleared until `FullscreenStateChanged()` on non-Mac/non-Android
+    // platforms.
     const tabs::TabInterface* active_tab =
         browser_->GetTabStripModel()->GetActiveTab();
-    if (!IsInSplitView() && active_tab && active_tab->IsSplit()) {
+    if (!IsInSplitView() && active_tab && active_tab->IsSplit() &&
+        !IsExtensionLockedFullscreen()) {
       multi_contents_view_->GetActiveContentsView()->SetWebContents(nullptr);
     }
   }
@@ -5619,13 +5690,14 @@ void BrowserView::ProcessFullscreen(bool fullscreen, const int64_t display_id) {
 
   // Undo our anti-jankiness hacks and force a re-layout.
   in_process_fullscreen_ = false;
+  const bool was_in_split_view = IsInSplitView();
   ToolbarSizeChanged(false);
   GetFrameView()->OnFullscreenStateChanged();
 
   // Reshow the split view after completing the toolbar sizing.
   const tabs::TabInterface* active_tab =
       browser_->GetTabStripModel()->GetActiveTab();
-  if (!fullscreen && active_tab && active_tab->IsSplit()) {
+  if (!was_in_split_view && ShouldShowSplitView(active_tab)) {
     ShowSplitView(GetActiveContentsWebView()->HasFocus() ||
                   !GetFocusManager()->GetFocusedView());
   }

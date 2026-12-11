@@ -47,6 +47,7 @@ void AudioDiscardHelper::Reset(size_t initial_discard) {
   last_input_timestamp_ = kNoTimestamp;
   timestamp_helper_.Reset();
   delayed_discard_padding_ = DecoderBuffer::DiscardPadding();
+  delayed_end_discard_ = 0;
 }
 
 bool AudioDiscardHelper::ProcessBuffers(const TimeInfo& time_info,
@@ -111,8 +112,9 @@ bool AudioDiscardHelper::ProcessBuffers(const TimeInfo& time_info,
 
     // If everything would be discarded, indicate a new buffer is required.
     if (frames_to_discard == decoded_frames) {
-      // For simplicity, we just drop any discard padding if |discard_frames_|
+      // For simplicity, we just drop any discard padding if `discard_frames_`
       // consumes the entire buffer.
+      delayed_end_discard_ = 0;
       return false;
     }
 
@@ -159,10 +161,12 @@ bool AudioDiscardHelper::ProcessBuffers(const TimeInfo& time_info,
       // If we have a |decoder_delay_| and have already discarded frames from
       // this buffer, the |discard_start| must be adjusted by the number of
       // frames already discarded.
+      // Note: a carried over discard can be larger than `decoder_delay_`
+      //       (e.g. a front discard larger than its buffer), in which case
+      //       the discard starts at the front of what's left.
       const size_t frames_discarded_so_far =
           original_frame_count - decoded_buffer->frame_count();
-      CHECK_LE(frames_discarded_so_far, decoder_delay_);
-      discard_start -= frames_discarded_so_far;
+      discard_start -= std::min(frames_discarded_so_far, decoder_delay_);
     }
 
     // For simplicity require the start of the discard to be within the current
@@ -223,10 +227,11 @@ bool AudioDiscardHelper::ProcessBuffers(const TimeInfo& time_info,
       }
 
       // If the discard is >= the decoder delay, trim everything we can off the
-      // end of this buffer and the rest from the start of the next.
+      // end of this buffer and the rest from the start of the next. The front
+      // discard above may already have scheduled a carry over into the next
+      // buffer; both refer to the same leading frames, so keep the larger.
       if (end_frames_to_discard >= decoder_delay_) {
-        DCHECK(!discard_frames_);
-        discard_frames_ = decoder_delay_;
+        discard_frames_ = std::max(discard_frames_, decoder_delay_);
         end_frames_to_discard -= decoder_delay_;
       } else {
         DCHECK(!delayed_end_discard_);

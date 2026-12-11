@@ -133,7 +133,7 @@ class CC_EXPORT Scheduler : public viz::BeginFrameObserverBase {
   // pending_tree, call this method to notify that this pending tree is ready to
   // be activated, that is to be copied to the active tree.
   void NotifyReadyToActivate();
-  bool IsReadyToActivate();
+  bool IsReadyToActivate() const;
   void NotifyReadyToDraw();
   void SetBeginFrameSource(viz::BeginFrameSource* source);
 
@@ -298,9 +298,6 @@ class CC_EXPORT Scheduler : public viz::BeginFrameObserverBase {
   }
 
   void SetViewTransitionSnapshotCapturing(bool capturing);
-  ViewTransitionSnapshotState& view_transition_snapshot_state() {
-    return state_machine_->view_transition_snapshot_state();
-  }
   const ViewTransitionSnapshotState& view_transition_snapshot_state() const {
     return state_machine_->view_transition_snapshot_state();
   }
@@ -384,9 +381,10 @@ class CC_EXPORT Scheduler : public viz::BeginFrameObserverBase {
   void ScheduleBeginImplFrameDeadline();
 
   // Starts or stops begin frames as needed by checking
-  // SchedulerStateMachine::BeginFrameNeeded(). This only happens when the
-  // scheduler is not processing a begin frame (BeginImplFrameState::IDLE).
-  void StartOrStopBeginFrames();
+  // SchedulerStateMachine::ShouldSubscribeToBeginFrames(). This only happens
+  // when the scheduler is not processing a begin frame
+  // (BeginImplFrameState::IDLE). Returns true if observation state changed.
+  bool StartOrStopBeginFrames();
 
   // This will only post a task if the args are valid and there's no existing
   // task. That implies that we're still expecting begin frames. If begin frames

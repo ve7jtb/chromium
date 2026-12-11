@@ -15,6 +15,8 @@
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_consent_provider_handler.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_custom_ui_handler.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_page_state_change_handler.h"
+#import "ios/chrome/browser/intelligence/bwg/model/gemini_service.h"
+#import "ios/chrome/browser/intelligence/bwg/model/gemini_service_factory.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_session_handler.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_suggestion_handler.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_tab_picker_handler.h"
@@ -25,8 +27,10 @@
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
+#import "ios/chrome/browser/shared/public/commands/gemini_commands.h"
 #import "ios/chrome/browser/shared/public/commands/snackbar_commands.h"
 #import "ios/chrome/browser/shared/public/commands/tab_picker_commands.h"
+#import "ios/chrome/browser/signin/model/authentication_service_factory.h"
 #import "ios/public/provider/chrome/browser/bwg/bwg_gateway_protocol.h"
 #import "ios/public/provider/chrome/browser/bwg/gemini_api.h"
 
@@ -97,12 +101,22 @@
   if (IsGeminiActorEnabled()) {
     ActorBrowserAgent* actor_browser_agent =
         ActorBrowserAgent::FromBrowser(browser);
+    GeminiService* gemini_service =
+        GeminiServiceFactory::GetForProfile(profile);
+    actor::EnterprisePolicyChecker* policy_checker =
+        gemini_service ? gemini_service->GetActuationPolicyChecker() : nullptr;
     _actuationHandler = [[GeminiActuationHandler alloc]
-        initWithActorService:actor::ActorServiceFactory::GetForProfile(profile)
-                webStateList:webStateList
-                   browserId:actor_browser_agent
-                                 ? actor_browser_agent->browser_id()
-                                 : SessionID::InvalidValue()];
+         initWithActorService:actor::ActorServiceFactory::GetForProfile(profile)
+                policyChecker:policy_checker
+                  prefService:profile->GetPrefs()
+                 webStateList:webStateList
+        authenticationService:AuthenticationServiceFactory::GetForProfile(
+                                  profile)
+                    browserId:actor_browser_agent
+                                  ? actor_browser_agent->browser_id()
+                                  : SessionID::InvalidValue()];
+    _actuationHandler.geminiHandler =
+        static_cast<id<GeminiCommands>>(dispatcher);
     _gateway.actuationHandler = _actuationHandler;
     _sessionHandler.chatMessageHandler = _actuationHandler;
   }

@@ -183,6 +183,10 @@ class ContextualTasksUiService : public KeyedService {
       content::OpenURLParams url_params,
       base::WeakPtr<ContextualTasksUIInterface> web_ui_interface);
 
+  // Returns true if `url` is allowed as a `window.open()` target from the
+  // desktop rearchitected side panel.
+  static bool IsAllowedWindowOpenTargetUrl(const GURL& url);
+
   // A notification that a navigation is occurring. This method gives the
   // service the opportunity to prevent the navigation from happening in
   // order to handle it manually. Returns true if the navigation is being
@@ -359,6 +363,10 @@ class ContextualTasksUiService : public KeyedService {
   // the embedded page in the WebUI) search results page that contains the
   // correct params and isn't a shopping query.
   bool IsValidSearchResultsPage(const GURL& url);
+
+  // Returns whether `url` is allowed to commit in the side panel, excluding
+  // text-fragment citations routed to the browser tab strip.
+  virtual bool CanUrlCommitInSidePanel(const GURL& url);
 
   // Returns whether a recreated side panel can load the provided URL again,
   // e.g. for a reopened tab: a Google AI URL, or a valid Google Search results

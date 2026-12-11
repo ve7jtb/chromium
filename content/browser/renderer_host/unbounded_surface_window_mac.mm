@@ -16,6 +16,7 @@
 #include "components/input/web_input_event_builders_mac.h"
 #include "components/viz/common/frame_sinks/copy_output_request.h"
 #include "components/viz/common/frame_sinks/copy_output_result.h"
+#include "components/viz/common/surfaces/surface_info.h"
 #include "components/viz/host/host_frame_sink_manager.h"
 #import "content/app_shim_remote_cocoa/render_widget_host_view_cocoa.h"
 #include "content/browser/compositor/surface_utils.h"
@@ -518,7 +519,7 @@ void UnboundedSurfaceWindowMac::InitWindow(const gfx::Rect& bounds_in_screen) {
   [objc_storage_->window setContentView:content_view];
 
   GetHostFrameSinkManager()->RegisterFrameSinkId(
-      frame_sink_id_, this, viz::ReportFirstSurfaceActivation::kNo);
+      frame_sink_id_, this, viz::ReportFirstSurfaceActivation::kYes);
   GetHostFrameSinkManager()->SetFrameSinkDebugLabel(frame_sink_id_,
                                                     "UnboundedSurfaceWindow");
 
@@ -649,6 +650,26 @@ void UnboundedSurfaceWindowMac::SetBounds(const gfx::Rect& bounds_in_screen) {
   }
 }
 
+void UnboundedSurfaceWindowMac::OnFirstSurfaceActivation(
+    const viz::SurfaceInfo& surface_info) {
+  // Only called for `frame_sink_id_`, with a valid activated `SurfaceId`.
+  if (!root_layer_) {
+    return;
+  }
+  const ActivatedSurfaceId result = MergeActivatedSurfaceId(
+      local_surface_id_allocator_, surface_info.id().local_surface_id());
+  if (result == ActivatedSurfaceId::kNone) {
+    return;
+  }
+  root_layer_->SetShowSurface(
+      viz::SurfaceId(frame_sink_id_, GetLocalSurfaceId()),
+      cc::DeadlinePolicy::UseDefaultDeadline(),
+      /*stretch_content_to_fill_bounds=*/false);
+  if (result == ActivatedSurfaceId::kNewAllocationGroup) {
+    NotifyLocalSurfaceIdChanged();
+  }
+}
+
 viz::FrameSinkId UnboundedSurfaceWindowMac::GetFrameSinkId() const {
   return frame_sink_id_;
 }
@@ -726,16 +747,8 @@ void UnboundedSurfaceWindowMac::RouteMouseEvent(NSEvent* ns_event) {
 }
 
 void UnboundedSurfaceWindowMac::RouteWheelEvent(NSEvent* ns_event) {
-  blink::WebMouseWheelEvent web_event = input::WebMouseWheelEventBuilder::Build(
-      ns_event, objc_storage_->window.contentView);
-  RenderWidgetHostViewBase* target_view = GetTargetView();
-  if (!target_view || !target_view->host()) {
-    return;
-  }
-  if (!TransformEventCoordinatesToView(target_view, web_event)) {
-    return;
-  }
-  target_view->ProcessMouseWheelEvent(web_event, ui::LatencyInfo());
+  RouteMouseWheelEvent(input::WebMouseWheelEventBuilder::Build(
+      ns_event, objc_storage_->window.contentView));
 }
 
 void UnboundedSurfaceWindowMac::DisplayCursor(const ui::Cursor& cursor) {

@@ -251,6 +251,11 @@ IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, WidgetDragController) {
           "mocha.run()");
 }
 
+IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, WidgetPlatformProxy) {
+  RunTest("new_tab_page/modules/widget_platform/widget_platform_proxy_test.js",
+          "mocha.run()");
+}
+
 IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, ModuleHeaderV2) {
   RunTest("new_tab_page/modules/module_header_test.js", "mocha.run()");
 }
@@ -292,6 +297,11 @@ IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, CalendarEvent) {
 IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, CalendarEventMetrics) {
   RunTest("new_tab_page/modules/calendar/calendar_event_test.js",
           "runMochaSuite('NewTabPageModulesCalendarEventTest metrics')");
+}
+
+IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, CalendarTimeline) {
+  RunTest("new_tab_page/modules/calendar/calendar_timeline_test.js",
+          "mocha.run()");
 }
 
 IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, GoogleCalendarModule) {
@@ -345,9 +355,27 @@ IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, LaunchpadWidget) {
           "mocha.run()");
 }
 
+IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, BrowseWidgets) {
+  RunTest("new_tab_page/modules/widget_platform/browse_widgets_test.js",
+          "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, ChromeShortcutsWidget) {
+  RunTest(
+      "new_tab_page/modules/chrome_shortcuts/chrome_shortcuts_widget_test.js",
+      "mocha.run()");
+}
+
 IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, OnboardingBanner) {
   RunTest("new_tab_page/modules/widget_platform/onboarding_banner_test.js",
           "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, RecentlyClosedWidget) {
+  RunTest(
+      "new_tab_page/modules/widget_platform/widgets/recently_closed/"
+      "recently_closed_widget_test.js",
+      "mocha.run()");
 }
 
 using NewTabPageAppTest = NewTabPageBrowserTest;
@@ -459,15 +487,21 @@ IN_PROC_BROWSER_TEST_F(NewTabPageAppTest, RealboxNext) {
           "runMochaSuite('NewTabPageAppTest RealboxNext')");
 }
 
-// TODO(crbug.com/554367777): Disabled by Gardener due to flakiness.
-#if BUILDFLAG(IS_LINUX)
-#define MAYBE_ActionChips DISABLED_ActionChips
-#else
-#define MAYBE_ActionChips ActionChips
-#endif
-IN_PROC_BROWSER_TEST_F(NewTabPageAppTest, MAYBE_ActionChips) {
+// The ActionChips Mocha suite is split into smaller browser tests so that each
+// finishes well within the test launcher timeout on slower (e.g. debug) bots.
+IN_PROC_BROWSER_TEST_F(NewTabPageAppTest, ActionChipsVisibility) {
   RunTest("new_tab_page/app_test.js",
-          "runMochaSuite('NewTabPageAppTest ActionChips')");
+          "runMochaSuite('NewTabPageAppTest ActionChips Visibility')");
+}
+
+IN_PROC_BROWSER_TEST_F(NewTabPageAppTest, ActionChipsComposebox) {
+  RunTest("new_tab_page/app_test.js",
+          "runMochaSuite('NewTabPageAppTest ActionChips Composebox')");
+}
+
+IN_PROC_BROWSER_TEST_F(NewTabPageAppTest, ActionChipsOverrides) {
+  RunTest("new_tab_page/app_test.js",
+          "runMochaSuite('NewTabPageAppTest ActionChips Overrides')");
 }
 
 IN_PROC_BROWSER_TEST_F(NewTabPageAppTest, ReducedMotion) {

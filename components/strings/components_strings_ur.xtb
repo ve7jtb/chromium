@@ -138,7 +138,6 @@
 <translation id="1227224963052638717">نامعلوم پالیسی۔</translation>
 <translation id="1227677022489889280">منتقل کرنے کی وجہ فراہم کریں (درکار ہے)</translation>
 <translation id="1228893227497259893">‏غلط entity شناخت کار</translation>
-<translation id="122989279399348496">آپ کے سائن ان ہونے کے دوران، <ph name="DOMAIN" /> تعاون یافتہ سائٹس پر <ph name="EMAIL" /> کی تصدیق کر سکتا ہے تاکہ آپ کو اپنا ان باکس چیک کرنے کی ضرورت نہ پڑے</translation>
 <translation id="1230244617745022071"><ph name="SOURCE" /> از خود دریافت شدہ)</translation>
 <translation id="1232569758102978740">بلا عنوان</translation>
 <translation id="1234539281285007945">‫<ph name="FIELD_1" /> درکار ہے</translation>
@@ -204,7 +203,6 @@
           <ph name="LIST_ITEM" />آپ کا انٹرنیٹ سروس فراہم کنندہ
         <ph name="END_LIST" /></translation>
 <translation id="133753543318803399">جاری کرنے والا ملک</translation>
-<translation id="1337692097987160377">اس ٹیب کا اشتراک کریں</translation>
 <translation id="1339601241726513588">اندراج ڈومین:</translation>
 <translation id="1340482604681802745">پک اپ پتہ</translation>
 <translation id="1343830902827845050">‏‫Chrome میں سائن ان کریں</translation>
@@ -547,7 +545,6 @@
 <translation id="1919367280705858090">خرابی کے کسی مخصوص پیغام کے بارے میں مدد حاصل کریں</translation>
 <translation id="1919526244108283799">‏‎400 x 600 ملی میٹر</translation>
 <translation id="192020519938775529">{COUNT,plural, =0{کوئی سائٹ نہیں}=1{1 سائٹ}other{# سائٹس}}</translation>
-<translation id="192095259937375524">‏اس ٹیب کا اشتراک کریں بٹن، لنک کا اشتراک، QR کوڈ تخلیق، کاسٹ اور بہت کچھ کر کے اس ٹیب کا اشتراک کرنے کیلئے فعال کریں</translation>
 <translation id="1924727005275031552">نئی</translation>
 <translation id="1927930548546198515">‏‫Chrome لاگ کرتا ہے کہ آپ اس خصوصیت کو کیسے استعمال کرتے ہیں، جیسے کہ آپ کی درخواستیں اور رویہ جب آپ تجاویز کو قبول کرتے ہیں یا نظر انداز کرتے ہیں</translation>
 <translation id="1932098463447129402">اس سے پہلے نہیں</translation>
@@ -2915,6 +2912,7 @@
 <translation id="5841007907672481419">‫<ph name="TYPE_1" /> سے</translation>
 <translation id="5843987376989109187">یہ زبان ابھی تک تعاون یافتہ نہیں ہے۔
     <ph name="BEGIN_LINK" />مزید جانیں<ph name="END_LINK" /></translation>
+<translation id="5847430652732393677">آپ کی تنظیم نیٹ ورک ٹریفک کی نگرانی کرتی ہے</translation>
 <translation id="5848445080378515710">‏اپنے آرڈر کا جائزہ لینے کے بعد، آپ کو <ph name="BNPL_ISSUER_NAME" /> کے ساتھ اکاؤنٹ میں سائن ان کرنا ہوگا یا نیا تخلیق کرنا ہوگا۔ یہ اکاؤنٹ خودکار طور پر Google والٹ میں لنک ہو جائے گا۔</translation>
 <translation id="5848916806551637625">‏‫Pix اکاؤنٹ <ph name="ACCOUNT_EMAIL" /> سے لنک ہو جائے گا۔ ‫Pix کوڈ کا پتہ لگانے کی خصوصیت کو آف کرنے کے لیے <ph name="BEGIN_LINK1" />Chrome کی ترتیبات<ph name="END_LINK1" /> پر جائیں۔</translation>
 <translation id="5851548754964597211">ٹیب کی فہرست</translation>
@@ -3344,6 +3342,7 @@
 <translation id="654687379535971584"><ph name="ORIGIN" /> - <ph name="DESTINATION" /></translation>
 <translation id="6547208576736763147">بائیں طرف دُہرا سوراخ</translation>
 <translation id="6550245281449521513">ماؤس لاک کی اجازت نہیں ہے</translation>
+<translation id="6550289909915742225">ڈیلز اور انعامات</translation>
 <translation id="6551737294564628267"><ph name="ATTRIBUTE_NAME" />، نیا</translation>
 <translation id="6552244083450538912">آپ کی سرگرمی ان کو نظر آ سکتی ہے: آپ کی ملاحظہ کردہ ویب سائٹس، آپ کا آجر یا اسکول، آپ کا انٹرنیٹ سروس پرووائیڈر</translation>
 <translation id="6552566579578780089">ادائیگیاں</translation>
@@ -3831,7 +3830,6 @@
 <translation id="7399616692258236448">مقام کی درخواستیں تمام سائٹس کے لیے خودکار طور پر مسدود ہو جاتی ہیں سوائے ان کے جن کی آپ نے اجازت دی ہے</translation>
 <translation id="7400418766976504921">URL</translation>
 <translation id="7402375256128852434">حالیہ ٹیبز شامل کریں</translation>
-<translation id="7403392780200267761">‏لنک کا اشتراک، QR کوڈ تخلیق، کاسٹ اور بہت کچھ کر کے اس ٹیب کا اشتراک کریں</translation>
 <translation id="7403591733719184120">آپ کا <ph name="DEVICE_NAME" /> زیر انتظام ہے</translation>
 <translation id="7404785524901232736">{NUM_SOURCES,plural, =1{تجویز ہٹا دی گئی۔ آپ کا اصل ماخذ حذف نہیں کیا جائے گا۔}other{تجویز ہٹا دی گئی۔ آپ کے اصل ماخذات حذف نہیں کیے جائیں گے۔}}</translation>
 <translation id="7405878640835614059"><ph name="ENROLLMENT_DOMAIN" /> نے اضافی فنکشنز کیلئے ایپلیکیشنز انسٹال کی ہیں۔ ایپلیکیشنز کو آپ کے کچھ ڈیٹا تک رسائی حاصل ہوتی ہے۔</translation>
@@ -4634,6 +4632,7 @@
 <translation id="8755125092386286553">A4x9</translation>
 <translation id="875657606603537618">سرایت کردہ مواد</translation>
 <translation id="8757526089434340176">‏Google Pay کی پیشکش دستیاب ہے</translation>
+<translation id="8757610766390556726">ڈیلز اور انعامات پُر کریں</translation>
 <translation id="8758529215314160755">‏آپ <ph name="BEGIN_LINK" />اپنے Google اکاؤنٹ <ph name="END_LINK" /> <ph name="ACCOUNT" /> میں اپنے نام میں ترمیم کر سکتے ہیں۔</translation>
 <translation id="8759274551635299824">اس کارڈ کی میعاد ختم ہو گئی ہے</translation>
 <translation id="87601671197631245">یہ سائٹ پرانی سیکیورٹی کنفیگریشن کو استعمال کر رہی ہے جو اس سائٹ پر بھیجے جانے پر آپ کی معلومات (مثلاً، پاس ورڈز، پیغامات یا کریڈٹ کارڈز) کو ظاہر کر سکتی ہے۔</translation>
@@ -4784,7 +4783,6 @@
 <translation id="901834265349196618">ای میل</translation>
 <translation id="90196294733273307">کریڈٹ کارڈ کی تفصیلات پر مشتمل ایک ڈائیلاگ دکھایا گیا</translation>
 <translation id="9020742383383852663">A8</translation>
-<translation id="9021429684248523859">‏<ph name="SHARE_THIS_PAGE_FOCUSED_FRIENDLY_MATCH_TEXT" />، لنک کا اشتراک، QR کوڈ تخلیق، کاسٹ اور بہت کچھ کر کے اس ٹیب کا اشتراک کرنے کیلئے ٹیب پھر Enter دبائیں</translation>
 <translation id="902590795160480390">‏PDF لوڈ ہو رہا ہے</translation>
 <translation id="9026253329950610248">‏‫Google سائٹس</translation>
 <translation id="9027020981272345766">‏‫Chrome Enterprise Core آزمائیں</translation>

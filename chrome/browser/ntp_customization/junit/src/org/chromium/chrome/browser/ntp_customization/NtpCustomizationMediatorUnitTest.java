@@ -46,6 +46,8 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
@@ -74,8 +76,10 @@ import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetContent;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetObserver;
+import org.chromium.components.prefs.PrefChangeRegistrar;
 import org.chromium.components.prefs.PrefService;
 import org.chromium.components.search_engines.TemplateUrlService;
+import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.ui.base.ViewUtils;
 import org.chromium.ui.base.WindowAndroid;
 import org.chromium.ui.edge_to_edge.EdgeToEdgeStateProvider;
@@ -103,6 +107,9 @@ public class NtpCustomizationMediatorUnitTest {
     @Mock private WindowAndroid mWindowAndroid;
     @Mock private TemplateUrlService mTemplateUrlService;
     @Mock private SnackbarManager mSnackbarManager;
+    @Mock private PrefChangeRegistrar mPrefChangeRegistrar;
+    @Captor private ArgumentCaptor<PrefChangeRegistrar.PrefObserver> mPrefObserverCaptor;
+    private final PrefService mUserPrefService = PrefService.createForTesting();
     private NtpCustomizationMediator mMediator;
     private final Runnable mShowMainBottomSheetRunnable = () -> mMediator.showBottomSheet(MAIN);
     private Map<Integer, Integer> mViewFlipperMap;
@@ -115,7 +122,10 @@ public class NtpCustomizationMediatorUnitTest {
     public void setUp() {
         mContext = ApplicationProvider.getApplicationContext();
         mProfileSupplier = () -> mProfile;
+        when(mProfile.getOriginalProfile()).thenReturn(mProfile);
+        UserPrefs.setPrefServiceForTesting(mProfile, mUserPrefService);
         NtpCustomizationMediator.setPrefForTesting(mPrefService);
+        NtpCustomizationMediator.setPrefChangeRegistrarForTesting(mPrefChangeRegistrar);
         FeedServiceBridgeJni.setInstanceForTesting(mFeedServiceBridgeJniMock);
         FeedFeatures.setFakePrefsForTest(mPrefService);
         NtpCustomizationConfigManager.setInstanceForTesting(mConfigManager);
@@ -308,6 +318,58 @@ public class NtpCustomizationMediatorUnitTest {
         mMediator.backPressOnCurrentBottomSheet();
         verify(mContainerPropertyModel)
                 .set(eq(MAIN_BOTTOM_SHEET_FEED_SECTION_SUBTITLE), eq(R.string.text_off));
+    }
+
+    @Test
+    public void testDismissBottomSheetWhenCardsPolicyChanges() {
+        verify(mPrefChangeRegistrar)
+                .addObserver(eq(Pref.NTP_MODULES_VISIBLE), mPrefObserverCaptor.capture());
+        PrefChangeRegistrar.PrefObserver observer = mPrefObserverCaptor.getValue();
+        when(mPrefService.isManagedPreference(Pref.NTP_MODULES_VISIBLE)).thenReturn(true);
+
+        // The policy starts disabling the cards before the NTP cards bottom sheet is created,
+        // so the main bottom sheet stays open.
+        mMediator.setCurrentBottomSheetForTesting(BottomSheetType.MAIN);
+        when(mPrefService.getBoolean(Pref.NTP_MODULES_VISIBLE)).thenReturn(false);
+        observer.onPreferenceChange();
+        verify(mBottomSheetController, never()).hideContent(any(), anyBoolean());
+
+        // The policy starts enabling the cards after the NTP cards bottom sheet is created.
+        mMediator.registerBottomSheetLayout(BottomSheetType.NTP_CARDS);
+        when(mPrefService.getBoolean(Pref.NTP_MODULES_VISIBLE)).thenReturn(true);
+        observer.onPreferenceChange();
+        verify(mBottomSheetController).hideContent(eq(mBottomSheetContent), eq(true));
+        assertNull(mMediator.getCurrentBottomSheetType());
+
+        // The policy starts disabling the cards while the bottom sheet isn't shown.
+        clearInvocations(mBottomSheetController);
+        when(mPrefService.getBoolean(Pref.NTP_MODULES_VISIBLE)).thenReturn(false);
+        observer.onPreferenceChange();
+        verify(mBottomSheetController, never()).hideContent(any(), anyBoolean());
+
+        // Another notification with the same state doesn't dismiss the bottom sheet.
+        mMediator.setCurrentBottomSheetForTesting(BottomSheetType.NTP_CARDS);
+        observer.onPreferenceChange();
+        verify(mBottomSheetController, never()).hideContent(any(), anyBoolean());
+
+        // The policy stops disabling the cards.
+        when(mPrefService.isManagedPreference(Pref.NTP_MODULES_VISIBLE)).thenReturn(false);
+        observer.onPreferenceChange();
+        verify(mBottomSheetController).hideContent(eq(mBottomSheetContent), eq(true));
+
+        // The policy starts enabling the cards, and then stops enabling them.
+        clearInvocations(mBottomSheetController);
+        mMediator.setCurrentBottomSheetForTesting(BottomSheetType.NTP_CARDS);
+        when(mPrefService.isManagedPreference(Pref.NTP_MODULES_VISIBLE)).thenReturn(true);
+        when(mPrefService.getBoolean(Pref.NTP_MODULES_VISIBLE)).thenReturn(true);
+        observer.onPreferenceChange();
+        mMediator.setCurrentBottomSheetForTesting(BottomSheetType.NTP_CARDS);
+        when(mPrefService.isManagedPreference(Pref.NTP_MODULES_VISIBLE)).thenReturn(false);
+        observer.onPreferenceChange();
+        verify(mBottomSheetController, times(2)).hideContent(eq(mBottomSheetContent), eq(true));
+
+        mMediator.destroy();
+        verify(mPrefChangeRegistrar).destroy();
     }
 
     @Test
@@ -810,7 +872,8 @@ public class NtpCustomizationMediatorUnitTest {
                 SnackBarState.PENDING_ON_RECREATE);
         assertEquals(
                 activity.getTaskId(),
-                NtpCustomizationPromoManager.getTaskIdForRecreateForTesting());
+                NtpCustomizationPromoManager.getForProfile(mProfile)
+                        .getTaskIdForRecreateForTesting());
     }
 
     @Test
@@ -830,7 +893,8 @@ public class NtpCustomizationMediatorUnitTest {
             boolean expectSnackbarShown,
             @SnackBarState int expectedState) {
         // Set initial state to PROMO_OPEN so transition to PENDING_ON_RECREATE can happen.
-        NtpCustomizationPromoManager.setStateForTesting(SnackBarState.PROMO_OPEN);
+        NtpCustomizationPromoManager.getForProfile(mProfile)
+                .setStateForTesting(SnackBarState.PROMO_OPEN);
 
         BottomSheetObserver observer = mediator.getBottomSheetObserverForTesting();
 
@@ -841,16 +905,18 @@ public class NtpCustomizationMediatorUnitTest {
         if (expectSnackbarShown) {
             // Verify snackbar is shown
             verify(mSnackbarManager).showSnackbar(any(Snackbar.class));
-            assertTrue(NtpCustomizationUtils.isThemeSnackbarShownFromSharedPreference());
+            assertTrue(NtpCustomizationUtils.isThemeSnackbarShown(mProfile));
             verify(mConfigManager, never())
                     .maybeSaveUserSelectedBackgroundTypeToSharedPreference(any());
         } else {
             // Verify snackbar isn't shown.
             verify(mSnackbarManager, never()).showSnackbar(any(Snackbar.class));
-            assertFalse(NtpCustomizationUtils.isThemeSnackbarShownFromSharedPreference());
+            assertFalse(NtpCustomizationUtils.isThemeSnackbarShown(mProfile));
             verify(mConfigManager).maybeSaveUserSelectedBackgroundTypeToSharedPreference(any());
         }
 
-        assertEquals(expectedState, NtpCustomizationPromoManager.getStateForTesting());
+        assertEquals(
+                expectedState,
+                NtpCustomizationPromoManager.getForProfile(mProfile).getStateForTesting());
     }
 }

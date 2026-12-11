@@ -663,10 +663,11 @@ if (is_android) {
       loadable_module_deps = [
         "//components/on_device_translation/service:mock_translate_kit_lib",
       ]
-      if (translate_kit_android_use_mock_library) {
+      if (!enable_bundled_translate_kit) {
         # `bundled_mock_translate_kit_lib` sets `output_name = "translatekit"`
         # so tests can exercise `BundledLibrarySource` resolving the bundled
-        # library name from the APK using the mock library.
+        # library name from the APK using the mock library when the prebuilt
+        # library is not bundled.
         loadable_modules += [ "$root_out_dir/libtranslatekit.so" ]
         loadable_module_deps += [ "//components/on_device_translation/service:bundled_mock_translate_kit_lib" ]
       }
@@ -713,6 +714,7 @@ if (is_android) {
       "//chrome/browser/engagement:android_browsertests",
       "//chrome/browser/enterprise/data_controls",
       "//chrome/browser/enterprise/data_controls:android_browsertests",
+      "//chrome/browser/enterprise/data_protection:android_browsertests",
       "//chrome/browser/enterprise/net:browser_test_support_java",
       "//chrome/browser/enterprise/platform_auth:android_browsertests",
       "//chrome/browser/enterprise/platform_auth:features",
@@ -1061,10 +1063,7 @@ if (is_android) {
     }
 
     if (enable_chrome_android_internal) {
-      data_deps += [
-        "//clank/build/bot/filters:android_browsertests_filters",
-        "//internal/testing/filters:android_browsertests_filters",
-      ]
+      data_deps += [ "//internal/testing/filters:android_browsertests_filters" ]
     }
 
     # Add unwind tables in android_browsertests apk to support enabling
@@ -1264,6 +1263,7 @@ if (!is_android) {
       "//chrome/browser/accessibility:browser_tests",
       "//chrome/browser/accessibility/phrase_segmentation:browser_tests",
       "//chrome/browser/actor:browser_tests",
+      "//chrome/browser/actor/task_ui:browser_tests",
       "//chrome/browser/actor/ui:browser_tests",
       "//chrome/browser/ai:browser_tests",
       "//chrome/browser/autocomplete:browser_tests",
@@ -1298,7 +1298,6 @@ if (!is_android) {
       "//chrome/browser/domain_reliability:browser_tests",
       "//chrome/browser/download:browser_tests",
       "//chrome/browser/engagement:browser_tests",
-      "//chrome/browser/enterprise:browser_tests",
       "//chrome/browser/enterprise/browser_management:browser_tests",
       "//chrome/browser/enterprise/data_protection:browser_tests",
       "//chrome/browser/enterprise/incognito:browser_tests",
@@ -1321,7 +1320,6 @@ if (!is_android) {
       "//chrome/browser/history_clusters:browser_tests",
       "//chrome/browser/icon_transcoder:browser_tests",
       "//chrome/browser/idle:browser_tests",
-      "//chrome/browser/image_decoder:browser_tests",
       "//chrome/browser/image_fetcher:browser_tests",
       "//chrome/browser/importer:browser_tests",
       "//chrome/browser/indigo:browser_tests",
@@ -1487,6 +1485,7 @@ if (!is_android) {
       "//chrome/browser/ui/webauthn:browser_tests",
       "//chrome/browser/ui/webid:browser_tests",
       "//chrome/browser/ui/webui:browser_tests",
+      "//chrome/browser/ui/webui/agent_permission_prompt:browser_tests",
       "//chrome/browser/ui/webui/ai_overlay_dialog:browser_tests",
       "//chrome/browser/ui/webui/app_service_internals:browser_tests",
       "//chrome/browser/ui/webui/autofill_and_password_manager_internals:browser_tests",
@@ -1496,6 +1495,7 @@ if (!is_android) {
       "//chrome/browser/ui/webui/content_settings:browser_tests",
       "//chrome/browser/ui/webui/craft:browser_tests",
       "//chrome/browser/ui/webui/customize_buttons:browser_tests",
+      "//chrome/browser/ui/webui/customize_toolbar:browser_tests",
       "//chrome/browser/ui/webui/extensions_zero_state_promo:browser_tests",
       "//chrome/browser/ui/webui/image:browser_tests",
       "//chrome/browser/ui/webui/iwa_dev:browser_tests",
@@ -1545,6 +1545,7 @@ if (!is_android) {
       "//chrome:browser_tests_pak",
       "//chrome/browser/resources/media/mei_preload:component",
       "//chrome/browser/web_applications/isolated_web_apps/key_distribution/preload:component",
+      "//chrome/test/data:test_data_without_webui",
       "//components/policy/proto",
       "//testing:test_scripts_shared",
       "//testing/buildbot/filters:browser_tests_filters",
@@ -1566,8 +1567,9 @@ if (!is_android) {
       data_deps += [ "//third_party/webrtc/rtc_tools:frame_analyzer" ]
     }
 
+    # NOTE: Do not add "data/" or "//chrome/test/data/" here; see
+    # //chrome/test/data:test_data_without_webui.
     data = [
-      "data/",
       "//chromeos/ash/experiences/arc/test/data/icons/",
       "//chrome/browser/page_load_metrics/integration_tests/data/",
       "//chrome/renderer/resources/extensions/",
@@ -1643,7 +1645,6 @@ if (!is_android) {
       "//net/tools/testserver/",
       "//third_party/node/node_modules/mocha/mocha.js",
       "//third_party/pywebsocket3/src/pywebsocket3/",
-      "//third_party/simplejson/",
       "//third_party/webrtc/rtc_tools/compare_videos.py",
       "//ui/webui/resources/",
       "$root_gen_dir/third_party/perfetto/protos/perfetto/config/chrome/scenario_config.descriptor",
@@ -2507,8 +2508,11 @@ test("unit_tests") {
       "data/title1.html",
     ]
   } else {
+    # NOTE: Do not add "data/" or "//chrome/test/data/" here; see
+    # //chrome/test/data:test_data_without_webui.
+    data_deps += [ "//chrome/test/data:test_data_without_webui" ]
+
     data += [
-      "data/",
       "//tools/metrics/actions/actions.xml",
       "//tools/metrics/histograms/metadata/feature_engagement/histograms.xml",
       "//tools/metrics/histograms/metadata/user_education/histograms.xml",
@@ -2696,6 +2700,7 @@ test("unit_tests") {
     "//chrome/browser/ui/autofill/payments:unit_tests",
     "//chrome/browser/ui/blocked_content:unit_tests",
     "//chrome/browser/ui/browser_window/internal:unit_tests",
+    "//chrome/browser/ui/contextual_search:unit_tests",
     "//chrome/browser/ui/cookie_controls:unit_tests",
     "//chrome/browser/ui/file_system_access:unit_tests",
     "//chrome/browser/ui/find_bar:unit_tests",
@@ -2752,6 +2757,10 @@ test("unit_tests") {
     deps += [ "//chrome/browser/ui/webui/devtools:unit_tests" ]
   }
 
+  if (is_mac || is_win || is_linux || is_android) {
+    deps += [ "//chrome/browser/ui/prefs:unit_tests" ]
+  }
+
   # CfT bypasses On Device model installation throttling breaking most of the
   # tests below. See https://crbug.com/514435730.
   if (!is_chrome_for_testing) {
@@ -2796,10 +2805,9 @@ test("unit_tests") {
       "../browser/enterprise/connectors/test:test_support",
       "../services/system_signals:unit_tests",
       "../services/system_signals/public/cpp/browser:unit_tests",
-      "//chrome/browser/sharing_hub:unit_tests",
+      "//chrome/browser/ui/omnibox/omnibox_everywhere/desktop_windows:unit_tests",
       "//chrome/browser/ui/startup/default_browser_prompt:unit_tests",
       "//chrome/browser/ui/views/session_restore_infobar:unit_tests",
-      "//chrome/browser/ui/views/sharing_hub:unit_tests",
       "//chrome/browser/ui/webui/intro:unit_tests",
     ]
   }
@@ -2981,6 +2989,7 @@ test("unit_tests") {
       "//chrome/browser/ui/android/device_dialog:unit_tests",
       "//chrome/browser/ui/android/exclusive_access:unit_tests",
       "//chrome/browser/ui/android/hats:unit_tests",
+      "//chrome/browser/ui/android/logo:unit_tests",
       "//chrome/browser/ui/android/tab_contents:unit_tests",
       "//chrome/browser/ui/android/tab_model:unit_tests",
       "//chrome/browser/ui/android/toolbar:unit_tests",
@@ -3036,10 +3045,7 @@ test("unit_tests") {
     }
 
     if (enable_chrome_android_internal) {
-      data_deps += [
-        "//clank/build/bot/filters:unit_tests_filters",
-        "//internal/testing/filters:unit_tests_filters",
-      ]
+      data_deps += [ "//internal/testing/filters:unit_tests_filters" ]
     }
 
     if (dfmify_dev_ui) {
@@ -3086,12 +3092,12 @@ test("unit_tests") {
       "//chrome/browser/sharing/shared_clipboard:unit_tests",
       "//chrome/browser/site_protection:unit_tests",
       "//chrome/browser/tab_contents:unit_tests",
+      "//chrome/browser/text_selection:unit_tests",
       "//chrome/browser/ui/animation:unit_tests",
       "//chrome/browser/ui/bookmarks:unit_tests",
       "//chrome/browser/ui/browser_active_state_manager:unit_tests",
       "//chrome/browser/ui/browser_window_theme_observer:unit_tests",
       "//chrome/browser/ui/context_highlight:unit_tests",
-      "//chrome/browser/ui/contextual_search:unit_tests",
       "//chrome/browser/ui/desktop_to_mobile_promos:unit_tests",
       "//chrome/browser/ui/extensions:unit_tests",
       "//chrome/browser/ui/passwords/bubble_controllers:unit_tests",
@@ -3151,6 +3157,7 @@ test("unit_tests") {
       "//chrome/browser/ui/webui/browser_command:unit_tests",
       "//chrome/browser/ui/webui/commerce:unit_tests",
       "//chrome/browser/ui/webui/critical_actions:unit_tests",
+      "//chrome/browser/ui/webui/customize_toolbar:unit_tests",
       "//chrome/browser/ui/webui/data_sharing:unit_tests",
       "//chrome/browser/ui/webui/feedback:unit_tests",
       "//chrome/browser/ui/webui/flags:unit_tests",
@@ -3166,7 +3173,6 @@ test("unit_tests") {
       "//chrome/browser/ui/webui/profile_internals:unit_tests",
       "//chrome/browser/ui/webui/settings:unit_tests",
       "//chrome/browser/ui/webui/side_panel/bookmarks:unit_tests",
-      "//chrome/browser/ui/webui/side_panel/customize_chrome/customize_toolbar:unit_tests",
       "//chrome/browser/ui/webui/side_panel/customize_chrome/wallpaper_search:unit_tests",
       "//chrome/browser/ui/webui/side_panel/read_anything:unit_tests",
       "//chrome/browser/ui/webui/side_panel/reading_list:unit_tests",
@@ -3183,7 +3189,6 @@ test("unit_tests") {
       "//chrome/test/fuzzing:unit_tests",
       "//chrome/test/interaction:unit_tests",
       "//chrome/utility:unit_tests",
-      "//components/record_replay/core/browser:unit_tests",
     ]
 
     if (is_win) {
@@ -3215,6 +3220,7 @@ test("unit_tests") {
       "//chrome/browser/badging:unit_tests",
       "//chrome/browser/companion/text_finder:unit_tests",
       "//chrome/browser/error_reporting:unit_test",
+      "//chrome/browser/image_decoder:unit_tests",
       "//chrome/browser/importer:unit_tests",
       "//chrome/browser/lens:unit_tests",
       "//chrome/browser/notebooks:unit_tests",
@@ -3557,10 +3563,12 @@ test("unit_tests") {
       "//chrome/browser/ui/views:unit_tests",
       "//chrome/browser/ui/views/apps/app_info_dialog:unit_tests",
       "//chrome/browser/ui/views/bookmarks:unit_tests",
+      "//chrome/browser/ui/views/bookmarks/saved_tab_groups:unit_tests",
       "//chrome/browser/ui/views/commerce:unit_tests",
       "//chrome/browser/ui/views/context_hub:unit_tests",
       "//chrome/browser/ui/views/controls:unit_tests",
       "//chrome/browser/ui/views/desktop_capture:unit_tests",
+      "//chrome/browser/ui/views/glic:unit_tests",
       "//chrome/browser/ui/views/global_media_controls:unit_tests",
       "//chrome/browser/ui/views/hats:unit_tests",
       "//chrome/browser/ui/views/indigo:unit_tests",
@@ -3704,8 +3712,9 @@ if (!is_android && !is_chromeos_device) {
       configs += [ "//build/config/gcc:rpath_for_built_shared_libraries" ]
     }
 
+    # NOTE: Do not add "data/" or "//chrome/test/data/" here; see
+    # //chrome/test/data:test_data_without_webui.
     data = [
-      "data/",
       "//components/test/data/autofill/",
       "//components/test/data/actor/",
       "//content/test/data/",
@@ -3771,6 +3780,7 @@ if (!is_android && !is_chromeos_device) {
       "//chrome/browser/ui/toasts:interactive_ui_tests",
       "//chrome/browser/ui/views:interactive_ui_tests",
       "//chrome/browser/ui/views/accessibility:interactive_ui_tests",
+      "//chrome/browser/ui/views/agents:interactive_ui_tests",
       "//chrome/browser/ui/views/autofill/payments:interactive_ui_tests",
       "//chrome/browser/ui/views/autofill/popup:interactive_ui_tests",
       "//chrome/browser/ui/views/contextual_tasks:interactive_ui_tests",
@@ -3837,6 +3847,7 @@ if (!is_android && !is_chromeos_device) {
     # Runtime dependencies
     data_deps = [
       "//chrome:browser_tests_pak",
+      "//chrome/test/data:test_data_without_webui",
       "//testing/buildbot/filters:interactive_ui_tests_filters",
       "//third_party/angle:includes",
       "//ui/resources:ui_test_pak_data",
@@ -4367,8 +4378,6 @@ if (!is_android) {
       "//tools/perf/chrome_telemetry_build/",
 
       # From telemetry_gpu_unittests.isolate
-      "//third_party/pylint/",
-      "//third_party/logilab/",
       "//testing/scripts/run_telemetry_as_googletest.py",
 
       # For Skia Gold code, which has some GPU-specific unittests.

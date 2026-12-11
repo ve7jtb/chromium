@@ -15,6 +15,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "base/check.h"
 #include "base/clang_profiling_buildflags.h"
 #include "base/command_line.h"
 #include "base/compiler_specific.h"
@@ -945,14 +946,20 @@ auto AnyDimSize() {
   return fuzztest::OneOf(
       // This range is used for supporting seeds.
       fuzztest::InRange<uint32_t>(1, 224),
-      SmallBiasedInRange(1, std::numeric_limits<uint16_t>::max()));
+      SmallBiasedInRange(1, std::numeric_limits<uint16_t>::max()),
+      // Bias toward small dimensions to exercise 1-element, odd/unaligned, and
+      // small multi-dimensional tensor shapes across all operators.
+      fuzztest::InRange<uint32_t>(1, 8));
 }
 
 auto AnyDimSizeOrZero() {
   return fuzztest::OneOf(
       // This range is used for supporting seeds.
       fuzztest::InRange<uint32_t>(0, 224),
-      SmallBiasedInRange(0, std::numeric_limits<uint16_t>::max()));
+      SmallBiasedInRange(0, std::numeric_limits<uint16_t>::max()),
+      // Bias toward small values (including 0) to align padding and slice
+      // starts with smaller tensor dimensions.
+      fuzztest::InRange<uint32_t>(0, 8));
 }
 
 auto AnySize2d() {
@@ -3064,42 +3071,35 @@ void BuildAndCompute(
     mojo::Remote<mojom::WebNNGraphBuilder> graph_builder_remote,
     mojom::GraphInfoPtr graph_info,
     base::flat_map<std::string, base::span<const uint8_t>> named_inputs) {
-  // Create input tensors.
-  std::vector<std::pair<std::string, TensorRemoteAndHandle>>
-      named_input_remotes_and_handles;
-  named_input_remotes_and_handles.reserve(graph_info->input_operands.size());
-
+  // Collect tensor metadata before moving `graph_info` into CreateGraph().
+  std::vector<std::pair<std::string, mojom::TensorInfoPtr>> input_tensor_infos;
+  input_tensor_infos.reserve(graph_info->input_operands.size());
   for (OperandId operand_id : graph_info->input_operands) {
     const mojom::Operand& operand =
         *graph_info->operands.at(operand_id.value());
     ASSERT_TRUE(operand.name.has_value());
-
-    auto it = named_inputs.find(*operand.name);
-    ASSERT_TRUE(it != named_inputs.end());
-
-    auto tensor_info = mojom::TensorInfo::New(
-        operand.descriptor, MLTensorUsage{MLTensorUsageFlags::kWrite});
-    named_input_remotes_and_handles.emplace_back(
-        *operand.name, CreateTensorWithValues(
-                           context_remote, std::move(tensor_info), it->second));
+    ASSERT_TRUE(named_inputs.contains(*operand.name));
+    input_tensor_infos.emplace_back(
+        *operand.name,
+        mojom::TensorInfo::New(operand.descriptor,
+                               MLTensorUsage{MLTensorUsageFlags::kWrite}));
   }
 
-  // Create output tensors.
-  std::vector<std::pair<std::string, TensorRemoteAndHandle>>
-      named_output_remotes_and_handles;
-  named_output_remotes_and_handles.reserve(graph_info->output_operands.size());
-
+  std::vector<std::pair<std::string, mojom::TensorInfoPtr>> output_tensor_infos;
+  output_tensor_infos.reserve(graph_info->output_operands.size());
   for (OperandId operand_id : graph_info->output_operands) {
     const mojom::Operand& operand =
         *graph_info->operands.at(operand_id.value());
     ASSERT_TRUE(operand.name.has_value());
-
-    auto tensor_info = mojom::TensorInfo::New(
-        operand.descriptor, MLTensorUsage{MLTensorUsageFlags::kRead});
-    named_output_remotes_and_handles.emplace_back(
-        *operand.name, CreateTensor(context_remote, std::move(tensor_info)));
+    output_tensor_infos.emplace_back(
+        *operand.name,
+        mojom::TensorInfo::New(operand.descriptor,
+                               MLTensorUsage{MLTensorUsageFlags::kRead}));
   }
 
+  // Compile the graph before creating tensors so input/output tensor buffers do
+  // not overlap with temporary model compilation memory, and skip tensor
+  // allocation entirely when graph creation fails.
   base::test::TestFuture<
       base::expected<mojom::CreateGraphSuccessPtr, mojom::ErrorPtr>>
       create_graph_future;
@@ -3113,6 +3113,28 @@ void BuildAndCompute(
   graph_builder_remote.reset();
 
   blink::WebNNGraphToken graph_token = create_graph_result.value()->graph_token;
+
+  // Create input tensors.
+  std::vector<std::pair<std::string, TensorRemoteAndHandle>>
+      named_input_remotes_and_handles;
+  named_input_remotes_and_handles.reserve(input_tensor_infos.size());
+  for (auto& [name, tensor_info] : input_tensor_infos) {
+    auto it = named_inputs.find(name);
+    CHECK(it != named_inputs.end());
+    base::span<const uint8_t> data = it->second;
+    named_input_remotes_and_handles.emplace_back(
+        std::move(name),
+        CreateTensorWithValues(context_remote, std::move(tensor_info), data));
+  }
+
+  // Create output tensors.
+  std::vector<std::pair<std::string, TensorRemoteAndHandle>>
+      named_output_remotes_and_handles;
+  named_output_remotes_and_handles.reserve(output_tensor_infos.size());
+  for (auto& [name, tensor_info] : output_tensor_infos) {
+    named_output_remotes_and_handles.emplace_back(
+        std::move(name), CreateTensor(context_remote, std::move(tensor_info)));
+  }
 
   std::vector<std::pair<std::string, blink::WebNNTensorToken>>
       named_input_handles;
@@ -3149,10 +3171,19 @@ void BuildAndCompute(
 
 class WebNNGraphImplFuzzerBase : public testing::Test {
  public:
-  WebNNGraphImplFuzzerBase()
-      : scoped_feature_list_(
-            webnn::mojom::features::kWebMachineLearningNeuralNetwork),
-        context_properties_(GetContextPropertiesForTesting()) {}
+  explicit WebNNGraphImplFuzzerBase(bool use_ir_model = false)
+      : context_properties_(GetContextPropertiesForTesting()) {
+    if (use_ir_model) {
+      scoped_feature_list_.InitWithFeatures(
+          {webnn::mojom::features::kWebMachineLearningNeuralNetwork,
+           kWebNNLiteRTUseIrModel},
+          {});
+    } else {
+      scoped_feature_list_.InitWithFeatures(
+          {webnn::mojom::features::kWebMachineLearningNeuralNetwork},
+          {kWebNNLiteRTUseIrModel});
+    }
+  }
 
   void SetUp() override;
   void TearDown() override;
@@ -3238,9 +3269,14 @@ void WebNNGraphImplFuzzerBase::SetUp() {
 }
 
 void WebNNGraphImplFuzzerBase::TearDown() {
-  // Give WebNNContext a chance to run disconnect.
+  // Give WebNNContext a chance to run disconnect and finish teardown on its
+  // owning worker sequence before `scoped_feature_list_` resets.
   compiler_context_.reset();
   context_.reset();
+  provider_remote_.reset();
+  GetGlobalFuzzEnvironment()
+      .GetWebNNTestEnvironment()
+      .WaitForAllContextsToBeDestroyed();
   GetGlobalFuzzEnvironment().GetWebNNTestEnvironment().RunUntilIdle();
 }
 
@@ -3408,8 +3444,11 @@ class WebNNGraphImplFuzzerImpl
                     uint8_t seed_for_zero_point);
 };
 
-template <mojom::Device device_type>
+template <mojom::Device device_type, bool use_ir_model = false>
 class WebNNGraphImplFuzzerDevice : public WebNNGraphImplFuzzerBase {
+ public:
+  WebNNGraphImplFuzzerDevice() : WebNNGraphImplFuzzerBase(use_ir_model) {}
+
  protected:
   mojom::Device GetDeviceType() const override { return device_type; }
 };
@@ -3420,10 +3459,14 @@ class CPU : public WebNNGraphImplFuzzerImpl<
 class GPU : public WebNNGraphImplFuzzerImpl<
                 WebNNGraphImplFuzzerDevice<mojom::Device::kGpu>> {};
 
-#if !BUILDFLAG(IS_LINUX)
+#if BUILDFLAG(IS_LINUX)
+class GPUIrModel : public WebNNGraphImplFuzzerImpl<
+                       WebNNGraphImplFuzzerDevice<mojom::Device::kGpu,
+                                                  /*use_ir_model=*/true>> {};
+#else
 class NPU : public WebNNGraphImplFuzzerImpl<
                 WebNNGraphImplFuzzerDevice<mojom::Device::kNpu>> {};
-#endif  // !BUILDFLAG(IS_LINUX)
+#endif  // BUILDFLAG(IS_LINUX)
 
 template <typename BaseFixture>
 void WebNNGraphImplFuzzerImpl<BaseFixture>::Activation(ActivationParams params,
@@ -7291,16 +7334,19 @@ void WebNNGraphImplFuzzerImpl<BaseFixture>::DQTransposeQ(
   GetGlobalFuzzEnvironment().GetWebNNTestEnvironment().RunUntilIdle();
 }
 
-// Fuzz tests. WEBNN_FUZZ_TEST_F(Name, ...) registers CPU.Name, GPU.Name and
-// NPU.Name, all with the same .WithDomains() and .WithSeeds() settings. NPU is
-// skipped on Linux because WebNN has no NPU accelerator implemented there and
-// ClusterFuzz has no Linux machines with NPUs.
+// Fuzz tests. On Linux, WEBNN_FUZZ_TEST_F(Name, ...) registers CPU.Name,
+// GPU.Name (legacy GraphFloat32), and GPUIrModel.Name (ML Drift IrModel), all
+// with the same .WithDomains() and .WithSeeds() settings; NPU is skipped on
+// Linux because WebNN has no NPU accelerator implemented there and ClusterFuzz
+// has no Linux machines with NPUs. On other platforms, it registers CPU.Name,
+// GPU.Name, and NPU.Name.
 // When you add or remove a test below, update `fuzztests` in BUILD.gn to match.
-// LINT.IfChange(npu_fuzztests)
+// LINT.IfChange(platform_fuzztests)
 #if BUILDFLAG(IS_LINUX)
 #define WEBNN_FUZZ_TEST_F(func, ...)  \
   FUZZ_TEST_F(CPU, func) __VA_ARGS__; \
-  FUZZ_TEST_F(GPU, func) __VA_ARGS__
+  FUZZ_TEST_F(GPU, func) __VA_ARGS__; \
+  FUZZ_TEST_F(GPUIrModel, func) __VA_ARGS__
 #else
 #define WEBNN_FUZZ_TEST_F(func, ...)  \
   FUZZ_TEST_F(CPU, func) __VA_ARGS__; \
@@ -8455,6 +8501,6 @@ WEBNN_FUZZ_TEST_F(
                      /*seed_for_input=*/2,
                      /*seed_for_scale=*/0.25f,
                      /*seed_for_zero_point=*/0}}));
-// LINT.ThenChange(//services/webnn/BUILD.gn:npu_fuzztests)
+// LINT.ThenChange(//services/webnn/BUILD.gn:platform_fuzztests)
 
 }  // namespace webnn::test

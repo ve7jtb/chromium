@@ -201,6 +201,11 @@ class SaveUpdatePasswordMessageDelegateTest
   void DismissMessage(messages::DismissReason dismiss_reason);
   void DestroyDelegate();
   void DismissAllActiveUI();
+  // Makes the client return a `PasswordStore` whose backend fails every request
+  // with `error_type` as the account store. The store is shut down in
+  // `TearDown()`.
+  void UseAccountStoreFailingWith(
+      password_manager::PasswordStoreBackendErrorType error_type);
   [[nodiscard]] bool NotifyAccountStoreAboutErrorAndWait(
       password_manager::ActionableError expected_error);
 
@@ -287,6 +292,8 @@ class SaveUpdatePasswordMessageDelegateTest
   std::vector<password_manager::StoredCredential> best_matches_;
   // The `helper_bridge_` is owned by the `delegate_`.
   raw_ptr<MockPasswordManagerErrorMessageHelperBridge> helper_bridge_ = nullptr;
+  // Set by `UseAccountStoreFailingWith()`.
+  scoped_refptr<password_manager::PasswordStore> failing_account_store_;
 };
 
 SaveUpdatePasswordMessageDelegateTest::SaveUpdatePasswordMessageDelegateTest()
@@ -347,7 +354,22 @@ void SaveUpdatePasswordMessageDelegateTest::TearDown() {
   messages::MessageDispatcherBridge::SetInstanceForTesting(nullptr);
   password_store_->ShutdownOnUIThread();
   account_store_->ShutdownOnUIThread();
+  if (failing_account_store_) {
+    failing_account_store_->ShutdownOnUIThread();
+  }
   ChromeRenderViewHostTestHarness::TearDown();
+}
+
+void SaveUpdatePasswordMessageDelegateTest::UseAccountStoreFailingWith(
+    password_manager::PasswordStoreBackendErrorType error_type) {
+  auto backend = std::make_unique<password_manager::FakePasswordStoreBackend>();
+  backend->ReturnErrorOnRequest(
+      password_manager::PasswordStoreBackendError(error_type));
+  failing_account_store_ =
+      base::MakeRefCounted<password_manager::PasswordStore>(std::move(backend));
+  failing_account_store_->Init();
+  ON_CALL(password_manager_client_, GetAccountPasswordStore())
+      .WillByDefault(Return(failing_account_store_.get()));
 }
 
 std::unique_ptr<MockPasswordFormManagerForUI>
@@ -606,9 +628,8 @@ void SaveUpdatePasswordMessageDelegateTest::VerifyUkmMetrics(
     PasswordFormMetricsRecorder::BubbleDismissalReason
         expected_dismissal_reason,
     bool update_password) {
-  const std::vector<raw_ptr<const ukm::mojom::UkmEntry, DanglingUntriaged>>&
-      entries = ukm_recorder.GetEntriesByName(
-          ukm::builders::PasswordForm::kEntryName);
+  const std::vector<raw_ptr<const ukm::mojom::UkmEntry>>& entries =
+      ukm_recorder.GetEntriesByName(ukm::builders::PasswordForm::kEntryName);
   EXPECT_EQ(1u, entries.size());
   for (const ukm::mojom::UkmEntry* entry : entries) {
     EXPECT_EQ(ukm_source_id_, entry->source_id);
@@ -758,19 +779,8 @@ TEST_F(SaveUpdatePasswordMessageDelegateTest,
   base::test::ScopedFeatureList feature_list;
   feature_list.InitAndEnableFeature(
       password_manager::features::kPasswordSaveInContextErrorResolution);
-  std::unique_ptr<password_manager::FakePasswordStoreBackend>
-      fake_account_backend =
-          std::make_unique<password_manager::FakePasswordStoreBackend>();
-  fake_account_backend->ReturnErrorOnRequest(
-      password_manager::PasswordStoreBackendError(
-          password_manager::PasswordStoreBackendErrorType::
-              kKeyRetrievalRequired));
-  scoped_refptr<password_manager::PasswordStore> account_store =
-      base::MakeRefCounted<password_manager::PasswordStore>(
-          std::move(fake_account_backend));
-  account_store->Init();
-  ON_CALL(*GetClient(), GetAccountPasswordStore())
-      .WillByDefault(Return(account_store.get()));
+  UseAccountStoreFailingWith(
+      password_manager::PasswordStoreBackendErrorType::kKeyRetrievalRequired);
 
   base::HistogramTester histogram_tester;
   ukm::TestAutoSetUkmRecorder test_ukm_recorder;
@@ -807,19 +817,8 @@ TEST_F(SaveUpdatePasswordMessageDelegateTest,
               kPasswordSaveInContextErrorResolutionMinGmsVersion.Get() -
           1));
 
-  std::unique_ptr<password_manager::FakePasswordStoreBackend>
-      fake_account_backend =
-          std::make_unique<password_manager::FakePasswordStoreBackend>();
-  fake_account_backend->ReturnErrorOnRequest(
-      password_manager::PasswordStoreBackendError(
-          password_manager::PasswordStoreBackendErrorType::
-              kKeyRetrievalRequired));
-  scoped_refptr<password_manager::PasswordStore> account_store =
-      base::MakeRefCounted<password_manager::PasswordStore>(
-          std::move(fake_account_backend));
-  account_store->Init();
-  ON_CALL(*GetClient(), GetAccountPasswordStore())
-      .WillByDefault(Return(account_store.get()));
+  UseAccountStoreFailingWith(
+      password_manager::PasswordStoreBackendErrorType::kKeyRetrievalRequired);
 
   std::unique_ptr<MockPasswordFormManagerForUI> form_manager =
       CreateFormManager(GURL(kDefaultUrl), empty_best_matches());
@@ -916,19 +915,8 @@ TEST_F(SaveUpdatePasswordMessageDelegateTest,
   base::test::ScopedFeatureList feature_list;
   feature_list.InitAndEnableFeature(
       password_manager::features::kPasswordSaveInContextErrorResolution);
-  std::unique_ptr<password_manager::FakePasswordStoreBackend>
-      fake_account_backend =
-          std::make_unique<password_manager::FakePasswordStoreBackend>();
-  fake_account_backend->ReturnErrorOnRequest(
-      password_manager::PasswordStoreBackendError(
-          password_manager::PasswordStoreBackendErrorType::
-              kKeyRetrievalRequired));
-  scoped_refptr<password_manager::PasswordStore> account_store =
-      base::MakeRefCounted<password_manager::PasswordStore>(
-          std::move(fake_account_backend));
-  account_store->Init();
-  ON_CALL(*GetClient(), GetAccountPasswordStore())
-      .WillByDefault(Return(account_store.get()));
+  UseAccountStoreFailingWith(
+      password_manager::PasswordStoreBackendErrorType::kKeyRetrievalRequired);
 
   base::HistogramTester histogram_tester;
 
@@ -2479,8 +2467,8 @@ TEST_F(SaveUpdatePasswordMessageDelegateTest,
       password_manager::metrics_util::PasswordChangeRecoveryFlowState::
           kPrimaryPasswordUpdated,
       1);
-  const std::vector<raw_ptr<const ukm::mojom::UkmEntry, DanglingUntriaged>>&
-      entries = test_ukm_recorder.GetEntriesByName(
+  const std::vector<raw_ptr<const ukm::mojom::UkmEntry>>& entries =
+      test_ukm_recorder.GetEntriesByName(
           ukm::builders::PasswordManager_ChangeRecovery::kEntryName);
   test_ukm_recorder.ExpectEntryMetric(
       entries[0],

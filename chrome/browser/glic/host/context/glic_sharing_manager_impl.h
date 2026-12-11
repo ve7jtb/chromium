@@ -8,6 +8,7 @@
 #include <memory>
 #include <variant>
 
+#include "base/functional/callback_forward.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "chrome/browser/glic/host/context/glic_focused_browser_manager.h"
@@ -20,6 +21,7 @@
 namespace glic {
 
 class GlicStablePinningDelegatingSharingManager;
+enum class UrlChangePolicy;
 
 // Implements GlicSharingManagerInternal and provides additional functionality
 // needed by chrome/browser/glic. It also provides some common sharing-related
@@ -139,7 +141,8 @@ class GlicSharingManagerImpl : public GlicSharingManagerInternal {
   void GetContextFromTabImpl(
       tabs::TabInterface* tab,
       const mojom::TabContextOptions& options,
-      base::OnceCallback<void(GlicGetContextResult)> callback);
+      base::OnceCallback<void(GlicGetContextResult)> callback,
+      UrlChangePolicy url_change_policy);
 
   GlicFocusedBrowserManager* focused_browser_manager() const;
   GlicPinnedTabManager* pinned_tab_manager() const;

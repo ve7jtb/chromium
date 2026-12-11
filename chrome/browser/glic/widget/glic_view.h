@@ -5,8 +5,6 @@
 #ifndef CHROME_BROWSER_GLIC_WIDGET_GLIC_VIEW_H_
 #define CHROME_BROWSER_GLIC_WIDGET_GLIC_VIEW_H_
 
-#include <optional>
-
 #include "base/functional/callback.h"
 #include "build/build_config.h"
 #include "chrome/browser/glic/widget/glic_loading_placeholder_controller.h"
@@ -15,7 +13,6 @@
 #include "content/public/browser/web_contents_delegate.h"
 #include "printing/buildflags/buildflags.h"
 #include "third_party/skia/include/core/SkRegion.h"
-#include "ui/base/interaction/element_identifier.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/mojom/window_open_disposition.mojom-forward.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
@@ -43,8 +40,6 @@ class GlicView : public views::WebView,
   GlicView& operator=(const GlicView&) = delete;
   ~GlicView() override;
 
-  DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kWebViewElementIdForTesting);
-
   using ZoomCallback = base::RepeatingCallback<void(bool /*zoom_in*/)>;
   void SetZoomChangedCallback(ZoomCallback callback) {
     zoom_changed_callback_ = std::move(callback);
@@ -71,11 +66,12 @@ class GlicView : public views::WebView,
   void DraggableRegionsChanged(
       const std::vector<blink::mojom::DraggableRegionPtr>& regions,
       content::WebContents* contents) override;
-  bool HandleWindowCreation(
-      content::RenderFrameHost* opener,
-      const GURL& target_url,
-      ui::mojom::WindowOpenDisposition disposition,
-      const blink::mojom::WindowFeatures& features) override;
+  bool HandleWindowCreation(content::RenderFrameHost* opener,
+                            const GURL& target_url,
+                            ui::mojom::WindowOpenDisposition disposition,
+                            const blink::mojom::WindowFeatures& features,
+                            bool user_gesture,
+                            const url::Origin& initiator_origin) override;
 
   // views::WebView:
   void SetWebContents(content::WebContents* web_contents) override;
@@ -91,8 +87,7 @@ class GlicView : public views::WebView,
 
   bool IsPointWithinDraggableRegion(const gfx::Point& point);
 
-  // Try to get the background color from the web UI and use it as this view's
-  // background color. Only call after the client is initialized.
+  // Updates this view's (and, if applicable, its widget's) background color.
   void UpdateBackgroundColor();
 
   void SetBackgroundRoundedCorners(const gfx::RoundedCornersF& radii);
@@ -118,17 +113,12 @@ class GlicView : public views::WebView,
   // Informs web_contents() of this view's contents size.
   void UpdateWebContentsSize();
 
-  void SetDraggableRegion(const SkRegion& region, bool for_webview);
-
-  std::optional<SkColor> GetClientBackgroundColor();
-
   base::WeakPtr<ui::AcceleratorTarget> accelerator_delegate_;
   gfx::RoundedCornersF background_radii_;
   GlicLoadingPlaceholderController loading_placeholder_controller_{this};
 
   // Defines the region of the view from which it can be dragged.
   SkRegion draggable_region_;
-  SkRegion webview_draggable_region_;
 
   ZoomCallback zoom_changed_callback_;
 #if BUILDFLAG(ENABLE_PRINTING) && !BUILDFLAG(IS_ANDROID)

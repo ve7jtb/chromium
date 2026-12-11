@@ -74,6 +74,9 @@
   <message name="IDS_HISTORY_NO_RESULTS" desc="Text shown when no history entries are found.">
     Your browsing history appears here
   </message>
+  <message name="IDS_HISTORY_EMPTY_HISTORY" desc="Text shown below an illustration on the Chrome history page on Desktop when the user has no history entries.">
+    Your history will appear here
+  </message>
   <message name="IDS_HISTORY_NO_SEARCH_RESULTS" desc="Text shown when no history search results have been found">
     No search results found
   </message>
@@ -153,9 +156,6 @@
   </message>
   <message name="IDS_HISTORY_SHOW_HISTORY" desc="The show history menu in the app menu">
     &amp;Open history page
-  </message>
-  <message name="IDS_HISTORY_SHOW_SIDE_PANEL" desc="Label of the item in drop-down menu that allows user to open the history in the side panel.">
-    History
   </message>
   <message name="IDS_HISTORY_SHOWFULLHISTORY_LINK" desc="The label of the Show Full History link at the bottom of the back/forward menu.">
     Show full history

@@ -7,10 +7,19 @@
 
 #include <string>
 
+#include "base/containers/span.h"
 #include "base/memory/raw_ref.h"
 #include "chrome/browser/ttc/core/session_view.h"
 #include "chrome/browser/ttc/core/states.h"
 #include "components/ttc/app/public/error_codes.h"
+
+namespace gfx {
+class Point;
+}  // namespace gfx
+
+namespace ui {
+class WindowAndroid;
+}  // namespace ui
 
 namespace ttc {
 
@@ -19,7 +28,8 @@ class TtcKeyedServiceAndroid;
 
 // Android SessionView. The session UI itself lives in Java, so this forwards
 // the session's UI events to the profile's TtcKeyedServiceAndroid bridge,
-// which relays them to the Java TtcKeyedService observers.
+// which relays them to the Java TtcKeyedService observers. The pointer mark is
+// the exception: it is shown directly on the view that holds the contents.
 class SessionViewAndroid : public SessionView {
  public:
   explicit SessionViewAndroid(SessionViewDelegate& delegate);
@@ -35,6 +45,13 @@ class SessionViewAndroid : public SessionView {
   void OnUserAudioLevelUpdate(float audio_level) override;
   void OnMicMutedChanged(bool muted) override;
   void OnSpeakerChanged(Speaker speaker) override;
+  void OnPointerLocationsReported(base::span<const gfx::Point> points) override;
+  // Only the window the session follows shows its UI, as on desktop.
+  void OnVoiceFocusChanged() override;
+
+  // Returns the window the session follows, or null if it isn't known or
+  // doesn't host the session UI, e.g. a popup or Custom Tab.
+  ui::WindowAndroid* GetVoiceFocusedWindow();
 
  private:
   // Owned by the TtcKeyedService, which outlives the session this view

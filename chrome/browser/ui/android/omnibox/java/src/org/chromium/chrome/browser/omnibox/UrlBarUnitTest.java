@@ -10,6 +10,7 @@ import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -53,6 +54,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.View.MeasureSpec;
 import android.view.ViewStructure;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.widget.FrameLayout;
@@ -88,6 +90,7 @@ import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.RobolectricUtil;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
+import org.chromium.build.BuildConfig;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.omnibox.UrlBar.BoundsEllipsisSpan;
 import org.chromium.chrome.browser.omnibox.UrlBar.EllipsisSpan;
@@ -101,6 +104,10 @@ import org.chromium.components.omnibox.TextSelection;
 import org.chromium.ui.KeyboardVisibilityDelegate;
 import org.chromium.ui.base.Clipboard;
 import org.chromium.ui.base.ViewUtils;
+import org.chromium.ui.listmenu.ListMenuItemProperties;
+import org.chromium.ui.modelutil.MVCListAdapter.ModelList;
+import org.chromium.ui.modelutil.PropertyModel;
+import org.chromium.ui.util.KeyEventUtils;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -187,9 +194,23 @@ public class UrlBarUnitTest {
         TextPaint mCustomPaint;
         boolean mSuperOnKeyDownResult;
         boolean mRequestLayoutOnSetSelection;
+        boolean mOverrideShowContextMenuResult;
+        boolean mShowContextMenuResult;
+        float mLastContextMenuX = Float.NaN;
+        float mLastContextMenuY = Float.NaN;
+        int mShowContextMenuCallCount;
 
         TestUrlBar(Context context, AttributeSet attrs) {
             super(context, attrs);
+        }
+
+        @Override
+        public boolean showContextMenu(float x, float y) {
+            mLastContextMenuX = x;
+            mLastContextMenuY = y;
+            mShowContextMenuCallCount++;
+            if (mOverrideShowContextMenuResult) return mShowContextMenuResult;
+            return super.showContextMenu(x, y);
         }
 
         @Override
@@ -2897,8 +2918,7 @@ public class UrlBarUnitTest {
                 /* focused= */ true, /* direction= */ 0, /* previouslyFocusedRect= */ null);
         mUrlBar.setText(SUPER_LONG_URL);
         Editable textBefore = mUrlBar.getText();
-        assertEquals(
-                1, textBefore.getSpans(0, textBefore.length(), EllipsisSpan.class).length);
+        assertEquals(1, textBefore.getSpans(0, textBefore.length(), EllipsisSpan.class).length);
 
         mUrlBar.setTextWithTruncation(
                 SUPER_LONG_URL, ScrollType.SCROLL_TO_TLD, SHORT_DOMAIN.length());
@@ -3195,6 +3215,254 @@ public class UrlBarUnitTest {
         assertEquals(15, span.getSize(paint, "text", 0, 1, null));
         assertEquals(15, span.getSize(paint, "text", 0, 1, null));
         assertEquals(2, paint.mMeasureCount);
+    }
+
+    @Test
+    public void testSetEllipsize_rejectsDisallowedTruncation() {
+        for (TextUtils.TruncateAt disallowed :
+                new TextUtils.TruncateAt[] {
+                    TextUtils.TruncateAt.START,
+                    TextUtils.TruncateAt.MIDDLE,
+                    TextUtils.TruncateAt.MARQUEE
+                }) {
+            if (BuildConfig.ENABLE_ASSERTS) {
+                assertThrows(AssertionError.class, () -> mUrlBar.setEllipsize(disallowed));
+            } else {
+                mUrlBar.setEllipsize(disallowed);
+                assertEquals(TextUtils.TruncateAt.END, mUrlBar.getEllipsize());
+            }
+        }
+        mUrlBar.setEllipsize(TextUtils.TruncateAt.END);
+        assertEquals(TextUtils.TruncateAt.END, mUrlBar.getEllipsize());
+        mUrlBar.setEllipsize(null);
+        assertNull(mUrlBar.getEllipsize());
+    }
+
+    @Test
+    public void testAccessibilityNodeInfo_usesFallbackHintWhenVisualHintEmpty() {
+        mUrlBar.setText("");
+        mUrlBar.setHint("");
+        mUrlBar.setAccessibilityHintText("Search DuckDuckGo or type URL");
+
+        AccessibilityNodeInfo info = mUrlBar.createAccessibilityNodeInfo();
+
+        assertEquals("", mUrlBar.getHint());
+        assertTrue(TextUtils.isEmpty(info.getText()));
+        assertEquals("Search DuckDuckGo or type URL", info.getHintText());
+        assertFalse(info.isShowingHintText());
+    }
+
+    @Test
+    public void testAccessibilityNodeInfo_usesFallbackHintWhenVisualHintNullWithText() {
+        mUrlBar.setText("https://example.com");
+        mUrlBar.setHint(null);
+        mUrlBar.setAccessibilityHintText("Search DuckDuckGo or type URL");
+
+        AccessibilityNodeInfo info = mUrlBar.createAccessibilityNodeInfo();
+
+        assertEquals("https://example.com", info.getText().toString());
+        assertEquals("Search DuckDuckGo or type URL", info.getHintText());
+        assertFalse(info.isShowingHintText());
+    }
+
+    @Test
+    public void testAccessibilityNodeInfo_preservesNonEmptyVisualHint() {
+        mUrlBar.setText("");
+        mUrlBar.setHint("Visual hint");
+        mUrlBar.setAccessibilityHintText("Fallback hint");
+
+        AccessibilityNodeInfo info = mUrlBar.createAccessibilityNodeInfo();
+
+        assertEquals("Visual hint", info.getHintText());
+        assertTrue(info.isShowingHintText());
+    }
+
+    @Test
+    public void testAccessibilityNodeInfo_clearsFallbackHintWhenNull() {
+        mUrlBar.setText("");
+        mUrlBar.setHint("");
+        mUrlBar.setAccessibilityHintText("Search DuckDuckGo or type URL");
+        mUrlBar.setAccessibilityHintText(null);
+
+        AccessibilityNodeInfo info = mUrlBar.createAccessibilityNodeInfo();
+
+        assertTrue(TextUtils.isEmpty(info.getHintText()));
+    }
+
+    @Test
+    public void keyEvents_shiftF10OpensContextMenuWithAiMode() {
+        enableAiModeContextMenuItem();
+
+        KeyEvent event = createKeyDownEvent(KeyEvent.KEYCODE_F10, KeyEvent.META_SHIFT_ON);
+        assertTrue(mUrlBar.onKeyDown(KeyEvent.KEYCODE_F10, event));
+        assertEquals(1, mUrlBar.mShowContextMenuCallCount);
+        assertTrue(hasContextMenuItem(R.id.url_bar_always_show_ai_mode));
+    }
+
+    @Test
+    public void keyEvents_menuKeyFromAlphabeticKeyboardOpensContextMenu() {
+        KeyEventUtils.setIsFromAlphabeticKeyboardForTesting(true);
+        enableAiModeContextMenuItem();
+
+        KeyEvent event = createKeyDownEvent(KeyEvent.KEYCODE_MENU);
+        assertTrue(mUrlBar.onKeyDown(KeyEvent.KEYCODE_MENU, event));
+        assertEquals(1, mUrlBar.mShowContextMenuCallCount);
+        assertTrue(hasContextMenuItem(R.id.url_bar_always_show_ai_mode));
+    }
+
+    @Test
+    public void keyEvents_ignoredContextMenuShortcutsDoNotOpenMenu() {
+        enableAiModeContextMenuItem();
+
+        assertFalse(
+                mUrlBar.onKeyDown(KeyEvent.KEYCODE_F10, createKeyDownEvent(KeyEvent.KEYCODE_F10)));
+        assertFalse(
+                mUrlBar.onKeyDown(
+                        KeyEvent.KEYCODE_F10,
+                        createKeyDownEvent(
+                                KeyEvent.KEYCODE_F10,
+                                KeyEvent.META_SHIFT_ON | KeyEvent.META_CTRL_ON)));
+        assertFalse(
+                mUrlBar.onKeyDown(
+                        KeyEvent.KEYCODE_F10,
+                        createKeyDownEvent(
+                                KeyEvent.KEYCODE_F10, KeyEvent.META_SHIFT_ON, /* repeat= */ 1)));
+
+        KeyEventUtils.setIsFromAlphabeticKeyboardForTesting(false);
+        assertFalse(
+                mUrlBar.onKeyDown(
+                        KeyEvent.KEYCODE_MENU, createKeyDownEvent(KeyEvent.KEYCODE_MENU)));
+        KeyEventUtils.setIsFromAlphabeticKeyboardForTesting(true);
+        assertFalse(
+                mUrlBar.onKeyDown(
+                        KeyEvent.KEYCODE_MENU,
+                        createKeyDownEvent(KeyEvent.KEYCODE_MENU, KeyEvent.META_CTRL_ON)));
+        assertFalse(
+                mUrlBar.onKeyDown(
+                        KeyEvent.KEYCODE_MENU,
+                        createKeyDownEvent(
+                                KeyEvent.KEYCODE_MENU, /* metaState= */ 0, /* repeat= */ 1)));
+        assertEquals(0, mUrlBar.mShowContextMenuCallCount);
+    }
+
+    @Test
+    public void keyEvents_shiftF10NotConsumedWhenMenuNotShownOrDisabledOrDetached() {
+        KeyEvent event = createKeyDownEvent(KeyEvent.KEYCODE_F10, KeyEvent.META_SHIFT_ON);
+
+        // When showContextMenu returns false, onKeyDown does not consume the key.
+        mUrlBar.mOverrideShowContextMenuResult = true;
+        mUrlBar.mShowContextMenuResult = false;
+        assertFalse(mUrlBar.onKeyDown(KeyEvent.KEYCODE_F10, event));
+        assertEquals(1, mUrlBar.mShowContextMenuCallCount);
+        mUrlBar.mOverrideShowContextMenuResult = false;
+
+        // Disabled UrlBar does not attempt to show the context menu.
+        enableAiModeContextMenuItem();
+        mUrlBar.setEnabled(false);
+        assertFalse(mUrlBar.onKeyDown(KeyEvent.KEYCODE_F10, event));
+        assertEquals(1, mUrlBar.mShowContextMenuCallCount);
+
+        // Detached UrlBar does not attempt to show the context menu (avoids parent NPE).
+        mUrlBar.setEnabled(true);
+        ((FrameLayout) mUrlBar.getParent()).removeView(mUrlBar);
+        assertFalse(mUrlBar.onKeyDown(KeyEvent.KEYCODE_F10, event));
+        assertEquals(1, mUrlBar.mShowContextMenuCallCount);
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void keyEvents_shiftF10AnchorsAtCaretAndPreservesSelection() {
+        enableAiModeContextMenuItem();
+        mUrlBar.mCustomPaint = null;
+        mUrlBar.setText("example.com");
+        measureAndLayoutUrlBar();
+        mUrlBar.setSelection(6);
+
+        KeyEvent event = createKeyDownEvent(KeyEvent.KEYCODE_F10, KeyEvent.META_SHIFT_ON);
+        assertTrue(mUrlBar.onKeyDown(KeyEvent.KEYCODE_F10, event));
+        assertEquals(6, mUrlBar.getSelectionStart());
+        assertEquals(6, mUrlBar.getSelectionEnd());
+        float caret6X = mUrlBar.mLastContextMenuX;
+        assertTrue(
+                mUrlBar.mLastContextMenuY >= 0 && mUrlBar.mLastContextMenuY <= mUrlBar.getHeight());
+
+        // Forward selection [0, 2] anchors at the active end (offset 2, left of offset 6) and
+        // preserves selection and selection actions.
+        mUrlBar.setSelection(0, 2);
+        assertTrue(mUrlBar.onKeyDown(KeyEvent.KEYCODE_F10, event));
+        assertTrue(mUrlBar.mLastContextMenuX < caret6X);
+        assertEquals(0, mUrlBar.getSelectionStart());
+        assertEquals(2, mUrlBar.getSelectionEnd());
+        assertTrue(hasContextMenuItem(android.R.id.copy));
+
+        // Backward selection [2, 0] anchors at the active end (offset 0, left of offset 2) and
+        // preserves selection direction and selection actions.
+        float offset2X = mUrlBar.mLastContextMenuX;
+        mUrlBar.setSelection(2, 0);
+        assertTrue(mUrlBar.onKeyDown(KeyEvent.KEYCODE_F10, event));
+        assertTrue(mUrlBar.mLastContextMenuX < offset2X);
+        assertEquals(2, mUrlBar.getSelectionStart());
+        assertEquals(0, mUrlBar.getSelectionEnd());
+        assertTrue(hasContextMenuItem(android.R.id.copy));
+    }
+
+    @Test
+    public void showContextMenu_returnsTrueOnlyWhenListMenuShown() {
+        assertFalse(mUrlBar.showContextMenu(10f, 10f));
+        assertFalse(mUrlBar.showContextMenu());
+
+        enableAiModeContextMenuItem();
+
+        assertTrue(mUrlBar.showContextMenu(10f, 10f));
+        assertTrue(mUrlBar.showContextMenu());
+    }
+
+    @Test
+    public void performLongClick_doesNotShowUrlBarContextMenu() {
+        enableAiModeContextMenuItem();
+        mUrlBar.setManageSearchEnginesCallback(mRunnable);
+
+        mUrlBar.performLongClick();
+        assertFalse(hasContextMenuItem(R.id.url_bar_always_show_ai_mode));
+        assertFalse(hasContextMenuItem(R.id.url_bar_manage_search_engines));
+    }
+
+    private void enableAiModeContextMenuItem() {
+        mUrlBar.setShowAiMode(true);
+        mUrlBar.setShowAiModeLabel("Always show AI Mode");
+        mUrlBar.setShowAiModeCallback(_ -> {});
+    }
+
+    private static KeyEvent createKeyDownEvent(int keyCode) {
+        return createKeyDownEvent(keyCode, /* metaState= */ 0, /* repeat= */ 0);
+    }
+
+    private static KeyEvent createKeyDownEvent(int keyCode, int metaState) {
+        return createKeyDownEvent(keyCode, metaState, /* repeat= */ 0);
+    }
+
+    private static KeyEvent createKeyDownEvent(int keyCode, int metaState, int repeat) {
+        return new KeyEvent(
+                /* downTime= */ 0,
+                /* eventTime= */ 0,
+                KeyEvent.ACTION_DOWN,
+                keyCode,
+                repeat,
+                metaState);
+    }
+
+    private boolean hasContextMenuItem(int itemId) {
+        UrlBarContextMenuHelper helper = mUrlBar.getContextMenuHelperForTesting();
+        assertNotNull(helper);
+        ModelList items = helper.getModelListForTesting();
+        for (int i = 0; i < items.size(); i++) {
+            PropertyModel model = items.get(i).model;
+            if (model.containsKey(ListMenuItemProperties.MENU_ITEM_ID)
+                    && model.get(ListMenuItemProperties.MENU_ITEM_ID) == itemId) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private InputConnection createInputConnection(EditorInfo info) {

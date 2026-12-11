@@ -10,6 +10,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/check.h"
@@ -18,7 +19,9 @@
 #include "base/dcheck_is_on.h"
 #include "base/files/file.h"
 #include "base/files/file_util.h"
+#include "base/files/scoped_temp_dir.h"
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/location.h"
 #include "base/run_loop.h"
 #include "base/strings/string_number_conversions.h"
@@ -32,6 +35,7 @@
 #include "components/services/storage/indexed_db/scopes/varint_coding.h"
 #include "components/services/storage/indexed_db/transactional_leveldb/leveldb_write_batch.h"
 #include "components/services/storage/indexed_db/transactional_leveldb/transactional_leveldb_database.h"
+#include "components/services/storage/indexed_db/transactional_leveldb/transactional_leveldb_transaction.h"
 #include "components/services/storage/public/cpp/buckets/bucket_locator.h"
 #include "components/services/storage/public/cpp/buckets/constants.h"
 #include "content/browser/indexed_db/indexed_db_external_object.h"
@@ -39,10 +43,14 @@
 #include "content/browser/indexed_db/indexed_db_value.h"
 #include "content/browser/indexed_db/instance/backing_store_test_base.h"
 #include "content/browser/indexed_db/instance/leveldb/backing_store.h"
+#include "content/browser/indexed_db/instance/leveldb/indexed_db_leveldb_operations.h"
 #include "content/browser/indexed_db/status.h"
 #include "net/base/features.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/mojom/indexeddb/indexeddb.mojom.h"
+#include "third_party/leveldatabase/env_chromium.h"
+#include "third_party/leveldatabase/src/include/leveldb/db.h"
+#include "third_party/leveldatabase/src/include/leveldb/filter_policy.h"
 #include "url/gurl.h"
 
 using blink::IndexedDBKey;
@@ -121,9 +129,9 @@ class LevelDbBackingStoreWithExternalObjectsTestBase
         reads.size()) {
       return false;
     }
-    std::set<base::FilePath> ids;
+    std::set<int64_t> ids;
     for (const auto& write : blob_context_->writes()) {
-      ids.insert(write.path);
+      ids.insert(write.GetBlobNumber());
     }
     if (ids.size() != blob_context_->writes().size()) {
       return false;
@@ -132,7 +140,8 @@ class LevelDbBackingStoreWithExternalObjectsTestBase
       switch (read.object_type()) {
         case IndexedDBExternalObject::ObjectType::kBlob:
         case IndexedDBExternalObject::ObjectType::kFile:
-          if (ids.count(read.indexed_db_file_path()) != 1) {
+          if (ids.count(read.blob_number()) != 1 ||
+              !base::PathExists(read.indexed_db_file_path())) {
             return false;
           }
           break;
@@ -214,11 +223,12 @@ class LevelDbBackingStoreWithExternalObjectsTestBase
 #endif
   }
 
-  void CheckFirstNBlobsRemoved(size_t deleted_count) {
+  void CheckFirstNBlobsRemoved(int64_t database_id, size_t deleted_count) {
     VerifyNumBlobsRemoved(deleted_count);
 
     for (size_t i = 0; i < deleted_count; ++i) {
-      EXPECT_FALSE(base::PathExists(blob_context_->writes()[i].path));
+      EXPECT_FALSE(base::PathExists(backing_store()->GetBlobFileName(
+          database_id, blob_context_->writes()[i].GetBlobNumber())));
     }
   }
 
@@ -272,6 +282,159 @@ class LevelDbBackingStoreTestWithBlobs
 
   bool IncludesFileSystemAccessHandles() override { return false; }
 };
+
+// Verifies that overwriting key +0.0 with -0.0 across transactions (with
+// SSTable flushes separating the value write from commit's BlobEntryKey write)
+// consistently returns Transaction 2's value and blob and removes Transaction
+// 1's superseded blob. Regression test for crbug.com/590240332.
+TEST_F(LevelDbBackingStoreTestWithBlobs,
+       ExternalObjectsWithEquivalentKeysAcrossTransactions) {
+  const IndexedDBKey pos_zero(0.0, blink::mojom::IDBKeyType::Number);
+  const IndexedDBKey neg_zero(-0.0, blink::mojom::IDBKeyType::Number);
+  const IndexedDBValue first("first", {CreateBlobInfo(u"first", "first")});
+  const IndexedDBValue second("second", {CreateBlobInfo(u"second", "second")});
+
+  BackingStore::Database db(*backing_store(),
+                            BackingStore::DatabaseMetadata{u"name"});
+  db.metadata().id = 1;
+
+  // Transaction 1: store under +0.0 and flush into an on-disk SSTable.
+  {
+    std::unique_ptr<indexed_db::BackingStore::Transaction> txn =
+        CreateAndBeginTransaction(db,
+                                  blink::mojom::IDBTransactionMode::ReadWrite);
+    ASSERT_TRUE(txn->PutRecord(1, pos_zero, first.Clone()).has_value());
+    CommitTransactionAndVerify(std::move(txn));
+  }
+  backing_store()->db()->CompactAll();
+
+  // Transaction 2: overwrite under -0.0, flush the value write to an SSTable
+  // before commit writes the BlobEntryKey to the active memtable.
+  {
+    std::unique_ptr<indexed_db::BackingStore::Transaction> txn =
+        CreateAndBeginTransaction(db,
+                                  blink::mojom::IDBTransactionMode::ReadWrite);
+    ASSERT_TRUE(txn->PutRecord(1, neg_zero, second.Clone()).has_value());
+    auto* leveldb_txn = static_cast<BackingStore::Transaction*>(txn.get());
+    ASSERT_TRUE(leveldb_txn->transaction()->ForceWriteChangesAndUndoLog().ok());
+    backing_store()->db()->CompactAll();
+    CommitTransactionAndVerify(std::move(txn));
+  }
+  CheckFirstNBlobsRemoved(/*database_id=*/1, 1);
+
+  // Transaction 3: both +0.0 and -0.0 must read Transaction 2's value and blob.
+  {
+    std::unique_ptr<indexed_db::BackingStore::Transaction> txn =
+        CreateAndBeginTransaction(db,
+                                  blink::mojom::IDBTransactionMode::ReadOnly);
+    for (const IndexedDBKey& key : {pos_zero.Clone(), neg_zero.Clone()}) {
+      StatusOr<IndexedDBValue> result = txn->GetRecord(1, key);
+      ASSERT_TRUE(result.has_value());
+      EXPECT_EQ(base::span(result->bits), base::span(second.bits));
+      ASSERT_EQ(result->external_objects.size(), 1u);
+      EXPECT_EQ(result->external_objects[0].type(),
+                second.external_objects[0].type());
+    }
+    txn->Rollback();
+  }
+}
+
+// Verifies that `GetDefaultLevelDBFilterPolicy()` remains compatible with
+// pre-existing SSTables containing raw -0.0 keys (written under LevelDB's
+// built-in Bloom filter), both before and after compaction rewrites those
+// legacy keys into new SSTables. Regression test for crbug.com/590240332.
+TEST_F(LevelDbBackingStoreTest,
+       LegacyNegativeZeroSSTableReadableAfterUpgradeAndCompaction) {
+  const std::string canonical_pos_zero_key = ObjectStoreDataKey::Encode(
+      1, 1, IndexedDBKey(0.0, blink::mojom::IDBKeyType::Number));
+  std::string legacy_neg_zero_key = canonical_pos_zero_key;
+  constexpr double kNegZero = -0.0;
+  base::as_writable_byte_span(legacy_neg_zero_key)
+      .last<sizeof(double)>()
+      .copy_from_nonoverlapping(
+          base::byte_span_from_ref(base::allow_nonunique_obj, kNegZero));
+  ASSERT_NE(legacy_neg_zero_key, canonical_pos_zero_key);
+  ASSERT_EQ(CompareKeys(legacy_neg_zero_key, canonical_pos_zero_key), 0);
+
+  base::ScopedTempDir db_dir;
+  ASSERT_TRUE(db_dir.CreateUniqueTempDir());
+  const std::string db_path = db_dir.GetPath().AsUTF8Unsafe();
+  auto open_db = [&](const leveldb::FilterPolicy* filter_policy,
+                     bool create_if_missing) {
+    leveldb_env::Options options;
+    options.create_if_missing = create_if_missing;
+    options.comparator = GetDefaultLevelDBComparator();
+    options.filter_policy = filter_policy;
+    std::unique_ptr<leveldb::DB> db;
+    EXPECT_TRUE(leveldb_env::OpenDB(options, db_path, &db).ok());
+    return db;
+  };
+
+  // Step 1: Create a legacy SSTable under LevelDB's built-in Bloom filter with
+  // a raw -0.0 key and confirm canonical +0.0 lookups miss it.
+  {
+    std::unique_ptr<const leveldb::FilterPolicy> legacy_filter(
+        leveldb::NewBloomFilterPolicy(10));
+    std::unique_ptr<leveldb::DB> db =
+        open_db(legacy_filter.get(), /*create_if_missing=*/true);
+    ASSERT_TRUE(db);
+    ASSERT_TRUE(
+        db->Put(leveldb::WriteOptions(), legacy_neg_zero_key, "legacy_value")
+            .ok());
+    db->CompactRange(nullptr, nullptr);
+
+    std::string value;
+    ASSERT_TRUE(db->Get(leveldb::ReadOptions(), canonical_pos_zero_key, &value)
+                    .IsNotFound());
+  }
+
+  // Step 2: Reopen with the canonicalizing filter policy.
+  {
+    std::unique_ptr<leveldb::DB> db =
+        open_db(GetDefaultLevelDBFilterPolicy(), /*create_if_missing=*/false);
+    ASSERT_TRUE(db);
+
+    // Immediately after reopen, the stale BuiltinBloomFilter2 block must be
+    // ignored so canonical +0.0 reads find the legacy -0.0 entry.
+    std::string value;
+    ASSERT_TRUE(
+        db->Get(leveldb::ReadOptions(), canonical_pos_zero_key, &value).ok());
+    EXPECT_EQ(value, "legacy_value");
+
+    std::string sstables_before;
+    ASSERT_TRUE(db->GetProperty("leveldb.sstables", &sstables_before));
+
+    // Write keys straddling 0.0 (-1.0 and 1.0) so compaction overlaps the
+    // legacy Level-2 SSTable and rewrites the raw -0.0 key into a new
+    // "idb_bloom1" SSTable.
+    const std::string key_below = ObjectStoreDataKey::Encode(
+        1, 1, IndexedDBKey(-1.0, blink::mojom::IDBKeyType::Number));
+    const std::string key_above = ObjectStoreDataKey::Encode(
+        1, 1, IndexedDBKey(1.0, blink::mojom::IDBKeyType::Number));
+    ASSERT_TRUE(db->Put(leveldb::WriteOptions(), key_below, "below").ok());
+    ASSERT_TRUE(db->Put(leveldb::WriteOptions(), key_above, "above").ok());
+    db->CompactRange(nullptr, nullptr);
+
+    std::string sstables_after;
+    ASSERT_TRUE(db->GetProperty("leveldb.sstables", &sstables_after));
+    EXPECT_NE(sstables_after, sstables_before);
+    std::string num_level0, num_level1, num_level2;
+    ASSERT_TRUE(db->GetProperty("leveldb.num-files-at-level0", &num_level0));
+    ASSERT_TRUE(db->GetProperty("leveldb.num-files-at-level1", &num_level1));
+    ASSERT_TRUE(db->GetProperty("leveldb.num-files-at-level2", &num_level2));
+    EXPECT_EQ(num_level0, "0");
+    EXPECT_EQ(num_level1, "0");
+    EXPECT_EQ(num_level2, "1");
+
+    // Both canonical +0.0 and raw -0.0 lookups must match the compacted filter.
+    for (const std::string& lookup_key :
+         {canonical_pos_zero_key, legacy_neg_zero_key}) {
+      value.clear();
+      ASSERT_TRUE(db->Get(leveldb::ReadOptions(), lookup_key, &value).ok());
+      EXPECT_EQ(value, "legacy_value");
+    }
+  }
+}
 
 // http://crbug.com/1131151
 // Validate that recovery journal cleanup during a transaction does
@@ -422,7 +585,7 @@ TEST_P(LevelDbBackingStoreTestWithExternalObjects, ActiveBlobJournal) {
     backing_store()->SetNumAggregatedJournalCleaningRequestsForTesting(
         BackingStore::kMaxJournalCleanRequests - 1);
     backing_store()->StartJournalCleaningTimer();
-    CheckFirstNBlobsRemoved(3);
+    CheckFirstNBlobsRemoved(/*database_id=*/1, 3);
 #if DCHECK_IS_ON()
     EXPECT_EQ(3, backing_store()->NumBlobFilesDeletedForTesting());
 #endif
@@ -772,11 +935,15 @@ std::string EncodeV3BlobInfos(
   return ret;
 }
 
-int64_t GetTotalBlobSize(MockBlobStorageContext* blob_context) {
+int64_t GetTotalBlobSize(BackingStore* backing_store,
+                         int64_t database_id,
+                         MockBlobStorageContext* blob_context) {
   int64_t space_used = 0;
   for (const MockBlobStorageContext::BlobWrite& write :
        blob_context->writes()) {
-    space_used += base::GetFileSize(write.path).value_or(0);
+    space_used += base::GetFileSize(backing_store->GetBlobFileName(
+                                        database_id, write.GetBlobNumber()))
+                      .value_or(0);
   }
   return space_used;
 }
@@ -791,8 +958,10 @@ TEST_P(LevelDbBackingStoreTestWithExternalObjects, RollbackClearsDiskSpace) {
   // Enable writing files to disk for the blob context.
   blob_context_->SetWriteFilesToDisk(true);
 
+  constexpr int64_t kDatabaseId = 1;
   // Ensure no disk space is used initially.
-  int64_t initial_disk_space = GetTotalBlobSize(blob_context_.get());
+  int64_t initial_disk_space =
+      GetTotalBlobSize(backing_store(), kDatabaseId, blob_context_.get());
   ASSERT_EQ(initial_disk_space, 0);
 
   // The initial transaction is necessary to establish a baseline blob on disk.
@@ -801,7 +970,7 @@ TEST_P(LevelDbBackingStoreTestWithExternalObjects, RollbackClearsDiskSpace) {
   // handles blob cleanup without impacting pre-existing blobs.
   BackingStore::Database db(*backing_store(),
                             BackingStore::DatabaseMetadata{u"name"});
-  db.metadata().id = 1;
+  db.metadata().id = kDatabaseId;
   auto it =
       db.CreateTransaction(blink::mojom::IDBTransactionDurability::Relaxed,
                            blink::mojom::IDBTransactionMode::ReadWrite);
@@ -824,11 +993,12 @@ TEST_P(LevelDbBackingStoreTestWithExternalObjects, RollbackClearsDiskSpace) {
 
   // Track the path of the initially written blob.
   ASSERT_GT(blob_context_->writes().size(), 0u);
-  base::FilePath initial_blob_path = blob_context_->writes()[0].path;
+  base::FilePath initial_blob_path = backing_store()->GetBlobFileName(
+      kDatabaseId, blob_context_->writes()[0].GetBlobNumber());
 
   // Ensure disk space is used after committing the initial transaction.
   int64_t disk_space_after_committed_transaction =
-      GetTotalBlobSize(blob_context_.get());
+      GetTotalBlobSize(backing_store(), kDatabaseId, blob_context_.get());
   ASSERT_GT(disk_space_after_committed_transaction, 0);
 
   // Start a new transaction for the test scenario (rollback).
@@ -855,7 +1025,7 @@ TEST_P(LevelDbBackingStoreTestWithExternalObjects, RollbackClearsDiskSpace) {
 
   // Verify that disk space has increased after commit phase 1.
   int64_t disk_space_after_commit_phase_one =
-      GetTotalBlobSize(blob_context_.get());
+      GetTotalBlobSize(backing_store(), kDatabaseId, blob_context_.get());
   ASSERT_GT(disk_space_after_commit_phase_one,
             disk_space_after_committed_transaction);
 
@@ -878,18 +1048,21 @@ TEST_P(LevelDbBackingStoreTestWithExternalObjects, RollbackClearsDiskSpace) {
   // cleaned up.
   for (const MockBlobStorageContext::BlobWrite& write :
        blob_context_->writes()) {
-    if (write.path == initial_blob_path) {
+    base::FilePath blob_path =
+        backing_store()->GetBlobFileName(kDatabaseId, write.GetBlobNumber());
+    if (blob_path == initial_blob_path) {
       // Ensure initial blob still exists.
-      EXPECT_TRUE(base::PathExists(write.path));
+      EXPECT_TRUE(base::PathExists(blob_path));
     } else {
       // Ensure rolled-back blobs are deleted.
-      EXPECT_FALSE(base::PathExists(write.path));
+      EXPECT_FALSE(base::PathExists(blob_path));
     }
   }
 
   // Finally, verify that the disk space is back to its original state after the
   // rollback.
-  int64_t disk_space_after_rollback = GetTotalBlobSize(blob_context_.get());
+  int64_t disk_space_after_rollback =
+      GetTotalBlobSize(backing_store(), kDatabaseId, blob_context_.get());
   ASSERT_EQ(disk_space_after_committed_transaction, disk_space_after_rollback);
 }
 
@@ -967,8 +1140,10 @@ TEST_F(LevelDbBackingStoreTestWithBlobs, SchemaUpgradeV3ToV4) {
 
   // The migration code uses the physical files on disk, so those need to be
   // written with the correct size & timestamp.
-  base::FilePath file1_path = writes[1].path;
-  base::FilePath file2_path = writes[2].path;
+  base::FilePath file1_path =
+      backing_store()->GetBlobFileName(database_id, writes[1].GetBlobNumber());
+  base::FilePath file2_path =
+      backing_store()->GetBlobFileName(database_id, writes[2].GetBlobNumber());
   ASSERT_TRUE(CreateDirectory(file1_path.DirName()));
   ASSERT_TRUE(CreateDirectory(file2_path.DirName()));
   base::File file1(file1_path,
@@ -1115,7 +1290,8 @@ TEST_F(LevelDbBackingStoreTestWithBlobs, SchemaUpgradeV4ToV5) {
     ASSERT_TRUE(backing_store()->db()->Write(write_batch.get()).ok());
 
     // Pick a blob we wrote arbitrarily and delete it.
-    auto path = blob_context_->writes()[1].path;
+    auto path = backing_store()->GetBlobFileName(
+        database_id, blob_context_->writes()[1].GetBlobNumber());
     base::DeleteFile(path);
 
     DestroyFactoryAndBackingStore();
@@ -1125,6 +1301,239 @@ TEST_F(LevelDbBackingStoreTestWithBlobs, SchemaUpgradeV4ToV5) {
     ASSERT_NE(data_loss_info_.status, blink::mojom::IDBDataLoss::None);
     DestroyFactoryAndBackingStore();
   }
+}
+
+// Regression test for crbug.com/590240333: verifies that a delayed
+// WriteBlobToFile() from a rolled-back and force-closed store cannot overwrite
+// a fresh blob committed at the same deterministic path in a recreated store.
+TEST_F(LevelDbBackingStoreTestWithBlobs,
+       LateStaleBlobWriteCannotOverwriteRecreatedStore) {
+  constexpr std::string_view kStalePayload = "stale_delayed_payload";
+  constexpr std::string_view kFreshPayload = "fresh_recreated_value";
+
+  auto db1 = backing_store()->CreateOrOpenDatabase(u"db");
+  ASSERT_TRUE(db1.has_value());
+  const int64_t db1_id = GetId(**db1);
+  const base::FilePath target_blob_path = backing_store()->GetBlobFileName(
+      db1_id, DatabaseMetaDataKey::kBlobNumberGeneratorInitialNumber);
+
+  blob_context_->SetDelayWrites(true);
+  auto txn1 =
+      (*db1)->CreateTransaction(blink::mojom::IDBTransactionDurability::Relaxed,
+                                blink::mojom::IDBTransactionMode::ReadWrite);
+  txn1->Begin(CreateDummyLock());
+  ASSERT_TRUE(
+      txn1->PutRecord(1, key1_,
+                      IndexedDBValue(
+                          "v1", {CreateBlobInfo(u"text/plain", kStalePayload)}))
+          .has_value());
+  bool stale_callback_called = false;
+  auto phase1 = txn1->CommitPhaseOne(
+      base::BindLambdaForTesting([&](Status) { stale_callback_called = true; }),
+      base::DoNothing());
+  ASSERT_TRUE(phase1.has_value() && *phase1);
+  FlushBlobStorageContextForTesting();
+  ASSERT_EQ(blob_context_->writes().size(), 1u);
+
+  // Roll back and force-close/delete the first store while the write is still
+  // paused in BlobStorageContext.
+  txn1->Rollback();
+  txn1.reset();
+  db1->reset();
+  backing_store_ = nullptr;
+  bucket_context_->ForceClose(/*doom=*/true);
+  DestroyFactoryAndBackingStore();
+  EXPECT_FALSE(stale_callback_called);
+
+  // Recreate the store in the same directory and commit a fresh blob, reusing
+  // the same on-disk blob path.
+  blob_context_->SetDelayWrites(false);
+  CreateFactoryAndBackingStore();
+  auto db2 = backing_store()->CreateOrOpenDatabase(u"db");
+  ASSERT_TRUE(db2.has_value());
+  ASSERT_EQ(GetId(**db2), db1_id);
+  {
+    auto txn2 = (*db2)->CreateTransaction(
+        blink::mojom::IDBTransactionDurability::Relaxed,
+        blink::mojom::IDBTransactionMode::ReadWrite);
+    txn2->Begin(CreateDummyLock());
+    ASSERT_TRUE(
+        txn2->PutRecord(1, key1_,
+                        IndexedDBValue("v2", {CreateBlobInfo(u"text/plain",
+                                                             kFreshPayload)}))
+            .has_value());
+    CommitTransactionAndVerify(std::move(txn2));
+  }
+  ASSERT_TRUE(base::PathExists(target_blob_path));
+
+  // Complete the stale delayed write and verify the recreated store's blob
+  // file retains its fresh contents.
+  blob_context_->RunDelayedWrites();
+
+  std::string actual_contents;
+  ASSERT_TRUE(base::ReadFileToString(target_blob_path, &actual_contents));
+  EXPECT_EQ(actual_contents, kFreshPayload);
+}
+
+TEST_F(LevelDbBackingStoreTestWithBlobs,
+       LateBlobWriteCallbackAfterRollbackCleansUpStagingFile) {
+  auto db = backing_store()->CreateOrOpenDatabase(u"db");
+  ASSERT_TRUE(db.has_value());
+  const int64_t db_id = GetId(**db);
+  const base::FilePath final_path = backing_store()->GetBlobFileName(
+      db_id, DatabaseMetaDataKey::kBlobNumberGeneratorInitialNumber);
+
+  blob_context_->SetDelayWrites(true);
+  auto txn =
+      (*db)->CreateTransaction(blink::mojom::IDBTransactionDurability::Relaxed,
+                               blink::mojom::IDBTransactionMode::ReadWrite);
+  txn->Begin(CreateDummyLock());
+  ASSERT_TRUE(
+      txn->PutRecord(1, key1_,
+                     IndexedDBValue(
+                         "v", {CreateBlobInfo(u"text/plain", "rolled_back")}))
+          .has_value());
+  bool callback_called = false;
+  auto phase1 = txn->CommitPhaseOne(
+      base::BindLambdaForTesting([&](Status) { callback_called = true; }),
+      base::DoNothing());
+  ASSERT_TRUE(phase1.has_value() && *phase1);
+  FlushBlobStorageContextForTesting();
+  ASSERT_EQ(blob_context_->writes().size(), 1u);
+
+  const base::FilePath staging_path = blob_context_->writes()[0].path;
+  EXPECT_NE(staging_path, final_path);
+
+  txn->Rollback();
+  EXPECT_FALSE(base::PathExists(staging_path.DirName()));
+
+  // Simulate the staging directory surviving rollback (e.g., open handle on
+  // Windows) so the delayed WriteBlobToFile completes with kSuccess on the
+  // still-live BucketContext. The late callback must not move the file to
+  // `final_path` and must clean up the staged file and empty directory.
+  ASSERT_TRUE(base::CreateDirectory(staging_path.DirName()));
+  blob_context_->RunDelayedWrites();
+  FlushBlobStorageContextForTesting();
+
+  EXPECT_FALSE(callback_called);
+  EXPECT_FALSE(base::PathExists(final_path));
+  EXPECT_FALSE(base::PathExists(staging_path));
+  EXPECT_FALSE(base::PathExists(staging_path.DirName()));
+}
+
+TEST_F(LevelDbBackingStoreTestWithBlobs,
+       InitializeSweepsLeftoverStagingDirectory) {
+  auto db = backing_store()->CreateOrOpenDatabase(u"db");
+  ASSERT_TRUE(db.has_value());
+  const int64_t db_id = GetId(**db);
+  {
+    auto txn = (*db)->CreateTransaction(
+        blink::mojom::IDBTransactionDurability::Relaxed,
+        blink::mojom::IDBTransactionMode::ReadWrite);
+    txn->Begin(CreateDummyLock());
+    ASSERT_TRUE(txn->PutRecord(1, key1_, value1_.Clone()).has_value());
+    CommitTransactionAndVerify(std::move(txn));
+  }
+  const base::FilePath blob_root =
+      backing_store()
+          ->GetBlobFileName(
+              db_id, DatabaseMetaDataKey::kBlobNumberGeneratorInitialNumber)
+          .DirName()
+          .DirName()
+          .DirName();
+  const base::FilePath stale_staging_dir =
+      blob_root.Append(FILE_PATH_LITERAL("t"))
+          .Append(FILE_PATH_LITERAL("0123456789abcdef"));
+  const base::FilePath stale_file =
+      stale_staging_dir.Append(FILE_PATH_LITERAL("1"));
+  ASSERT_TRUE(base::CreateDirectory(stale_staging_dir));
+  ASSERT_TRUE(base::WriteFile(stale_file, "leftover"));
+
+  db->reset();
+  DestroyFactoryAndBackingStore();
+  CreateFactoryAndBackingStore();
+
+  EXPECT_FALSE(base::PathExists(stale_file));
+  EXPECT_FALSE(base::PathExists(stale_staging_dir.DirName()));
+}
+
+TEST_F(LevelDbBackingStoreTestWithBlobs,
+       BlobWriteSkipsNonContiguousAndRefusesToOverwriteExistingFiles) {
+  auto db = backing_store()->CreateOrOpenDatabase(u"db");
+  ASSERT_TRUE(db.has_value());
+  const int64_t db_id = GetId(**db);
+  const int64_t initial_blob_number =
+      DatabaseMetaDataKey::kBlobNumberGeneratorInitialNumber;
+
+  // Part 1: Pre-populate a non-contiguous blob number (`initial + 1`) and
+  // verify HandleBlobPreTransaction skips it when writing multiple blobs.
+  constexpr std::string_view kOrphanContents = "preexisting_orphan_blob";
+  constexpr std::string_view kBlob1Contents = "first_new_blob_data";
+  constexpr std::string_view kBlob2Contents = "second_new_blob_data";
+  const base::FilePath orphan_path =
+      backing_store()->GetBlobFileName(db_id, initial_blob_number + 1);
+  ASSERT_TRUE(base::CreateDirectory(orphan_path.DirName()));
+  ASSERT_TRUE(base::WriteFile(orphan_path, kOrphanContents));
+
+  {
+    auto txn = (*db)->CreateTransaction(
+        blink::mojom::IDBTransactionDurability::Relaxed,
+        blink::mojom::IDBTransactionMode::ReadWrite);
+    txn->Begin(CreateDummyLock());
+    IndexedDBValue value("multi_blob",
+                         {CreateBlobInfo(u"text/plain", kBlob1Contents),
+                          CreateBlobInfo(u"text/plain", kBlob2Contents)});
+    ASSERT_TRUE(txn->PutRecord(1, key1_, std::move(value)).has_value());
+    CommitTransactionAndVerify(std::move(txn));
+  }
+
+  std::string contents;
+  ASSERT_TRUE(base::ReadFileToString(orphan_path, &contents));
+  EXPECT_EQ(contents, kOrphanContents);
+  ASSERT_TRUE(base::ReadFileToString(
+      backing_store()->GetBlobFileName(db_id, initial_blob_number), &contents));
+  EXPECT_EQ(contents, kBlob1Contents);
+  ASSERT_TRUE(base::ReadFileToString(
+      backing_store()->GetBlobFileName(db_id, initial_blob_number + 2),
+      &contents));
+  EXPECT_EQ(contents, kBlob2Contents);
+
+  // Part 2: If a file appears at the target blob path while WriteBlobToFile()
+  // is in flight, moving the staged file must fail without overwriting the
+  // existing file, and Rollback() cleans up the staging directory.
+  constexpr std::string_view kExistingContents = "existing_target_data";
+  const base::FilePath colliding_path =
+      backing_store()->GetBlobFileName(db_id, initial_blob_number + 3);
+  auto txn =
+      (*db)->CreateTransaction(blink::mojom::IDBTransactionDurability::Relaxed,
+                               blink::mojom::IDBTransactionMode::ReadWrite);
+  txn->Begin(CreateDummyLock());
+  ASSERT_TRUE(
+      txn->PutRecord(1, key2_,
+                     IndexedDBValue(
+                         "v", {CreateBlobInfo(u"text/plain", "incoming_data")}))
+          .has_value());
+
+  base::RunLoop complete_loop;
+  Status write_status = Status::OK();
+  auto phase1 = txn->CommitPhaseOne(base::BindLambdaForTesting([&](Status s) {
+                                      write_status = s;
+                                      complete_loop.Quit();
+                                    }),
+                                    base::DoNothing());
+  ASSERT_TRUE(phase1.has_value() && *phase1);
+
+  ASSERT_TRUE(base::CreateDirectory(colliding_path.DirName()));
+  ASSERT_TRUE(base::WriteFile(colliding_path, kExistingContents));
+  complete_loop.Run();
+
+  EXPECT_FALSE(write_status.ok());
+  ASSERT_TRUE(base::ReadFileToString(colliding_path, &contents));
+  EXPECT_EQ(contents, kExistingContents);
+  const base::FilePath staging_dir =
+      blob_context_->writes().back().path.DirName();
+  txn->Rollback();
+  EXPECT_FALSE(base::PathExists(staging_dir));
 }
 
 TEST_F(LevelDbBackingStoreTest, TombstoneSweeperTiming) {

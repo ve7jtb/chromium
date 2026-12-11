@@ -81,6 +81,10 @@ class CORE_EXPORT DisplayLockContext final
   explicit DisplayLockContext(Element*);
   ~DisplayLockContext() = default;
 
+  // Called by style to update the requested `content-visibility` state and
+  // containment force-unlock state for `style`.
+  void UpdateStateForStyle(const ComputedStyle& style);
+
   // Called by style to update the current state of content-visibility.
   void SetRequestedState(EContentVisibility state);
   // Called by style to adjust the element's style based on the current state.
@@ -156,6 +160,10 @@ class CORE_EXPORT DisplayLockContext final
   // Returns true if this context is locked.
   bool IsLocked() const { return is_locked_; }
 
+  // Returns true if this context is forcibly unlocked due to missing
+  // containment eligibility while retaining its requested `state_`.
+  bool IsForceUnlocked() const { return is_force_unlocked_; }
+
   EContentVisibility GetState() { return state_; }
 
   // This is called when the element with which this context is associated is
@@ -201,15 +209,20 @@ class CORE_EXPORT DisplayLockContext final
 
   void DetachLayoutTree();
 
+  // Marks or clears force-unlock due to containment eligibility without
+  // modifying `state_`.
+  void MarkForceUnlockedDueToContainment();
+  void ClearForceUnlockDueToContainment();
+
   void NotifySubtreeLostFocus();
   void NotifySubtreeGainedFocus();
+  bool SubtreeHasFocus() const;
 
   void NotifySubtreeLostSelection();
   void NotifySubtreeGainedSelection();
 
   void SetNeedsPrePaintSubtreeWalk(PrePaintSubtreeWalkReasons reasons) {
-    pre_paint_subtree_walk_reasons_ = reasons;
-    // TODO(crbug.com/547894783): Clear this after update.
+    pre_paint_subtree_walk_reasons_.PutAll(reasons);
     needs_pre_paint_subtree_walk_ = true;
   }
 
@@ -232,7 +245,11 @@ class CORE_EXPORT DisplayLockContext final
   // Debugging functions.
   String RenderAffectingStateToString() const;
 
-  bool IsAuto() const { return state_ == EContentVisibility::kAuto; }
+  // Returns true if this context is actively in `content-visibility: auto` mode
+  // (and not force-unlocked due to missing containment).
+  bool IsAuto() const {
+    return state_ == EContentVisibility::kAuto && !is_force_unlocked_;
+  }
   bool HadLifecycleUpdateSinceLastUnlock() const {
     return had_lifecycle_update_since_last_unlock_;
   }
@@ -255,10 +272,12 @@ class CORE_EXPORT DisplayLockContext final
   void ClearHasTopLayerElement();
 
   void ScheduleTopLayerCheck();
+  void ScheduleSubtreeChecks();
 
   // State control for view transition element render affecting state.
   void ResetDescendantIsViewTransitionElement();
   void SetDescendantIsViewTransitionElement();
+  bool DescendantIsViewTransitionElement() const;
 
   void SetAffectedByAnchorPositioning(bool);
 
@@ -384,16 +403,16 @@ class CORE_EXPORT DisplayLockContext final
   // frame.
   void ScheduleAnimation();
 
-  // Checks whether we should force unlock the lock (due to not meeting
-  // containment/display requirements), returns a string from rejection_names
-  // if we should, nullptr if not. Note that this can only be called if the
-  // style is clean. It checks the layout object if it exists. Otherwise,
-  // falls back to checking computed style.
-  const char* ShouldForceUnlock() const;
+  // Returns true when containment validation applies (a lock is requested via
+  // non-visible `content-visibility` and `document_` is non-null), and enforces
+  // that visible contexts are never force-unlocked.
+  bool RequiresContainmentValidation() const;
 
-  // Unlocks the lock if the element doesn't meet requirements
-  // (containment/display type). Returns true if we did unlock.
-  bool ForceUnlockIfNeeded();
+  // Fast style-based estimate of whether this element lacks the containment
+  // required for display locking and should be force-unlocked during style
+  // recalc. This is accurate enough for most elements so containment checks
+  // pass without needing extra work.
+  bool ShouldForceUnlockBasedOnStyle(const ComputedStyle& style) const;
 
   // Returns true if the element is connected to a document that has a view.
   // If we're not connected,  or if we're connected but the document doesn't
@@ -448,6 +467,15 @@ class CORE_EXPORT DisplayLockContext final
   // recalc, or if we're currently setting a new requested state which happens
   // in style adjustment.
   bool CanDirtyStyle() const;
+
+  // Returns true if this context is currently updating its own style
+  // (`UpdateStateForStyle()`, `SetRequestedState()`, or `DidStyleSelf()`), in
+  // which case synchronous lock/unlock transitions during style recalculation
+  // are valid because this element's style and child traversal are currently
+  // being processed.
+  bool CanTransitionLockDuringStyleRecalc() const {
+    return set_requested_state_scope_ || is_in_did_style_self_;
+  }
 
   // When a scroller becomes locked, we store off its current scroll offset, to
   // avoid losing the offset when the scroller becomes unlocked in the future.
@@ -578,6 +606,10 @@ class CORE_EXPORT DisplayLockContext final
   // Lock has been requested.
   bool is_locked_ = false;
 
+  // If true, this context is ineligible for containment and is forcibly
+  // unlocked without clearing `state_`.
+  bool is_force_unlocked_ = false;
+
   // If true, this lock is kept unlocked at least until the beginning of the
   // lifecycle. If nothing else is keeping it unlocked, then it will be locked
   // again at the start of the lifecycle.
@@ -612,11 +644,13 @@ class CORE_EXPORT DisplayLockContext final
 
   bool had_lifecycle_update_since_last_unlock_ = false;
 
-  // Tracks whether we're updating requested state, which can only happen from
-  // the style adjuster. Note that this is different from a InStyleRecalc check
-  // since we can also force update style outside of this call (via ensure
-  // computed style).
+  // Tracks whether we're updating state for style (`UpdateStateForStyle()` or
+  // `SetRequestedState()`). Note that this is separate from `InStyleRecalc()`
+  // because style can also be computed outside normal style recalc.
   bool set_requested_state_scope_ = false;
+
+  // Tracks whether we're executing `DidStyleSelf()` for `element_`.
+  bool is_in_did_style_self_ = false;
 
   std::optional<ScrollOffset> stashed_scroll_offset_;
 

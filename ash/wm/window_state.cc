@@ -26,7 +26,9 @@
 #include "ash/strings/grit/ash_strings.h"
 #include "ash/wm/collision_detection/collision_detection_utils.h"
 #include "ash/wm/default_state.h"
+#include "ash/wm/drag_details.h"
 #include "ash/wm/float/float_controller.h"
+#include "ash/wm/multi_display/persistent_window_info.h"
 #include "ash/wm/pip/pip_controller.h"
 #include "ash/wm/pip/pip_positioner.h"
 #include "ash/wm/screen_pinning_controller.h"
@@ -407,6 +409,10 @@ void WindowState::SetDelegate(std::unique_ptr<WindowStateDelegate> delegate) {
   delegate_ = std::move(delegate);
 }
 
+void WindowState::reset_persistent_window_info_of_display_removal() {
+  persistent_window_info_of_display_removal_.reset();
+}
+
 void WindowState::CreatePersistentWindowInfo(
     bool was_landscape_before_rotation,
     const gfx::Rect& restore_bounds_in_parent,
@@ -584,6 +590,9 @@ void WindowState::DisableZOrdering(aura::Window* window_on_top) {
   ui::ZOrderLevel z_order = GetZOrdering();
   if (z_order != ui::ZOrderLevel::kNormal && !IsPip()) {
     aura::Window::ScopedDeleteBlocker blocker(window_);
+    // Record `cached_z_order_` before changing `kZOrderingKey` so observers
+    // reacting to reparenting know z-order is only temporarily suspended.
+    cached_z_order_ = z_order;
     // |window_| is hidden first to avoid canceling fullscreen mode when it is
     // no longer always on top and gets added to default container. This avoids
     // sending redundant OnFullscreenStateChanged to the layout manager. The
@@ -600,14 +609,14 @@ void WindowState::DisableZOrdering(aura::Window* window_on_top) {
       window_->parent()->StackChildAbove(window_on_top, window_);
     if (visible)
       window_->Show();
-    cached_z_order_ = z_order;
   }
 }
 
 void WindowState::RestoreZOrdering() {
   if (cached_z_order_ != ui::ZOrderLevel::kNormal) {
-    window_->SetProperty(aura::client::kZOrderingKey, cached_z_order_);
-    cached_z_order_ = ui::ZOrderLevel::kNormal;
+    window_->SetProperty(
+        aura::client::kZOrderingKey,
+        std::exchange(cached_z_order_, ui::ZOrderLevel::kNormal));
   }
 }
 

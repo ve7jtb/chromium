@@ -22,11 +22,6 @@ chromium-metrics-reviews@google.com.
 
 <histograms>
 
-<variants name="IPHDatabase">
-  <variant name="AvailabilityStore" summary="Availability store"/>
-  <variant name="EventStore" summary="Event store"/>
-</variants>
-
 <variants name="IPHFeature">
   <variant name="IPH_AccountSettingsAvatarCustomization"
       summary="Shows the user that tapping the avatar of the Account settings
@@ -72,6 +67,8 @@ chromium-metrics-reviews@google.com.
       summary="Education onboarding and IPHs for the Android bottom bar."/>
   <variant name="IPH_AndroidBottomBarEducationTooltips"
       summary="Education tooltips for the Android bottom bar."/>
+  <variant name="IPH_AndroidBottomBarGlicStandalone"
+      summary="Standalone Gemini button tooltip in the Android bottom bar."/>
   <variant name="IPH_AndroidTabDeclutter"
       summary="Shows how to access tabs which have been archived."/>
   <variant name="IPH_AndroidTipsOptInPromo"
@@ -348,6 +345,8 @@ chromium-metrics-reviews@google.com.
       summary="IPH for opting into the transparent glass frame tab styling"/>
   <variant name="IPH_GlassFrameOptOut"
       summary="IPH for opting out of the glass frame"/>
+  <variant name="IPH_GlicAskGeminiWayfinding"
+      summary="Ask Gemini Wayfinding tip on the Glic button"/>
   <variant name="IPH_GlicPromo" summary="Glic promotion"/>
   <variant name="IPH_GlicPromoAndroid" summary="Glic promotion on Android"/>
   <variant name="IPH_GlicTrustFirstOnboardingShortcutSnoozePromo"
@@ -898,16 +897,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="InProductHelp.Db.Load.{IPHDatabase}" enum="BooleanSuccess"
-    expires_after="2024-12-22">
-  <owner>nyquist@chromium.org</owner>
-  <summary>
-    Records if {IPHDatabase} database successfully loads the data for in-product
-    help.
-  </summary>
-  <token key="IPHDatabase" variants="IPHDatabase"/>
-</histogram>
-
 <histogram name="InProductHelp.Db.TotalEvents" units="events"
     expires_after="2027-04-11">
   <owner>nyquist@chromium.org</owner>
@@ -1007,15 +996,6 @@ chromium-metrics-reviews@google.com.
     time to ensure continuity of information.
   </summary>
   <token key="IPHFeature" variants="IPHFeature"/>
-</histogram>
-
-<histogram name="InProductHelp.SnoozeAction" enum="InProductHelpSnoozeAction"
-    expires_after="2025-02-10">
-  <owner>haileywang@chromium.org</owner>
-  <owner>shaktisahu@chromium.org</owner>
-  <summary>
-    Records the action taken by the user on a snoozable in-product help bubble.
-  </summary>
 </histogram>
 
 <histogram name="InProductHelp.TextBubble.ShownTime" units="ms"

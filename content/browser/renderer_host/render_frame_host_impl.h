@@ -282,6 +282,8 @@ CONTENT_EXPORT BASE_DECLARE_FEATURE(
     kDefaultToMainFrameFocusWhenNoSubframeFocused);
 
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kEnforceUserActivationForBeforeUnload);
+
+CONTENT_EXPORT BASE_DECLARE_FEATURE(kMhtmlDataOnlySchemeSpecificFactories);
 }  // namespace features
 
 namespace webauthn {
@@ -300,7 +302,6 @@ class FeatureObserver;
 class FileSystemManagerImpl;
 class FrameTree;
 class FrameTreeNode;
-class GeolocationServiceImpl;
 class GuestPageHolderImpl;
 class HoldingBlockingIDBLockHandle;
 class IdleManagerImpl;
@@ -375,6 +376,11 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // Called with the RenderFrameHostId and whether the RenderFrameHost is
   // in prerender state.
   using PrerenderStateChangedCallback =
+      base::RepeatingCallback<void(const GlobalRenderFrameHostId&, bool)>;
+
+  // Called with the RenderFrameHostId and whether the RenderFrameHost is an
+  // idle prewarmed speculative RenderFrameHost.
+  using PrewarmedSpeculativeStateChangedCallback =
       base::RepeatingCallback<void(const GlobalRenderFrameHostId&, bool)>;
 
   static RenderFrameHostImpl* From(RenderFrameHost* render_frame_host) {
@@ -862,13 +868,14 @@ class CONTENT_EXPORT RenderFrameHostImpl
 
   // Called when this frame has added a child. This is a continuation of an IPC
   // that was partially handled on the IO thread (to allocate |new_routing_id|,
-  // |frame_token|, |devtools_frame_token|, |document_token|), and is forwarded
-  // here. The renderer has already been told to create a RenderFrame with the
-  // specified ID values. |browser_interface_broker_receiver| is the receiver
-  // end of the BrowserInterfaceBroker interface in the child frame.
-  // RenderFrameHost should bind this receiver to expose services to the
-  // renderer process. The caller takes care of sending down the client end of
-  // the pipe to the child RenderFrame to use.
+  // |frame_token|, |devtools_frame_token|, |document_token|, and
+  // |devtools_navigation_token|), and is forwarded here. The renderer has
+  // already been told to create a RenderFrame with the specified ID values.
+  // |browser_interface_broker_receiver| is the receiver end of the
+  // BrowserInterfaceBroker interface in the child frame. RenderFrameHost should
+  // bind this receiver to expose services to the renderer process. The caller
+  // takes care of sending down the client end of the pipe to the child
+  // RenderFrame to use.
   void OnCreateChildFrame(
       int new_routing_id,
       mojo::PendingAssociatedRemote<mojom::Frame> frame_remote,
@@ -884,13 +891,13 @@ class CONTENT_EXPORT RenderFrameHostImpl
       const blink::LocalFrameToken& frame_token,
       const base::UnguessableToken& devtools_frame_token,
       const blink::DocumentToken& document_token,
+      const base::UnguessableToken& devtools_navigation_token,
       const blink::InitiatorStateToken& initiator_state_token,
       const blink::FramePolicy& frame_policy,
       const blink::mojom::FrameOwnerProperties& frame_owner_properties,
       blink::FrameOwnerElementType owner_type,
       ukm::SourceId document_ukm_source_id,
       std::unique_ptr<base::UnguessableToken> sandbox_origin_token = nullptr);
-
 
   // Update this frame's state at the appropriate time when a navigation
   // commits. This is called by Navigator::DidNavigate as a helper, in the
@@ -922,6 +929,7 @@ class CONTENT_EXPORT RenderFrameHostImpl
       const blink::DocumentToken& document_token,
       base::UnguessableToken devtools_frame_token,
       const blink::InitiatorStateToken& initiator_state_token,
+      const base::UnguessableToken& devtools_navigation_token,
       const blink::FramePolicy& frame_policy,
       std::string frame_name,
       std::string frame_unique_name,
@@ -1056,6 +1064,10 @@ class CONTENT_EXPORT RenderFrameHostImpl
 
   // Allows overriding the last committed origin in tests.
   void SetLastCommittedOriginForTesting(const url::Origin& origin);
+
+  // Returns whether this frame's last committed origin (tuple or opaque with
+  // `has_potentially_trustworthy_unique_origin_`) is potentially trustworthy.
+  bool IsLastCommittedOriginPotentiallyTrustworthy() const;
 
   // Get HTML data for this RenderFrame by serializing contents on the renderer
   // side and replacing all links to both same-site and cross-site resources
@@ -2089,14 +2101,16 @@ class CONTENT_EXPORT RenderFrameHostImpl
 
   // Requires the following preconditions, reporting a bad message otherwise.
   //
-  // 1. This frame's top-frame origin must be potentially trustworthy and
+  // 1. This frame must not be hosted in a PDF renderer process.
+  //
+  // 2. This frame's top-frame origin must be potentially trustworthy and
   // have scheme HTTP or HTTPS. (See network::SuitableTrustTokenOrigin's class
   // comment for the rationale.)
   //
-  // 2. Private State Tokens must be enabled
+  // 3. Private State Tokens must be enabled
   // (network::features::kPrivateStateTokens).
   //
-  // 3. This frame's origin must be potentially trustworthy.
+  // 4. This frame's origin must be potentially trustworthy.
   void BindTrustTokenQueryAnswerer(
       mojo::PendingReceiver<network::mojom::TrustTokenQueryAnswerer> receiver);
 
@@ -2474,6 +2488,8 @@ class CONTENT_EXPORT RenderFrameHostImpl
       blink::mojom::FrameOwnerPropertiesPtr frame_owner_properties) override;
   void DidChangeOpener(
       const std::optional<blink::LocalFrameToken>& opener_frame) override;
+  void DidChangeName(const std::string& name,
+                     const std::string& unique_name) override;
   void DidChangeIframeAttributes(
       const blink::FrameToken& child_frame_token,
       blink::mojom::IframeAttributesPtr attributes) override;
@@ -3100,15 +3116,17 @@ class CONTENT_EXPORT RenderFrameHostImpl
 
   // Returns the devtools_navigation_token (see
   // NavigationRequest::devtools_navigation_token()) associated with the last
-  // cross-document navigation in this RenderFrameHost. This is the same value
-  // that is stored in the DocumentLoader for the RFH's document in the renderer
-  // (and therefore it has per-document semantics). Returns std::nullopt for a
-  // RenderFrameHost that is the initial empty document (see
-  // |is_initial_empty_document_| for definition).
+  // cross-document navigation in this RenderFrameHost, or the initial
+  // browser-generated token for the current `DocumentAssociatedData` if no
+  // cross-document navigation has committed (e.g., an initial empty document,
+  // after a synchronous about:blank commit, after `document.open()` on an
+  // initial empty document, or after post-crash RenderFrameHost reuse). This is
+  // the same value that is stored in the DocumentLoader for the RFH's document
+  // in the renderer (and therefore it has per-document semantics).
   // Note: This is different from the value returned by GetDevToolsFrameToken(),
   // which is a stable identifier used by DevTools to identify frames and is
   // kept constant across navigations in a frame.
-  const std::optional<base::UnguessableToken>& GetDevToolsNavigationToken();
+  const base::UnguessableToken& GetDevToolsNavigationToken();
 
   // Returns if the RenderFrameHostImpl is loaded with the "Cache-Control:
   // no-store" header.
@@ -3204,6 +3222,20 @@ class CONTENT_EXPORT RenderFrameHostImpl
   void SetPrerenderStateChangedCallback(
       PrerenderStateChangedCallback prerender_state_callback);
 
+  // Tracks whether this RFH is currently sitting idle in
+  // `RenderFrameHostManager::prewarmed_speculative_rfh_` (cleared when adopted
+  // for a navigation or discarded). The callback lets `RenderProcessHostImpl`
+  // exclude this idle RFH from `IsOnlyHostingPrerenderedFramesOrEmpty()` and
+  // `HasLoadingFrames()` so the warm process stays reusable (same reason as
+  // `SetPrerenderStateChangedCallback()`).
+  bool is_prewarmed_speculative_rfh() const {
+    return is_prewarmed_speculative_rfh_;
+  }
+  void SetIsPrewarmedSpeculativeRFH(bool is_prewarmed_speculative_rfh);
+  void SetPrewarmedSpeculativeStateChangedCallback(
+      PrewarmedSpeculativeStateChangedCallback
+          prewarmed_speculative_state_callback);
+
   // Used in tests. This bypasses normal lifecycle security checks around
   // setting a PolicyContainerHost and generating an InitiatorNavigationState.
   void SetPolicyContainerHostForTesting(
@@ -3235,6 +3267,7 @@ class CONTENT_EXPORT RenderFrameHostImpl
       const blink::DocumentToken& document_token,
       base::UnguessableToken devtools_frame_token,
       const blink::InitiatorStateToken& initiator_state_token,
+      const base::UnguessableToken& devtools_navigation_token,
       bool renderer_initiated_creation_of_main_frame,
       LifecycleStateImpl lifecycle_state,
       scoped_refptr<BrowsingContextState> browsing_context_state,
@@ -3573,8 +3606,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
                                   net::CertStatus cert_status) override;
   void ResourceLoadComplete(
       blink::mojom::ResourceLoadInfoPtr resource_load_info) override;
-  void DidChangeName(const std::string& name,
-                     const std::string& unique_name) override;
   void DidInferColorScheme(
       blink::mojom::PreferredColorScheme color_scheme) override;
   void UpdateState(const blink::PageState& state) override;
@@ -3855,7 +3886,8 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // Update this frame's last committed origin. This will also update the origin
   // and the "has_potentially_trustworthy_unique_origin" bit in the
   // FrameReplicationState.
-  void SetLastCommittedOrigin(const url::Origin& origin);
+  void SetLastCommittedOrigin(const url::Origin& origin,
+                              bool is_potentially_trustworthy_unique_origin);
 
   // Stores a snapshot of the inherited base URL from the initiator's
   // FrameLoadRequest, if this document inherited one (e.g., about:srcdoc).
@@ -4573,6 +4605,15 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // Track this frame's last committed origin.
   url::Origin last_committed_origin_;
 
+  // Tracks whether `last_committed_origin_` is an opaque origin that is still
+  // considered potentially trustworthy (matching
+  // `FrameReplicationState::has_potentially_trustworthy_unique_origin`). Stored
+  // on RenderFrameHostImpl so that page activations (prerender activation and
+  // BackForwardCache restore) preserve this document's own bit even when the
+  // primary FrameTreeNode's BrowsingContextState was overwritten by another
+  // document.
+  bool has_potentially_trustworthy_unique_origin_ = false;
+
   // Tracks the id of the navigation that created the document. It is updated
   // after receiving DidCommitNavigation IPC. Same-document navigation are not
   // updating this field. It will be empty `0` for the initial empty document.
@@ -4780,9 +4821,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // Used to clean up this RFH when the unload event is taking too long to
   // execute. May be null in tests.
   std::unique_ptr<input::TimeoutMonitor> unload_event_monitor_timeout_;
-
-  // GeolocationService which provides Geolocation.
-  std::unique_ptr<GeolocationServiceImpl> geolocation_service_;
 
   // IdleManager which provides Idle status.
   std::unique_ptr<IdleManagerImpl> idle_manager_;
@@ -5566,7 +5604,11 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // ordering or cleanup ever changes.
   bool crash_report_attempted_ = false;
 
+  bool is_prewarmed_speculative_rfh_ = false;
+
   PrerenderStateChangedCallback prerender_state_callback_;
+  PrewarmedSpeculativeStateChangedCallback
+      prewarmed_speculative_state_callback_;
 
   base::OnceClosure on_process_before_unload_completed_for_testing_;
 

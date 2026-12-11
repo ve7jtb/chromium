@@ -19,29 +19,42 @@ import '../people_page/sync_account_control.js';
 // </if>
 import '../icons.html.js';
 
+// <if expr="is_chromeos">
 import type {ProfileInfo} from '/shared/settings/people_page/profile_info_browser_proxy.js';
 import {ProfileInfoBrowserProxyImpl} from '/shared/settings/people_page/profile_info_browser_proxy.js';
-import type {StoredAccount, SyncBrowserProxy, SyncStatus} from '/shared/settings/people_page/sync_browser_proxy.js';
-import {SignedInState, StatusAction, SyncBrowserProxyImpl} from '/shared/settings/people_page/sync_browser_proxy.js';
+// </if>
+import type {SyncBrowserProxy, SyncStatus} from '/shared/settings/people_page/sync_browser_proxy.js';
+import {SignedInState, SyncBrowserProxyImpl} from '/shared/settings/people_page/sync_browser_proxy.js';
+// clang-format off
+// <if expr="not is_chromeos">
+import type {StoredAccount} from '/shared/settings/people_page/sync_browser_proxy.js';
+import {StatusAction} from '/shared/settings/people_page/sync_browser_proxy.js';
+// </if>
+// clang-format on
+// <if expr="is_chromeos">
+import {convertImageSequenceToPng} from 'chrome://resources/ash/common/cr_picture/png.js';
+// </if>
 import {WebUiListenerMixinLit} from 'chrome://resources/cr_elements/web_ui_listener_mixin_lit.js';
 import {getImage} from 'chrome://resources/js/icon.js';
+// <if expr="is_chromeos">
 import {OpenWindowProxyImpl} from 'chrome://resources/js/open_window_proxy.js';
+// </if>
 import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 
 import {loadTimeData} from '../i18n_setup.js';
-import {routes} from '../route.js';
-import {Router} from '../router.js';
-
-// clang-format off
-// <if expr="is_chromeos">
-import {convertImageSequenceToPng} from 'chrome://resources/ash/common/cr_picture/png.js';
-
-import {AccountManagerBrowserProxyImpl} from '../people_page/account_manager_browser_proxy.js';
-// </if>
-// clang-format on
 
 import {getCss} from './account_card.css.js';
 import {getHtml} from './account_card.html.js';
+
+// clang-format off
+// <if expr="is_chromeos">
+import {AccountManagerBrowserProxyImpl} from '../people_page/account_manager_browser_proxy.js';
+// </if>
+// <if expr="not is_chromeos">
+import {routes} from '../route.js';
+import {Router} from '../router.js';
+// </if>
+// clang-format on
 
 const SettingsAccountCardElementBase = WebUiListenerMixinLit(CrLitElement);
 
@@ -91,13 +104,6 @@ export class SettingsAccountCardElement extends SettingsAccountCardElementBase {
     };
   }
 
-  /**
-   * This flag is used to conditionally show a set of new sign-in UIs to the
-   * profiles that have been migrated to be consistent with the web
-   * sign-ins.
-   */
-  private readonly signinAllowed_: boolean =
-      loadTimeData.getBoolean('signinAllowed');
   accessor syncStatus: SyncStatus|null = null;
 
   // <if expr="not is_chromeos">
@@ -105,6 +111,14 @@ export class SettingsAccountCardElement extends SettingsAccountCardElementBase {
   protected accessor primaryAccountName_: string = '';
   private accessor primaryAccountEmail_: string = '';
   protected accessor primaryAccountIconUrl_: string = '';
+
+  /**
+   * This flag is used to conditionally show a set of new sign-in UIs to the
+   * profiles that have been migrated to be consistent with the web
+   * sign-ins.
+   */
+  private readonly signinAllowed_: boolean =
+      loadTimeData.getBoolean('signinAllowed');
   // </if>
 
   // <if expr="is_chromeos">
@@ -176,11 +190,12 @@ export class SettingsAccountCardElement extends SettingsAccountCardElementBase {
     // The user might not have any GAIA accounts (e.g. guest mode or Active
     // Directory). In these cases the profile row is hidden, so there's nothing
     // to do.
-    if (accounts.length === 0) {
+    const account = accounts[0];
+    if (!account) {
       return;
     }
-    this.profileName_ = accounts[0].fullName;
-    this.profileIconUrl_ = accounts[0].pic;
+    this.profileName_ = account.fullName;
+    this.profileIconUrl_ = account.pic;
   }
 
   protected onProfileClick_() {
@@ -223,12 +238,13 @@ export class SettingsAccountCardElement extends SettingsAccountCardElementBase {
     // The user might not have any GAIA accounts (e.g. signed out). In this case
     // the link row to the account settings page does not exist, so there's
     // nothing to do.
-    if (accounts.length === 0) {
+    const account = accounts[0];
+    if (!account) {
       return;
     }
-    this.primaryAccountName_ = accounts[0].fullName!;
-    this.primaryAccountEmail_ = accounts[0].email;
-    this.primaryAccountIconUrl_ = accounts[0].avatarImage!;
+    this.primaryAccountName_ = account.fullName!;
+    this.primaryAccountEmail_ = account.email;
+    this.primaryAccountIconUrl_ = account.avatarImage!;
   }
 
   protected getAccountRowSubtitle_(): string {

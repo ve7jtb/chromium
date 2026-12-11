@@ -71,13 +71,13 @@ SelectionStyleScope::SelectionStyleScope(const LayoutObject& layout_object,
   if (styles_are_equal_)
     return;
   DCHECK(!layout_object.IsSVGInlineText());
-  SVGResources::UpdatePaints(layout_object_, nullptr, selection_style_);
+  svg_resources::UpdatePaints(layout_object_, nullptr, selection_style_);
 }
 
 SelectionStyleScope::~SelectionStyleScope() {
   if (styles_are_equal_)
     return;
-  SVGResources::ClearPaints(layout_object_, &selection_style_);
+  svg_resources::ClearPaints(layout_object_, &selection_style_);
 }
 
 sk_sp<cc::DrawLooper> CreateDrawLooper(
@@ -186,7 +186,7 @@ void PrepareStrokeGeometry(const TextPainter::SvgTextPaintState& state,
   }
 
   StrokeData stroke_data;
-  SVGLayoutSupport::ApplyStrokeStyleToStrokeData(
+  svg_layout_support::ApplyStrokeStyleToStrokeData(
       stroke_data, style, layout_parent, stroke_scale_factor);
   if (stroke_scale_factor != 1) {
     stroke_data.SetThickness(stroke_data.Thickness() * stroke_scale_factor);

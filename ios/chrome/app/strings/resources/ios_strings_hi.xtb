@@ -77,7 +77,6 @@
 <translation id="1217294226280635614">स्प्लिट व्यू</translation>
 <translation id="1218730690561976633">ऑटोमैटिक तरीके से जानकारी भरने की बेहतर सुविधा के लिए, उपयोगकर्ता की पुष्टि करने की सुविधा को टॉगल करें</translation>
 <translation id="1219674500290482172">इंटरनेट से कनेक्‍ट होने में असमर्थ.</translation>
-<translation id="1223498995510244364">खास जानकारी दें</translation>
 <translation id="1227113644794103810">इनऐक्टिव टैब</translation>
 <translation id="1231733316453485619">सिंक करना चालू करना है?</translation>
 <translation id="1238794841176717085">इस पेज को शेयर करें</translation>
@@ -183,7 +182,6 @@
 <translation id="1513858653616922153">पासवर्ड मिटाएं</translation>
 <translation id="1517166097004694782">"इस टैब का इस्तेमाल करके जारी रखें" को छिपाएं</translation>
 <translation id="1520027731907768768">ट्रैक किए जा रहे प्रॉडक्ट की कीमत में कमी आने पर सूचनाएं पाएं.</translation>
-<translation id="1521366073263497277">टैब ग्रिड पर जाएं</translation>
 <translation id="1523567067736644845">पासवर्ड देखने के लिए अनलॉक करें</translation>
 <translation id="1524563461097350801">नहीं, रहने दें</translation>
 <translation id="1531038290222364269">टैब दिखाएं</translation>
@@ -202,6 +200,7 @@
 <translation id="1558391695376153246">गुप्त टैब बंद करें</translation>
 <translation id="1560153516220021659">सेकंडरी टूलबार बटन को छोटा किया गया</translation>
 <translation id="1562601408588733317">Gemini की मदद से जानकारी खोजने और भरने की सुविधा को मैनेज करें</translation>
+<translation id="156345786953026804">किसी काम को पूरा करने के दौरान Gemini, पेज पर मौजूद जिस भी कॉन्टेंट और यूआरएल का इस्तेमाल करता है उसे Google के साथ शेयर किया जाएगा.</translation>
 <translation id="1565371473877914088">नया गुप्त टैब</translation>
 <translation id="1567960978791353852">रीडिंग मोड दिखाएं</translation>
 <translation id="1571780780926010134">गुप्त टैब</translation>
@@ -420,7 +419,6 @@
 <translation id="222798989929574238">आपने खोजने के लिए 20 से ज़्यादा फ़ोटो का इस्तेमाल किया</translation>
 <translation id="2230173723195178503">वेबपेज लोड हो गया है</translation>
 <translation id="2236949375853147973">मेरी गतिविधि</translation>
-<translation id="2237869114829007407">किसी भी पेज या विषय के बारे में खास जानकारी और अहम इनसाइट पाएं</translation>
 <translation id="2240256190924001613">कॉन्फ़िगरेशन प्रोफ़ाइल उपलब्ध है</translation>
 <translation id="2245007488813216650">अनुवाद हो रहा है…</translation>
 <translation id="2246445006133863463">इससे आपको Gemini के साथ बोलकर चैट करने की सुविधा मिलती है</translation>
@@ -441,7 +439,6 @@
 <translation id="2273327106802955778">ज़्यादा मेन्यू</translation>
 <translation id="2274179746480077483">Gmail और Photos जैसे ऐप्लिकेशन से ऑटोमैटिक तरीके से भरने की सुविधा. यह सुविधा 'पर्सनल इंटेलिजेंस' की मदद से काम करती है.</translation>
 <translation id="2287614783861766820">{count,plural, =1{इस डिवाइस से यह पता मिटा दिया जाएगा.}one{इस डिवाइस से यह पता मिटा दिया जाएगा.}other{इस डिवाइस से ये पते मिटा दिए जाएंगे.}}</translation>
-<translation id="2295236662082735391">Gemini से, वेब पर मौजूद किसी इमेज में बदलाव करवाने के लिए इमेज को दबाकर रखें</translation>
 <translation id="2297989278479054870">साइन आउट करने के बाद, आपके Google खाते में मौजूद बुकमार्क, पासवर्ड वगैरह इस डिवाइस से हटा दिए जाएंगे.</translation>
 <translation id="2299218006564889602">Google पासवर्ड मैनेजर में सेव होने से पहले, आपके डिवाइस पर पासवर्ड एन्क्रिप्ट (सुरक्षित) कर लिए जाते हैं.</translation>
 <translation id="2306265833370324042"><ph name="SEARCH_ENGINE_NAME" /> की जानकारी दिखाएं</translation>
@@ -772,7 +769,6 @@
 <translation id="3378214228000661758">इस खाते के लिए पासकी बनाएं</translation>
 <translation id="3380352560400387991">यह साइट किसी ऐप्लिकेशन को खोलने की कोशिश कर रही है. यह आपको गुप्त मोड से बाहर ले जाएगा.</translation>
 <translation id="3391765987934722383">कीमत में गिरावट होने पर सूचना पाएं</translation>
-<translation id="3392923070107623576">टैब ग्रुप बनाकर, अपने काम के टैब व्यवस्थित रखें</translation>
 <translation id="3404232721752787413">Google Photos में सेव करें</translation>
 <translation id="3406506285180498376">पेज शेयर करें…</translation>
 <translation id="340669334496430859">आइटम में पिछली बार कब बदलाव किया गया</translation>
@@ -787,7 +783,6 @@
 <translation id="3441673211568148613">अपनी ब्राउज़िंग को निजी रखें</translation>
 <translation id="3445288400492335833"><ph name="MINUTES" /> मिनट</translation>
 <translation id="344589138074534176">Google Lens के बारे में ज़्यादा जानें</translation>
-<translation id="3449029510150690417">अपना नया टैब ग्रुप बनाएं. इसके लिए, आपको ग्रुप को कोई नाम देना होगा और उसका रंग चुनना होगा</translation>
 <translation id="345348365500626747">पता मिल गया</translation>
 <translation id="3453878468834191501">नई चैट शुरू करने पर, मौजूदा टैब के कॉन्टेंट को Gemini के साथ शेयर किया जाता है. <ph name="BEGIN_LINK" />एआई और निजता के बारे में ज़्यादा जानें<ph name="END_LINK" /></translation>
 <translation id="3459644598174926977">'Gemini से Live बातचीत करें' सुविधा का इस्तेमाल करके, किसी पेज के बारे में सवाल पूछें, नए आइडिया पर मिलकर सोच-विचार करें और Gemini के साथ बोलकर बातचीत करें.</translation>
@@ -847,6 +842,7 @@
 <translation id="3610866916973186448">हां, मिटाएं</translation>
 <translation id="3616161326314492065">इमेज बनाने और उन्हें रीमिक्स करने के लिए, फ़ोटो लें और उन्हें Gemini के साथ शेयर करें.</translation>
 <translation id="3622175633937495219">खोज इतिहास (<ph name="COUNT" /> नतीजे मिले)</translation>
+<translation id="3622367523017909177">इस चरण को पूरा करने के लिए, Gemini को आपकी मदद चाहिए</translation>
 <translation id="3625008969091706597">पिछले टैब पर वापस जाने के लिए, किनारे पर स्वाइप करें.</translation>
 <translation id="362709345066740529">यहां अपने कार्ड, फ़ीड वगैरह को अपनी पसंद के मुताबिक बनाएं</translation>
 <translation id="3630104167004786843">अपडेट पाने की सुविधा बंद करें</translation>
@@ -950,7 +946,6 @@
 <translation id="395377504920307820">साइन इन किए बिना जारी रखें</translation>
 <translation id="3955740319737378355">हो गया</translation>
 <translation id="3955822496205734389">आपके पासवर्ड कमज़ोर हैं.</translation>
-<translation id="3957016963627617921">Chrome में Gemini की मदद से, ढेरों काम करें</translation>
 <translation id="3957737662589242353"><ph name="NAME" />, <ph name="EMAIL" />, Google की सेवा के लिए पैसे चुकाकर ली गई सदस्यता.</translation>
 <translation id="3958312024468322930">इसे खींचकर होम स्क्रीन पर सबसे नीचे मौजूद डॉक में छोड़ें</translation>
 <translation id="3962326069546168954">सेव करें</translation>
@@ -1005,7 +1000,6 @@
 <translation id="4154753961803534698">कैमरे की मदद से खोजें</translation>
 <translation id="4158491215857439601">Password Manager</translation>
 <translation id="4159430626587776301">हाल ही में ब्राउज़ किए गए प्रॉडक्ट की समीक्षाएं देखें</translation>
-<translation id="4161488339191275792">अपने खुले हुए टैब व्यवस्थित करने के लिए, टैब ग्रुप बनाएं</translation>
 <translation id="4163699139741158298">{count,plural, =1{बुकमार्क को "{title}" में सेव किया गया. इसे सिर्फ़ इस डिवाइस में सेव किया गया है.}one{{count} बुकमार्क को "{title}" में सेव किया गया. इसे सिर्फ़ इस डिवाइस में सेव किया गया है.}other{{count} बुकमार्क को "{title}" में सेव किया गया. इन्हें सिर्फ़ इस डिवाइस में सेव किया गया है.}}</translation>
 <translation id="4164514562270305824">डाउनलोड किए गए आइटम के अपने-आप मिटने की सुविधा</translation>
 <translation id="4165986682804962316">साइट सेटिंग</translation>
@@ -1016,6 +1010,7 @@
 <translation id="417273154673973994">{count,plural, =1{1 टैब ग्रुप बंद और सेव किया गया}one{{count} टैब ग्रुप बंद और सेव किया गया}other{{count} टैब ग्रुप बंद और सेव किए गए}}</translation>
 <translation id="4180726336228139707">सिर्फ़ इस डिवाइस पर</translation>
 <translation id="4181841719683918333">भाषाएं</translation>
+<translation id="4182186201916145900">इस टैब को बंद करने पर आपका टास्क खत्म हो जाएगा. इस टास्क को बंद किए बिना दूसरी साइटों पर जाने के लिए नया टैब खोलें.</translation>
 <translation id="4183350924949589798">क्या आपको बेहतर सुरक्षा चाहिए?</translation>
 <translation id="4184063163998877398">{count,plural, =1{{count} कमज़ोर पासवर्ड मिला}one{{count} कमज़ोर पासवर्ड मिला}other{{count} कमज़ोर पासवर्ड मिले}}</translation>
 <translation id="4196758674971560031">आपने जो टैब ग्रुप बनाए हैं वे टैब ग्रुप वाले सेक्शन में सेव हो जाते हैं और आपके सभी डिवाइसों में अपडेट हो जाते हैं.</translation>
@@ -1558,7 +1553,6 @@ Handoff को Settings के General अनुभाग में भी स�
 <translation id="5859715514067755465">आगे बढ़ें</translation>
 <translation id="5860491529813859533">चालू करें</translation>
 <translation id="5868644772996939262">Autofill passwords and passkeys</translation>
-<translation id="5873179562631407582">खुले हुए किसी भी टैब पर टैप करके रखें</translation>
 <translation id="5887400589839399685">कार्ड सेव किया गया</translation>
 <translation id="5888889603768021126">इससे साइन इन किया है</translation>
 <translation id="5889333064153755823">ब्राउज़िंग डेटा मिटाएं</translation>
@@ -1614,7 +1608,6 @@ Handoff को Settings के General अनुभाग में भी स�
 <translation id="6052269326659653305">प्रोफ़ाइल बदलें</translation>
 <translation id="605721222689873409">YY</translation>
 <translation id="6059830886158432458">अपनी खबरों और गतिविधि को यहां नियंत्रित करें</translation>
-<translation id="6063802271331271857">किसी इमेज को रीमिक्स करें</translation>
 <translation id="6066301408025741299">रद्द करने के लिए टैप करें.</translation>
 <translation id="6074656473835429958">सूचनाएं पाएं</translation>
 <translation id="607620096698446287"><ph name="FILENAME" /> (<ph name="FILESIZE" />) इमेज अपलोड नहीं की जा सकी</translation>
@@ -1630,7 +1623,6 @@ Handoff को Settings के General अनुभाग में भी स�
 <translation id="6099466082815574659">इस iPad को किसी बच्चे के लिए सेट अप किया गया है</translation>
 <translation id="6100617279104942061"><ph name="USER_EMAIL" /> के तौर पर साइन इन किया गया. इस बटन से सेटिंग खुलती है.</translation>
 <translation id="6100676328067737810">आपका डेटा, आपके Google खाते, <ph name="USER_EMAIL" /> में सेव किया जाएगा</translation>
-<translation id="610083648014322104">मौजूदा पेज के कॉन्टेंट के आधार पर काम के जवाब पाएं</translation>
 <translation id="6103540626693881831">डिवाइस पर पासवर्ड एन्क्रिप्ट (सुरक्षित) करना</translation>
 <translation id="611361228753138223">इस डिवाइस पर, हाल ही में विज़िट की गई साइटें</translation>
 <translation id="611705554202268369">टैब ग्रुप में किसी टैब को जोड़ने के लिए उसे दबाकर रखें</translation>
@@ -1660,7 +1652,6 @@ Handoff को Settings के General अनुभाग में भी स�
 <translation id="6187302354554850004">अंतिम बार समन्वयित: <ph name="LAST_USED_TIME" /></translation>
 <translation id="6188737759358894319"><ph name="DATE" /> को बनाया गया</translation>
 <translation id="6189413832092199491">अपठित</translation>
-<translation id="6192388920090306326">टोक्यो की यात्रा</translation>
 <translation id="6193448654517602979">टैब चुनें</translation>
 <translation id="6196207969502475924">बोलकर खोजें</translation>
 <translation id="6198252989419008588">पिन बदलें</translation>
@@ -1881,7 +1872,6 @@ Handoff को Settings के General अनुभाग में भी स�
 <translation id="6782311720357312958">Google से पूछें</translation>
 <translation id="6782531425936234573">डेटा एक्सपोर्ट करें</translation>
 <translation id="6789665473250283877"><ph name="TOOL_NAME" /> को हटाएं</translation>
-<translation id="6791425686608802741">"टैब को नए ग्रुप में जोड़ें" पर टैप करें</translation>
 <translation id="6794476726485507147">इस पेज पर वापस आने के लिए, रिमाइंडर पाने की तारीख और समय चुनें</translation>
 <translation id="6797543908718012274">रीडिंग मोड चालू करें</translation>
 <translation id="6806550742467879742">पेज टूल</translation>
@@ -1949,7 +1939,6 @@ Handoff को Settings के General अनुभाग में भी स�
 <translation id="6979737339423435258">पूरा</translation>
 <translation id="6980507581230208647">गुलाब के रंग वाली थीम</translation>
 <translation id="6983306615164277634">जगह बदलने के लिए, पता बार को दबाकर रखें.</translation>
-<translation id="6989636517316575338">किसी भी पेज के बारे में सवाल पूछें</translation>
 <translation id="6990519590575500580">Facetime</translation>
 <translation id="6998236305642926573">सभी टास्क</translation>
 <translation id="7004032350256606903">आपका संगठन चाहता है कि आप निजी मोड में ब्राउज़ करें.
@@ -2068,6 +2057,7 @@ Handoff को Settings के General अनुभाग में भी स�
 <translation id="741204030948306876">हां, मैं सहमत हूं</translation>
 <translation id="7419565702166471774">हमेशा सुरक्षित कनेक्शन इस्तेमाल करें</translation>
 <translation id="7423098979219808738">पहले पूछें</translation>
+<translation id="7424722281312397605">यह टास्क खत्म करें</translation>
 <translation id="7425053386765766120">पेमेंट का तरीका जोड़ें…</translation>
 <translation id="7425346204213733349">आपके बुकमार्क, इतिहास, पासवर्ड और अन्य सेटिंग में किए गए बदलाव अब आपके Google खाते में सिंक नहीं किए जाएंगे. हालांकि, आपका मौजूदा डेटा आपके Google खाते में संग्रहित रहेगा.</translation>
 <translation id="742664698522525515">क्या आपको टैब ग्रुप सेव करना है?</translation>
@@ -2120,7 +2110,6 @@ Handoff को Settings के General अनुभाग में भी स�
 <translation id="754655535278952384"><ph name="TIME" /> जांच की गई</translation>
 <translation id="7554645225856321710">सभी टैब बंद करें</translation>
 <translation id="7557508262441527045">साइन आउट किया जा चुका है</translation>
-<translation id="7561196759112975576">हमेशा</translation>
 <translation id="7561982940498449837">मेन्यू बंद करें</translation>
 <translation id="7562347727679121642">अपनी सर्च क्वेरी में इमेज जोड़ें</translation>
 <translation id="7566349809380613217"><ph name="GROUP_TITLE" /> खोलें, <ph name="NUMBER_OF_TABS" /> टैब वाला शेयर किया गया ग्रुप, <ph name="CREATION_TEXT" /></translation>
@@ -2207,7 +2196,6 @@ Handoff को Settings के General अनुभाग में भी स�
 <translation id="7812377703891978671"><ph name="HISTORY_BUTTON_ACCESSIBILITY_LABEL" /> को चुनकर, अपने पूरे ब्राउज़िंग इतिहास को ऐक्सेस किया जा सकता है.</translation>
 <translation id="78146569776629510">डाउनलोड</translation>
 <translation id="7815852444315004084">अभी के लिए छिपाएं</translation>
-<translation id="7825973332242257878">टैब ग्रुप</translation>
 <translation id="7828344837949522075">सुझाव दिखाएं</translation>
 <translation id="7839994177130598711">आपके परिवार के सदस्यों के पास अब Google Password Manager की मदद से, आपके उपयोगकर्ता नाम और पासवर्ड का इस्तेमाल करके <ph name="BEGIN_BOLD" /><ph name="WEBSITE" /><ph name="END_BOLD" /> में साइन इन करने की सुविधा है.</translation>
 <translation id="7841180087127694526">कॉपी किया गया टेक्स्ट खोजें</translation>
@@ -2641,7 +2629,6 @@ Handoff को Settings के General अनुभाग में भी स�
 <translation id="9090979472668095374">जवाब को पढ़कर सुनाएं</translation>
 <translation id="9094033019050270033">पासवर्ड अपडेट करें</translation>
 <translation id="9098541895599151034">क्या आपको <ph name="NUMBER_OF_ACCOUNTS" /> खातों के पासवर्ड मिटाने हैं?</translation>
-<translation id="909874878420399003">अपने-आप सबमिट होने की सुविधा</translation>
 <translation id="9099233023029360602">हर बार पूछें कि कौनसे खाते का इस्तेमाल करना है</translation>
 <translation id="9099821309562615674">पक्का करें कि आपको जिस टेक्स्ट का अनुवाद चाहिए वह फ़्रेम में हो और साफ़-साफ़ दिख रहा हो.</translation>
 <translation id="9100610230175265781">पासफ़्रेज़ ज़रूरी है</translation>
@@ -2660,7 +2647,6 @@ Handoff को Settings के General अनुभाग में भी स�
 <translation id="9144230693397287797">सेट किए गए रिमाइंडर और अन्य डिवाइसों पर खोले गए टैब के बारे में अपडेट पाएं</translation>
 <translation id="914781932147356857">सभी को चुनें…</translation>
 <translation id="9148126808321036104">फिर से साइन इन करें</translation>
-<translation id="914964947703922647">टास्क की समीक्षा करें</translation>
 <translation id="9149866541089851383">बदलाव करें...</translation>
 <translation id="9152637745605628097">थीम और रंग चुनें या कोई इमेज अपलोड करें</translation>
 <translation id="9153159728062222866">कॉपी करने और चिपकाने की प्रोसेस को स्किप करें</translation>
@@ -2711,6 +2697,7 @@ Handoff को Settings के General अनुभाग में भी स�
 <translation id="973788791897303708">इस टैब ग्रुप में अब और लोग नहीं जोड़े जा सकते</translation>
 <translation id="981498610235328462">आपका संगठन, आपको सिर्फ़ कुछ खास खातों से साइन इन करने की अनुमति देता है. जिन खातों से साइन करने की अनुमति नहीं है वे छिपा दिए जाते हैं.</translation>
 <translation id="984275831282074731">पेमेंट के तरीके</translation>
+<translation id="98469283110283864">क्या आपको टैब बंद करके टास्क को खत्म करना है?</translation>
 <translation id="985379595344853742">सभी गुप्त टैब बंद करें</translation>
 <translation id="988141524645182168">अन्य डिवाइस</translation>
 <translation id="994184244350700431"><ph name="USER_EMAIL" /> के लिए, Google Wallet में सेव किया जा रहा है</translation>

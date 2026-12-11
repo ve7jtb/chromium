@@ -11,11 +11,13 @@
 #include <utility>
 #include <vector>
 
+#include "base/check.h"
 #include "base/containers/queue.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/strings/stringprintf.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
@@ -38,20 +40,34 @@
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "mojo/public/cpp/bindings/receiver.h"
 #include "mojo/public/cpp/bindings/remote.h"
+#include "net/base/net_errors.h"
 #include "net/base/request_priority.h"
 #include "net/http/http_util.h"
 #include "net/log/net_log.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "services/network/public/cpp/record_ontransfersizeupdate_utils.h"
+#include "services/network/public/cpp/resource_request.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
+#include "services/network/public/cpp/url_loader_completion_status.h"
 #include "services/network/public/mojom/early_hints.mojom.h"
+#include "services/network/public/mojom/url_loader.mojom.h"
+#include "services/network/public/mojom/url_loader_factory.mojom.h"
 #include "third_party/blink/public/common/service_worker/embedded_worker_status.h"
 #include "third_party/blink/public/common/service_worker/service_worker_status_code.h"
 #include "third_party/blink/public/mojom/loader/resource_load_info.mojom.h"
 #include "third_party/perfetto/include/perfetto/tracing/track_event_args.h"
+#include "url/gurl.h"
+#include "url/origin.h"
 
 namespace content {
 
+BASE_FEATURE(kSanitizeServiceWorkerNavigationRedirectChain,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 namespace {
+
+BASE_FEATURE(kNavigationPreloadWaitForServiceWorkerNetworkRestrictions,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 bool g_force_disable_high_priority_fetch_response_callback = false;
 
@@ -97,6 +113,28 @@ void SanitizeResponseHeadForFetchHandler(
   head->load_timing_internal_info.reset();
   head->ssl_info.reset();
   head->request_cookies.clear();
+}
+
+// Reduces each URL in `navigation_redirect_chain` to its origin (or an empty
+// URL for opaque origins) before forwarding the request to a service worker
+// fetch handler. Downstream pass-through `fetch(event.request)` checks (such as
+// `Sec-Fetch-Site` and `SameSite` cookies) only require each hop's origin/site
+// and the chain length, while `net::URLRequest::SetURLChain()` preserves the
+// full `request.url` as the final entry.
+// TODO(crbug.com/594189339): Once
+// `kSanitizeServiceWorkerNavigationRedirectChain` is cleaned up, consider
+// changing `FetchAPIRequest.navigation_redirect_chain` to store origins instead
+// of full URLs and updating the FetchAPIRequest/URLRequest mojom comments.
+void SanitizeNavigationRedirectChainForFetchHandler(
+    std::vector<GURL>& navigation_redirect_chain) {
+  if (navigation_redirect_chain.empty() ||
+      !base::FeatureList::IsEnabled(
+          kSanitizeServiceWorkerNavigationRedirectChain)) {
+    return;
+  }
+  for (GURL& url : navigation_redirect_chain) {
+    url = url::Origin::Create(url).GetURL();
+  }
 }
 
 // DelegatingURLLoaderClient is the URLLoaderClient for the navigation preload
@@ -444,7 +482,7 @@ class ServiceWorkerFetchDispatcher::ResponseCallback
 
 // This class keeps the URL loader related assets alive while the FetchEvent is
 // ongoing in the service worker.
-class ServiceWorkerFetchDispatcher::URLLoaderAssets
+class ServiceWorkerFetchDispatcher::URLLoaderAssets final
     : public base::RefCounted<ServiceWorkerFetchDispatcher::URLLoaderAssets> {
  public:
   // Non-NetworkService.
@@ -456,23 +494,50 @@ class ServiceWorkerFetchDispatcher::URLLoaderAssets
   // NetworkService.
   URLLoaderAssets(
       scoped_refptr<network::SharedURLLoaderFactory> shared_url_loader_factory,
-      mojo::PendingRemote<network::mojom::URLLoader> url_loader,
       std::unique_ptr<DelegatingURLLoaderClient> url_loader_client)
       : shared_url_loader_factory_(std::move(shared_url_loader_factory)),
-        url_loader_(std::move(url_loader)),
         url_loader_client_(std::move(url_loader_client)) {}
 
   URLLoaderAssets(const URLLoaderAssets&) = delete;
   URLLoaderAssets& operator=(const URLLoaderAssets&) = delete;
 
+  void StartLoader(const network::ResourceRequest& resource_request) {
+    CHECK(shared_url_loader_factory_);
+    CHECK(!url_loader_);
+    CHECK(url_loader_client_);
+    mojo::PendingRemote<network::mojom::URLLoaderClient>
+        url_loader_client_to_pass;
+    url_loader_client_->Bind(&url_loader_client_to_pass);
+    shared_url_loader_factory_->CreateLoaderAndStart(
+        url_loader_.InitWithNewPipeAndPassReceiver(),
+        GlobalRequestID::MakeBrowserInitiated().request_id,
+        network::mojom::kURLLoadOptionNone, resource_request,
+        std::move(url_loader_client_to_pass),
+        net::MutableNetworkTrafficAnnotationTag(
+            kNavigationPreloadTrafficAnnotation));
+  }
+
+  void Abort() {
+    weak_factory_.InvalidateWeakPtrs();
+    shared_url_loader_factory_.reset();
+    url_loader_.reset();
+    url_loader_client_.reset();
+  }
+
   void MaybeReportToDevTools(std::pair<ChildProcessId, int> worker_id,
                              ServiceWorkerRequestId fetch_event_id) {
-    url_loader_client_->MaybeReportToDevTools(worker_id, fetch_event_id);
+    if (url_loader_client_) {
+      url_loader_client_->MaybeReportToDevTools(worker_id, fetch_event_id);
+    }
+  }
+
+  base::WeakPtr<URLLoaderAssets> GetWeakPtr() {
+    return weak_factory_.GetWeakPtr();
   }
 
  private:
   friend class base::RefCounted<URLLoaderAssets>;
-  virtual ~URLLoaderAssets() {}
+  ~URLLoaderAssets() = default;
 
   // Non-NetworkService:
   std::unique_ptr<network::mojom::URLLoaderFactory> url_loader_factory_;
@@ -483,6 +548,8 @@ class ServiceWorkerFetchDispatcher::URLLoaderAssets
 
   // Both:
   std::unique_ptr<DelegatingURLLoaderClient> url_loader_client_;
+
+  base::WeakPtrFactory<URLLoaderAssets> weak_factory_{this};
 };
 
 // static
@@ -645,6 +712,8 @@ void ServiceWorkerFetchDispatcher::DispatchFetchEvent() {
   // Dispatch the fetch event.
   auto params = blink::mojom::DispatchFetchEventParams::New();
   params->request = std::move(request_);
+  SanitizeNavigationRedirectChainForFetchHandler(
+      params->request->navigation_redirect_chain);
   params->client_id = client_id_;
   params->resulting_client_id = resulting_client_id_;
   params->preload_url_loader_client_receiver =
@@ -683,6 +752,11 @@ void ServiceWorkerFetchDispatcher::DidFail(
   DCHECK_NE(blink::ServiceWorkerStatusCode::kOk, status);
   TRACE_EVENT("ServiceWorker", "ServiceWorkerFetchDispatcher::DidFail",
               perfetto::Flow::FromPointer(this), "status", status);
+  if (url_loader_assets_) {
+    url_loader_assets_->Abort();
+    url_loader_assets_.reset();
+    preload_url_loader_client_receiver_.reset();
+  }
   RunCallback(status, FetchEventResult::kShouldFallback,
               blink::mojom::FetchAPIResponse::New(),
               nullptr /* body_as_stream */, nullptr /* timing */,
@@ -751,7 +825,7 @@ bool ServiceWorkerFetchDispatcher::MaybeStartNavigationPreload(
   // TODO(horo): Currently NavigationPreload doesn't support request body.
   if (request_->body)
     return false;
-  if (!service_worker_client) {
+  if (!service_worker_client || !context_wrapper) {
     return false;
   }
 
@@ -775,7 +849,9 @@ bool ServiceWorkerFetchDispatcher::MaybeStartNavigationPreload(
       "Service-Worker-Navigation-Preload",
       version_->navigation_preload_state().header);
 
-  // Create the network factory.
+  // Create the network factory synchronously while ongoing navigation state on
+  // `service_worker_client` is pre-commit and before `DispatchFetchEvent()`
+  // reads `url_loader_assets_`.
   scoped_refptr<network::SharedURLLoaderFactory> factory =
       service_worker_client->CreateNetworkURLLoaderFactory(
           ServiceWorkerClient::CreateNetworkURLLoaderFactoryType::
@@ -783,32 +859,44 @@ bool ServiceWorkerFetchDispatcher::MaybeStartNavigationPreload(
           context_wrapper->storage_partition(), resource_request,
           version_->network_restrictions_id());
 
-  // Create the DelegatingURLLoaderClient, which becomes the
-  // URLLoaderClient for the navigation preload network request.
+  // Create the `DelegatingURLLoaderClient`, which becomes the
+  // `URLLoaderClient` for the navigation preload network request.
   mojo::PendingRemote<network::mojom::URLLoaderClient> inner_url_loader_client;
   preload_url_loader_client_receiver_ =
       inner_url_loader_client.InitWithNewPipeAndPassReceiver();
   auto url_loader_client = std::make_unique<DelegatingURLLoaderClient>(
       std::move(inner_url_loader_client), resource_request);
 
+  CHECK(!url_loader_assets_);
+  url_loader_assets_ = base::MakeRefCounted<URLLoaderAssets>(
+      std::move(factory), std::move(url_loader_client));
+
+  if (version_->NeedsNetworkRestrictionsRegistration() &&
+      base::FeatureList::IsEnabled(
+          kNavigationPreloadWaitForServiceWorkerNetworkRestrictions)) {
+    // Ensure a stopped/restored worker's network restrictions are registered
+    // with the Network Service before issuing `CreateLoaderAndStart()`.
+    version_->MaybeRegisterNetworkRestrictions(base::BindOnce(
+        [](base::WeakPtr<ServiceWorkerVersion> version,
+           base::WeakPtr<URLLoaderAssets> url_loader_assets,
+           network::ResourceRequest resource_request, bool is_alive) {
+          if (!url_loader_assets) {
+            return;
+          }
+          if (!is_alive || !version || version->is_redundant()) {
+            url_loader_assets->Abort();
+            return;
+          }
+          url_loader_assets->StartLoader(resource_request);
+        },
+        version_->GetWeakPtr(), url_loader_assets_->GetWeakPtr(),
+        std::move(resource_request)));
+    return true;
+  }
+
   // Start the network request for the URL using the network factory.
   // TODO(falken): What to do about routing_id.
-  mojo::PendingRemote<network::mojom::URLLoaderClient>
-      url_loader_client_to_pass;
-  url_loader_client->Bind(&url_loader_client_to_pass);
-  mojo::PendingRemote<network::mojom::URLLoader> url_loader;
-
-  factory->CreateLoaderAndStart(
-      url_loader.InitWithNewPipeAndPassReceiver(),
-      GlobalRequestID::MakeBrowserInitiated().request_id,
-      network::mojom::kURLLoadOptionNone, resource_request,
-      std::move(url_loader_client_to_pass),
-      net::MutableNetworkTrafficAnnotationTag(
-          kNavigationPreloadTrafficAnnotation));
-
-  DCHECK(!url_loader_assets_);
-  url_loader_assets_ = base::MakeRefCounted<URLLoaderAssets>(
-      std::move(factory), std::move(url_loader), std::move(url_loader_client));
+  url_loader_assets_->StartLoader(resource_request);
   return true;
 }
 

@@ -27,7 +27,7 @@ import org.mockito.junit.MockitoRule;
 
 import org.chromium.base.Token;
 import org.chromium.base.test.BaseRobolectricTestRunner;
-import org.chromium.chrome.browser.actor.background_tabs.OffscreenRenderingManager;
+import org.chromium.chrome.browser.offscreen_rendering.OffscreenRenderingManager;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabCreationState;
 import org.chromium.chrome.browser.tab.TabDelegateFactory;
@@ -127,16 +127,16 @@ public class LiveBackgroundTabTest {
                         PLACEHOLDER_TAB_ID,
                         /* originalTabIndex= */ TabModel.INVALID_TAB_INDEX);
 
-        Token placeholderGroupToken = new Token(3L, 4L);
+        TabGroupId placeholderGroupId = TabGroupId.fromRawToken(new Token(3L, 4L));
         TabState placeholderState = new TabState();
         placeholderState.contentsState = mPlaceholderContentsState;
-        placeholderState.tabGroupId = placeholderGroupToken;
+        placeholderState.tabGroupId = placeholderGroupId;
         placeholderState.isPinned = true;
 
         Tab attached = mLiveBackgroundTab.attachTab(mTabModel, 2, placeholderState);
 
         assertSame(mTab, attached);
-        verify(mTab).setTabGroupId(TabGroupId.fromOptionalToken(placeholderGroupToken));
+        verify(mTab).setTabGroupId(placeholderGroupId);
         assertNull(placeholderState.contentsState);
         verify(mTabModel).pinTab(TAB_ID, /* showUngroupDialog= */ false);
         verify(mTabModel).moveTab(TAB_ID, 2);

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 
+#include "base/containers/enum_set.h"
 #include "base/containers/to_vector.h"
 #include "base/no_destructor.h"
 #include "base/numerics/safe_conversions.h"
@@ -231,6 +232,77 @@ String CandidateUrlMatchKey(const KURL& url) {
   key.SetQuery(String());
   key.RemoveFragmentIdentifier();
   return key.GetString();
+}
+
+// Invokes `callback(action, rules)` for each active rule list in `rule_set`.
+template <typename Callback>
+void ForEachRuleList(const Document& document,
+                     const SpeculationRuleSet& rule_set,
+                     const Callback& callback) {
+  using mojom::blink::SpeculationAction;
+  callback(SpeculationAction::kPrefetch, rule_set.prefetch_rules());
+  callback(SpeculationAction::kPrerender, rule_set.prerender_rules());
+  if (RuntimeEnabledFeatures::PrerenderUntilScriptEnabled(
+          document.domWindow())) {
+    callback(SpeculationAction::kPrerenderUntilScript,
+             rule_set.prerender_until_script_rules());
+  }
+}
+
+// Builds the candidate tags list for `rule`, falling back to `g_null_atom` if
+// no tags were specified.
+Vector<String> BuildCandidateTags(const SpeculationRule& rule) {
+  Vector<String> tags;
+  if (rule.rule_tag()) {
+    tags.push_back(rule.rule_tag());
+  }
+  if (rule.ruleset_tag()) {
+    tags.push_back(rule.ruleset_tag());
+  }
+  // Put the default value.
+  if (tags.empty()) {
+    tags.push_back(g_null_atom);
+  }
+  return tags;
+}
+
+void RemoveSameDocumentFragmentCandidates(
+    const Document& document,
+    HeapVector<Member<SpeculationCandidate>>& candidates) {
+  // Remove candidates for links to fragments in the current document. These are
+  // unlikely to be useful to preload, because such navigations are likely to
+  // trigger fragment navigation (see
+  // |FrameLoader::ShouldPerformFragmentNavigation|).
+  // Note that the document's URL is not necessarily the same as the base URL
+  // (e.g., when a <base> element is present in the document).
+  const KURL& document_url = document.Url();
+  auto last = std::ranges::remove_if(candidates, [&](const auto& candidate) {
+    const KURL& url = candidate->url();
+    return url.HasFragmentIdentifier() &&
+           EqualIgnoringFragmentIdentifier(url, document_url);
+  });
+  candidates.Shrink(
+      base::checked_cast<wtf_size_t>(last.begin() - candidates.begin()));
+}
+
+void RecordEagernessUseCounters(
+    Document& document,
+    base::EnumSet<mojom::blink::SpeculationEagerness> eagerness_set) {
+  using SpeculationEagerness = mojom::blink::SpeculationEagerness;
+  if (eagerness_set.Has(SpeculationEagerness::kConservative)) {
+    UseCounter::Count(document,
+                      WebFeature::kSpeculationRulesEagernessConservative);
+  }
+  if (eagerness_set.Has(SpeculationEagerness::kModerate)) {
+    UseCounter::Count(document, WebFeature::kSpeculationRulesEagernessModerate);
+  }
+  if (eagerness_set.Has(SpeculationEagerness::kEager)) {
+    UseCounter::Count(document, WebFeature::kSpeculationRulesEagernessEager);
+  }
+  if (eagerness_set.Has(SpeculationEagerness::kImmediate)) {
+    UseCounter::Count(document,
+                      WebFeature::kSpeculationRulesEagernessImmediate);
+  }
 }
 
 }  // namespace
@@ -842,67 +914,10 @@ void DocumentSpeculationRules::UpdateSpeculationCandidates() {
   }
 
   HeapVector<Member<SpeculationCandidate>> candidates;
-  auto push_candidates = [&candidates, &document, this](
-                             mojom::blink::SpeculationAction action,
-                             SpeculationRuleSet* rule_set,
-                             const HeapVector<Member<SpeculationRule>>& rules) {
-    for (SpeculationRule* rule : rules) {
-      for (const KURL& url : rule->urls()) {
-        std::optional<Referrer> referrer = GetReferrer(
-            rule, *rule_set, document, action, /*link=*/nullptr, url);
-        if (!referrer)
-          continue;
+  AddListBasedSpeculationCandidates(candidates);
+  AddLinkBasedSpeculationCandidates(candidates);
 
-        // Ensured by `SpeculationRuleSet`.
-        CHECK(!rule->target_browsing_context_name_hint() ||
-              action == mojom::blink::SpeculationAction::kPrerender ||
-              action == mojom::blink::SpeculationAction::kPrerenderUntilScript);
-        CHECK(!rule->form_submission() ||
-              action == mojom::blink::SpeculationAction::kPrerender ||
-              action == mojom::blink::SpeculationAction::kPrerenderUntilScript);
-        CHECK(!rule->requires_anonymous_client_ip_when_cross_origin() ||
-              action == mojom::blink::SpeculationAction::kPrefetch);
-
-        Vector<String> tags;
-        if (rule->rule_tag()) {
-          tags.push_back(rule->rule_tag());
-        }
-        if (rule->ruleset_tag()) {
-          tags.push_back(rule->ruleset_tag());
-        }
-        // Put the default value.
-        if (tags.empty()) {
-          tags.push_back(g_null_atom);
-        } else {
-          // Record that the valid tag is specified by the page.
-          UseCounter::Count(GetSupplementable(),
-                            WebFeature::kSpeculationRulesTags);
-        }
-
-        candidates.push_back(MakeGarbageCollected<SpeculationCandidate>(
-            url, action, referrer.value(),
-            rule->requires_anonymous_client_ip_when_cross_origin(),
-            rule->target_browsing_context_name_hint().value_or(
-                mojom::blink::SpeculationTargetHint::kNoHint),
-            rule->eagerness(), rule->no_vary_search_hint().Clone(),
-            rule->injection_type(), std::move(tags), rule_set,
-            /*anchor=*/nullptr, rule->form_submission()));
-      }
-    }
-  };
-
-  for (SpeculationRuleSet* rule_set : rule_sets_) {
-    push_candidates(mojom::blink::SpeculationAction::kPrefetch, rule_set,
-                    rule_set->prefetch_rules());
-
-    push_candidates(mojom::blink::SpeculationAction::kPrerender, rule_set,
-                    rule_set->prerender_rules());
-
-    if (RuntimeEnabledFeatures::PrerenderUntilScriptEnabled(
-            document.domWindow())) {
-      push_candidates(mojom::blink::SpeculationAction::kPrerenderUntilScript,
-                      rule_set, rule_set->prerender_until_script_rules());
-    }
+  if (!rule_sets_.empty()) {
     // Set the flag to evict the cached data of Session Storage when the
     // document is frozen or unload to avoid reusing old data in the cache
     // after the session storage has been modified by another renderer process.
@@ -913,26 +928,30 @@ void DocumentSpeculationRules::UpdateSpeculationCandidates() {
     }
   }
 
-  // Add candidates derived from document rule predicates.
-  AddLinkBasedSpeculationCandidates(candidates);
-
-  // Remove candidates for links to fragments in the current document. These are
-  // unlikely to be useful to preload, because such navigations are likely to
-  // trigger fragment navigation (see
-  // |FrameLoader::ShouldPerformFragmentNavigation|).
-  // Note that the document's URL is not necessarily the same as the base URL
-  // (e,g., when a <base> element is present in the document).
-  const KURL& document_url = document.Url();
-  auto last = std::ranges::remove_if(candidates, [&](const auto& candidate) {
-    const KURL& url = candidate->url();
-    return url.HasFragmentIdentifier() &&
-           EqualIgnoringFragmentIdentifier(url, document_url);
-  });
-  candidates.Shrink(
-      base::checked_cast<wtf_size_t>(last.begin() - candidates.begin()));
+  RemoveSameDocumentFragmentCandidates(document, candidates);
 
   probe::SpeculationCandidatesUpdated(document, candidates);
 
+  RecordSentCandidates(candidates);
+
+  base::EnumSet<mojom::blink::SpeculationEagerness> eagerness_set;
+  Vector<mojom::blink::SpeculationCandidatePtr> mojom_candidates;
+  mojom_candidates.ReserveInitialCapacity(candidates.size());
+  for (SpeculationCandidate* candidate : candidates) {
+    eagerness_set.Put(candidate->eagerness());
+    mojom_candidates.push_back(candidate->ToMojom());
+  }
+
+  host->UpdateSpeculationCandidates(
+      std::move(mojom_candidates),
+      RuntimeEnabledFeatures::Prerender2CrossOriginIframesEnabled(
+          execution_context));
+
+  RecordEagernessUseCounters(document, eagerness_set);
+}
+
+void DocumentSpeculationRules::RecordSentCandidates(
+    const HeapVector<Member<SpeculationCandidate>>& candidates) {
   // Accumulate candidates for the SpeculationMeasurement API.
   // Candidates are never removed.
   for (SpeculationCandidate* candidate : candidates) {
@@ -956,37 +975,52 @@ void DocumentSpeculationRules::UpdateSpeculationCandidates() {
       MarkCandidateActivated(candidate);
     }
   }
+}
 
-  using SpeculationEagerness = blink::mojom::SpeculationEagerness;
-  base::EnumSet<SpeculationEagerness> eagerness_set;
+void DocumentSpeculationRules::AddListBasedSpeculationCandidates(
+    HeapVector<Member<SpeculationCandidate>>& candidates) {
+  using mojom::blink::SpeculationAction;
+  Document& document = *GetSupplementable();
+  for (SpeculationRuleSet* rule_set : rule_sets_) {
+    ForEachRuleList(
+        document, *rule_set,
+        [&candidates, &document, rule_set](
+            SpeculationAction action,
+            const HeapVector<Member<SpeculationRule>>& rules) {
+          for (SpeculationRule* rule : rules) {
+            for (const KURL& url : rule->urls()) {
+              std::optional<Referrer> referrer = GetReferrer(
+                  rule, *rule_set, document, action, /*link=*/nullptr, url);
+              if (!referrer) {
+                continue;
+              }
 
-  Vector<mojom::blink::SpeculationCandidatePtr> mojom_candidates;
-  mojom_candidates.ReserveInitialCapacity(candidates.size());
-  for (SpeculationCandidate* candidate : candidates) {
-    auto mojom_candidate = candidate->ToMojom();
-    eagerness_set.Put(candidate->eagerness());
+              // Ensured by `SpeculationRuleSet`.
+              CHECK(!rule->target_browsing_context_name_hint() ||
+                    action == SpeculationAction::kPrerender ||
+                    action == SpeculationAction::kPrerenderUntilScript);
+              CHECK(!rule->form_submission() ||
+                    action == SpeculationAction::kPrerender ||
+                    action == SpeculationAction::kPrerenderUntilScript);
+              CHECK(!rule->requires_anonymous_client_ip_when_cross_origin() ||
+                    action == SpeculationAction::kPrefetch);
 
-    mojom_candidates.push_back(std::move(mojom_candidate));
-  }
+              if (rule->rule_tag() || rule->ruleset_tag()) {
+                // Record that the valid tag is specified by the page.
+                UseCounter::Count(document, WebFeature::kSpeculationRulesTags);
+              }
 
-  host->UpdateSpeculationCandidates(
-      std::move(mojom_candidates),
-      RuntimeEnabledFeatures::Prerender2CrossOriginIframesEnabled(
-          execution_context));
-
-  if (eagerness_set.Has(SpeculationEagerness::kConservative)) {
-    UseCounter::Count(document,
-                      WebFeature::kSpeculationRulesEagernessConservative);
-  }
-  if (eagerness_set.Has(SpeculationEagerness::kModerate)) {
-    UseCounter::Count(document, WebFeature::kSpeculationRulesEagernessModerate);
-  }
-  if (eagerness_set.Has(SpeculationEagerness::kEager)) {
-    UseCounter::Count(document, WebFeature::kSpeculationRulesEagernessEager);
-  }
-  if (eagerness_set.Has(SpeculationEagerness::kImmediate)) {
-    UseCounter::Count(document,
-                      WebFeature::kSpeculationRulesEagernessImmediate);
+              candidates.push_back(MakeGarbageCollected<SpeculationCandidate>(
+                  url, action, referrer.value(),
+                  rule->requires_anonymous_client_ip_when_cross_origin(),
+                  rule->target_browsing_context_name_hint().value_or(
+                      mojom::blink::SpeculationTargetHint::kNoHint),
+                  rule->eagerness(), rule->no_vary_search_hint().Clone(),
+                  rule->injection_type(), BuildCandidateTags(*rule), rule_set,
+                  /*anchor=*/nullptr, rule->form_submission()));
+            }
+          }
+        });
   }
 }
 
@@ -998,134 +1032,31 @@ void DocumentSpeculationRules::AddLinkBasedSpeculationCandidates(
 
   // Match all pending links against the current document rules.
   if (!pending_links_.empty()) {
-    ExecutionContext* execution_context = document.GetExecutionContext();
-    CHECK(execution_context);
+    CHECK(document.GetExecutionContext());
 
     HeapHashSet<Member<HTMLAnchorElementBase>> pending_links;
     pending_links_.swap(pending_links);
 
     for (HTMLAnchorElementBase* link : pending_links) {
-      GCedHeapVector<Member<SpeculationCandidate>>* link_candidates =
-          MakeGarbageCollected<GCedHeapVector<Member<SpeculationCandidate>>>();
-
-      const auto push_link_candidates =
-          [&link, &link_candidates, &document, this](
-              mojom::blink::SpeculationAction action,
-              SpeculationRuleSet* rule_set,
-              const HeapVector<Member<SpeculationRule>>& speculation_rules) {
-            const KURL href_url = link->HrefURL();
-            if (!href_url.ProtocolIsInHttpFamily() ||
-                href_url.PotentiallyDanglingMarkup()) {
-              return;
-            }
-
-            // We exclude links that don't have a ComputedStyle stored (or have
-            // a ComputedStyle only because EnsureComputedStyle was called, and
-            // otherwise wouldn't). This corresponds to links that are not in
-            // the flat tree or links with a "display: none" inclusive-ancestor.
-            if (ComputedStyle::IsNullOrEnsured(link->GetComputedStyle())) {
-              return;
-            }
-
-            // A default-styled <area> has no box of its own. Judge it by the
-            // <img> that uses its <map> instead.
-            if (const auto* area = DynamicTo<HTMLAreaElement>(link);
-                area && !area->GetLayoutObject()) {
-              const HTMLImageElement* image = area->ImageElement();
-              if (!image ||
-                  ComputedStyle::IsNullOrEnsured(image->GetComputedStyle())) {
-                return;
-              }
-            }
-
-            // Links with display locked ancestors can have a stale
-            // ComputedStyle, i.e. a ComputedStyle that wasn't updated during a
-            // style update because the element isn't currently being rendered,
-            // but is not discarded either. We ignore these links as well.
-            // We also check LockedAncestorPreventingStyle here
-            // because stale_links_ may not be populated for newly inserted
-            // links (AddLink doesn't check for locked ancestors to avoid
-            // triggering slot assignment during node insertion).
-            if (stale_links_.Contains(link) ||
-                DisplayLockUtilities::LockedAncestorPreventingStyle(*link)) {
-              return;
-            }
-
-            for (SpeculationRule* rule : speculation_rules) {
-              if (!rule->predicate()) {
-                continue;
-              }
-
-              if (!rule->predicate()->Matches(*link)) {
-                continue;
-              }
-
-              std::optional<Referrer> referrer =
-                  GetReferrer(rule, *rule_set, document, action, link,
-                              /*opt_url=*/std::nullopt);
-              if (!referrer) {
-                continue;
-              }
-
-              mojom::blink::SpeculationTargetHint target_hint =
-                  mojom::blink::SpeculationTargetHint::kNoHint;
-              if (action == mojom::blink::SpeculationAction::kPrerender ||
-                  action ==
-                      mojom::blink::SpeculationAction::kPrerenderUntilScript) {
-                if (rule->target_browsing_context_name_hint()) {
-                  target_hint =
-                      rule->target_browsing_context_name_hint().value();
-                } else {
-                  // Obtain target hint from the link's target (if specified).
-                  target_hint =
-                      SpeculationRuleSet::SpeculationTargetHintFromString(
-                          link->GetEffectiveTarget());
-                }
-              }
-
-              Vector<String> tags;
-              if (rule->rule_tag()) {
-                tags.push_back(rule->rule_tag());
-              }
-
-              if (rule->ruleset_tag()) {
-                tags.push_back(rule->ruleset_tag());
-              }
-
-              // Put the default value.
-              if (tags.empty()) {
-                tags.push_back(g_null_atom);
-              }
-
-              SpeculationCandidate* candidate =
-                  MakeGarbageCollected<SpeculationCandidate>(
-                      href_url, action, referrer.value(),
-                      rule->requires_anonymous_client_ip_when_cross_origin(),
-                      target_hint, rule->eagerness(),
-                      rule->no_vary_search_hint().Clone(),
-                      rule->injection_type(), std::move(tags), rule_set, link,
-                      rule->form_submission());
-              link_candidates->push_back(std::move(candidate));
-            }
-          };
-
-      for (SpeculationRuleSet* rule_set : rule_sets_) {
-        push_link_candidates(mojom::blink::SpeculationAction::kPrefetch,
-                             rule_set, rule_set->prefetch_rules());
-
-        push_link_candidates(mojom::blink::SpeculationAction::kPrerender,
-                             rule_set, rule_set->prerender_rules());
-
-        if (RuntimeEnabledFeatures::PrerenderUntilScriptEnabled(
-                document.domWindow())) {
-          push_link_candidates(
-              mojom::blink::SpeculationAction::kPrerenderUntilScript, rule_set,
-              rule_set->prerender_until_script_rules());
-        }
+      if (rule_sets_.empty()) {
+        unmatched_links_.insert(link);
+        continue;
       }
 
-      if (!link_candidates->empty()) {
-        matched_links_.Set(link, link_candidates);
+      const KURL href_url = link->HrefURL();
+      if (!IsLinkEligibleForSpeculation(*link, href_url)) {
+        unmatched_links_.insert(link);
+        continue;
+      }
+
+      HeapVector<Member<SpeculationCandidate>> link_candidates;
+      MatchLinkAgainstRuleSets(*link, href_url, link_candidates);
+
+      if (!link_candidates.empty()) {
+        matched_links_.Set(
+            link,
+            MakeGarbageCollected<GCedHeapVector<Member<SpeculationCandidate>>>(
+                std::move(link_candidates)));
       } else {
         unmatched_links_.insert(link);
       }
@@ -1135,6 +1066,101 @@ void DocumentSpeculationRules::AddLinkBasedSpeculationCandidates(
   for (auto& it : matched_links_) {
     candidates.append_range(*(it.value));
   }
+}
+
+void DocumentSpeculationRules::MatchLinkAgainstRuleSets(
+    HTMLAnchorElementBase& link,
+    const KURL& href_url,
+    HeapVector<Member<SpeculationCandidate>>& out_candidates) {
+  using mojom::blink::SpeculationAction;
+  Document& document = *GetSupplementable();
+  for (SpeculationRuleSet* rule_set : rule_sets_) {
+    ForEachRuleList(
+        document, *rule_set,
+        [&link, &href_url, &out_candidates, &document, rule_set](
+            SpeculationAction action,
+            const HeapVector<Member<SpeculationRule>>& rules) {
+          for (SpeculationRule* rule : rules) {
+            if (!rule->predicate()) {
+              continue;
+            }
+            if (!rule->predicate()->Matches(link)) {
+              continue;
+            }
+
+            std::optional<Referrer> referrer =
+                GetReferrer(rule, *rule_set, document, action, &link,
+                            /*opt_url=*/std::nullopt);
+            if (!referrer) {
+              continue;
+            }
+
+            mojom::blink::SpeculationTargetHint target_hint =
+                mojom::blink::SpeculationTargetHint::kNoHint;
+            if (action == SpeculationAction::kPrerender ||
+                action == SpeculationAction::kPrerenderUntilScript) {
+              if (rule->target_browsing_context_name_hint()) {
+                target_hint = rule->target_browsing_context_name_hint().value();
+              } else {
+                // Obtain target hint from the link's target (if specified).
+                target_hint =
+                    SpeculationRuleSet::SpeculationTargetHintFromString(
+                        link.GetEffectiveTarget());
+              }
+            }
+
+            out_candidates.push_back(MakeGarbageCollected<SpeculationCandidate>(
+                href_url, action, referrer.value(),
+                rule->requires_anonymous_client_ip_when_cross_origin(),
+                target_hint, rule->eagerness(),
+                rule->no_vary_search_hint().Clone(), rule->injection_type(),
+                BuildCandidateTags(*rule), rule_set, &link,
+                rule->form_submission()));
+          }
+        });
+  }
+}
+
+bool DocumentSpeculationRules::IsLinkEligibleForSpeculation(
+    const HTMLAnchorElementBase& link,
+    const KURL& href_url) const {
+  if (!href_url.ProtocolIsInHttpFamily() ||
+      href_url.PotentiallyDanglingMarkup()) {
+    return false;
+  }
+
+  // We exclude links that don't have a ComputedStyle stored (or have
+  // a ComputedStyle only because EnsureComputedStyle was called, and
+  // otherwise wouldn't). This corresponds to links that are not in
+  // the flat tree or links with a "display: none" inclusive-ancestor.
+  if (ComputedStyle::IsNullOrEnsured(link.GetComputedStyle())) {
+    return false;
+  }
+
+  // A default-styled <area> has no box of its own. Judge it by the
+  // <img> that uses its <map> instead.
+  if (const auto* area = DynamicTo<HTMLAreaElement>(link);
+      area && !area->GetLayoutObject()) {
+    const HTMLImageElement* image = area->ImageElement();
+    if (!image || ComputedStyle::IsNullOrEnsured(image->GetComputedStyle())) {
+      return false;
+    }
+  }
+
+  // Links with display locked ancestors can have a stale
+  // ComputedStyle, i.e. a ComputedStyle that wasn't updated during a
+  // style update because the element isn't currently being rendered,
+  // but is not discarded either. We ignore these links as well.
+  // We also check LockedAncestorPreventingStyle here
+  // because stale_links_ may not be populated for newly inserted links
+  // (AddLink doesn't check for locked ancestors to avoid triggering
+  // slot assignment during node insertion).
+  if (stale_links_.Contains(&link) ||
+      DisplayLockUtilities::LockedAncestorPreventingStyle(link)) {
+    return false;
+  }
+
+  return true;
 }
 
 void DocumentSpeculationRules::InitializeIfNecessary() {

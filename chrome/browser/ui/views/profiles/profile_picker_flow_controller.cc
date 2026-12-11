@@ -9,9 +9,11 @@
 #include <utility>
 #include <variant>
 
+#include "base/check.h"
 #include "base/check_deref.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/location.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/strings/utf_string_conversions.h"
@@ -28,11 +30,13 @@
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
+#include "chrome/browser/profiles/profile_avatar_icon_util.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_metrics.h"
 #include "chrome/browser/profiles/profile_window.h"
 #include "chrome/browser/search_engine_choice/search_engine_choice_dialog_service.h"
 #include "chrome/browser/search_engine_choice/search_engine_choice_dialog_service_factory.h"
+#include "chrome/browser/signin/account_switching_metrics.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/signin/signin_hats_util.h"
 #include "chrome/browser/signin/signin_util.h"
@@ -273,8 +277,8 @@ class ProfileCreationPostSignInAdapter : public ProfilePickerPostSignInAdapter {
     FinalizeNewProfileSetup(profile(), name_for_signed_in_profile,
                             /*is_default_name=*/false);
 
-    ProfileMetrics::LogProfileAddNewUser(
-        ProfileMetrics::ADD_NEW_PROFILE_PICKER_SIGNED_IN);
+    ProfileMetrics::LogProfileAddNewProfile(
+        ProfileMetrics::ProfileAdd::kProfilePickerSignedIn);
 
     std::move(step_completed_callback_)
         .Run(std::move(post_host_cleared_callback));
@@ -521,7 +525,8 @@ ProfilePickerFlowController::ProfilePickerFlowController(
           /*flow_type_string=*/"ProfilePickerFlow"),
       entry_point_(entry_point),
       selected_profile_target_url_(selected_profile_target_url),
-      initial_email_(initial_email) {}
+      initial_email_(initial_email),
+      flow_delegate_binding_(host->GetPickerContents(), this) {}
 
 ProfilePickerFlowController::~ProfilePickerFlowController() = default;
 
@@ -546,7 +551,7 @@ void ProfilePickerFlowController::Init() {
 
 void ProfilePickerFlowController::SwitchToSignIn(
     ProfilePicker::ProfileInfo profile_info,
-    StepSwitchFinishedCallback switch_finished_callback) {
+    base::OnceCallback<void(bool)> switch_finished_callback) {
   // The picker WebUI remains visible while an async step switch (such as
   // loading Gaia) is in progress, so ignore duplicate sign-in requests.
   if (current_step() != Step::kProfilePicker || HasFlowExited()) {
@@ -566,14 +571,14 @@ void ProfilePickerFlowController::SwitchToSignIn(
              },
              profile_info);
 
-  SwitchToIdentityStepsFromAccountSelection(std::move(switch_finished_callback),
-                                            kAccessPoint,
-                                            std::move(profile_path));
+  SwitchToIdentityStepsFromAccountSelection(
+      StepSwitchFinishedCallback(std::move(switch_finished_callback)),
+      kAccessPoint, std::move(profile_path));
 }
 
 void ProfilePickerFlowController::SwitchToReauth(
     Profile* profile,
-    StepSwitchFinishedCallback switch_finished_callback,
+    base::OnceCallback<void(bool)> switch_finished_callback,
     base::OnceCallback<void(const ForceSigninUIError&)> on_error_callback) {
   if (current_step() != Step::kProfilePicker || HasFlowExited()) {
     return;
@@ -599,7 +604,8 @@ void ProfilePickerFlowController::SwitchToReauth(
                          std::move(on_error_callback))));
 
   SwitchToStep(
-      Step::kReauth, true, std::move(switch_finished_callback),
+      Step::kReauth, true,
+      StepSwitchFinishedCallback(std::move(switch_finished_callback)),
       /*pop_step_callback=*/CreateSwitchToStepPopCallback(current_step()));
 }
 
@@ -680,6 +686,10 @@ void ProfilePickerFlowController::CancelSigninFlow() {
   }
 }
 
+void ProfilePickerFlowController::CancelSignInFlow() {
+  CancelSigninFlow();
+}
+
 void ProfilePickerFlowController::ConfirmProfileSwitchToLockedProfile(
     const base::FilePath& profile_path) {
   if (current_step() != Step::kAccountSelection || HasFlowExited()) {
@@ -756,8 +766,24 @@ ProfilePickerFlowController::CreatePostSignInAdapter(
 }
 
 void ProfilePickerFlowController::SwitchToSignedOutPostIdentityFlow(
+    std::optional<SkColor> profile_color) {
+  if (current_step() != Step::kProfilePicker || HasFlowExited()) {
+    return;
+  }
+  ProfileManager::CreateMultiProfileAsync(
+      g_browser_process->profile_manager()
+          ->GetProfileAttributesStorage()
+          .ChooseNameForNewProfile(),
+      profiles::GetPlaceholderAvatarIndex(), /*is_hidden=*/true,
+      base::BindOnce(&ProfilePickerFlowController::OnLocalProfileInitialized,
+                     weak_ptr_factory_.GetWeakPtr(), profile_color));
+}
+
+void ProfilePickerFlowController::OnLocalProfileInitialized(
+    std::optional<SkColor> profile_color,
     Profile* profile) {
-  CHECK(profile);
+  CHECK(profile) << "Local fail in creating new profile";
+  CHECK(!signin_util::IsForceSigninEnabled());
   if (current_step() != Step::kProfilePicker || HasFlowExited()) {
     // Delete the unused ephemeral profile created for this aborted flow.
     if (auto keep_alive = ScopedProfileKeepAlive::TryAcquire(
@@ -769,6 +795,18 @@ void ProfilePickerFlowController::SwitchToSignedOutPostIdentityFlow(
     }
     return;
   }
+
+  // Apply a new color to the profile or use the default theme.
+  // TODO(b/328587059): Share the theme color logic with the same code in
+  // `ProfileCreationPostSignInAdapter`.
+  auto* theme_service = ThemeServiceFactory::GetForProfile(profile);
+  if (profile_color.has_value()) {
+    theme_service->SetUserColorAndBrowserColorVariant(
+        *profile_color, ui::mojom::BrowserColorVariant::kTonalSpot);
+  } else {
+    theme_service->UseDefaultTheme();
+  }
+
   created_profile_ = profile->GetWeakPtr();
   CreateSignedOutFlowWebContents(created_profile_.get());
 
@@ -904,6 +942,13 @@ void ProfilePickerFlowController::OnSwitchToProfileComplete(
     RecordProfilePickerAction(
         open_edit_profile ? ProfilePickerAction::kLaunchExistingProfileToEdit
                           : ProfilePickerAction::kLaunchExistingProfile);
+    // Skip repeated picks (e.g. double clicks). Like
+    // `ProfileActivityMetricsRecorder`, attribute forced Incognito windows to
+    // the original profile.
+    if (!HasFlowExited()) {
+      signin::MaybeRecordAccountSwitchingProfilePicked(
+          profile->GetOriginalProfile());
+    }
   }
 
   MaybeOpenPageInBrowser(browser, selected_profile_target_url_,

@@ -1645,7 +1645,7 @@ class CORE_EXPORT LayoutObject : public GarbageCollected<LayoutObject>,
   // canvas transform in a canvas subtree.
   bool HasTransform() const {
     NOT_DESTROYED();
-    if (IsInCanvasSubtree() && IsBoxModelObject()) [[unlikely]] {
+    if (Style().IsInCanvasSubtree() && IsBoxModelObject()) [[unlikely]] {
       if (const auto* element = DynamicTo<Element>(GetNode())) {
         if (element->GetUsedCanvasTransform()) {
           return true;
@@ -1998,15 +1998,18 @@ class CORE_EXPORT LayoutObject : public GarbageCollected<LayoutObject>,
   // which is already marked for subtree recalc.
   void InvalidateSubtreePositionTry(bool mark_style_dirty);
 
-  // Delegates to `Element::IsCanvasOrInCanvasSubtree()` / `IsInCanvasSubtree()`
-  // for the nearest `Element` (walking up the layout tree and across local
-  // frames if needed).
-  // Warning: This delegates to the DOM tree and can be true for objects that
-  // do not draw into a canvas (e.g., objects in a <canvas> without
-  // `content=drawable`, objects outside a `[drawable]` subtree, or top-layer
-  // elements). See also `EffectPaintPropertyNode::IsInDrawableCanvasSubtree()`.
-  bool IsCanvasOrInCanvasSubtree() const;
-  bool IsInCanvasSubtree() const;
+  // Returns true if this object is in the flat-tree subtree of a <canvas>
+  // element (crossing rendered `LocalFrame` boundaries), but not that <canvas>
+  // element itself.
+  // Warning: This can be true for objects that do not draw into a canvas (e.g.,
+  // objects in a <canvas> without `content=drawable`, objects outside a
+  // `[drawable]` subtree, or top-layer elements). See also
+  // `LayoutObject::CanvasForDrawingLayoutObject()` and
+  // `EffectPaintPropertyNode::IsInDrawableCanvasSubtree()`.
+  bool IsInCanvasSubtree() const {
+    NOT_DESTROYED();
+    return Style().IsInCanvasSubtree();
+  }
 
  protected:
   enum PositionedState {
@@ -2103,19 +2106,6 @@ class CORE_EXPORT LayoutObject : public GarbageCollected<LayoutObject>,
   }
   virtual void ClearFirstInlineFragmentItemIndex() { NOT_DESTROYED(); }
   virtual void SetFirstInlineFragmentItemIndex(wtf_size_t) { NOT_DESTROYED(); }
-
-  // Gap decorations can take a list format for its styles. When the container
-  // fragments, the order of those styles must be maintained. This method
-  // returns the index of the gap within the container's decoration style
-  // pattern within the stitched container given the provided fragment relative
-  // `gap_index`.
-  virtual wtf_size_t StitchedRowGapIndex(
-      const PhysicalBoxFragment& fragment,
-      wtf_size_t gap_index,
-      std::optional<wtf_size_t> line_index) const {
-    NOT_DESTROYED();
-    return gap_index;
-  }
 
   void SetHasBoxDecorationBackground(bool);
 

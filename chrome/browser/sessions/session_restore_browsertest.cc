@@ -93,7 +93,6 @@
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/ui_features.h"
-#include "chrome/browser/ui/waap/initial_web_ui_manager.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/browser/ui/web_applications/test/web_app_browsertest_util.h"
 #include "chrome/browser/ui/window_metadata/window_metadata_controller.h"
@@ -156,6 +155,7 @@
 #include "components/tab_groups/tab_group_visual_data.h"
 #include "components/tabs/public/split_tab_data.h"
 #include "components/tabs/public/tab_group.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
@@ -181,6 +181,7 @@
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
 #include "ui/base/mojom/window_open_disposition.mojom.h"
+#include "ui/base/mojom/window_show_state.mojom.h"
 #include "ui/base/ozone_buildflags.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/ui_base_features.h"
@@ -426,11 +427,6 @@ class SessionRestoreTest : public InProcessBrowserTest {
     } else {
       NavigateParams params(profile, url, ui::PAGE_TRANSITION_LINK);
       Navigate(&params);
-      if (params.browser) {
-        if (auto* manager = InitialWebUIManager::From(params.browser)) {
-          manager->OnWebUIToolbarLoaded();
-        }
-      }
     }
 
     BrowserWindowInterface* new_browser =
@@ -1031,6 +1027,57 @@ IN_PROC_BROWSER_TEST_F(SessionRestoreTest, RestoreForeignSession) {
   entry = web_contents_2->GetController().GetLastCommittedEntry();
   ASSERT_TRUE(entry);
   ASSERT_FALSE(entry->GetIsOverridingUserAgent());
+}
+
+// Regression test for crbug.com/433475752: a restored tab whose persisted
+// `last_active_time` is in the future (e.g. due to system clock adjustments)
+// must not receive a future `last_active_time_ticks`.
+IN_PROC_BROWSER_TEST_F(SessionRestoreTest,
+                       RestoreFutureLastActiveTimeClampedToNow) {
+  Profile* profile = browser()->GetProfile();
+  const GURL url1 = GetUrl1();
+  const GURL url2 = GetUrl2();
+
+  sessions::SessionWindow window;
+  window.selected_tab_index = 1;
+  window.show_state = ui::mojom::WindowShowState::kNormal;
+
+  const base::Time now = base::Time::Now();
+  {
+    auto tab1 = std::make_unique<sessions::SessionTab>();
+    tab1->tab_visual_index = 0;
+    tab1->current_navigation_index = 0;
+    tab1->last_active_time = now + base::Hours(1);
+    tab1->navigations.push_back(
+        ContentTestHelper::CreateNavigation(url1.spec(), "one"));
+    window.tabs.push_back(std::move(tab1));
+  }
+  {
+    auto tab2 = std::make_unique<sessions::SessionTab>();
+    tab2->tab_visual_index = 1;
+    tab2->current_navigation_index = 0;
+    tab2->last_active_time = now - base::Minutes(10);
+    tab2->navigations.push_back(
+        ContentTestHelper::CreateNavigation(url2.spec(), "two"));
+    window.tabs.push_back(std::move(tab2));
+  }
+
+  std::vector<const sessions::SessionWindow*> session = {&window};
+  base::test::TestFuture<std::vector<BrowserWindowInterface*>> future;
+  SessionRestore::RestoreForeignSessionWindows(
+      profile, session.begin(), session.end(), future.GetCallback());
+  std::vector<BrowserWindowInterface*> browsers = future.Get();
+  ASSERT_EQ(1u, browsers.size());
+
+  TabListInterface* tab_list = TabListInterface::From(browsers[0]);
+  ASSERT_TRUE(tab_list);
+  ASSERT_EQ(2, tab_list->GetTabCount());
+
+  content::WebContents* background_contents =
+      tab_list->GetTab(0)->GetContents();
+  EXPECT_LE(background_contents->GetLastActiveTimeTicks(),
+            base::TimeTicks::Now());
+  EXPECT_LE(background_contents->GetLastActiveTime(), base::Time::Now());
 }
 
 // Test that a session can be restored even if the PageState were corrupted.
@@ -3991,6 +4038,13 @@ class SessionRestoreWithIncompleteFileTest
     // without this switch an empty restore falls back to `OpenTabsInBrowser()`,
     // triggering a second restore in `SessionService::WindowOpened()`.
     command_line->AppendSwitch(ash::switches::kCreateBrowserOnStartupForTests);
+    // Disable ChromeOS Full Restore / Informed Restore; otherwise, if
+    // `PRE_LogsReadError` runs long enough for `FullRestoreSaveHandler`'s
+    // 2.5s timer to write `FullRestoreData`, `FullRestoreService` calls
+    // `SessionService::GetLastSession()` again during `LogsReadError`,
+    // recording a duplicate `ReadLastSessionCommands.Status` sample.
+    command_line->AppendSwitch(
+        ash::switches::kDisableWelcomeRecapForFactoryTest);
 #endif
   }
 
@@ -6370,7 +6424,7 @@ IN_PROC_BROWSER_TEST_F(SessionRestoreFocusModeTest,
   ASSERT_TRUE(tab_strip_model->SupportsTabGroups());
 
   ui_test_utils::NavigateToURLWithDisposition(
-      browser(), GetUrl1(), WindowOpenDisposition::kNewForegroundTab,
+      browser(), GetUrl1(), ui::mojom::WindowOpenDisposition::kNewForegroundTab,
       ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP);
   ASSERT_EQ(2, tab_strip_model->count());
 
@@ -6400,7 +6454,7 @@ IN_PROC_BROWSER_TEST_F(SessionRestoreFocusModeTest,
   ASSERT_TRUE(tab_strip_model->SupportsTabGroups());
 
   ui_test_utils::NavigateToURLWithDisposition(
-      browser(), GetUrl1(), WindowOpenDisposition::kNewForegroundTab,
+      browser(), GetUrl1(), ui::mojom::WindowOpenDisposition::kNewForegroundTab,
       ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP);
   ASSERT_EQ(2, tab_strip_model->count());
 
@@ -6434,7 +6488,7 @@ IN_PROC_BROWSER_TEST_F(SessionRestoreFocusModeTest,
   sync_service->SetIsInitializedForTesting(true);
 
   ui_test_utils::NavigateToURLWithDisposition(
-      browser(), GetUrl1(), WindowOpenDisposition::kNewForegroundTab,
+      browser(), GetUrl1(), ui::mojom::WindowOpenDisposition::kNewForegroundTab,
       ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP);
   ASSERT_EQ(2, tab_strip_model->count());
 

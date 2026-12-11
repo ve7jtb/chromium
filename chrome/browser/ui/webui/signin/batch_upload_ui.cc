@@ -4,13 +4,12 @@
 
 #include "chrome/browser/ui/webui/signin/batch_upload_ui.h"
 
+#include "base/check.h"
+#include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
+#include "base/memory/weak_ptr.h"
 #include "base/strings/to_string.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
-#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
-#include "chrome/browser/ui/tabs/tab_model.h"
-#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/webui/favicon_source.h"
 #include "chrome/browser/ui/webui/plural_string_handler.h"
 #include "chrome/browser/ui/webui/signin/batch_upload_handler.h"
@@ -22,7 +21,8 @@
 #include "components/signin/public/identity_manager/account_info.h"
 #include "components/strings/grit/components_strings.h"
 #include "components/sync/base/data_type.h"
-#include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_ui.h"
 #include "content/public/browser/web_ui_data_source.h"
 #include "ui/webui/webui_util.h"
 
@@ -33,10 +33,10 @@ GetSampleData() {
   AccountInfo account_info =
       AccountInfo::Builder(GaiaId("sample_gaia_id"), "sample@gmail.com")
           .Build();
-  std::vector<syncer::LocalDataDescription> descritpions;
+  std::vector<syncer::LocalDataDescription> descriptions;
 
   for (syncer::DataType type : {syncer::PASSWORDS, syncer::CONTACT_INFO}) {
-    syncer::LocalDataDescription& description = descritpions.emplace_back();
+    syncer::LocalDataDescription& description = descriptions.emplace_back();
     description.type = type;
     for (int i = 0; i < 3; ++i) {
       syncer::LocalDataItemModel& model =
@@ -47,19 +47,27 @@ GetSampleData() {
     }
   }
 
-  return {account_info, descritpions};
+  return {account_info, descriptions};
 }
 
-// Sample/debugging implementation that closes the browser tab regardless of the
+// Sample/debugging implementation that closes the WebContents regardless of the
 // item map.
-void CloseBrowserTabOnCompletionSample(
-    BrowserWindowInterface* browser,
+void CloseWebContentsOnCompletionSample(
+    base::WeakPtr<content::WebContents> web_contents,
     const std::map<syncer::DataType,
                    std::vector<syncer::LocalDataItemModel::DataId>>& items) {
-  browser->GetActiveTabInterface()->Close();
+  if (web_contents) {
+    web_contents->Close();
+  }
 }
 
 }  // namespace
+
+bool BatchUploadUIConfig::IsWebUIEnabled(
+    content::BrowserContext* browser_context) {
+  Profile* profile = Profile::FromBrowserContext(browser_context);
+  return profile->IsRegularProfile();
+}
 
 BatchUploadUI::BatchUploadUI(content::WebUI* web_ui)
     : ui::MojoWebUIController(web_ui, true) {
@@ -119,19 +127,22 @@ WEB_UI_CONTROLLER_TYPE_IMPL(BatchUploadUI)
 
 void BatchUploadUI::Initialize(
     const AccountInfo& account_info,
-    BrowserWindowInterface* browser,
     std::vector<syncer::LocalDataDescription> local_data_description_list,
     base::RepeatingCallback<void(int)> update_view_height_callback,
     base::RepeatingCallback<void(bool)> allow_web_view_input_callback,
     BatchUploadSelectedDataTypeItemsCallback completion_callback) {
+  // `base::Unretained(this)` is safe because `initialize_handler_callback_` is
+  // owned by `this`, reset in `Clear()`, and only invoked synchronously in
+  // `CreateBatchUploadHandler()`.
   initialize_handler_callback_ = base::BindOnce(
       &BatchUploadUI::OnMojoHandlersReady, base::Unretained(this), account_info,
-      browser, std::move(local_data_description_list),
-      update_view_height_callback, allow_web_view_input_callback,
-      std::move(completion_callback));
+      std::move(local_data_description_list), update_view_height_callback,
+      allow_web_view_input_callback, std::move(completion_callback));
 }
 
 void BatchUploadUI::Clear() {
+  page_factory_receiver_.reset();
+  initialize_handler_callback_.Reset();
   handler_.reset();
 }
 
@@ -141,22 +152,31 @@ void BatchUploadUI::BindInterface(
   page_factory_receiver_.Bind(std::move(receiver));
 }
 
+// static
+BatchUploadUI* BatchUploadUI::GetForTesting(content::WebContents* contents) {
+  CHECK(contents);
+  content::WebUI* web_ui = contents->GetWebUI();
+  return web_ui ? web_ui->GetController()->GetAs<BatchUploadUI>() : nullptr;
+}
+
 void BatchUploadUI::CreateBatchUploadHandler(
     mojo::PendingRemote<batch_upload::mojom::Page> page,
     mojo::PendingReceiver<batch_upload::mojom::PageHandler> receiver) {
+  // Ignore duplicate creation requests once a handler already exists.
+  if (handler_) {
+    return;
+  }
+
   // For regular usages, `Initialize()` should be called right after loading the
   // Url into the view. This assumes that the URL was loaded directly into
   // Chrome for debugging purposes - fill it with sample data.
   if (!initialize_handler_callback_) {
     auto [account_info, descriptions] = GetSampleData();
-    BrowserWindowInterface* browser =
-        GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser();
-    CHECK(browser);
     BatchUploadSelectedDataTypeItemsCallback sample_completion_callback =
-        base::BindOnce(&CloseBrowserTabOnCompletionSample, browser);
-    Initialize(account_info, browser, std::move(descriptions),
-               base::DoNothing(), base::DoNothing(),
-               std::move(sample_completion_callback));
+        base::BindOnce(&CloseWebContentsOnCompletionSample,
+                       web_ui()->GetWebContents()->GetWeakPtr());
+    Initialize(account_info, std::move(descriptions), base::DoNothing(),
+               base::DoNothing(), std::move(sample_completion_callback));
   }
 
   CHECK(initialize_handler_callback_);
@@ -166,7 +186,6 @@ void BatchUploadUI::CreateBatchUploadHandler(
 
 void BatchUploadUI::OnMojoHandlersReady(
     const AccountInfo& account_info,
-    BrowserWindowInterface* browser,
     std::vector<syncer::LocalDataDescription> local_data_description_list,
     base::RepeatingCallback<void(int)> update_view_height_callback,
     base::RepeatingCallback<void(bool)> allow_web_view_input_callback,
@@ -175,7 +194,8 @@ void BatchUploadUI::OnMojoHandlersReady(
     mojo::PendingReceiver<batch_upload::mojom::PageHandler> receiver) {
   CHECK(!handler_);
   handler_ = std::make_unique<BatchUploadHandler>(
-      std::move(receiver), std::move(page), account_info, browser,
-      std::move(local_data_description_list), update_view_height_callback,
-      allow_web_view_input_callback, std::move(completion_callback));
+      std::move(receiver), std::move(page), account_info,
+      Profile::FromWebUI(web_ui()), std::move(local_data_description_list),
+      update_view_height_callback, allow_web_view_input_callback,
+      std::move(completion_callback));
 }

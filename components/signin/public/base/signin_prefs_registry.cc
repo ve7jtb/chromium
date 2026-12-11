@@ -224,6 +224,13 @@ constexpr PrefDescriptor kRegisteredSigninPrefs[] = {
      .type = base::Value::Type::INTEGER},
     {.key = signin::internal::kAccountMetricsIdIsCapped,
      .type = base::Value::Type::BOOLEAN},
+    {.key = signin::internal::kAccountSwitchingTag,
+     .type = base::Value::Type::INTEGER},
+    {.key = signin::internal::kAccountSwitchingTime,
+     .type = base::Value::Type::STRING,
+     .is_timestamp = true},
+    {.key = signin::internal::kAccountSwitchingSourceAccountHash,
+     .type = base::Value::Type::STRING},
     {.key = signin::internal::kBatchUploadLastUploadRemainingLocalDataCount,
      .type = base::Value::Type::INTEGER},
     {.key = signin::internal::kHistoryPageHistorySyncPromoShownCount,
@@ -245,6 +252,9 @@ constexpr PrefDescriptor kRegisteredMultipleAccountsSigninPrefs[] = {
      .type = base::Value::Type::INTEGER},
     {.key = signin::internal::kAccountSwitchingPromoSuppressedBySwitch,
      .type = base::Value::Type::BOOLEAN},
+    {.key = signin::internal::kAccountSwitchingSwitchBackWindowStartTime,
+     .type = base::Value::Type::STRING,
+     .is_timestamp = true},
 };
 // LINT.ThenChange(//components/signin/public/base/signin_prefs_keys.h:MultipleAccountsSigninPrefsKeys)
 

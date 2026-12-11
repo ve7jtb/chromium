@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <string_view>
@@ -31,6 +32,7 @@
 #include "base/strings/string_view_util.h"
 #include "base/synchronization/lock.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
 #include "base/timer/elapsed_timer.h"
 #include "base/trace_event/trace_event.h"
 #include "base/values.h"
@@ -384,7 +386,16 @@ int SSLClientSocketImpl::Connect(CompletionOnceCallback callback) {
   SSL_set_connect_state(ssl_.get());
 
   next_handshake_state_ = STATE_HANDSHAKE;
+  std::optional<base::ElapsedTimer> timer;
+  if (base::TimeTicks::IsHighResolution() &&
+      base::ShouldRecordSubsampledMetric(0.001)) {
+    timer.emplace();
+  }
   rv = DoHandshakeLoop(OK);
+  if (timer) {
+    base::UmaHistogramMicrosecondsTimes(
+        "Net.SSLClientSocketImpl.Connect.FirstStepDuration", timer->Elapsed());
+  }
   if (rv == ERR_IO_PENDING) {
     user_connect_callback_ = std::move(callback);
   } else {
@@ -764,8 +775,11 @@ int SSLClientSocketImpl::Init() {
   // then disable it.
   SSL_set_options(ssl_.get(), SSL_OP_LEGACY_SERVER_CONNECT);
 
-  SSL_set_mode(ssl_.get(),
-               SSL_MODE_CBC_RECORD_SPLITTING | SSL_MODE_ENABLE_FALSE_START);
+  uint32_t mode = SSL_MODE_CBC_RECORD_SPLITTING;
+  if (!base::FeatureList::IsEnabled(features::kSuppressTLS12FalseStart)) {
+    mode |= SSL_MODE_ENABLE_FALSE_START;
+  }
+  SSL_set_mode(ssl_.get(), mode);
 
   // Use BoringSSL defaults, but disable 3DES and HMAC-SHA1 ciphers in ECDSA.
   // These are the remaining CBC-mode ECDSA ciphers.
@@ -881,12 +895,16 @@ int SSLClientSocketImpl::Init() {
         ssl_.get(), ssl_config_.server_padding_to_request.value());
   }
 
-  // The compliance policy must be the last thing configured in order to have
-  // defined behavior.
-  if (context_->config().tls13_cipher_prefer_aes_256 &&
-      !SSL_set_compliance_policy(ssl_.get(),
-                                 ssl_compliance_policy_cnsa_202407)) {
-    return ERR_UNEXPECTED;
+  if (context_->config().tls13_cipher_prefer_aes_256) {
+    static constexpr uint16_t kCiphers[] = {
+        SSL_CIPHER_AES_256_GCM_SHA384,
+        SSL_CIPHER_AES_128_GCM_SHA256,
+        SSL_CIPHER_CHACHA20_POLY1305_SHA256,
+    };
+    if (!SSL_set1_tls13_ciphers(ssl_.get(), kCiphers, /*flags=*/nullptr,
+                                std::size(kCiphers))) {
+      return ERR_UNEXPECTED;
+    }
   }
 
   return OK;
@@ -992,31 +1010,8 @@ int SSLClientSocketImpl::DoHandshakeComplete(int result) {
   // in server_cert_.
   CHECK(ok);
 
-  SSLHandshakeDetails details;
-  if (SSL_version(ssl_.get()) < TLS1_3_VERSION) {
-    if (SSL_session_reused(ssl_.get())) {
-      details = SSLHandshakeDetails::kTLS12Resume;
-    } else if (SSL_in_false_start(ssl_.get())) {
-      details = SSLHandshakeDetails::kTLS12FalseStart;
-    } else {
-      details = SSLHandshakeDetails::kTLS12Full;
-    }
-  } else {
-    bool used_hello_retry_request = SSL_used_hello_retry_request(ssl_.get());
-    if (SSL_in_early_data(ssl_.get())) {
-      DCHECK(!used_hello_retry_request);
-      details = SSLHandshakeDetails::kTLS13Early;
-    } else if (SSL_session_reused(ssl_.get())) {
-      details = used_hello_retry_request
-                    ? SSLHandshakeDetails::kTLS13ResumeWithHelloRetryRequest
-                    : SSLHandshakeDetails::kTLS13Resume;
-    } else {
-      details = used_hello_retry_request
-                    ? SSLHandshakeDetails::kTLS13FullWithHelloRetryRequest
-                    : SSLHandshakeDetails::kTLS13Full;
-    }
-  }
-  UMA_HISTOGRAM_ENUMERATION("Net.SSLHandshakeDetails", details);
+  UMA_HISTOGRAM_ENUMERATION("Net.SSLHandshakeDetails",
+                            GetSSLHandshakeDetails(ssl_.get()));
 
   // Measure TLS connections that implement the renegotiation_info and EMS
   // extensions. TLS 1.3 is already patched for both bugs, so these functions

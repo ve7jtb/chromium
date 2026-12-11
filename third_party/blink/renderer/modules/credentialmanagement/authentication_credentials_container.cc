@@ -4,14 +4,17 @@
 
 #include "third_party/blink/renderer/modules/credentialmanagement/authentication_credentials_container.h"
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <utility>
+#include <vector>
 
 #include "base/metrics/histogram_functions.h"
 #include "base/notreached.h"
 #include "base/types/expected.h"
 #include "build/build_config.h"
+#include "device/fido/public/cose_algorithm_bitfield.h"
 #include "device/fido/public/fido_constants.h"
 #include "mojo/public/mojom/base/values.mojom-blink.h"
 #include "services/network/public/cpp/is_potentially_trustworthy.h"
@@ -701,10 +704,13 @@ void OnMakePublicKeyCredentialComplete(
         ConvertTo<blink::AuthenticationExtensionsPaymentOutputs*>(
             credential->payment));
   }
-  if (credential->cmtg_key) {
-    extension_outputs->setCmtgKey(
-        ConvertTo<blink::AuthenticationExtensionsCmtgKeyOutputs*>(
-            std::move(credential->cmtg_key)));
+  if (credential->cmtg_keys) {
+    HeapVector<Member<AuthenticationExtensionsCmtgKeyOutputs>> keys;
+    for (const auto& cmtg_key : *credential->cmtg_keys) {
+      keys.push_back(
+          ConvertTo<blink::AuthenticationExtensionsCmtgKeyOutputs*>(cmtg_key));
+    }
+    extension_outputs->setCmtgKeys(std::move(keys));
   }
   if (credential->mtc_debug) {
     extension_outputs->setMtcDebug(
@@ -1147,6 +1153,20 @@ void LogResidentKeyRequirement(PublicKeyCredentialCreationOptions* public_key) {
       GetResidentKeyRequirementForLogging(public_key));
 }
 
+void LogRelyingPartySupportedAlgorithms(
+    const PublicKeyCredentialCreationOptions& public_key) {
+  std::vector<int32_t> algorithms;
+  for (const auto& param : public_key.pubKeyCredParams()) {
+    if (param->type() == "public-key") {
+      algorithms.push_back(param->alg());
+    }
+  }
+  base::UmaHistogramSparse(
+      "WebAuthentication.MakeCredential."
+      "RelyingPartySupportedAlgorithmsBitfield",
+      device::CoseAlgorithmsToBitfield(algorithms));
+}
+
 bool HasCredentialTypeInRequest(const CredentialRequestOptions* options) {
   return options->hasFederated() || options->hasIdentity() ||
          options->password() || options->hasOtp() || options->hasPublicKey() ||
@@ -1249,7 +1269,7 @@ void RecordCreateExtensionsUseCounters(
   if (extensions.hasPrf()) {
     UseCounter::Count(context, WebFeature::kWebAuthnPrfRegisterExtension);
   }
-  if (extensions.hasCmtgKey()) {
+  if (extensions.hasCmtgKeys()) {
     UseCounter::Count(context, WebFeature::kWebAuthnCmtgKeyRegisterExtension);
   }
   if (extensions.hasRemoteDesktopClientOverride()) {
@@ -1282,7 +1302,7 @@ void RecordGetExtensionsUseCounters(
   if (extensions.hasPrf()) {
     UseCounter::Count(context, WebFeature::kWebAuthnPrfGetExtension);
   }
-  if (extensions.hasCmtgKey() && extensions.cmtgKey()) {
+  if (extensions.hasCmtgKeys() && extensions.cmtgKeys()) {
     UseCounter::Count(context, WebFeature::kWebAuthnCmtgKeyGetExtension);
   }
   if (extensions.hasRemoteDesktopClientOverride()) {
@@ -2106,6 +2126,7 @@ AuthenticationCredentialsContainer::create(
   RecordWebAuthnCspMetric(context, mojo_options->relying_party->id, "Create");
 
   LogResidentKeyRequirement(options->publicKey());
+  LogRelyingPartySupportedAlgorithms(*options->publicKey());
 
   auto* authenticator =
       CredentialManagerProxy::From(script_state)->Authenticator();

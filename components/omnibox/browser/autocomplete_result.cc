@@ -85,6 +85,16 @@ constexpr bool is_android_mobile = is_android_any && !is_android_desktop;
 constexpr bool is_ios = !!BUILDFLAG(IS_IOS);
 constexpr bool is_desktop = !(is_android_mobile || is_ios);
 
+// Whether `page_classification` is the NTP composebox on desktop Android. It is
+// the same WebUI as on other desktop platforms, so it is grouped like a desktop
+// composebox, e.g. it keeps rich image actions.
+bool IsDesktopAndroidNtpComposebox(
+    OmniboxEventProto::PageClassification page_classification) {
+  return is_android_desktop &&
+         (page_classification == OmniboxEventProto::NTP_COMPOSEBOX ||
+          page_classification == OmniboxEventProto::NTP_COMPOSEBOX_PREFETCH);
+}
+
 // Rotates |it| to be in the front of |matches|.
 // |it| must be a valid iterator of |matches| or equal to |matches->end()|.
 void RotateMatchToFront(ACMatches::iterator it, ACMatches* matches) {
@@ -457,7 +467,8 @@ void AutocompleteResult::SortAndCull(
     bool can_show_contextual_suggestions,
     bool mia_enabled,
     bool is_incognito,
-    std::optional<AutocompleteMatch> default_match_to_preserve) {
+    std::optional<AutocompleteMatch> default_match_to_preserve,
+    bool can_show_mobile_contextual_suggestions) {
   SCOPED_UMA_HISTOGRAM_TIMER_MICROS(
       "Omnibox.AutocompletionTime.UpdateResult.SortAndCull");
   Sort(input, template_url_service, default_match_to_preserve);
@@ -523,7 +534,8 @@ void AutocompleteResult::SortAndCull(
                omnibox::IsAndroidWidget(page_classification)) {
       sections.push_back(
           std::make_unique<AndroidWebZpsSection>(suggestion_groups_map_));
-    } else if (is_android_any && omnibox::IsComposebox(page_classification)) {
+    } else if (is_android_any && omnibox::IsComposebox(page_classification) &&
+               !IsDesktopAndroidNtpComposebox(page_classification)) {
 #if BUILDFLAG(IS_ANDROID)
       auto composebox_suggestion_limit_config =
           omnibox_feature_configs::ComposeboxSuggestionLimit::Get();
@@ -551,8 +563,30 @@ void AutocompleteResult::SortAndCull(
         sections.push_back(
             std::make_unique<AndroidSRPZpsSection>(suggestion_groups_map_));
       } else {
-        sections.push_back(
-            std::make_unique<AndroidWebZpsSection>(suggestion_groups_map_));
+        const auto& mobile_contextual =
+            omnibox_feature_configs::MobileContextualSuggestions::Get();
+        if (!is_incognito && !is_lens_active &&
+            can_show_mobile_contextual_suggestions &&
+            OmniboxFieldTrial::IsMobileContextualSuggestionsEligible(
+                page_classification, template_url_service) &&
+            mobile_contextual.arm !=
+                omnibox_feature_configs::MobileContextualSuggestions::Arm::
+                    kMvtAblation) {
+          if (mobile_contextual.AskShortcutFirst()) {
+            sections.push_back(
+                std::make_unique<AndroidWebZpsContextualAskTopSection>(
+                    suggestion_groups_map_,
+                    mobile_contextual.EffectiveContextualSuggestionsLimit()));
+          } else {
+            sections.push_back(
+                std::make_unique<AndroidWebZpsContextualAskBottomSection>(
+                    suggestion_groups_map_,
+                    mobile_contextual.EffectiveContextualSuggestionsLimit()));
+          }
+        } else {
+          sections.push_back(
+              std::make_unique<AndroidWebZpsSection>(suggestion_groups_map_));
+        }
       }
     } else if constexpr (is_desktop) {
       const size_t contextual_zps_limit =
@@ -1396,7 +1430,7 @@ void AutocompleteResult::ClearMatches() {
   matches_.clear();
   suggestion_groups_map_.clear();
   smart_compose_inline_hint_.clear();
-  has_contextual_chips_ = false;
+  show_popup_without_matches_ = false;
 #if BUILDFLAG(IS_ANDROID)
   DestroyJavaObject();
 #endif
@@ -1406,7 +1440,7 @@ void AutocompleteResult::SwapMatchesWith(AutocompleteResult* other) {
   matches_.swap(other->matches_);
   suggestion_groups_map_.swap(other->suggestion_groups_map_);
   smart_compose_inline_hint_.swap(other->smart_compose_inline_hint_);
-  std::swap(has_contextual_chips_, other->has_contextual_chips_);
+  std::swap(show_popup_without_matches_, other->show_popup_without_matches_);
   std::swap(sequence_id_, other->sequence_id_);
   std::swap(result_ready_time_, other->result_ready_time_);
 
@@ -1423,7 +1457,7 @@ void AutocompleteResult::CopyMatchesFrom(const AutocompleteResult& other) {
   matches_ = other.matches_;
   suggestion_groups_map_ = other.suggestion_groups_map_;
   smart_compose_inline_hint_ = other.smart_compose_inline_hint_;
-  has_contextual_chips_ = other.has_contextual_chips();
+  show_popup_without_matches_ = other.show_popup_without_matches();
   result_ready_time_ = other.result_ready_time_;
 
 #if BUILDFLAG(IS_ANDROID)

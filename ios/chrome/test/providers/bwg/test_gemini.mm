@@ -28,8 +28,16 @@
 
 namespace ios::provider {
 
+static GeminiStartupConfiguration* g_last_startup_configuration = nil;
+
 void ConfigureWithStartupConfiguration(
-    GeminiStartupConfiguration* startup_configuration) {}
+    GeminiStartupConfiguration* startup_configuration) {
+  g_last_startup_configuration = startup_configuration;
+}
+
+GeminiStartupConfiguration* GetLastStartupConfiguration() {
+  return g_last_startup_configuration;
+}
 
 static GeminiConfiguration* g_last_start_gemini_overlay_configuration = nil;
 static GeminiConfiguration* g_last_floaty_view_controller_configuration = nil;
@@ -100,13 +108,16 @@ static int g_update_active_page_context_call_count = 0;
 static UIImage* g_last_attached_image = nil;
 static std::optional<bool> g_last_should_show_suggestion_chips;
 static std::optional<bool> g_last_should_show_input_plate;
+static std::optional<bool> g_last_should_show_header;
 static std::optional<bool> g_last_block_query_submission_while_loading;
 static std::optional<bool>
     g_last_show_page_loading_snackbar_on_opening_invocation;
 static bool g_show_account_snackbar_called = false;
 static UIView* g_mock_live_voice_captions_view = nil;
+static void (^g_stop_gemini_response_callback)(NSString* conversation_id) = nil;
 
 void ResetGemini() {
+  g_last_startup_configuration = nil;
   g_current_mode = GeminiViewMode::kUnknown;
   g_current_view_state = GeminiViewState::kUnknown;
   g_current_attachment_state = GeminiPageContextAttachmentState::kUnknown;
@@ -121,6 +132,7 @@ void ResetGemini() {
   g_last_attached_image = nil;
   g_last_should_show_suggestion_chips.reset();
   g_last_should_show_input_plate.reset();
+  g_last_should_show_header.reset();
   g_last_block_query_submission_while_loading.reset();
   g_last_show_page_loading_snackbar_on_opening_invocation.reset();
   g_show_account_snackbar_called = false;
@@ -128,6 +140,18 @@ void ResetGemini() {
   g_last_start_gemini_overlay_configuration = nil;
   g_last_floaty_view_controller_configuration = nil;
   g_navigation_confirmation_callback = nil;
+  g_stop_gemini_response_callback = nil;
+}
+
+void SetStopGeminiResponseCallback(
+    void (^callback)(NSString* conversation_id)) {
+  g_stop_gemini_response_callback = [callback copy];
+}
+
+void StopGeminiResponse(NSString* conversation_id) {
+  if (g_stop_gemini_response_callback) {
+    g_stop_gemini_response_callback(conversation_id);
+  }
 }
 
 void UpdatePageAttachmentState(
@@ -270,6 +294,14 @@ void SetShouldShowInputPlate(bool should_show) {
 
 std::optional<bool> GetLastShouldShowInputPlate() {
   return g_last_should_show_input_plate;
+}
+
+void SetShouldShowHeader(bool should_show) {
+  g_last_should_show_header = should_show;
+}
+
+std::optional<bool> GetLastShouldShowHeader() {
+  return g_last_should_show_header;
 }
 
 void SetBlockQuerySubmissionWhileLoading(bool block_submission) {

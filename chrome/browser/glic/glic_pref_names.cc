@@ -82,7 +82,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
       ::glic::prefs::kGlicCompletedFre,
       std::to_underlying(::glic::prefs::FreStatus::kNotStarted));
   registry->RegisterIntegerPref(prefs::kGlicZoomLevel, 100);
-  registry->RegisterTimePref(kGlicWindowLastDismissedTime, base::Time());
+  registry->RegisterTimePref(kGlicLastNetworkWarmupTime, base::Time());
   registry->RegisterIntegerPref(
       kGlicOnboardingStatus,
       std::to_underlying(OnboardingStatus::kNoInteraction));
@@ -110,6 +110,8 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
 
   registry->RegisterIntegerPref(prefs::kGlicAssistantSelection,
                                 std::to_underlying(AssistantSelection::kAuto));
+  registry->RegisterBooleanPref(prefs::kGlicAssistantSelectionAutoMigrated,
+                                false);
 
   // Boolean pref for the daisy chain new tabs setting.
   registry->RegisterBooleanPref(prefs::kGlicKeepSidepanelOpenOnNewTabsEnabled,
@@ -172,8 +174,12 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
                                 false);
   registry->RegisterIntegerPref(prefs::kGlicWayfindingCueCount, 0);
   registry->RegisterTimePref(prefs::kGlicWayfindingLastCueTime, base::Time());
+  registry->RegisterBooleanPref(prefs::kGlicWayfindingCuesCountedWithoutUi,
+                                false);
 #if BUILDFLAG(IS_ANDROID)
   registry->RegisterBooleanPref(prefs::kGlicLastCanActuateInBackground, false);
+  registry->RegisterBooleanPref(prefs::kGlicCameraPermissionDialogDeclined,
+                                false);
 #endif  // BUILDFLAG(IS_ANDROID)
 }
 

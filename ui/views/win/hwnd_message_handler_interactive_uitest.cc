@@ -9,11 +9,13 @@
 #include <algorithm>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include "base/functional/callback.h"
 #include "base/location.h"
 #include "base/logging.h"
+#include "base/memory/weak_ptr.h"
 #include "base/process/process_handle.h"
 #include "base/run_loop.h"
 #include "base/task/single_thread_task_runner.h"
@@ -27,6 +29,7 @@
 #include "ui/base/win/foreground_helper.h"
 #include "ui/base/win/window_event_target.h"
 #include "ui/events/event_constants.h"
+#include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/win/hwnd_util.h"
 #include "ui/views/test/widget_test.h"
@@ -93,7 +96,8 @@ class TestHWNDMessageHandlerDelegate : public HWNDMessageHandlerDelegate {
   bool HandleAppCommand(int command) override { return false; }
   void HandleCancelMode() override {}
   void HandleCaptureLost() override {}
-  void HandleClose() override {}
+  void HandleClose() override { ++close_count_; }
+  int close_count() const { return close_count_; }
   bool HandleCommand(int command) override { return false; }
   void HandleAccelerator(const ui::Accelerator& accelerator) override {
     accelerator_handled_count_++;
@@ -178,6 +182,7 @@ class TestHWNDMessageHandlerDelegate : public HWNDMessageHandlerDelegate {
   ui::Accelerator last_accelerator_;
   int key_event_count_ = 0;
   int gesture_event_count_ = 0;
+  int close_count_ = 0;
   base::OnceClosure mouse_event_callback_;
   base::OnceClosure gesture_event_callback_;
 };
@@ -545,6 +550,67 @@ TEST_F(HWNDMessageHandlerTest, DeferredDestructionInWindowEventTargetGesture) {
   EXPECT_FALSE(weak_handler);
 }
 
+TEST_F(HWNDMessageHandlerTest, DeferredOnClose) {
+  TestHWNDMessageHandlerDelegate delegate;
+  std::unique_ptr<HWNDMessageHandler> handler(
+      HWNDMessageHandler::Create(&delegate, "test"));
+  ASSERT_TRUE(handler);
+  handler->Init(nullptr, gfx::Rect(0, 0, 100, 100));
+  ASSERT_TRUE(handler->hwnd());
+
+  // Sending WM_CLOSE must not invoke HandleClose() synchronously, and
+  // back-to-back WM_CLOSE messages before the posted task runs must coalesce.
+  ::SendMessage(handler->hwnd(), WM_CLOSE, 0, 0);
+  ::SendMessage(handler->hwnd(), WM_CLOSE, 0, 0);
+  EXPECT_EQ(0, delegate.close_count());
+
+  {
+    base::RunLoop run_loop;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, run_loop.QuitClosure());
+    run_loop.Run();
+  }
+  EXPECT_EQ(1, delegate.close_count());
+
+  // After the first HandleCloseAsync() runs (for example, if close was
+  // cancelled), a subsequent WM_CLOSE must still be dispatched asynchronously.
+  ::SendMessage(handler->hwnd(), WM_CLOSE, 0, 0);
+  EXPECT_EQ(1, delegate.close_count());
+
+  {
+    base::RunLoop run_loop;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, run_loop.QuitClosure());
+    run_loop.Run();
+  }
+  EXPECT_EQ(2, delegate.close_count());
+
+  handler->CloseNow();
+}
+
+TEST_F(HWNDMessageHandlerTest, DeferredOnCloseAfterDestroyHandler) {
+  TestHWNDMessageHandlerDelegate delegate;
+  HWNDMessageHandler* handler =
+      HWNDMessageHandler::Create(&delegate, "test").release();
+  ASSERT_TRUE(handler);
+  handler->Init(nullptr, gfx::Rect(0, 0, 100, 100));
+  ASSERT_TRUE(handler->hwnd());
+
+  base::WeakPtr<HWNDMessageHandler> weak_handler = handler->GetWeakPtr();
+  ASSERT_TRUE(weak_handler);
+
+  // Enqueue HandleCloseAsync(), then mark the handler for deferred destruction
+  // before the posted task runs. HandleCloseAsync() must safely no-op.
+  ::SendMessage(handler->hwnd(), WM_CLOSE, 0, 0);
+  handler->DestroyHandler();
+  EXPECT_TRUE(weak_handler);
+  EXPECT_TRUE(weak_handler->delete_pending_);
+
+  EXPECT_TRUE(base::test::RunUntil([&]() { return !weak_handler; }));
+  EXPECT_EQ(0, delegate.close_count());
+  EXPECT_FALSE(weak_handler);
+}
+
 class HWNDMessageHandlerSkipRedundantWindowActivationTest
     : public HWNDMessageHandlerTest,
       public testing::WithParamInterface<bool> {
@@ -729,6 +795,64 @@ TEST_P(HWNDMessageHandlerSkipRedundantWindowActivationTest,
   EXPECT_TRUE(handler->IsActive());
 
   handler->CloseNow();
+}
+
+TEST_F(HWNDMessageHandlerTest, SeedsInitialDwmFrameInsets) {
+  class FramedDelegate : public TestHWNDMessageHandlerDelegate {
+   public:
+    bool HasFrame() const override { return true; }
+    bool GetDwmFrameInsetsInPixels(gfx::Insets* insets) const override {
+      *insets = dwm_insets;
+      return true;
+    }
+    gfx::Insets dwm_insets;
+  };
+  auto init = [](HWNDMessageHandlerDelegate* delegate,
+                 bool translucent = false) {
+    std::unique_ptr<HWNDMessageHandler> handler =
+        HWNDMessageHandler::Create(delegate, "test");
+    handler->set_is_translucent(translucent);
+    handler->Init(nullptr, gfx::Rect(0, 0, 100, 100));
+    return handler;
+  };
+  for (bool enabled : {false, true}) {
+    SCOPED_TRACE(enabled ? "Enabled" : "Disabled");
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatureState(
+        features::kSkipRedundantInitialDwmFrameExtension, enabled);
+
+    // Framed non-translucent windows requesting empty insets during Init()
+    // (matching BrowserDesktopWindowTreeHostWin) skip the initial DWM call when
+    // enabled, while still applying subsequent non-empty updates.
+    FramedDelegate framed_delegate;
+    std::unique_ptr<HWNDMessageHandler> framed = init(&framed_delegate);
+    const size_t expected_initial_calls = enabled ? 0u : 1u;
+    EXPECT_EQ(framed->dwm_extend_frame_call_count_for_testing(),
+              expected_initial_calls);
+    EXPECT_EQ(framed->last_dwm_frame_insets_for_testing(), gfx::Insets());
+    framed->SendFrameChanged();
+    EXPECT_EQ(framed->dwm_extend_frame_call_count_for_testing(),
+              expected_initial_calls);
+    framed_delegate.dwm_insets = gfx::Insets::TLBR(10, 0, 0, 0);
+    framed->SendFrameChanged();
+    EXPECT_EQ(framed->dwm_extend_frame_call_count_for_testing(),
+              expected_initial_calls + 1u);
+    EXPECT_EQ(framed->last_dwm_frame_insets_for_testing(),
+              framed_delegate.dwm_insets);
+    framed->CloseNow();
+
+    // Frameless and translucent windows retain their existing DWM calls.
+    TestHWNDMessageHandlerDelegate delegate;
+    for (bool translucent : {true, false}) {
+      std::unique_ptr<HWNDMessageHandler> handler =
+          init(&delegate, translucent);
+      EXPECT_EQ(handler->dwm_extend_frame_call_count_for_testing(), 1u);
+      EXPECT_EQ(handler->last_dwm_frame_insets_for_testing(),
+                translucent ? std::nullopt
+                            : std::optional(gfx::Insets::TLBR(1, 0, 0, 0)));
+      handler->CloseNow();
+    }
+  }
 }
 
 }  // namespace views

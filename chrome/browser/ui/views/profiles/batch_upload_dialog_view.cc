@@ -34,10 +34,8 @@ constexpr char kDataTypeInformationHistogramBase[] =
     "Sync.BatchUpload.DataType";
 
 BatchUploadUI* GetBatchUploadUI(views::WebView* web_view) {
-  return web_view->GetWebContents()
-      ->GetWebUI()
-      ->GetController()
-      ->GetAs<BatchUploadUI>();
+  content::WebUI* web_ui = web_view->GetWebContents()->GetWebUI();
+  return web_ui ? web_ui->GetController()->GetAs<BatchUploadUI>() : nullptr;
 }
 
 // Account is expected not to be in error.
@@ -175,7 +173,7 @@ BatchUploadDialogView::BatchUploadDialogView(
   CHECK(web_ui);
   // Initializes the UI that will initialize the handler when ready.
   web_ui->Initialize(
-      primary_account_info_, &browser, std::move(local_data_description_list),
+      primary_account_info_, std::move(local_data_description_list),
       base::BindRepeating(&BatchUploadDialogView::SetHeightAndShowWidget,
                           base::Unretained(this)),
       base::BindRepeating(&BatchUploadDialogView::AllowWebViewInput,
@@ -239,7 +237,7 @@ void BatchUploadDialogView::SetHeightAndShowWidget(int height) {
   // externally such as signing out or signin pending that triggers the closing
   // of the widget. The widget does not get destroyed right away but is in
   // closing mode.
-  if (widget->IsClosed()) {
+  if (!widget || widget->IsClosed()) {
     return;
   }
 

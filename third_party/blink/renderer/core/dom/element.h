@@ -215,15 +215,14 @@ enum SpellcheckAttributeState {
 enum class ElementFlags {
   kTabIndexWasSetExplicitly = 1 << 0,
   kStyleAffectedByEmpty = 1 << 1,
-  kIsInCanvasSubtree = 1 << 2,
-  kContainsFullScreenElement = 1 << 3,
-  kIsInTopLayer = 1 << 4,
-  kContainsPersistentVideo = 1 << 5,
-  kIsEligibleForElementCapture = 1 << 6,
-  kHasCheckedElementCaptureEligibility = 1 << 7,
-  kIsUnboundedElementActive = 1 << 8,
+  kContainsFullScreenElement = 1 << 2,
+  kIsInTopLayer = 1 << 3,
+  kContainsPersistentVideo = 1 << 4,
+  kIsEligibleForElementCapture = 1 << 5,
+  kHasCheckedElementCaptureEligibility = 1 << 6,
+  kIsUnboundedElementActive = 1 << 7,
 
-  kNumberOfElementFlags = 9,  // Size of bitfield used to store the flags.
+  kNumberOfElementFlags = 8,  // Size of bitfield used to store the flags.
 };
 
 enum class ShadowRootMode;
@@ -999,7 +998,7 @@ class CORE_EXPORT Element : public ContainerNode {
 
   // Step 5 of https://dom.spec.whatwg.org/#concept-node-clone
   virtual void CloneNonAttributePropertiesFrom(const Element&,
-                                               NodeCloningData&) {}
+                                               NodeCloningData&);
 
   const ComputedStyle* GetComputedStyle() const {
     return computed_style_.Get();
@@ -1015,7 +1014,7 @@ class CORE_EXPORT Element : public ContainerNode {
 
   using Node::DetachLayoutTree;
   void AttachLayoutTree(AttachContext&) override;
-  void DetachLayoutTree(bool performing_reattach) override;
+  void DetachLayoutTree(DetachReason reason) override;
 
   virtual LayoutObject* CreateLayoutObject(const ComputedStyle&);
   virtual bool LayoutObjectIsNeeded(const DisplayStyle&) const;
@@ -1186,44 +1185,31 @@ class CORE_EXPORT Element : public ContainerNode {
     SetElementFlag(ElementFlags::kStyleAffectedByEmpty);
   }
 
-  enum class CanvasSubtreePropagation { kOnlyIfChanged, kAlways };
+  // Returns true if this element has a `ComputedStyle` with
+  // `ComputedStyle::IsInCanvasSubtree()` set.
+  // Warning: This reads the current `ComputedStyle`, which reflects the value
+  // from the last style recalc, and also can be true for elements that do not
+  // draw into a canvas (e.g., elements in a <canvas> that doesn't have
+  // `content=drawable`, elements outside a `[drawable]` subtree, or top-layer
+  // elements). See also `LayoutObject::IsInCanvasSubtree()`,
+  // `Element::CanvasForDrawing()`, and
+  // `EffectPaintPropertyNode::IsInDrawableCanvasSubtree()`.
+  bool HasInCanvasSubtreeStyle() const;
 
-  // Recursively sets the IsInCanvasSubtree bit for the element and its subtree.
-  // If propagation_behavior is kOnlyIfChanged, the recursion stops when it
-  // reaches a Node where `value` is the same as the Node's current state. If
-  // the behavior is kAlways, the recursion forcibly continues all the way down
-  // the tree regardless of the previous value.
-  void SetIsInCanvasSubtree(bool value,
-                            CanvasSubtreePropagation propagation_behavior =
-                                CanvasSubtreePropagation::kOnlyIfChanged);
-  // True if this element has a flat-tree DOM ancestor <canvas> (including
-  // across local frame boundaries).
-  // Warning: This is a pure DOM check; it is true regardless of
-  // `content=drawable` or `drawable`, and remains true for elements that
-  // escape their canvas into the top layer (e.g., modal <dialog> or popover).
-  // See also `EffectPaintPropertyNode::IsInDrawableCanvasSubtree()`.
-  bool IsInCanvasSubtree() const {
-    return HasElementFlag(ElementFlags::kIsInCanvasSubtree);
-  }
-  // Like `IsInCanvasSubtree()`, but includes <canvas> elements.
-  bool IsCanvasOrInCanvasSubtree() const;
-  // Called when `IsInCanvasSubtree()` changes, or when content should be
-  // invalidated *as if* `IsInCanvasSubtree()` changed (e.g., when showing
-  // or hiding a popover).
-  // This is reachable from slot assignment recalc (via FlatTreeParentChanged()
-  // and RemovedFromFlatTree()), so overrides must follow "Recalc hooks" in
-  // slot_assignment.h: no script, no DOM mutation, no focus change. Post a
-  // task for anything else.
-  virtual void DidChangeIsInCanvasSubtree(CanvasSubtreePropagation);
-#if DCHECK_IS_ON()
-  void VerifySubtreeIsInCanvas(bool value);
-#endif
+  // Clears privacy-sensitive state (e.g., autofill previews on form controls or
+  // installed state on `<install>` elements). Can mutate the DOM and run
+  // script. Returns true if any state changed. Called from the document
+  // lifecycle before paint when the element is in a canvas subtree; see
+  // `Document::ScheduleClearSensitiveStateForCanvas()`.
+  virtual bool ClearSensitiveStateForCanvas() { return false; }
 
   // If this is a connected, non-pseudo element with the `drawable` attribute,
-  // returns the nearest flat-tree DOM ancestor <canvas> (in the same document)
-  // if that <canvas> has `content=drawable`; returns nullptr otherwise.
-  // Warning: This is a DOM check and does not check whether the element has a
-  // drawable LayoutObject or escapes its canvas into the top layer. See also
+  // returns the nearest flat-tree ancestor <canvas> in the same document if it
+  // has `content=drawable`, and nullptr otherwise.
+  // Warning: Traverses the flat tree (which can trigger slot assignment recalc)
+  // and does not check whether the element is actually drawn (e.g., it may be
+  // display: none or in the top layer). Style and layout callers should guard
+  // with `ComputedStyle::IsInCanvasSubtree()` first. See also
   // `LayoutObject::CanvasForDrawingLayoutObject()` and
   // `EffectPaintPropertyNode::IsInDrawableCanvasSubtree()`.
   HTMLCanvasElement* CanvasForDrawing() const;
@@ -2417,7 +2403,7 @@ class CORE_EXPORT Element : public ContainerNode {
   std::optional<TextDirection> ResolveAutoDirectionality() const;
 
   void AttachPseudoElement(PseudoId, AttachContext&);
-  void DetachPseudoElement(PseudoId, bool performing_reattach);
+  void DetachPseudoElement(PseudoId, DetachReason reason);
 
   virtual bool SupportsBaseAppearanceInternal(BaseAppearanceValue) const {
     return false;
@@ -2639,16 +2625,16 @@ class CORE_EXPORT Element : public ContainerNode {
   // These pseudo-elements are added as siblings of the contents of this
   // element's layout children.
   void AttachOverscrollPseudoElements(AttachContext& context);
-  void DetachOverscrollPseudoElements(bool performing_reattach);
+  void DetachOverscrollPseudoElements(DetachReason reason);
 
   void AttachColumnPseudoElements(AttachContext& context);
   void AttachTransitionPseudoElements(AttachContext& context);
 
-  void DetachPrecedingPseudoElements(bool performing_reattach);
-  void DetachSucceedingPseudoElements(bool performing_reattach);
+  void DetachPrecedingPseudoElements(DetachReason reason);
+  void DetachSucceedingPseudoElements(DetachReason reason);
 
-  void DetachColumnPseudoElements(bool performing_reattach);
-  void DetachTransitionPseudoElements(bool performing_reattach);
+  void DetachColumnPseudoElements(DetachReason reason);
+  void DetachTransitionPseudoElements(DetachReason reason);
 
   void RecomputeDirectionFromParent();
 

@@ -113,6 +113,7 @@
 #include "third_party/blink/renderer/platform/loader/fetch/resource_fetcher.h"
 #include "third_party/blink/renderer/platform/network/http_parsers.h"
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+#include "third_party/blink/renderer/platform/widget/widget_base.h"
 #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
 #include "v8/include/v8.h"
 
@@ -575,6 +576,11 @@ void LocalFrameClientImpl::DispatchDidCommitLoad(
         frame_widget->UpdateNavigationStateForCompositor(
             web_frame_->GetDocument().GetUkmSourceId(),
             KURL(web_frame_->Client()->LastCommittedUrlForUKM()));
+
+        if (!web_frame_->GetFrame()->GetPage()->IsPrerendering()) {
+          frame_widget->UpdateNavigationLowLatency(
+              NavigationLowLatencyEvent::kCommitted);
+        }
       }
     }
   }
@@ -807,6 +813,10 @@ void LocalFrameClientImpl::DidStartLoading() {
 }
 
 void LocalFrameClientImpl::DidStopLoading() {
+  if (WebFrameWidgetImpl* frame_widget = web_frame_->FrameWidgetImpl()) {
+    frame_widget->UpdateNavigationLowLatency(
+        NavigationLowLatencyEvent::kStoppedLoading);
+  }
   if (web_frame_->Client()) {
     web_frame_->Client()->DidStopLoading();
   }
@@ -1031,13 +1041,6 @@ RemotePlaybackClient* LocalFrameClientImpl::CreateRemotePlaybackClient(
       html_media_element);
 }
 
-void LocalFrameClientImpl::DidChangeName(const String& name) {
-  if (!web_frame_->Client()) {
-    return;
-  }
-  web_frame_->Client()->DidChangeName(name);
-}
-
 std::unique_ptr<WebServiceWorkerProvider>
 LocalFrameClientImpl::CreateServiceWorkerProvider() {
   if (!web_frame_->Client()) {
@@ -1135,9 +1138,7 @@ bool LocalFrameClientImpl::HandleCurrentKeyboardEvent() {
 
 void LocalFrameClientImpl::DidChangeSelection(bool is_selection_empty,
                                               blink::SyncCondition force_sync) {
-  if (web_frame_->Client()) {
-    web_frame_->Client()->DidChangeSelection(is_selection_empty, force_sync);
-  }
+  web_frame_->DidChangeSelection(is_selection_empty, force_sync);
 }
 
 void LocalFrameClientImpl::DidChangeContents() {

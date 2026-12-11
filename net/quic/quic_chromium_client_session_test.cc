@@ -5,6 +5,8 @@
 #include "net/quic/quic_chromium_client_session.h"
 
 #include <optional>
+#include <string>
+#include <string_view>
 
 #include "base/base64.h"
 #include "base/files/file_path.h"
@@ -23,6 +25,7 @@
 #include "base/test/test_future.h"
 #include "base/time/default_tick_clock.h"
 #include "build/build_config.h"
+#include "net/base/address_family.h"
 #include "net/base/connection_endpoint_metadata.h"
 #include "net/base/connection_migration_information.h"
 #include "net/base/ech_mode.h"
@@ -256,6 +259,40 @@ class QuicChromiumClientSessionTest
   }
 
  protected:
+  void SetSessionKeyHost(std::string_view host) {
+    session_key_ = QuicSessionKey(
+        std::string(host), kServerPort, PRIVACY_MODE_DISABLED,
+        ProxyChain::Direct(), SessionUsage::kDestination, SocketTag(),
+        NetworkAnonymizationKey(), SecureDnsPolicy::kAllow,
+        /*require_dns_https_alpn=*/false,
+        /*disable_cert_verification_network_fetches=*/false,
+        handles::kInvalidNetworkHandle);
+  }
+
+  // Configures a 0-RTT mock handshake with the given ticket creation time and
+  // early-data reason, returning the mock crypto stream after Initialize().
+  // Caller owns `quic_data`, which must outlive `session_`.
+  MockCryptoClientStream* InitializeZeroRttSession(
+      MockQuicData& quic_data,
+      quic::QuicWallTime ticket_creation_time,
+      ssl_early_data_reason_t early_data_reason) {
+    crypto_client_stream_factory_.set_handshake_mode(
+        MockCryptoClientStream::ZERO_RTT);
+    client_maker_.SetEncryptionLevel(quic::ENCRYPTION_ZERO_RTT);
+
+    quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
+    quic_data.AddRead(ASYNC, ERR_IO_PENDING);
+    quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
+    quic_data.AddSocketDataToFactory(&socket_factory_);
+
+    Initialize();
+
+    auto* crypto_stream = crypto_client_stream_factory_.last_stream();
+    crypto_stream->SetTicketCreationTime(ticket_creation_time);
+    crypto_stream->SetEarlyDataReason(early_data_reason);
+    return crypto_stream;
+  }
+
   void Initialize() {
     InitializeInternal(&crypto_client_stream_factory_,
                        /*migrate_session_on_network_change_v2=*/false,
@@ -310,16 +347,16 @@ class QuicChromiumClientSessionTest
             NetLog::Get(), NetLogSource());
     socket->AllowEmulatedConnect(true);
     if (default_network_ != handles::kInvalidNetworkHandle) {
-      socket->ConnectUsingNetwork(default_network_, kIpEndPoint);
+      socket->ConnectUsingNetwork(default_network_, peer_ip_endpoint_);
     } else {
-      socket->Connect(kIpEndPoint);
+      socket->Connect(peer_ip_endpoint_);
     }
     QuicChromiumPacketWriter* writer = new net::QuicChromiumPacketWriter(
         socket.get(), base::SingleThreadTaskRunner::GetCurrentDefault().get());
     auto* connection = new TestingQuicConnection(
         quic::QuicUtils::CreateRandomConnectionId(&random_),
-        quic::QuicSocketAddress(), ToQuicSocketAddress(kIpEndPoint), &helper_,
-        &alarm_factory_, writer, true, quic::Perspective::IS_CLIENT,
+        quic::QuicSocketAddress(), ToQuicSocketAddress(peer_ip_endpoint_),
+        &helper_, &alarm_factory_, writer, true, quic::Perspective::IS_CLIENT,
         quic::test::SupportedVersions(version_), connection_id_generator_);
     ping_alarm_ = quic::test::QuicTestAlarmProxy(
         quic::test::QuicConnectionPeer::GetPingAlarm(connection));
@@ -457,6 +494,68 @@ class QuicChromiumClientSessionTest
         ->max_outgoing_bidirectional_streams();
   }
 
+  // Activates a session that has 0-RTT keys only, as `QuicSessionPool` does,
+  // closes it before the handshake is confirmed, and checks the activation and
+  // close histograms. `peer_endpoint` is the peer address of the session.
+  void VerifyClosedBeforeConfirmationAfterActivation(
+      const IPEndPoint& peer_endpoint,
+      AddressFamily expected_family,
+      std::string_view expected_family_suffix) {
+    constexpr base::TimeDelta kTimeSinceActivation = base::Milliseconds(30);
+    base::HistogramTester histogram_tester;
+    test_tick_clock_.Advance(base::Milliseconds(5));
+    tick_clock_ = &test_tick_clock_;
+    peer_ip_endpoint_ = peer_endpoint;
+    crypto_client_stream_factory_.set_handshake_mode(
+        MockCryptoClientStream::ZERO_RTT);
+    client_maker_.SetEncryptionLevel(quic::ENCRYPTION_ZERO_RTT);
+
+    MockQuicData quic_data(version_);
+    quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
+    quic_data.AddRead(ASYNC, ERR_IO_PENDING);
+    quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
+    quic_data.AddSocketDataToFactory(&socket_factory_);
+
+    Initialize();
+    CompleteCryptoHandshake();
+    ASSERT_FALSE(session_->OneRttKeysAvailable());
+    // `CryptoConnect()` completing with 0-RTT keys is not an activation.
+    histogram_tester.ExpectTotalCount(
+        "Net.QuicSession.ActivatedBeforeConfirmation.AddressFamily", 0);
+
+    session_->OnActivated();
+    histogram_tester.ExpectUniqueSample(
+        "Net.QuicSession.ActivatedBeforeConfirmation.AddressFamily",
+        expected_family, 1);
+
+    test_tick_clock_.Advance(kTimeSinceActivation);
+    EXPECT_CALL(*session_, UnregisterQuicConnectionClosePayload());
+    session_->connection()->CloseConnection(
+        quic::QUIC_INTERNAL_ERROR, "Close before confirmation",
+        quic::ConnectionCloseBehavior::SILENT_CLOSE);
+
+    const std::string error_histogram =
+        base::StrCat({"Net.QuicSession.ClosedBeforeConfirmation.Activated.",
+                      expected_family_suffix});
+    const std::string time_histogram =
+        base::StrCat({"Net.QuicSession.ClosedBeforeConfirmation.Activated."
+                      "TimeSinceActivation.",
+                      expected_family_suffix});
+    histogram_tester.ExpectTotalCount(
+        "Net.QuicSession.ActivatedBeforeConfirmation.AddressFamily", 1);
+    EXPECT_THAT(histogram_tester.GetTotalCountsForPrefix(
+                    "Net.QuicSession.ClosedBeforeConfirmation."),
+                testing::ElementsAre(testing::Pair(error_histogram, 1),
+                                     testing::Pair(time_histogram, 1)));
+    histogram_tester.ExpectUniqueSample(error_histogram,
+                                        quic::QUIC_INTERNAL_ERROR, 1);
+    histogram_tester.ExpectUniqueTimeSample(time_histogram,
+                                            kTimeSinceActivation, 1);
+    // The close is also counted by the existing unconfirmed-handshake metrics.
+    histogram_tester.ExpectTotalCount(
+        "Net.QuicSession.ConnectionClose.HandshakeNotConfirmed.Reason", 1);
+  }
+
   const quic::ParsedQuicVersion version_;
   quic::test::QuicFlagSaver flags_;  // Save/restore all QUIC flag values.
   quic::QuicConfig config_;
@@ -485,6 +584,8 @@ class QuicChromiumClientSessionTest
   QuicTestPacketMaker client_maker_;
   QuicTestPacketMaker server_maker_;
   ProofVerifyDetailsChromium verify_details_;
+  // The peer address of the session created by Initialize().
+  IPEndPoint peer_ip_endpoint_ = kIpEndPoint;
   bool migrate_session_early_v2_ = false;
   bool allow_port_migration_ = false;
   bool allow_server_preferred_address_ = true;
@@ -1954,6 +2055,162 @@ TEST_P(QuicChromiumClientSessionTest,
   histogram_tester.ExpectUniqueSample(
       "Net.QuicSession.AbortedPendingStreamRequests", /*sample=*/1,
       /*expected_bucket_count=*/1);
+}
+
+// A session that QuicSessionPool activates before the handshake is confirmed,
+// and that is then closed while still unconfirmed, records the activation and
+// the close.
+TEST_P(QuicChromiumClientSessionTest, ClosedBeforeConfirmationAfterActivation) {
+  VerifyClosedBeforeConfirmationAfterActivation(kIpEndPoint,
+                                                ADDRESS_FAMILY_IPV4, "IPv4");
+}
+
+// Same as above, but the peer address is IPv6.
+TEST_P(QuicChromiumClientSessionTest,
+       ClosedBeforeConfirmationAfterActivationIPv6) {
+  VerifyClosedBeforeConfirmationAfterActivation(
+      IPEndPoint(IPAddress::IPv6Localhost(), kServerPort), ADDRESS_FAMILY_IPV6,
+      "IPv6");
+}
+
+// Same as above, but when the peer address family is unspecified, the
+// activation histogram records ADDRESS_FAMILY_UNSPECIFIED and the
+// family-specific close histograms are not recorded.
+TEST_P(QuicChromiumClientSessionTest,
+       ClosedBeforeConfirmationAfterActivationUnspecifiedAddressFamily) {
+  base::HistogramTester histogram_tester;
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ZERO_RTT);
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_ZERO_RTT);
+
+  MockQuicData quic_data(version_);
+  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
+  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
+  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
+  quic_data.AddSocketDataToFactory(&socket_factory_);
+
+  Initialize();
+  CompleteCryptoHandshake();
+  ASSERT_FALSE(session_->OneRttKeysAvailable());
+
+  quic::test::QuicConnectionPeer::SetDirectPeerAddress(
+      session_->connection(), quic::QuicSocketAddress());
+  session_->OnActivated();
+  histogram_tester.ExpectUniqueSample(
+      "Net.QuicSession.ActivatedBeforeConfirmation.AddressFamily",
+      ADDRESS_FAMILY_UNSPECIFIED, 1);
+
+  EXPECT_CALL(*session_, UnregisterQuicConnectionClosePayload());
+  session_->connection()->CloseConnection(
+      quic::QUIC_INTERNAL_ERROR, "Close before confirmation",
+      quic::ConnectionCloseBehavior::SILENT_CLOSE);
+
+  histogram_tester.ExpectUniqueSample(
+      "Net.QuicSession.ActivatedBeforeConfirmation.AddressFamily",
+      ADDRESS_FAMILY_UNSPECIFIED, 1);
+  EXPECT_THAT(histogram_tester.GetTotalCountsForPrefix(
+                  "Net.QuicSession.ClosedBeforeConfirmation."),
+              testing::IsEmpty());
+}
+
+// A session that was activated before confirmation but is closed after the
+// handshake was confirmed records the activation only.
+TEST_P(QuicChromiumClientSessionTest,
+       ClosedAfterConfirmationRecordsActivationOnly) {
+  base::HistogramTester histogram_tester;
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ZERO_RTT);
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_ZERO_RTT);
+
+  MockQuicData quic_data(version_);
+  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
+  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
+  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
+  quic_data.AddSocketDataToFactory(&socket_factory_);
+
+  Initialize();
+  CompleteCryptoHandshake();
+  ASSERT_FALSE(session_->OneRttKeysAvailable());
+  session_->OnActivated();
+
+  crypto_client_stream_factory_.last_stream()
+      ->NotifySessionOneRttKeyAvailable();
+  ASSERT_TRUE(session_->OneRttKeysAvailable());
+
+  EXPECT_CALL(*session_, UnregisterQuicConnectionClosePayload());
+  session_->connection()->CloseConnection(
+      quic::QUIC_INTERNAL_ERROR, "Close after confirmation",
+      quic::ConnectionCloseBehavior::SILENT_CLOSE);
+
+  histogram_tester.ExpectUniqueSample(
+      "Net.QuicSession.ActivatedBeforeConfirmation.AddressFamily",
+      ADDRESS_FAMILY_IPV4, 1);
+  EXPECT_THAT(histogram_tester.GetTotalCountsForPrefix(
+                  "Net.QuicSession.ClosedBeforeConfirmation."),
+              testing::IsEmpty());
+}
+
+// A session that is activated after the handshake was confirmed records
+// neither the activation nor the close.
+TEST_P(QuicChromiumClientSessionTest, ActivatedAfterConfirmationNotRecorded) {
+  base::HistogramTester histogram_tester;
+
+  MockQuicData quic_data(version_);
+  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
+  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
+  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
+  quic_data.AddSocketDataToFactory(&socket_factory_);
+
+  Initialize();
+  CompleteCryptoHandshake();
+  ASSERT_TRUE(session_->OneRttKeysAvailable());
+  session_->OnActivated();
+
+  EXPECT_CALL(*session_, UnregisterQuicConnectionClosePayload());
+  session_->connection()->CloseConnection(
+      quic::QUIC_INTERNAL_ERROR, "Close after confirmation",
+      quic::ConnectionCloseBehavior::SILENT_CLOSE);
+
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ActivatedBeforeConfirmation.AddressFamily", 0);
+  EXPECT_THAT(histogram_tester.GetTotalCountsForPrefix(
+                  "Net.QuicSession.ClosedBeforeConfirmation."),
+              testing::IsEmpty());
+}
+
+// A session whose CryptoConnect() completed with 0-RTT keys but that was never
+// activated, as when its attempt is discarded in favor of an existing session,
+// records neither the activation nor the close. Only the existing
+// unconfirmed-handshake metrics record the close.
+TEST_P(QuicChromiumClientSessionTest,
+       ClosedBeforeConfirmationWithoutActivation) {
+  base::HistogramTester histogram_tester;
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ZERO_RTT);
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_ZERO_RTT);
+
+  MockQuicData quic_data(version_);
+  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
+  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
+  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
+  quic_data.AddSocketDataToFactory(&socket_factory_);
+
+  Initialize();
+  CompleteCryptoHandshake();
+  ASSERT_FALSE(session_->OneRttKeysAvailable());
+
+  EXPECT_CALL(*session_, UnregisterQuicConnectionClosePayload());
+  session_->connection()->CloseConnection(
+      quic::QUIC_INTERNAL_ERROR, "Close before confirmation",
+      quic::ConnectionCloseBehavior::SILENT_CLOSE);
+
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ActivatedBeforeConfirmation.AddressFamily", 0);
+  EXPECT_THAT(histogram_tester.GetTotalCountsForPrefix(
+                  "Net.QuicSession.ClosedBeforeConfirmation."),
+              testing::IsEmpty());
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ConnectionClose.HandshakeNotConfirmed.Reason", 1);
 }
 
 TEST_P(QuicChromiumClientSessionTest, CanPool) {
@@ -3971,6 +4228,91 @@ TEST_P(QuicChromiumClientSessionTest,
   session_->OnHttp3GoAway(/*id=*/0);
   EXPECT_TRUE(session_->http3_goaway_received());
 }
+
+TEST_P(QuicChromiumClientSessionTest,
+       CreateWebSocketQuicStreamAdapterClosesOnIdleTimeout) {
+  base::HistogramTester histogram_tester;
+  SetQuicReloadableFlag(quic_close_on_idle_timeout, true);
+  config_.SetClientConnectionOptions({quic::kCIDT});
+
+  MockQuicData quic_data(version_);
+  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
+  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
+  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
+  quic_data.AddSocketDataToFactory(&socket_factory_);
+  Initialize();
+  CompleteCryptoHandshake();
+
+  session_->OnSetting(quic::SETTINGS_ENABLE_CONNECT_PROTOCOL, 1);
+
+  std::unique_ptr<QuicChromiumClientSession::Handle> active_handle =
+      session_->CreateHandle(destination_);
+  std::unique_ptr<WebSocketQuicStreamAdapter> active_adapter =
+      active_handle->CreateWebSocketQuicStreamAdapter(
+          /*delegate=*/nullptr, base::DoNothing(),
+          TRAFFIC_ANNOTATION_FOR_TESTS);
+  ASSERT_TRUE(active_adapter);
+  EXPECT_EQ(1u, session_->GetNumActiveStreams());
+
+  std::unique_ptr<QuicChromiumClientSession::Handle> idle_handle =
+      session_->CreateHandle(destination_);
+  clock_.AdvanceTime(quic::QuicTime::Delta::FromSeconds(600));
+
+  EXPECT_CALL(*session_, UnregisterQuicConnectionClosePayload());
+  std::unique_ptr<WebSocketQuicStreamAdapter> idle_adapter =
+      idle_handle->CreateWebSocketQuicStreamAdapter(
+          /*delegate=*/nullptr,
+          base::BindOnce([](std::unique_ptr<WebSocketQuicStreamAdapter>) {
+            ADD_FAILURE();
+          }),
+          TRAFFIC_ANNOTATION_FOR_TESTS);
+  EXPECT_FALSE(idle_adapter);
+  EXPECT_FALSE(session_->connection()->connected());
+  EXPECT_FALSE(idle_handle->IsConnected());
+  histogram_tester.ExpectTotalCount("Net.QuicSession.NumPendingStreamRequests",
+                                    0);
+
+  // Destroying the handle after synchronous connection closure must not leave a
+  // dangling request in the session's pending queue.
+  idle_handle.reset();
+  session_.reset();
+}
+
+TEST_P(QuicChromiumClientSessionTest,
+       CreateWebSocketQuicStreamAdapterOnClosedSession) {
+  MockQuicData quic_data(version_);
+  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
+  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
+  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
+  quic_data.AddSocketDataToFactory(&socket_factory_);
+  Initialize();
+  CompleteCryptoHandshake();
+
+  session_->OnSetting(quic::SETTINGS_ENABLE_CONNECT_PROTOCOL, 1);
+
+  std::unique_ptr<QuicChromiumClientSession::Handle> existing_handle =
+      session_->CreateHandle(destination_);
+
+  EXPECT_CALL(*session_, UnregisterQuicConnectionClosePayload());
+  session_->CloseSessionOnError(ERR_ABORTED, quic::QUIC_INTERNAL_ERROR,
+                                quic::ConnectionCloseBehavior::SILENT_CLOSE);
+
+  EXPECT_FALSE(existing_handle->IsConnected());
+  EXPECT_FALSE(existing_handle->CreateWebSocketQuicStreamAdapter(
+      /*delegate=*/nullptr,
+      base::BindOnce(
+          [](std::unique_ptr<WebSocketQuicStreamAdapter>) { ADD_FAILURE(); }),
+      TRAFFIC_ANNOTATION_FOR_TESTS));
+
+  std::unique_ptr<QuicChromiumClientSession::Handle> new_handle =
+      session_->CreateHandle(destination_);
+  EXPECT_FALSE(new_handle->IsConnected());
+  EXPECT_FALSE(new_handle->CreateWebSocketQuicStreamAdapter(
+      /*delegate=*/nullptr,
+      base::BindOnce(
+          [](std::unique_ptr<WebSocketQuicStreamAdapter>) { ADD_FAILURE(); }),
+      TRAFFIC_ANNOTATION_FOR_TESTS));
+}
 #endif  // BUILDFLAG(ENABLE_WEBSOCKETS)
 
 TEST_P(QuicChromiumClientSessionTest,
@@ -4255,32 +4597,19 @@ TEST_P(QuicChromiumClientSessionTest, ResumedTicketAgeAccepted) {
   // MockClock starts at 0. Advance it to 10000.
   clock_.AdvanceTime(quic::QuicTime::Delta::FromSeconds(10000));
 
-  crypto_client_stream_factory_.set_handshake_mode(
-      MockCryptoClientStream::ZERO_RTT);
-
-  // Since we are in ZERO_RTT, we MUST configure client_maker_ for ZERO_RTT.
-  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_ZERO_RTT);
-
   MockQuicData quic_data(version_);
-  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
-  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
-  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
-  quic_data.AddSocketDataToFactory(&socket_factory_);
-
-  Initialize();
-
-  auto* crypto_stream = crypto_client_stream_factory_.last_stream();
-  crypto_stream->SetTicketCreationTime(
-      quic::QuicWallTime::FromUNIXSeconds(2800));  // 2 hours in the past
-  crypto_stream->SetEarlyDataReason(ssl_early_data_accepted);
+  auto* crypto_stream = InitializeZeroRttSession(
+      quic_data, quic::QuicWallTime::FromUNIXSeconds(2800),
+      ssl_early_data_accepted);
 
   base::HistogramTester histogram_tester;
-
   CompleteCryptoHandshake();
 
   // The handshake is not complete yet, so no histograms should be logged.
   histogram_tester.ExpectTotalCount(
       "Net.QuicSession.ResumeAttemptTicketAge.All", 0);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.NonGoogle.All", 0);
 
   // Now, notify the session that 1-RTT keys are available (completing the
   // handshake).
@@ -4293,6 +4622,18 @@ TEST_P(QuicChromiumClientSessionTest, ResumedTicketAgeAccepted) {
       1);
   histogram_tester.ExpectTotalCount(
       "Net.QuicSession.ResumeAttemptTicketAge.Rejected", 0);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.NonGoogle.All",
+      base::Seconds(7200), 1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.NonGoogle.Accepted",
+      base::Seconds(7200), 1);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.NonGoogle.Rejected", 0);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.Google.All", 0);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.GoogleWithAlpnH3.All", 0);
 }
 
 TEST_P(QuicChromiumClientSessionTest, ResumedTicketAgeRejected) {
@@ -4322,7 +4663,6 @@ TEST_P(QuicChromiumClientSessionTest, ResumedTicketAgeRejected) {
 
   CompleteCryptoHandshake();
 
-  // Handshake is not complete yet.
   histogram_tester.ExpectTotalCount(
       "Net.QuicSession.ResumeAttemptTicketAge.All", 0);
 
@@ -4515,6 +4855,129 @@ TEST_P(QuicChromiumClientSessionTest, ResumedTicketAgeNotAttempted) {
       "Net.QuicSession.ResumeAttemptTicketAge.Accepted", 0);
   histogram_tester.ExpectTotalCount(
       "Net.QuicSession.ResumeAttemptTicketAge.Rejected", 0);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.NonGoogle.All", 0);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.Google.All", 0);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.GoogleWithAlpnH3.All", 0);
+}
+
+TEST_P(QuicChromiumClientSessionTest, ResumedTicketAgeGoogleHost) {
+  // "mail.google.com" matches IsGoogleHost() but not IsGoogleHostWithAlpnH3().
+  SetSessionKeyHost("mail.google.com");
+  clock_.AdvanceTime(quic::QuicTime::Delta::FromSeconds(10000));
+
+  MockQuicData quic_data(version_);
+  auto* crypto_stream = InitializeZeroRttSession(
+      quic_data, quic::QuicWallTime::FromUNIXSeconds(2800),
+      ssl_early_data_accepted);
+
+  base::HistogramTester histogram_tester;
+  CompleteCryptoHandshake();
+
+  // Ticket age histograms are only recorded once 1-RTT keys
+  // arrive.
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.Google.All", 0);
+
+  crypto_stream->NotifySessionOneRttKeyAvailable();
+
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.All", base::Seconds(7200), 1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.Accepted", base::Seconds(7200),
+      1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.Google.All", base::Seconds(7200),
+      1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.Google.Accepted",
+      base::Seconds(7200), 1);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.Google.Rejected", 0);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.GoogleWithAlpnH3.All", 0);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.NonGoogle.All", 0);
+}
+
+TEST_P(QuicChromiumClientSessionTest, ResumedTicketAgeGoogleHostWithAlpnH3) {
+  // "www.google.com" matches both IsGoogleHost() and IsGoogleHostWithAlpnH3().
+  SetSessionKeyHost("www.google.com");
+  clock_.AdvanceTime(quic::QuicTime::Delta::FromSeconds(10000));
+
+  MockQuicData quic_data(version_);
+  auto* crypto_stream = InitializeZeroRttSession(
+      quic_data, quic::QuicWallTime::FromUNIXSeconds(6400),
+      ssl_early_data_peer_declined);
+
+  base::HistogramTester histogram_tester;
+  CompleteCryptoHandshake();
+
+  // Ticket age histograms are only recorded once 1-RTT keys
+  // arrive.
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.GoogleWithAlpnH3.All", 0);
+
+  crypto_stream->NotifySessionOneRttKeyAvailable();
+
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.All", base::Seconds(3600), 1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.Rejected", base::Seconds(3600),
+      1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.Google.All", base::Seconds(3600),
+      1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.Google.Rejected",
+      base::Seconds(3600), 1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.GoogleWithAlpnH3.All",
+      base::Seconds(3600), 1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.GoogleWithAlpnH3.Rejected",
+      base::Seconds(3600), 1);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.Google.Accepted", 0);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.GoogleWithAlpnH3.Accepted", 0);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.NonGoogle.All", 0);
+}
+
+TEST_P(QuicChromiumClientSessionTest, ResumedTicketAgeTruncatesSubSecondAge) {
+  // Advance by 1.9s from ticket creation: with 50 exponential buckets over
+  // [1s, 14d], 1000ms and 1900ms fall in distinct buckets, so this verifies
+  // whole-second truncation is preserved.
+  const quic::QuicWallTime ticket_creation_time = clock_.WallNow();
+  clock_.AdvanceTime(quic::QuicTime::Delta::FromMilliseconds(1900));
+
+  MockQuicData quic_data(version_);
+  auto* crypto_stream = InitializeZeroRttSession(
+      quic_data, ticket_creation_time, ssl_early_data_accepted);
+
+  base::HistogramTester histogram_tester;
+  CompleteCryptoHandshake();
+
+  // No samples recorded before 1-RTT keys become available.
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.All", 0);
+
+  crypto_stream->NotifySessionOneRttKeyAvailable();
+
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.All", base::Seconds(1), 1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.NonGoogle.All", base::Seconds(1),
+      1);
+  histogram_tester.ExpectTimeBucketCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.All", base::Milliseconds(1900),
+      0);
+  EXPECT_EQ(histogram_tester.GetTotalSum(
+                "Net.QuicSession.ResumeAttemptTicketAge.All"),
+            base::Seconds(1).InMilliseconds());
 }
 TEST_P(QuicChromiumClientSessionTest, ReadMultiplePackets) {
   base::test::ScopedFeatureList scoped_feature_list;

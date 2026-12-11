@@ -11,6 +11,8 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/types/expected.h"
 #include "components/ukm/test_ukm_recorder.h"
+#include "device/fido/public/cose_algorithm_bitfield.h"
+#include "device/fido/public/fido_constants.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "mojo/public/cpp/bindings/receiver.h"
@@ -222,9 +224,8 @@ class MockAuthenticatorInterface : public mojom::blink::Authenticator {
              nullptr);
   }
 
-  void InvokeMakeCredentialSuccessWithCmtgKeyCallback(
-      Vector<uint8_t> cmtg_key_val,
-      Vector<uint8_t> signature_val) {
+  void InvokeMakeCredentialSuccessWithCmtgKeysCallback(
+      Vector<mojom::blink::CmtgKeyResponsePtr> cmtg_keys) {
     EXPECT_TRUE(receiver_.is_bound());
     auto info = mojom::blink::CommonCredentialInfo::New();
     info->id = "id";
@@ -234,16 +235,14 @@ class MockAuthenticatorInterface : public mojom::blink::Authenticator {
     auto response = mojom::blink::MakeCredentialAuthenticatorResponse::New();
     response->info = std::move(info);
     response->attestation_object = Vector<uint8_t>{13, 14, 15, 16};
-    response->cmtg_key = mojom::blink::CmtgKeyResponse::New(
-        std::move(cmtg_key_val), std::move(signature_val));
+    response->cmtg_keys = std::move(cmtg_keys);
     std::move(make_credential_callback_)
         .Run(mojom::blink::AuthenticatorStatus::SUCCESS, std::move(response),
              nullptr);
   }
 
-  void InvokeGetAssertionSuccessWithCmtgKeyCallback(
-      Vector<uint8_t> cmtg_key_val,
-      Vector<uint8_t> signature_val) {
+  void InvokeGetAssertionSuccessWithCmtgKeysCallback(
+      Vector<mojom::blink::CmtgKeyResponsePtr> cmtg_keys) {
     EXPECT_TRUE(receiver_.is_bound());
     auto info = mojom::blink::CommonCredentialInfo::New();
     info->id = "id";
@@ -255,11 +254,9 @@ class MockAuthenticatorInterface : public mojom::blink::Authenticator {
     response->info = std::move(info);
     response->signature = Vector<uint8_t>{13, 14, 15, 16};
 
-    auto cmtg_response = mojom::blink::CmtgKeyResponse::New(
-        std::move(cmtg_key_val), std::move(signature_val));
     response->extensions =
         mojom::blink::AuthenticationExtensionsClientOutputs::New();
-    response->extensions->cmtg_key = std::move(cmtg_response);
+    response->extensions->cmtg_keys = std::move(cmtg_keys);
 
     auto assertion_response = mojom::blink::GetAssertionResponse::New(
         blink::mojom::blink::AuthenticatorStatus::SUCCESS, std::move(response),
@@ -1348,6 +1345,91 @@ TEST(AuthenticationCredentialsContainerTest, PublicKeyCreateCspMetric) {
 }
 
 TEST(AuthenticationCredentialsContainerTest,
+     PublicKeyCreateRelyingPartySupportedAlgorithms) {
+  constexpr int32_t kEs256 =
+      static_cast<int32_t>(device::CoseAlgorithmIdentifier::kEs256);
+  constexpr int32_t kMlDsa44 =
+      static_cast<int32_t>(device::CoseAlgorithmIdentifier::kMlDsa44);
+  constexpr int32_t kUnknownAlg = 99999;
+
+  struct ParamSpec {
+    const char* type;
+    int32_t alg;
+  };
+  struct TestCase {
+    std::vector<ParamSpec> params;
+    int32_t expected_bitfield;
+  };
+  const TestCase kCases[] = {
+      {
+          .params = {},
+          .expected_bitfield = 0,
+      },
+      {
+          .params =
+              {
+                  {"public-key", kEs256},
+                  {"public-key", kEs256},  // duplicate
+                  {"public-key", kMlDsa44},
+                  {"public-key", kUnknownAlg},
+                  {"unsupported-type", -257},
+              },
+          .expected_bitfield = device::kCoseAlgorithmBitEs256 |
+                               device::kCoseAlgorithmBitMlDsa44 |
+                               device::kCoseAlgorithmBitUnknown,
+      },
+  };
+
+  test::TaskEnvironment task_environment;
+  MockAuthenticatorInterface mock_authenticator;
+  CredentialManagerTestingContext context(/*mock_credential_manager=*/nullptr,
+                                          &mock_authenticator);
+
+  auto* rp = PublicKeyCredentialRpEntity::Create();
+  rp->setId("example.test");
+  rp->setName("Example");
+  auto* user = PublicKeyCredentialUserEntity::Create();
+  user->setId(MakeGarbageCollected<V8UnionArrayBufferOrArrayBufferView>(
+      DOMArrayBuffer::Create(Vector<uint8_t>{1, 2, 3, 4})));
+  user->setName("user");
+  user->setDisplayName("User");
+  auto* public_key_options = PublicKeyCredentialCreationOptions::Create();
+  public_key_options->setRp(rp);
+  public_key_options->setUser(user);
+  public_key_options->setChallenge(
+      MakeGarbageCollected<V8UnionArrayBufferOrArrayBufferView>(
+          DOMArrayBuffer::Create(Vector<uint8_t>{1, 2, 3, 4})));
+  auto* creation_options = CredentialCreationOptions::Create();
+  creation_options->setPublicKey(public_key_options);
+
+  for (const auto& test_case : kCases) {
+    base::HistogramTester histogram_tester;
+    mock_authenticator.Reset();
+
+    HeapVector<Member<PublicKeyCredentialParameters>> params;
+    for (const auto& spec : test_case.params) {
+      auto* param = PublicKeyCredentialParameters::Create();
+      param->setType(spec.type);
+      param->setAlg(spec.alg);
+      params.push_back(param);
+    }
+    public_key_options->setPubKeyCredParams(params);
+
+    AuthenticationCredentialsContainer::credentials(
+        *context.DomWindow().navigator())
+        ->create(context.GetScriptState(), creation_options,
+                 IGNORE_EXCEPTION_FOR_TESTING);
+    mock_authenticator.WaitForCallToMakeCredential();
+    mock_authenticator.InvokeMakeCredentialCallback();
+
+    histogram_tester.ExpectUniqueSample(
+        "WebAuthentication.MakeCredential."
+        "RelyingPartySupportedAlgorithmsBitfield",
+        test_case.expected_bitfield, 1);
+  }
+}
+
+TEST(AuthenticationCredentialsContainerTest,
      PublicKeyConditionalCreateUseCounter) {
   test::TaskEnvironment task_environment;
 
@@ -1584,7 +1666,7 @@ TEST(AuthenticationCredentialsContainerTest, PublicKeyCreateCmtgKeyExtension) {
           DOMArrayBuffer::Create(challenge)));
 
   auto* extensions = AuthenticationExtensionsClientInputs::Create();
-  extensions->setCmtgKey(true);
+  extensions->setCmtgKeys(true);
   public_key_creation_options->setExtensions(extensions);
 
   creation_options->setPublicKey(public_key_creation_options);
@@ -1600,8 +1682,11 @@ TEST(AuthenticationCredentialsContainerTest, PublicKeyCreateCmtgKeyExtension) {
 
   const Vector<uint8_t> expected_cmtg_key = {3, 3, 3};
   const Vector<uint8_t> expected_signature = {4, 4, 4};
-  mock_authenticator.InvokeMakeCredentialSuccessWithCmtgKeyCallback(
-      expected_cmtg_key, expected_signature);
+  Vector<mojom::blink::CmtgKeyResponsePtr> cmtg_keys;
+  cmtg_keys.push_back(mojom::blink::CmtgKeyResponse::New(expected_cmtg_key,
+                                                         expected_signature));
+  mock_authenticator.InvokeMakeCredentialSuccessWithCmtgKeysCallback(
+      std::move(cmtg_keys));
 
   ScriptPromiseTester tester(context.GetScriptState(), promise);
   tester.WaitUntilSettled();
@@ -1609,12 +1694,13 @@ TEST(AuthenticationCredentialsContainerTest, PublicKeyCreateCmtgKeyExtension) {
 
   auto* credential = To<PublicKeyCredential>(V8PublicKeyCredential::ToWrappable(
       context.GetScriptState()->GetIsolate(), tester.Value().V8Value()));
-  auto* cmtg_outputs = credential->getClientExtensionResults()->cmtgKey();
-  ASSERT_TRUE(cmtg_outputs);
-  DOMArrayBuffer* cmtg_key_buffer = cmtg_outputs->cmtgKey();
-  EXPECT_EQ(cmtg_key_buffer->ByteSpan(), base::as_byte_span(expected_cmtg_key));
-  DOMArrayBuffer* signature_buffer = cmtg_outputs->signature();
-  EXPECT_EQ(signature_buffer->ByteSpan(),
+  ASSERT_TRUE(credential->getClientExtensionResults()->hasCmtgKeys());
+  const auto& cmtg_outputs =
+      credential->getClientExtensionResults()->cmtgKeys();
+  ASSERT_EQ(cmtg_outputs.size(), 1u);
+  EXPECT_EQ(cmtg_outputs[0]->cmtgKey()->ByteSpan(),
+            base::as_byte_span(expected_cmtg_key));
+  EXPECT_EQ(cmtg_outputs[0]->signature()->ByteSpan(),
             base::as_byte_span(expected_signature));
 }
 
@@ -1637,7 +1723,7 @@ TEST(AuthenticationCredentialsContainerTest, PublicKeyGetCmtgKeyExtension) {
           DOMArrayBuffer::Create(challenge)));
 
   auto* extensions = AuthenticationExtensionsClientInputs::Create();
-  extensions->setCmtgKey(true);
+  extensions->setCmtgKeys(true);
   public_key_request_options->setExtensions(extensions);
 
   request_options->setPublicKey(public_key_request_options);
@@ -1653,8 +1739,11 @@ TEST(AuthenticationCredentialsContainerTest, PublicKeyGetCmtgKeyExtension) {
 
   const Vector<uint8_t> expected_cmtg_key = {3, 3, 3};
   const Vector<uint8_t> expected_signature = {4, 4, 4};
-  mock_authenticator.InvokeGetAssertionSuccessWithCmtgKeyCallback(
-      expected_cmtg_key, expected_signature);
+  Vector<mojom::blink::CmtgKeyResponsePtr> cmtg_keys;
+  cmtg_keys.push_back(mojom::blink::CmtgKeyResponse::New(expected_cmtg_key,
+                                                         expected_signature));
+  mock_authenticator.InvokeGetAssertionSuccessWithCmtgKeysCallback(
+      std::move(cmtg_keys));
 
   ScriptPromiseTester tester(context.GetScriptState(), promise);
   tester.WaitUntilSettled();
@@ -1662,11 +1751,13 @@ TEST(AuthenticationCredentialsContainerTest, PublicKeyGetCmtgKeyExtension) {
 
   auto* credential = To<PublicKeyCredential>(V8PublicKeyCredential::ToWrappable(
       context.GetScriptState()->GetIsolate(), tester.Value().V8Value()));
-  auto* cmtg_outputs = credential->getClientExtensionResults()->cmtgKey();
-  DOMArrayBuffer* cmtg_key_buffer = cmtg_outputs->cmtgKey();
-  EXPECT_EQ(cmtg_key_buffer->ByteSpan(), base::as_byte_span(expected_cmtg_key));
-  DOMArrayBuffer* signature_buffer = cmtg_outputs->signature();
-  EXPECT_EQ(signature_buffer->ByteSpan(),
+  ASSERT_TRUE(credential->getClientExtensionResults()->hasCmtgKeys());
+  const auto& cmtg_outputs =
+      credential->getClientExtensionResults()->cmtgKeys();
+  ASSERT_EQ(cmtg_outputs.size(), 1u);
+  EXPECT_EQ(cmtg_outputs[0]->cmtgKey()->ByteSpan(),
+            base::as_byte_span(expected_cmtg_key));
+  EXPECT_EQ(cmtg_outputs[0]->signature()->ByteSpan(),
             base::as_byte_span(expected_signature));
 }
 

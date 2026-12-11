@@ -8,10 +8,12 @@
 #include <memory>
 #include <utility>
 
+#include "base/feature_list.h"
 #include "base/notimplemented.h"
 #include "base/time/time.h"
 #include "mojo/public/cpp/bindings/receiver.h"
 #include "mojo/public/cpp/bindings/self_owned_receiver.h"
+#include "services/device/public/cpp/device_features.h"
 #include "services/device/public/cpp/generic_sensor/sensor_reading_shared_buffer.h"
 #include "services/device/public/cpp/generic_sensor/sensor_traits.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -142,7 +144,7 @@ PlatformSensorConfiguration FakeSensor::GetDefaultConfiguration() {
 }
 
 mojom::ReportingMode FakeSensor::GetReportingMode() {
-  return mojom::ReportingMode::ON_CHANGE;
+  return reporting_mode_;
 }
 
 double FakeSensor::GetMaximumSupportedFrequency() {
@@ -167,13 +169,24 @@ void FakeSensor::SetReading(SensorReading reading) {
 }
 
 void FakeSensor::SensorReadingChanged() {
-  auto& seqlock = buffer_->seqlock.value();
-  seqlock.WriteBegin();
-  buffer_->reading = reading_;
-  seqlock.WriteEnd();
+  if (buffer_) {
+    auto& seqlock = buffer_->seqlock.value();
+    seqlock.WriteBegin();
+    buffer_->reading = reading_;
+    seqlock.WriteEnd();
+  }
 
-  if (client_ && reading_notification_enabled_)
+  if (!client_) {
+    return;
+  }
+  if (reporting_mode_ == mojom::ReportingMode::ON_CHANGE &&
+      !reading_notification_enabled_) {
+    return;
+  }
+  if (base::FeatureList::IsEnabled(features::kSensorsOverMojo) ||
+      reporting_mode_ == mojom::ReportingMode::ON_CHANGE) {
     client_->SensorReadingChanged(reading_);
+  }
 }
 
 FakeSensorProvider::FakeSensorProvider() = default;
@@ -185,17 +198,19 @@ void FakeSensorProvider::GetSensor(
     mojo::PendingReceiver<mojom::SensorClientController> controller,
     bool initially_suspended,
     GetSensorCallback callback) {
-  if (!CreateSharedBufferIfNeeded()) {
-    std::move(callback).Run(mojom::SensorCreationResult::ERROR_NOT_AVAILABLE,
-                            nullptr);
-    return;
+  SensorReadingSharedBuffer* buffer = nullptr;
+  if (!base::FeatureList::IsEnabled(features::kSensorsOverMojo)) {
+    if (!CreateSharedBufferIfNeeded()) {
+      std::move(callback).Run(mojom::SensorCreationResult::ERROR_NOT_AVAILABLE,
+                              nullptr);
+      return;
+    }
+    buffer = GetSensorReadingSharedBufferForType(type);
   }
 
   if (sensor_requested_callback_) {
     std::move(sensor_requested_callback_).Run(type);
   }
-
-  SensorReadingSharedBuffer* buffer = GetSensorReadingSharedBufferForType(type);
 
   std::unique_ptr<FakeSensor> sensor;
 
@@ -214,6 +229,7 @@ void FakeSensorProvider::GetSensor(
         sensor = std::make_unique<FakeSensor>(mojom::SensorType::ACCELEROMETER,
                                               buffer, std::move(controller),
                                               initially_suspended);
+        sensor->set_reporting_mode(accelerometer_reporting_mode_);
         accelerometer_ = sensor.get();
         accelerometer_->SetReading(accelerometer_reading_);
       }
@@ -271,10 +287,14 @@ void FakeSensorProvider::GetSensor(
   }
 
   if (sensor) {
+    active_sensors_[type].push_back(sensor->GetWeakPtr());
     auto init_params = mojom::SensorInitParams::New();
+    init_params->mode = sensor->GetReportingMode();
     init_params->client_receiver = sensor->GetClient();
-    init_params->shared_buffer = mojom::SensorSharedBuffer::New(
-        mapped_region_.region.Duplicate(), sensor->GetBufferOffset());
+    if (!base::FeatureList::IsEnabled(features::kSensorsOverMojo)) {
+      init_params->shared_buffer = mojom::SensorSharedBuffer::New(
+          mapped_region_.region.Duplicate(), sensor->GetBufferOffset());
+    }
     init_params->default_configuration = sensor->GetDefaultConfiguration();
     init_params->maximum_frequency = sensor->GetMaximumSupportedFrequency();
     init_params->minimum_frequency = sensor->GetMinimumSupportedFrequency();
@@ -359,54 +379,62 @@ void FakeSensorProvider::SetAbsoluteOrientationSensorData(double alpha,
   absolute_orientation_sensor_reading_.orientation_euler.z = alpha;
 }
 
+void FakeSensorProvider::UpdateSensors(mojom::SensorType type,
+                                       const SensorReading& reading) {
+  auto& sensors = active_sensors_[type];
+  std::erase_if(
+      sensors, [](const base::WeakPtr<FakeSensor>& sensor) { return !sensor; });
+  EXPECT_FALSE(sensors.empty());
+  for (const auto& sensor : sensors) {
+    if (sensor) {
+      sensor->SetReading(reading);
+    }
+  }
+}
+
 void FakeSensorProvider::UpdateAmbientLightSensorData(double value) {
   SetAmbientLightSensorData(value);
-  EXPECT_TRUE(ambient_light_sensor_);
-  ambient_light_sensor_->SetReading(ambient_light_sensor_reading_);
+  UpdateSensors(mojom::SensorType::AMBIENT_LIGHT,
+                ambient_light_sensor_reading_);
 }
 
 void FakeSensorProvider::UpdateAccelerometerData(double x, double y, double z) {
   SetAccelerometerData(x, y, z);
-  EXPECT_TRUE(accelerometer_);
-  accelerometer_->SetReading(accelerometer_reading_);
+  UpdateSensors(mojom::SensorType::ACCELEROMETER, accelerometer_reading_);
 }
 
 void FakeSensorProvider::UpdateLinearAccelerationSensorData(double x,
                                                             double y,
                                                             double z) {
   SetLinearAccelerationSensorData(x, y, z);
-  EXPECT_TRUE(linear_acceleration_sensor_);
-  linear_acceleration_sensor_->SetReading(linear_acceleration_sensor_reading_);
+  UpdateSensors(mojom::SensorType::LINEAR_ACCELERATION,
+                linear_acceleration_sensor_reading_);
 }
 
 void FakeSensorProvider::UpdateGravitySensorData(double x, double y, double z) {
   SetGravitySensorData(x, y, z);
-  EXPECT_TRUE(gravity_sensor_);
-  gravity_sensor_->SetReading(gravity_sensor_reading_);
+  UpdateSensors(mojom::SensorType::GRAVITY, gravity_sensor_reading_);
 }
 
 void FakeSensorProvider::UpdateGyroscopeData(double x, double y, double z) {
   SetGyroscopeData(x, y, z);
-  EXPECT_TRUE(gyroscope_);
-  gyroscope_->SetReading(gyroscope_reading_);
+  UpdateSensors(mojom::SensorType::GYROSCOPE, gyroscope_reading_);
 }
 
 void FakeSensorProvider::UpdateRelativeOrientationSensorData(double alpha,
                                                              double beta,
                                                              double gamma) {
   SetRelativeOrientationSensorData(alpha, beta, gamma);
-  EXPECT_TRUE(relative_orientation_sensor_);
-  relative_orientation_sensor_->SetReading(
-      relative_orientation_sensor_reading_);
+  UpdateSensors(mojom::SensorType::RELATIVE_ORIENTATION_EULER_ANGLES,
+                relative_orientation_sensor_reading_);
 }
 
 void FakeSensorProvider::UpdateAbsoluteOrientationSensorData(double alpha,
                                                              double beta,
                                                              double gamma) {
   SetAbsoluteOrientationSensorData(alpha, beta, gamma);
-  EXPECT_TRUE(absolute_orientation_sensor_);
-  absolute_orientation_sensor_->SetReading(
-      absolute_orientation_sensor_reading_);
+  UpdateSensors(mojom::SensorType::ABSOLUTE_ORIENTATION_EULER_ANGLES,
+                absolute_orientation_sensor_reading_);
 }
 
 bool FakeSensorProvider::CreateSharedBufferIfNeeded() {

@@ -146,6 +146,7 @@
 <translation id="1515901671075971249">Сочетания клавиш для навигации по вкладкам</translation>
 <translation id="1516966594427080024">Открыть новое окно в режиме инкогнито</translation>
 <translation id="152204906462707884">Быстро удаляйте историю браузера и управляйте конфиденциальностью.</translation>
+<translation id="1531038290222364269">Показать вкладки</translation>
 <translation id="153446405401665083">Доступна новая версия Chrome</translation>
 <translation id="1537160738459068682">Открыть элементы инструментов разработчика</translation>
 <translation id="1540012742443808215">Адресная строка расположена сверху</translation>
@@ -175,6 +176,7 @@
 <translation id="164269334534774161">Эта офлайн-копия страницы была создана <ph name="CREATION_TIME" /></translation>
 <translation id="1644574205037202324">История</translation>
 <translation id="1645262572857218659">Вход с аккаунтом <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /></translation>
+<translation id="1649481188309591322">Чтобы делать фотографии и делиться ими с Gemini, разрешите браузеру Chrome использовать камеру. Это разрешение можно изменить в <ph name="BEGIN_LINK" />настройках<ph name="END_LINK" />.</translation>
 <translation id="1650979352027263879">Настройки внешнего вида сброшены.</translation>
 <translation id="1671236975893690980">Ожидание скачивания…</translation>
 <translation id="1672586136351118594">Больше не показывать</translation>
@@ -461,7 +463,6 @@
 <translation id="2789486458103222910">ОК</translation>
 <translation id="2791129728587938169">{NUM_PASSWORDS,plural, =1{Chrome обнаружил повторяющийся пароль, который можно сделать надежнее.}one{Chrome обнаружил # повторяющийся пароль, который можно сделать надежнее.}few{Chrome обнаружил # повторяющихся пароля, которые можно сделать надежнее.}many{Chrome обнаружил # повторяющихся паролей, которые можно сделать надежнее.}other{Chrome обнаружил # повторяющего пароля, которые можно сделать надежнее.}}</translation>
 <translation id="2794551654724114396">Получайте полезные советы о том, как использовать все возможности Chrome.</translation>
-<translation id="2798977804328097977">Продолжайте работу на любом устройстве.</translation>
 <translation id="2805210243313393104">Синхронизируйте закладки и другие данные на всех своих устройствах.</translation>
 <translation id="2820047235535485532">Выберите, какие данные сохранить в аккаунте Google <ph name="ACCOUNT_EMAIL" />.\nВы сможете найти и изменить их в закладках, списке для чтения или Менеджере паролей.</translation>
 <translation id="2826576843404243001">Получать предупреждения о сайтах, которые не поддерживают защищенное подключение, до их открытия. Этот параметр нельзя изменить, поскольку включена Дополнительная защита.</translation>
@@ -497,6 +498,7 @@
 <translation id="2909615210195135082">Платформа уведомлений Google</translation>
 <translation id="2912247081180973411">Закрыть окна</translation>
 <translation id="2912345083818861431">Чтобы посмотреть открытые вкладки инкогнито, нужно будет разблокировать экран</translation>
+<translation id="2916900049900975670"><ph name="FIRST_PART" />, <ph name="SECOND_PART" /></translation>
 <translation id="2918484639460781603">Перейти к настройкам</translation>
 <translation id="2920713489113095380">Вкладка "<ph name="TAB_TITLE" />" с отключенным звуком</translation>
 <translation id="2923908459366352541">Имя недействительно</translation>
@@ -514,7 +516,6 @@
 <translation id="2977350910003566746">Сортировка по дате использования</translation>
 <translation id="297771753501244313">По дате использования</translation>
 <translation id="2979639724566107830">Открыть в новом окне</translation>
-<translation id="2980545254049127870">Открывайте ссылки из сообщений, документов и других приложений быстрее.</translation>
 <translation id="2983398917942897288">Неактивные (<ph name="ITEM_COUNT" />)</translation>
 <translation id="2983835398644161987">Выйти из режима "Картинка в картинке"</translation>
 <translation id="2984978667043170458">Учитывать контекст в поиске Google</translation>
@@ -590,7 +591,6 @@
 <translation id="3265093782546847662">Все страницы <ph name="DOMAIN" /></translation>
 <translation id="3268048651973962414">Перетащите вверх, чтобы увидеть результаты поиска.</translation>
 <translation id="3268205181992599708">Чтобы использовать голосовой ввод, включите микрофон.</translation>
-<translation id="3269093882174072735">Загрузить изображение</translation>
 <translation id="3280562213547448728">Голосовой поиск</translation>
 <translation id="3282801380074962248">Развернуть раздел</translation>
 <translation id="3285065882678541460">{TAB_COUNT,plural, =1{<ph name="TAB_GROUPS_PART" />, <ph name="TAB_COUNT_ONE" /> вкладка}one{<ph name="TAB_GROUPS_PART" />, <ph name="TAB_COUNT_MANY" /> вкладка}few{<ph name="TAB_GROUPS_PART" />, <ph name="TAB_COUNT_MANY" /> вкладки}many{<ph name="TAB_GROUPS_PART" />, <ph name="TAB_COUNT_MANY" /> вкладок}other{<ph name="TAB_GROUPS_PART" />, <ph name="TAB_COUNT_MANY" /> вкладки}}</translation>
@@ -771,6 +771,7 @@
 <translation id="4024768890073681126">Этим браузером управляет родитель</translation>
 <translation id="4027569221211770437">Папка "<ph name="FOLDER_TITLE" />"</translation>
 <translation id="4034817413553209278">{HOURS,plural, =1{# час}one{# час}few{# часа}many{# часов}other{# часа}}</translation>
+<translation id="4035877632587724847">Запретить</translation>
 <translation id="4042941173059740150">Продолжите на <ph name="SITE_ETLD_PLUS_ONE" /> с аккаунтом <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /></translation>
 <translation id="4044708993631234325">Нижний экран</translation>
 <translation id="4045441967987592849">Открыть</translation>
@@ -804,7 +805,6 @@
 <translation id="4150837143272125910">Обновление скачано.</translation>
 <translation id="4150903149492129817">Попробуйте новый удобный дизайн Chrome</translation>
 <translation id="4162867837470729563">Список способов отправки развернут на весь экран.</translation>
-<translation id="4164642020717536140">Пользуйтесь быстрым и безопасным браузером.</translation>
 <translation id="4165077084524712774">Ещё инструменты</translation>
 <translation id="4169156312706405526">Прикрепить файлы с Диска</translation>
 <translation id="4170577491341606575">Загрузка данных\u2026</translation>
@@ -1063,6 +1063,7 @@
 <translation id="5075939510584558547">Сохранение без шифрования</translation>
 <translation id="5078638979202084724">Добавить все вкладки в закладки</translation>
 <translation id="5085038751173179818">Войдите на этот сайт и в Chrome, чтобы синхронизировать закладки и другую информацию на своих устройствах.</translation>
+<translation id="5086082738160935172">Устройства ввода (HID)</translation>
 <translation id="509429900233858213">Произошла ошибка.</translation>
 <translation id="5096775069898886423">Если сайт не поддерживает защищенное подключение, предупреждать об этом ещё до перехода на него</translation>
 <translation id="510275257476243843">Остался 1 час</translation>
@@ -1130,6 +1131,7 @@
 <translation id="5342314432463739672">Запросы разрешений</translation>
 <translation id="534580735623577507">0 сайтов <ph name="TIME_PERIOD" /></translation>
 <translation id="5355191726083956201">Улучшенная защита включена.</translation>
+<translation id="536615642738399091">Gemini запрашивает доступ к камере</translation>
 <translation id="5370504953185181057">Закрепленная вкладка инкогнито "<ph name="TAB_TITLE" />" с доступом к экрану</translation>
 <translation id="5375374982898812658">Группа вкладок "<ph name="GROUP_NAME" />" сразу станет недоступна вам и будет удалена со всех ваших устройств.</translation>
 <translation id="537865165090710757">Сохранить и поделиться</translation>
@@ -1430,6 +1432,7 @@
 <translation id="6481963882741794338">Вы можете связать Chrome с другими сервисами Google. Это нужно для персонализации и иных целей.</translation>
 <translation id="6482749332252372425">Не удалось скачать файл <ph name="FILE_NAME" />, так как места для хранения данных недостаточно.</translation>
 <translation id="6486420406192123355">Этот PDF-файл расположен на сайте, подключение к которому не защищено.</translation>
+<translation id="6492860247065516547">Используйте камеру, чтобы делать снимки и отправлять их Gemini. Фотографии, сделанные в чате с Gemini, сохраняются в истории Gemini (если она включена). Ваши данные не используются для улучшения моделей генеративного ИИ.</translation>
 <translation id="650224091954855786">{FILE_COUNT,plural, =1{Скачан 1 файл.}one{Скачан # файл.}few{Скачано # файла.}many{Скачано # файлов.}other{Скачано # файла.}}</translation>
 <translation id="6502991525169604759">Без ваших изменений</translation>
 <translation id="6508722015517270189">Перезапустить Chrome</translation>
@@ -1564,6 +1567,7 @@
 <translation id="6944854424004126054">Восстановить окно</translation>
 <translation id="6945221475159498467">Выбрать</translation>
 <translation id="6955535239952325894">В управляемых браузерах эта настройка отключена</translation>
+<translation id="6958021969402497717">Ваша организация запрещает дополнительные аккаунты.</translation>
 <translation id="6963766334940102469">Удалить закладки</translation>
 <translation id="6964300328304469089">Выбор аккаунта. Сейчас выбран <ph name="EMAIL" /> (<ph name="NAME" />).</translation>
 <translation id="696447261358045621">Выйти из режима инкогнито</translation>
@@ -2133,7 +2137,6 @@
 <translation id="9015111999662965458">Чтобы обеспечить безопасность использования этого устройства, вашей организации может потребоваться доступ к сведениям об установленном на нем ПО, операционной системе, браузере и заданных настройках.</translation>
 <translation id="9019199799064251516">Продолжить без блокировки профиля для автомобиля?</translation>
 <translation id="9022774213089566801">Часто посещаемые</translation>
-<translation id="9024318700713112071">Сделать Chrome браузером по умолчанию</translation>
 <translation id="9027728231343310283">Отменить: <ph name="SITE" /></translation>
 <translation id="9035378196785279980">Место перемещения</translation>
 <translation id="9038316201889095704">Поиск на странице отключен, пока есть несохраненные изменения.</translation>

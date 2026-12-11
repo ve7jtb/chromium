@@ -292,8 +292,19 @@ export class PostSelectionRendererElement extends
       PostSelectionBoundingBox = {left: 0, top: 0, width: 0, height: 0};
   private baseHandler: SelectionOverlayBaseHandler =
       SelectionOverlayBaseHandler.getInstance();
+  private handleResizeRequestId: number|null = null;
   private resizeObserver: ResizeObserver = new ResizeObserver(() => {
-    this.handleResize();
+    // Defer resize handling to the next animation frame so dispatching
+    // `post-selection-updated` cannot synchronously mutate shallower
+    // ResizeObserver targets (e.g. the floating prompt container) within the
+    // same observation pass and trigger a ResizeObserver loop error.
+    if (this.handleResizeRequestId !== null) {
+      cancelAnimationFrame(this.handleResizeRequestId);
+    }
+    this.handleResizeRequestId = requestAnimationFrame(() => {
+      this.handleResizeRequestId = null;
+      this.handleResize();
+    });
   });
   private newBoxAnimation: Animation|null = null;
   private animateOnResize = false;
@@ -371,6 +382,10 @@ export class PostSelectionRendererElement extends
   override disconnectedCallback() {
     super.disconnectedCallback();
     this.eventTracker_.removeAll();
+    if (this.handleResizeRequestId !== null) {
+      cancelAnimationFrame(this.handleResizeRequestId);
+      this.handleResizeRequestId = null;
+    }
     this.resizeObserver.unobserve(this);
     this.listenerIds.forEach(id => {
       if (id !== -1) {
@@ -399,9 +414,10 @@ export class PostSelectionRendererElement extends
 
     // If the pointer is over the active region's controls (close button,
     // corners), don't switch focus.
-    if (elements.some(
-            el => this.isCloseButton(el) ||
-                el.classList.contains('corner-hit-box'))) {
+    if (elements.some(el => {
+          return this.isCloseButton(el) ||
+              el.classList.contains('corner-hit-box');
+        })) {
       return false;
     }
 
@@ -409,9 +425,10 @@ export class PostSelectionRendererElement extends
     // their corresponding region ID and normalized area.
     const smallestRegion =
         elements
-            .filter(
-                el => el.classList.contains('static-region') ||
-                    el.id === 'postSelection')
+            .filter(el => {
+              return el.classList.contains('static-region') ||
+                  el.id === 'postSelection';
+            })
             .map(el => {
               const id = el.id === 'postSelection' ? this.activeRegionId :
                                                      el.dataset['id'];
@@ -1054,15 +1071,15 @@ export class PostSelectionRendererElement extends
     }
     return [
       {
-        [`--post-selection-corner-horizontal-length`]:
+        ['--post-selection-corner-horizontal-length']:
             toPixels(parentBoundingRect.width * this.width / 2),
-        [`--post-selection-corner-vertical-length`]:
+        ['--post-selection-corner-vertical-length']:
             toPixels(parentBoundingRect.height * this.height / 2),
       },
       {
-        [`--post-selection-corner-horizontal-length`]:
+        ['--post-selection-corner-horizontal-length']:
             toPixels(cornerDimensions.length),
-        [`--post-selection-corner-vertical-length`]:
+        ['--post-selection-corner-vertical-length']:
             toPixels(cornerDimensions.length),
       },
     ];

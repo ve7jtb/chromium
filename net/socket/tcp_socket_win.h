@@ -131,9 +131,9 @@ class NET_EXPORT TCPSocketWin : public base::win::ObjectWatcher::Delegate {
 
   bool IsValid() const { return socket_ != INVALID_SOCKET; }
 
-  // Detachs from the current thread, to allow the socket to be transferred to
-  // a new thread. Should only be called when the object is no longer used by
-  // the old thread.
+  // Detaches from the current thread, to allow the socket to be transferred to
+  // a new thread. May only be called before connecting or adopting a connected
+  // socket, when the object is no longer used by the old thread.
   void DetachFromThread();
 
   // Marks the start/end of a series of connect attempts for logging purpose.
@@ -150,11 +150,6 @@ class NET_EXPORT TCPSocketWin : public base::win::ObjectWatcher::Delegate {
   void EndLoggingMultipleConnectAttempts(int net_error);
 
   const NetLogWithSource& net_log() const { return net_log_; }
-
-  // Return the underlying SocketDescriptor and clean up this object, which may
-  // no longer be used. This method should be used only for testing. No read,
-  // write, or accept operations should be pending.
-  SocketDescriptor ReleaseSocketDescriptorForTesting();
 
   // Exposes the underlying socket descriptor for testing its state. Does not
   // release ownership of the descriptor.
@@ -239,13 +234,6 @@ class NET_EXPORT TCPSocketWin : public base::win::ObjectWatcher::Delegate {
   void DidCompleteConnect();
 
   SOCKET socket_;
-
-  // Whether `core_` is registered as an IO handler for `socket_` (see
-  // `base::CurrentIOThread::RegisterIOHandler`). Calling
-  // `ReleaseSocketDescriptorForTesting()` is disallowed when this is true, as
-  // that could result in `core_` being notified of operations that weren't
-  // issued by `this` (possibly after `core_` has been deleted).
-  bool registered_as_io_handler_ = false;
 
   // |socket_performance_watcher_| may be nullptr.
   std::unique_ptr<SocketPerformanceWatcher> socket_performance_watcher_;

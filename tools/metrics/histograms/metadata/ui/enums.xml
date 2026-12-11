@@ -239,6 +239,17 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//chrome/browser/dino/dino_metrics.h:DinoImpressionSource) -->
 
+<!-- LINT.IfChange(DinoVisitIphState) -->
+
+<enum name="DinoVisitIphState">
+  <int value="0" label="Not Shown"/>
+  <int value="1" label="Shown, No Action"/>
+  <int value="2" label="Dismissed"/>
+  <int value="3" label="Saved"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/dino/dino_metrics.h:DinoVisitIphState) -->
+
 <!-- LINT.IfChange(InitialWebUISurfaceSyncResult) -->
 
 <enum name="InitialWebUISurfaceSyncResult">
@@ -1116,6 +1127,7 @@ chromium-metrics-reviews@google.com.
       label="(Obsolete) chrome://personal-context-internals/"/>
   <int value="520299179" label="chrome://media-engagement/"/>
   <int value="543723090" label="chrome://traces-internals/"/>
+  <int value="553398897" label="chrome://agent-permission-prompt/"/>
   <int value="554090510" label="chrome://first-run/"/>
   <int value="581234974" label="chrome://tcmalloc/"/>
   <int value="584098160" label="chrome://profile-picker/"/>
@@ -1400,7 +1412,7 @@ chromium-metrics-reviews@google.com.
   <int value="114" label="Show sync passphrase dialog"/>
   <int value="115" label="Show management page"/>
   <int value="116" label="Report unsafe site"/>
-  <int value="117" label="Sharing hub screenshot"/>
+  <int value="117" label="(Obsolete) Sharing hub screenshot"/>
   <int value="118" label="Take screenshot"/>
   <int value="119" label="Tab search"/>
   <int value="120" label="Toggle vertical tabs"/>
@@ -1418,6 +1430,8 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(/chrome/browser/ui/toolbar/app_menu_model.h:AppMenuAction) -->
 
+<!-- LINT.IfChange(WrenchMenuSearchClearMethod) -->
+
 <enum name="WrenchMenuSearchClearMethod">
   <summary>
     How a non-empty query was cleared to empty in the app menu search bar.
@@ -1427,11 +1441,17 @@ chromium-metrics-reviews@google.com.
   <int value="2" label="BackspaceOrEdit"/>
 </enum>
 
+<!-- LINT.ThenChange(//chrome/browser/ui/views/app_menu/app_menu_search_bar_view.h:WrenchMenuSearchClearMethod) -->
+
+<!-- LINT.IfChange(WrenchMenuSearchFocusSource) -->
+
 <enum name="WrenchMenuSearchFocusSource">
   <summary>How focus entered the app menu search bar.</summary>
   <int value="0" label="MouseOrTouch"/>
   <int value="1" label="Keyboard"/>
 </enum>
+
+<!-- LINT.ThenChange(//chrome/browser/ui/views/app_menu/app_menu_search_bar_view.h:WrenchMenuSearchFocusSource) -->
 
 <enum name="WrenchMenuSearchResultCategory">
   <summary>Category of a selected result in app menu search.</summary>

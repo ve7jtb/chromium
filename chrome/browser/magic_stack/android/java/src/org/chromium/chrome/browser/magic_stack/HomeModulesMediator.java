@@ -18,6 +18,7 @@ import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.segmentation_platform.client_util.HomeModulesRankingHelper;
 import org.chromium.components.segmentation_platform.InputContext;
 import org.chromium.components.segmentation_platform.PredictionOptions;
+import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.ui.modelutil.MVCListAdapter;
 import org.chromium.ui.modelutil.MVCListAdapter.ModelList;
 import org.chromium.ui.modelutil.PropertyModel;
@@ -28,7 +29,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 
 /** The mediator which implements the logic to add, update and remove modules. */
 @NullMarked
@@ -37,9 +37,6 @@ public class HomeModulesMediator {
 
     /** Time to wait before rejecting any module response in milliseconds. */
     public static final long MODULE_FETCHING_TIMEOUT_MS = 5000L;
-
-    // Freshness score was logged older than 24h are considered stale, and rejected.
-    static final long FRESHNESS_THRESHOLD_MS = TimeUnit.HOURS.toMillis(24);
 
     private final Profile mProfile;
     private final ModelList mModel;
@@ -155,6 +152,14 @@ public class HomeModulesMediator {
                     if (mHomeModulesConfigManager == null) {
                         return;
                     }
+
+                    // The NTPCardsVisible policy may disable the cards while the ranking is
+                    // fetched.
+                    if (HomeModulesUtils.areCardsDisabledByPolicy(UserPrefs.get(mProfile))) {
+                        onHomeModulesChangedCallback.run();
+                        return;
+                    }
+
                     mLatestOrderedLabels = orderedLabels;
                     long durationMs = SystemClock.elapsedRealtime() - segmentationServiceCallTimeMs;
                     List<Integer> modulesToShow =

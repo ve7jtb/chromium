@@ -32,6 +32,7 @@
 #include "third_party/blink/renderer/core/loader/ping_loader.h"
 
 #include "base/feature_list.h"
+#include "services/network/public/mojom/referrer_policy.mojom-blink.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/mojom/fetch/fetch_api_request.mojom-blink.h"
 #include "third_party/blink/public/platform/web_url_request.h"
@@ -56,6 +57,8 @@
 #include "third_party/blink/renderer/platform/loader/fetch/resource_request.h"
 #include "third_party/blink/renderer/platform/network/encoded_form_data.h"
 #include "third_party/blink/renderer/platform/network/parsed_content_type.h"
+#include "third_party/blink/renderer/platform/weborigin/kurl.h"
+#include "third_party/blink/renderer/platform/weborigin/referrer.h"
 #include "third_party/blink/renderer/platform/weborigin/security_origin.h"
 #include "third_party/blink/renderer/platform/weborigin/security_policy.h"
 #include "third_party/blink/renderer/platform/wtf/functional.h"
@@ -123,15 +126,20 @@ void PingLoader::SendLinkAuditPing(LocalFrame* frame,
   request.SetHttpBody(EncodedFormData::Create(base::span_from_cstring("PING")));
   request.SetHttpHeaderField(http_names::kCacheControl,
                              AtomicString("max-age=0"));
-  request.SetHttpHeaderField(http_names::kPingTo,
-                             AtomicString(destination_url.GetString()));
-  scoped_refptr<const SecurityOrigin> ping_origin =
-      SecurityOrigin::Create(ping_url);
-  if (ProtocolIs(frame->DomWindow()->Url().GetString(), "http") ||
-      frame->DomWindow()->GetSecurityOrigin()->CanAccess(ping_origin.get())) {
-    request.SetHttpHeaderField(
-        http_names::kPingFrom,
-        AtomicString(frame->DomWindow()->Url().GetString()));
+  request.SetHttpHeaderField(
+      http_names::kPingTo,
+      AtomicString(destination_url.StrippedForUseAsHref()));
+  LocalDOMWindow* window = frame->DomWindow();
+  const KURL& document_url = window->Url();
+  const SecurityOrigin* security_origin = window->GetSecurityOrigin();
+  if (!security_origin->IsOpaque() &&
+      (document_url.ProtocolIs("http") ||
+       security_origin->IsSameOriginWith(
+           SecurityOrigin::Create(ping_url).get()))) {
+    KURL ping_from = document_url;
+    ping_from.RemoveFragmentIdentifier();
+    request.SetHttpHeaderField(http_names::kPingFrom,
+                               AtomicString(ping_from.StrippedForUseAsHref()));
   }
 
   request.SetKeepalive(true);
@@ -166,9 +174,12 @@ void PingLoader::SendViolationReport(ExecutionContext* execution_context,
 
   // For frame-ancestors violations, execution_context->GetSecurityOrigin() is
   // the origin of the embedding frame, while violations should be sent by the
-  // (blocked) embedded frame.
+  // (blocked) embedded frame. Avoid leaking the embedding frame's origin or
+  // URL via Origin / Referer headers.
   if (is_frame_ancestors_violation) {
     request.SetRequestorOrigin(SecurityOrigin::CreateUniqueOpaque());
+    request.SetReferrerString(Referrer::NoReferrer());
+    request.SetReferrerPolicy(network::mojom::ReferrerPolicy::kNever);
   } else {
     request.SetRequestorOrigin(execution_context->GetSecurityOrigin());
   }

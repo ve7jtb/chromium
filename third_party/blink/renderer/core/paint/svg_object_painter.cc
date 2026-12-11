@@ -20,8 +20,7 @@ bool ApplyPaintResource(
     const AffineTransform* additional_paint_server_transform,
     cc::PaintFlags& flags,
     PaintFlags paint_flags) {
-  SVGElementResourceClient* client =
-      SVGResources::GetClient(context_paint.object);
+  auto* client = SVGElementResourceClient::From(context_paint.object);
   if (!client) {
     return false;
   }
@@ -32,14 +31,14 @@ bool ApplyPaintResource(
   }
 
   if (paint_flags & PaintFlag::kReadBackAllowedRendering &&
-      !uri_resource->GetElement()->IsInCanvasSubtree()) {
+      !uri_resource->IsInCanvasSubtree()) {
     return false;
   }
 
   AutoDarkMode auto_dark_mode(PaintAutoDarkMode(
       context_paint.object.Style(), DarkModeFilter::ElementRole::kSVG));
   if (!uri_resource->ApplyShader(
-          *client, SVGResources::ReferenceBoxForEffects(context_paint.object),
+          *client, svg_resources::ReferenceBoxForEffects(context_paint.object),
           additional_paint_server_transform, auto_dark_mode, flags,
           paint_flags)) {
     return false;

@@ -24,6 +24,7 @@
 #include "base/functional/bind.h"
 #include "base/lazy_instance.h"
 #include "base/memory/ptr_util.h"
+#include "base/memory/ref_counted_memory.h"
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/field_trial_params.h"
 #include "base/notreached.h"
@@ -309,17 +310,20 @@ bool BrowserContext::IsPrefetchDuplicate(
   return prefetch_service->IsPrefetchDuplicate(url, no_vary_search_hint);
 }
 
-void BrowserContext::CreateMemoryBackedBlob(base::span<const uint8_t> data,
-                                            const std::string& content_type,
-                                            BlobCallback callback) {
+void BrowserContext::CreateMemoryBackedBlob(
+    scoped_refptr<base::RefCountedMemory> data,
+    const std::string& content_type,
+    BlobCallback callback) {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M159);
+  CHECK(data);
 
   ChromeBlobStorageContext* blob_context =
       ChromeBlobStorageContext::GetFor(this);
   GetIOThreadTaskRunner({})->PostTaskAndReplyWithResult(
       FROM_HERE,
       base::BindOnce(&ChromeBlobStorageContext::CreateMemoryBackedBlob,
-                     base::WrapRefCounted(blob_context), data, content_type),
+                     base::WrapRefCounted(blob_context), std::move(data),
+                     content_type),
       std::move(callback));
 }
 
@@ -346,12 +350,6 @@ BrowserContext::BlobContextGetter BrowserContext::GetBlobStorageContext() {
       ChromeBlobStorageContext::GetFor(this);
   return base::BindRepeating(&BlobStorageContextGetterForBrowser,
                              chrome_blob_context);
-}
-
-mojo::PendingRemote<blink::mojom::Blob> BrowserContext::GetBlobRemote(
-    const std::string& uuid) {
-  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M159);
-  return ChromeBlobStorageContext::GetBlobRemote(this, uuid);
 }
 
 void BrowserContext::DeliverPushMessage(
@@ -517,7 +515,7 @@ BrowserContext::CreateVideoDecodePerfHistory() {
   // Off-the-record contexts keep their statistics in memory, independent of
   // any other context's history.
   if (IsOffTheRecord() || use_in_memory_db) {
-    stats_db = std::make_unique<media::InMemoryVideoDecodeStatsDBImpl>(nullptr);
+    stats_db = std::make_unique<media::InMemoryVideoDecodeStatsDBImpl>();
   } else {
     auto* db_provider =
         GetDefaultStoragePartition()->GetProtoDatabaseProvider();

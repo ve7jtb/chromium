@@ -19,12 +19,6 @@ namespace performance_manager::features {
 
 #if !BUILDFLAG(IS_ANDROID)
 
-#if BUILDFLAG(IS_LINUX)
-#define URGENT_DISCARDING_FROM_PERFORMANCE_MANAGER() false
-#else
-#define URGENT_DISCARDING_FROM_PERFORMANCE_MANAGER() true
-#endif
-
 // When enabled removes the rate limit on reporting tab processes to resourced.
 #if BUILDFLAG(IS_CHROMEOS)
 BASE_DECLARE_FEATURE(kUnthrottledTabProcessReporting);
@@ -134,11 +128,11 @@ extern const base::FeatureParam<bool> kRenderedOutOfViewIsNotVisible;
 
 extern const base::FeatureParam<bool> kRendererHighInitialPriority;
 
-// When true, audible frames vote for kUserVisible process priority instead
+// When enabled, audible frames vote for kUserVisible process priority instead
 // of kUserBlocking. Unless UserVisibleProcessPriority is enabled, kUserVisible
 // is mapped to kUserBlocking at the OS level, so this only affects
 // renderer-side consumers of the process priority (e.g. isolate priority).
-extern const base::FeatureParam<bool> kAudibleFrameUserVisiblePriority;
+BASE_DECLARE_FEATURE(kAudibleFrameUserVisiblePriority);
 
 // When enabled, a subframe is not visible if its parent frame is not visible.
 // This covers frames whose viewport intersection is never reported, e.g. frames

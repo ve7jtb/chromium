@@ -15,7 +15,6 @@ import androidx.annotation.ColorInt;
 
 import org.chromium.base.Callback;
 import org.chromium.base.MathUtils;
-import org.chromium.base.Token;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
@@ -27,6 +26,7 @@ import org.chromium.components.collaboration.CollaborationService;
 import org.chromium.components.data_sharing.DataSharingService;
 import org.chromium.components.tab_groups.TabGroupColorId;
 import org.chromium.components.tab_groups.TabGroupColorPickerUtils;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.ui.base.LocalizationUtils;
 import org.chromium.ui.resources.dynamics.ViewResourceAdapter;
 
@@ -45,7 +45,7 @@ public class StripLayoutGroupTitle extends StripLayoutView {
          *
          * @param groupId The ID of this group indicator.
          */
-        void releaseResourcesForGroupTitle(Token groupId);
+        void releaseResourcesForGroupTitle(TabGroupId groupId);
 
         /**
          * Rebuilds the resources associated with this group indicator.
@@ -101,13 +101,14 @@ public class StripLayoutGroupTitle extends StripLayoutView {
     public static final float REORDER_BACKGROUND_CORNER_RADIUS = 12.f;
 
     public static final int TOTAL_MARGIN_HEIGHT = MARGIN_TOP_DP + MARGIN_BOTTOM_DP;
+    private static final int UNINITIALIZED_COLOR_ID = Integer.MIN_VALUE;
 
     // External influences.
     private final StripLayoutGroupTitleDelegate mDelegate;
 
     // Tab group variables.
     // Tab group's Id this view refers to.
-    private final Token mTabGroupId; // Non-null because we assert in the constructor
+    private final TabGroupId mTabGroupId;
     private @Nullable String mTitle;
     @TabGroupColorId private int mColorId;
 
@@ -122,6 +123,12 @@ public class StripLayoutGroupTitle extends StripLayoutView {
     private float mAvatarWidthWithPadding;
     private final @ColorInt int mBubbleTint;
     private @Nullable TabBubbler mTabBubbler;
+
+    private int mCachedTintColorId = UNINITIALIZED_COLOR_ID;
+    private @ColorInt int mCachedTint;
+    private boolean mHasCachedReorderTint;
+    private boolean mCachedReorderTintNonDrag;
+    private @ColorInt int mCachedReorderBackgroundTint;
 
     /**
      * Create a {@link StripLayoutGroupTitle} that represents the TabGroup for the {@code
@@ -144,7 +151,7 @@ public class StripLayoutGroupTitle extends StripLayoutView {
             StripLayoutViewOnKeyboardFocusHandler keyboardFocusHandler,
             StripLayoutViewOnAccessibilityFocusHandler accessibilityFocusHandler,
             boolean incognito,
-            @Nullable Token tabGroupId) {
+            TabGroupId tabGroupId) {
         super(
                 incognito,
                 clickHandler,
@@ -226,10 +233,15 @@ public class StripLayoutGroupTitle extends StripLayoutView {
                 Math.round((getDrawY() + getHeight()) * dpToPx));
     }
 
-    /** Returns the tab group color id that represents the tab group title indicator background. */
-    public @TabGroupColorId int getTint() {
-        return TabGroupColorPickerUtils.getTabGroupColorPickerItemColor(
-                mContext, mColorId, isIncognito());
+    /** Returns the tint color that represents the tab group title indicator background. */
+    public @ColorInt int getTint() {
+        if (mCachedTintColorId != mColorId) {
+            mCachedTint =
+                    TabGroupColorPickerUtils.getTabGroupColorPickerItemColor(
+                            mContext, mColorId, isIncognito());
+            mCachedTintColorId = mColorId;
+        }
+        return mCachedTint;
     }
 
     /**
@@ -268,7 +280,7 @@ public class StripLayoutGroupTitle extends StripLayoutView {
     }
 
     /** Returns the group's tab group ID. */
-    public Token getTabGroupId() {
+    public TabGroupId getTabGroupId() {
         return mTabGroupId;
     }
 
@@ -307,9 +319,17 @@ public class StripLayoutGroupTitle extends StripLayoutView {
 
     /** Returns the {@link ColorInt} for the reorder background. */
     public @ColorInt int getReorderBackgroundTint() {
-        return getIsNonDragReordering()
-                ? TabUiThemeUtil.getTabStripBackgroundColor(mContext, isIncognito())
-                : TabUiThemeUtil.getReorderBackgroundColor(mContext, isIncognito());
+        boolean isNonDrag = getIsNonDragReordering();
+        if (!mHasCachedReorderTint || mCachedReorderTintNonDrag != isNonDrag) {
+            boolean isIncognito = isIncognito();
+            mCachedReorderBackgroundTint =
+                    isNonDrag
+                            ? TabUiThemeUtil.getTabStripBackgroundColor(mContext, isIncognito)
+                            : TabUiThemeUtil.getReorderBackgroundColor(mContext, isIncognito);
+            mCachedReorderTintNonDrag = isNonDrag;
+            mHasCachedReorderTint = true;
+        }
+        return mCachedReorderBackgroundTint;
     }
 
     /**
@@ -479,17 +499,5 @@ public class StripLayoutGroupTitle extends StripLayoutView {
     /** Returns the avatar face pile resource displayed on the tab group title for shared group. */
     public @Nullable ViewResourceAdapter getAvatarResourceForTesting() {
         return mAvatarResource;
-    }
-
-    /**
-     * {@return The keyboard focus ring's offset (how far it is outside the group indicator) in px}
-     */
-    public int getKeyboardFocusRingOffset() {
-        return TabUiThemeUtil.getFocusRingOffset(mContext);
-    }
-
-    /** {@return The width of the keyboard focus ring stroke in px} */
-    public int getKeyboardFocusRingWidth() {
-        return TabUiThemeUtil.getLineWidth(mContext);
     }
 }

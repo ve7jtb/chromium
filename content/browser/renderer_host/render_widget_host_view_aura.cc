@@ -31,6 +31,7 @@
 #include "cc/trees/layer_tree_settings.h"
 #include "components/input/cursor_manager.h"
 #include "components/input/events_helper.h"
+#include "components/input/features.h"
 #include "components/input/render_widget_host_input_event_router.h"
 #include "components/input/render_widget_host_view_input.h"
 #include "components/viz/common/features.h"
@@ -72,6 +73,7 @@
 #include "ui/aura/client/aura_constants.h"
 #include "ui/aura/client/cursor_client.h"
 #include "ui/aura/client/cursor_client_observer.h"
+#include "ui/aura/client/drag_drop_client.h"
 #include "ui/aura/client/focus_client.h"
 #include "ui/aura/client/screen_position_client.h"
 #include "ui/aura/client/transient_window_client.h"
@@ -110,6 +112,7 @@
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/color_palette.h"
 #include "ui/gfx/geometry/dip_util.h"
+#include "ui/gfx/geometry/point_conversions.h"
 #include "ui/gfx/geometry/rect_conversions.h"
 #include "ui/gfx/geometry/size_conversions.h"
 #include "ui/gfx/geometry/skia_conversions.h"
@@ -253,7 +256,9 @@ void WriteSelectionClipboard(TextInputManager* text_input_manager,
   }
   const TextInputManager::TextSelection* selection =
       text_input_manager->GetTextSelection(view);
-  if (selection && selection->selected_text().length()) {
+  // Don't publish the text of a password-like selection.
+  if (selection && !selection->is_masked() &&
+      selection->selected_text().length()) {
     ui::ScopedClipboardWriter clipboard_writer(ui::ClipboardBuffer::kSelection);
     clipboard_writer.WriteText(selection->selected_text());
   }
@@ -307,6 +312,18 @@ void RenderWidgetHostViewAura::ApplyEventObserverForPopupExit(
 
   // |target| may be null.
   aura::Window* target = static_cast<aura::Window*>(event.target());
+  if (window_ && target == window_ && window_->HasCapture()) {
+    // While the popup holds capture (see `NeedsMouseCapture()`), every press
+    // targets `window_` wherever it happens, so use the location instead.
+    // `aura::Env`'s event observers get the root location converted to screen
+    // coordinates. Closing here doesn't depend on the renderer asking to close
+    // the popup.
+    if (!window_->GetBoundsInScreen().Contains(
+            gfx::ToFlooredPoint(event.root_location_f()))) {
+      Shutdown();
+    }
+    return;
+  }
   if (target != window_ &&
       (!popup_parent_host_view_ ||
        target != popup_parent_host_view_->window_)) {
@@ -318,7 +335,11 @@ void RenderWidgetHostViewAura::ApplyEventObserverForPopupExit(
     if (popup_parent_host_view_ && popup_parent_host_view_->host()) {
       popup_parent_host_view_->event_handler()
           ->set_focus_on_mouse_down_or_key_event(true);
+      auto weak_this = weak_ptr_factory_.GetWeakPtr();
       popup_parent_host_view_->host()->Blur();
+      if (!weak_this) {
+        return;
+      }
     }
     // Note: popup_parent_host_view_ may be NULL if the parent view was
     // destroyed.
@@ -857,7 +878,11 @@ void RenderWidgetHostViewAura::HideImpl() {
         visibility_ == Visibility::OCCLUDED);
 
   if (!host()->IsHidden()) {
+    auto weak_this = weak_ptr_factory_.GetWeakPtr();
     host()->WasHidden();
+    if (!weak_this) {
+      return;
+    }
     aura::WindowTreeHost* host = window_->GetHost();
       aura::Window* parent = window_->parent();
       aura::Window::OcclusionState parent_occl_state =
@@ -881,8 +906,6 @@ void RenderWidgetHostViewAura::HideImpl() {
         // global hidden window on the same lines as Windowed plugin windows.
         // This synchronously dispatches window messages and could potentially
         // delete `this`.
-        base::WeakPtr<RenderWidgetHostViewAura> weak_this(
-            weak_ptr_factory_.GetWeakPtr());
         legacy_render_widget_host_HWND_->UpdateParent(ui::GetHiddenWindow());
         if (!weak_this) {
           return;
@@ -944,6 +967,10 @@ bool RenderWidgetHostViewAura::ShouldSkipCursorUpdate() const {
   CHECK(root_window);
   display::Screen* screen = display::Screen::Get();
   CHECK(screen);
+
+  if (HasNonDragMouseCapture()) {
+    return false;
+  }
 
 #if !BUILDFLAG(IS_CHROMEOS)
   // Ignore cursor update messages if the window under the cursor is neither us
@@ -1149,6 +1176,9 @@ void RenderWidgetHostViewAura::SetInsets(const gfx::Insets& insets) {
     }
     SynchronizeVisualProperties(cc::DeadlinePolicy::UseDefaultDeadline(),
                                 window_->GetLocalSurfaceId());
+    if (cursor_manager_) {
+      cursor_manager_->RefreshCursor();
+    }
   }
 }
 
@@ -1182,6 +1212,19 @@ void RenderWidgetHostViewAura::DisplayCursor(const ui::Cursor& cursor) {
 
 input::CursorManager* RenderWidgetHostViewAura::GetCursorManager() {
   return cursor_manager_.get();
+}
+
+std::optional<int> RenderWidgetHostViewAura::GetCustomCursorSizeInDip() const {
+  if (!window_ || destroy_pending()) {
+    return std::nullopt;
+  }
+  aura::Window* root_window = window_->GetRootWindow();
+  if (!root_window) {
+    return std::nullopt;
+  }
+  aura::client::CursorClient* cursor_client =
+      aura::client::GetCursorClient(root_window);
+  return cursor_client ? cursor_client->GetCustomCursorSize() : std::nullopt;
 }
 
 void RenderWidgetHostViewAura::SetIsLoading(bool is_loading) {
@@ -1248,6 +1291,7 @@ void RenderWidgetHostViewAura::DestroyImpl() {
 
 void RenderWidgetHostViewAura::OnDestroyOrDefer() {
   weak_ptr_factory_.InvalidateWeakPtrs();
+  overscroll_controller_.reset();
   if (text_input_manager_) {
     text_input_manager_->RemoveObserver(this);
   }
@@ -1513,10 +1557,12 @@ gfx::Rect RenderWidgetHostViewAura::GetBoundsInScreenWithoutTransform() {
 void RenderWidgetHostViewAura::WheelEventAck(
     const blink::WebMouseWheelEvent& event,
     blink::mojom::InputEventResultState ack_result) {
-  if (overscroll_controller_) {
-    overscroll_controller_->ReceivedEventACK(
-        event, (blink::mojom::InputEventResultState::kConsumed == ack_result));
+  if (destroy_pending() || !overscroll_controller_) {
+    return;
   }
+  ScopedInputDispatchPin pin(this);
+  overscroll_controller_->ReceivedEventACK(
+      event, (blink::mojom::InputEventResultState::kConsumed == ack_result));
 }
 
 void RenderWidgetHostViewAura::DidOverscroll(
@@ -1531,18 +1577,28 @@ void RenderWidgetHostViewAura::GestureEventAck(
     blink::mojom::InputEventResultState ack_result) {
   TRACE_EVENT1("input", "RenderWidgetHostViewAura::GestureEventAck", "type",
                blink::WebInputEvent::GetName(event.GetType()));
+  if (destroy_pending()) {
+    return;
+  }
+  ScopedInputDispatchPin pin(this);
   const blink::WebInputEvent::Type event_type = event.GetType();
   if (event_type == blink::WebGestureEvent::Type::kGestureScrollBegin ||
       event_type == blink::WebGestureEvent::Type::kGestureScrollEnd) {
     if (host()->delegate()) {
       host()->delegate()->SetTopControlsGestureScrollInProgress(
           event_type == blink::WebGestureEvent::Type::kGestureScrollBegin);
+      if (destroy_pending()) {
+        return;
+      }
     }
   }
 
   if (overscroll_controller_) {
     overscroll_controller_->ReceivedEventACK(
         event, (blink::mojom::InputEventResultState::kConsumed == ack_result));
+    if (destroy_pending()) {
+      return;
+    }
     // Terminate an active fling when the ACK for a GSU generated from the fling
     // progress (GSU with inertial state) is consumed and the overscrolling mode
     // is not |OVERSCROLL_NONE|. The early fling termination generates a GSE
@@ -1553,16 +1609,26 @@ void RenderWidgetHostViewAura::GestureEventAck(
     if (event_type == blink::WebInputEvent::Type::kGestureScrollUpdate &&
         event.data.scroll_update.inertial_phase ==
             blink::WebGestureEvent::InertialPhaseState::kMomentum &&
+        overscroll_controller_ &&
         overscroll_controller_->overscroll_mode() != OVERSCROLL_NONE) {
       StopFling();
+      if (destroy_pending()) {
+        return;
+      }
     }
   }
 
   // Stop flinging if a GSU event with momentum phase is sent to the renderer
   // but not consumed.
   StopFlingingIfNecessary(event, ack_result);
+  if (destroy_pending()) {
+    return;
+  }
 
   event_handler_->GestureEventAck(event, ack_result);
+  if (destroy_pending()) {
+    return;
+  }
 
   ForwardTouchpadZoomEventIfNecessary(event, ack_result);
 }
@@ -1646,6 +1712,10 @@ RenderWidgetHostViewAura::CreateSyntheticGestureTarget() {
 
 blink::mojom::InputEventResultState RenderWidgetHostViewAura::FilterInputEvent(
     const blink::WebInputEvent& input_event) {
+  if (destroy_pending()) {
+    return blink::mojom::InputEventResultState::kNotConsumed;
+  }
+  ScopedInputDispatchPin pin(this);
   bool consumed = false;
   if (input_event.GetType() == WebInputEvent::Type::kGestureFlingStart) {
     const WebGestureEvent& gesture_event =
@@ -1659,8 +1729,14 @@ blink::mojom::InputEventResultState RenderWidgetHostViewAura::FilterInputEvent(
     }
   }
 
-  if (overscroll_controller_)
+  if (overscroll_controller_) {
     consumed |= overscroll_controller_->WillHandleEvent(input_event);
+    // `WillHandleEvent()` can notify the overscroll delegate, which may start
+    // tearing down this view. Match the early return above in that case.
+    if (destroy_pending()) {
+      return blink::mojom::InputEventResultState::kNotConsumed;
+    }
+  }
 
   // Touch events should always propagate to the renderer.
   if (WebTouchEvent::IsTouchEventType(input_event.GetType()))
@@ -1870,8 +1946,19 @@ void RenderWidgetHostViewAura::InsertImage(const GURL& src) {
 }
 
 ui::TextInputType RenderWidgetHostViewAura::GetTextInputType() const {
-  if (text_input_manager_ && text_input_manager_->GetTextInputState())
-    return text_input_manager_->GetTextInputState()->type;
+  if (text_input_manager_ && text_input_manager_->GetTextInputState()) {
+    ui::TextInputType type = text_input_manager_->GetTextInputState()->type;
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_CHROMEOS)
+    // Windows IMEs (IMM/TSF) and InputMethodAsh only disable themselves for
+    // NONE/PASSWORD, so an active IME swallows the digit keys a date/time
+    // sub-field consumes itself (crbug.com/592258123). TextInputState keeps
+    // the real type.
+    if (type == ui::TEXT_INPUT_TYPE_DATE_TIME_FIELD) {
+      return ui::TEXT_INPUT_TYPE_NONE;
+    }
+#endif
+    return type;
+  }
   return ui::TEXT_INPUT_TYPE_NONE;
 }
 
@@ -2575,11 +2662,20 @@ void RenderWidgetHostViewAura::OnBoundsChanged(const gfx::Rect& old_bounds,
     GetInputMethod()->OnCaretBoundsChanged(this);
     UpdateInsetsWithVirtualKeyboardEnabled();
   }
+  if (cursor_manager_ && old_bounds.size() != new_bounds.size()) {
+    cursor_manager_->RefreshCursor();
+  }
 }
 
 gfx::NativeCursor RenderWidgetHostViewAura::GetCursor(const gfx::Point& point) {
+  if (!window_ || destroy_pending()) {
+    return gfx::NativeCursor();
+  }
   if (IsPointerLocked()) {
     return ui::mojom::CursorType::kNone;
+  }
+  if (cursor_manager_ && !cursor_manager_->HasViewUnderCursorOverride()) {
+    cursor_manager_->UpdateCursorPosition(gfx::PointF(point));
   }
   return current_cursor_.GetNativeCursor();
 }
@@ -2634,6 +2730,9 @@ void RenderWidgetHostViewAura::OnDeviceScaleFactorChanged(
 
 void RenderWidgetHostViewAura::OnWindowDestroying(aura::Window* window) {
   event_handler_->set_window(nullptr);
+  if (cursor_manager_) {
+    cursor_manager_->ViewBeingDestroyed(this);
+  }
 
   // Make sure that the input method no longer references to this object before
   // this object is removed from the root window (i.e. this object loses access
@@ -3141,6 +3240,13 @@ void RenderWidgetHostViewAura::OnCursorVisibilityChanged(bool is_visible) {
   NotifyRendererOfCursorVisibilityState(is_visible);
 }
 
+void RenderWidgetHostViewAura::OnCustomCursorSizeChanged(
+    std::optional<int> custom_cursor_size) {
+  if (cursor_manager_) {
+    cursor_manager_->RefreshCursor();
+  }
+}
+
 void RenderWidgetHostViewAura::OnSystemCursorSizeChanged(
     const gfx::Size& system_cursor_size) {
   UpdateSystemCursorSize(system_cursor_size);
@@ -3151,6 +3257,12 @@ void RenderWidgetHostViewAura::OnSystemCursorSizeChanged(
 
 void RenderWidgetHostViewAura::OnWindowFocused(aura::Window* gained_focus,
                                                aura::Window* lost_focus) {
+  if (destroy_pending()) {
+    return;
+  }
+
+  auto weak_this = weak_ptr_factory_.GetWeakPtr();
+
   if (window_ == gained_focus) {
     // We need to honor input bypass if the associated tab does not want input.
     // This gives the current focused window a chance to be the text input
@@ -3160,14 +3272,19 @@ void RenderWidgetHostViewAura::OnWindowFocused(aura::Window* gained_focus,
     }
 
     host()->GotFocus();
+    if (!weak_this) {
+      return;
+    }
     UpdateActiveState(true);
+    if (!weak_this) {
+      return;
+    }
 
     ui::InputMethod* input_method = GetInputMethod();
     if (input_method) {
       // Ask the system-wide IME to send all TextInputClient messages to |this|
       // object.
       last_text_input_type_ = GetTextInputType();
-      auto weak_this = weak_ptr_factory_.GetWeakPtr();
       input_method->SetFocusedTextInputClient(this);
       if (!weak_this) {
         return;
@@ -3176,8 +3293,12 @@ void RenderWidgetHostViewAura::OnWindowFocused(aura::Window* gained_focus,
 
     ui::BrowserAccessibilityManager* manager =
         host()->GetRootBrowserAccessibilityManager();
-    if (manager)
+    if (manager) {
       manager->OnWindowFocused();
+      if (!weak_this) {
+        return;
+      }
+    }
 
 #if BUILDFLAG(IS_WIN)
     // When keyboard layout is updated while a window from a different thread
@@ -3193,9 +3314,14 @@ void RenderWidgetHostViewAura::OnWindowFocused(aura::Window* gained_focus,
   }
 
   UpdateActiveState(false);
+  if (!weak_this) {
+    return;
+  }
   host()->LostFocus();
+  if (!weak_this) {
+    return;
+  }
 
-  auto weak_this = weak_ptr_factory_.GetWeakPtr();
   DetachFromInputMethod(false);
   if (!weak_this) {
     return;
@@ -3206,14 +3332,25 @@ void RenderWidgetHostViewAura::OnWindowFocused(aura::Window* gained_focus,
   // that has just become focused? So far it doesn't appear to be a problem,
   // but we should keep an eye on it.
   selection_controller_->HideAndDisallowShowingAutomatically();
+  if (!weak_this) {
+    return;
+  }
 
-  if (overscroll_controller_)
+  if (overscroll_controller_) {
     overscroll_controller_->Cancel();
+    if (!weak_this) {
+      return;
+    }
+  }
 
   ui::BrowserAccessibilityManager* manager =
       host()->GetRootBrowserAccessibilityManager();
-  if (manager)
+  if (manager) {
     manager->OnWindowBlurred();
+    if (!weak_this) {
+      return;
+    }
+  }
 
   // Close the child popup window if we lose focus (e.g. due to a JS alert or
   // system modal dialog). This is particularly important if
@@ -3396,7 +3533,53 @@ aura::Window* RenderWidgetHostViewAura::GetUnboundedSurfaceNativeWindow()
   return surface ? surface->GetNativeWindow() : nullptr;
 }
 
+bool RenderWidgetHostViewAura::HasNonDragMouseCapture() const {
+  if (!window_) {
+    return false;
+  }
+  auto has_active_mouse_grab = [](aura::Window* target) {
+    if (!target) {
+      return false;
+    }
+    if (target->HasCapture()) {
+      return true;
+    }
+    aura::WindowTreeHost* host = target->GetHost();
+    return host && host->dispatcher() &&
+           host->dispatcher()->mouse_pressed_handler() == target;
+  };
+  aura::Window* surface_window = GetUnboundedSurfaceNativeWindow();
+  if (!has_active_mouse_grab(window_) &&
+      !has_active_mouse_grab(surface_window)) {
+    return false;
+  }
+  auto is_drag_drop_in_progress = [](aura::Window* root) {
+    if (!root) {
+      return false;
+    }
+    aura::client::DragDropClient* client =
+        aura::client::GetDragDropClient(root);
+    return client && client->IsDragDropInProgress();
+  };
+  aura::Window* root_window = window_->GetRootWindow();
+  if (!root_window || is_drag_drop_in_progress(root_window)) {
+    return false;
+  }
+  aura::Window* surface_root =
+      surface_window ? surface_window->GetRootWindow() : nullptr;
+  if (surface_root && surface_root != root_window &&
+      is_drag_drop_in_progress(surface_root)) {
+    return false;
+  }
+  return base::FeatureList::IsEnabled(
+      input::features::kCustomCursorViewportContainment);
+}
+
 bool RenderWidgetHostViewAura::IsPointerOverSelfOrUnboundedSurface() const {
+  if (HasNonDragMouseCapture()) {
+    return true;
+  }
+
   display::Screen* screen = display::Screen::Get();
   CHECK(screen);
   const gfx::Point cursor_screen_point = screen->GetCursorScreenPoint();
@@ -3432,7 +3615,8 @@ bool RenderWidgetHostViewAura::IsPointerOverSelfOrUnboundedSurface() const {
 }
 
 void RenderWidgetHostViewAura::UpdateCursorIfOverSelf() {
-  if (!host() || host()->GetProcess()->FastShutdownStarted()) {
+  if (!window_ || destroy_pending() || !host() ||
+      host()->GetProcess()->FastShutdownStarted()) {
     return;
   }
 
@@ -3637,10 +3821,11 @@ void RenderWidgetHostViewAura::NotifyRendererOfCursorVisibilityState(
 }
 
 void RenderWidgetHostViewAura::SetOverscrollControllerEnabled(bool enabled) {
-  if (!enabled)
+  if (!enabled) {
     overscroll_controller_.reset();
-  else if (!overscroll_controller_)
+  } else if (!overscroll_controller_ && !destroy_pending()) {
     overscroll_controller_ = std::make_unique<OverscrollController>();
+  }
 }
 
 void RenderWidgetHostViewAura::SetSelectionControllerClientForTest(

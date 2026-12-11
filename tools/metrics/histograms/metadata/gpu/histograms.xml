@@ -1052,46 +1052,6 @@ chromium-metrics-reviews@google.com.
   <summary>The display type used to ask for an EGLDisplay.</summary>
 </histogram>
 
-<histogram name="GPU.EnsureWorkVisibleDuration" units="microseconds"
-    expires_after="2025-11-16">
-  <owner>alemate@chromium.org</owner>
-  <owner>magchen@chromium.org</owner>
-  <owner>oshima@chromium.org</owner>
-  <summary>
-    Records the duration of EnsureWorkVisible GPU call. Since it's blocking UI
-    thread we want to measure it, and this histogram must be active as long as
-    this call is still blocking.
-
-    Warning: This metric may include reports from clients with low-resolution
-    clocks (i.e. on Windows, ref. |TimeTicks::IsHighResolution()|). Such reports
-    will cause this metric to have an abnormal distribution.
-
-    One some clients this metric will be logged only one time out of one
-    thousand to reduce the overhead of taking the metric.
-  </summary>
-</histogram>
-
-<histogram name="GPU.EnsureWorkVisibleDurationLowRes" units="ms"
-    expires_after="2025-11-16">
-  <owner>alemate@chromium.org</owner>
-  <owner>magchen@chromium.org</owner>
-  <owner>oshima@chromium.org</owner>
-  <summary>
-    Records the duration of EnsureWorkVisible GPU call. Since it's blocking UI
-    thread we want to measure it, and this histogram must be active as long as
-    this call is still blocking.
-
-    This is a sister histogram to GPU.EnsureWorkVisibleDuration. The former is
-    our target goal. However it's custom buckets do not have enough granularity
-    to measure improvement steps. This metric will instead cap at 5s, and allow
-    the buckets to give us better visibility into the 15ms-250ms interval
-    ranges. We will use this one until we improve the blocking call.
-
-    One some clients this metric will be logged only one time out of one
-    thousand to reduce the overhead of taking the metric.
-  </summary>
-</histogram>
-
 <histogram name="GPU.EstablishGpuChannel.Browser.{InitOrRegular}AsyncLatency"
     units="ms" expires_after="2027-04-24">
   <owner>rakina@chromium.org</owner>
@@ -1745,7 +1705,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="GPU.PersistentCache.{GpuPersistentCacheType}.Store"
-    units="microseconds" expires_after="2027-04-04">
+    units="microseconds" expires_after="2027-06-06">
   <owner>kylechar@chromium.org</owner>
   <owner>chrome-gpu-metric-alerts@chromium.org</owner>
   <owner>mdb.webgpu-dev-team@google.com</owner>
@@ -2260,7 +2220,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="GPU.{GraphiteDawnOrWebGPU}.Create{Module}Success"
-    enum="Boolean" expires_after="2027-04-04">
+    enum="Boolean" expires_after="2027-06-06">
   <owner>enga@chromium.org</owner>
   <owner>mdb.webgpu-dev-team@google.com</owner>
   <summary>
@@ -2272,7 +2232,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="GPU.{GraphiteDawnOrWebGPU}.Create{Module}US"
-    units="microseconds" expires_after="2027-04-04">
+    units="microseconds" expires_after="2027-06-06">
   <owner>enga@chromium.org</owner>
   <owner>mdb.webgpu-dev-team@google.com</owner>
   <summary>
@@ -2676,7 +2636,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Viz.DelegatedCompositing.Status" enum="DelegatedStatus"
-    expires_after="2027-04-07">
+    expires_after="2027-06-06">
   <owner>jonross@chromium.org</owner>
   <owner>chrome-gpu-metric-alerts@chromium.org</owner>
   <summary>
@@ -2944,14 +2904,14 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="Viz.FrameDeadlineDecider.SelectionReason2"
-    enum="FrameDeadlineDeciderSelectionReason" expires_after="2027-02-14">
+<histogram name="Viz.FrameDeadlineDecider.SelectionReason3"
+    enum="FrameDeadlineDeciderSelectionReason" expires_after="2027-11-01">
   <owner>kartarsingh@google.com</owner>
   <owner>woa-performance-team@google.com</owner>
   <summary>
     Records the reason why a specific frame deadline was selected by
-    viz::FrameDeadlineDecider. Recorded every time a frame is drawn and swapped
-    (subsampled at 1%).
+    viz::FrameDeadlineDecider, including low-latency deadline selections.
+    Recorded every time a frame is drawn and swapped (subsampled at 1%).
   </summary>
 </histogram>
 
@@ -3063,6 +3023,18 @@ chromium-metrics-reviews@google.com.
 
     Warning: this histogram was expired from 2023-07-15 to 2026-06-10; data may
     be missing.
+  </summary>
+</histogram>
+
+<histogram name="Viz.FrameSinkVideoCapturer.DamagedAreaPercentage" units="%"
+    expires_after="2027-12-01">
+  <owner>jophba@chromium.org</owner>
+  <owner>openscreen-eng@google.com</owner>
+  <summary>
+    Percentage of the captured content rectangle that was marked damaged when
+    issuing a CopyOutputRequest. Recorded in
+    FrameSinkVideoCapturerImpl::MaybeCaptureFrame() for every non-resurrected
+    capture with a non-empty content rectangle.
   </summary>
 </histogram>
 

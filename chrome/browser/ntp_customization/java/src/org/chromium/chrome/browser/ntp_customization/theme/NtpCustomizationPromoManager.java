@@ -19,6 +19,8 @@ import org.chromium.chrome.browser.ntp_customization.NtpCustomizationConfigManag
 import org.chromium.chrome.browser.ntp_customization.NtpCustomizationUtils;
 import org.chromium.chrome.browser.ntp_customization.NtpCustomizationUtils.NtpBackgroundType;
 import org.chromium.chrome.browser.ntp_customization.R;
+import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.ProfileKeyedMap;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.ui.messages.snackbar.Snackbar;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
@@ -50,11 +52,17 @@ public class NtpCustomizationPromoManager {
 
     private static final long COOL_DOWN_PERIOD_MS = Duration.ofDays(7).toMillis();
     private static final int DURATION_MS = 5000;
-    private static @SnackBarState int sState = SnackBarState.NOT_SET;
+    private static final ProfileKeyedMap<NtpCustomizationPromoManager> sProfileMap =
+            new ProfileKeyedMap<>(
+                    ProfileKeyedMap.ProfileSelection.REDIRECTED_TO_ORIGINAL,
+                    ProfileKeyedMap.noRequiredCleanupAction());
+
+    private final Profile mProfile;
+    private @SnackBarState int mState = SnackBarState.NOT_SET;
 
     // Caches the task Id of the window (activity) in which the theme tip bottom sheet was shown,
     // and the Snackbar should be shown in the same window.
-    private static int sTaskIdForRecreate;
+    private int mTaskIdForRecreate;
 
     private static boolean sEnableForTesting;
 
@@ -65,13 +73,25 @@ public class NtpCustomizationPromoManager {
     }
 
     /**
+     * Returns the {@link NtpCustomizationPromoManager} for {@code profile}. Off-the-record profiles
+     * share the instance of their original profile.
+     */
+    public static NtpCustomizationPromoManager getForProfile(Profile profile) {
+        return sProfileMap.getForProfile(profile, NtpCustomizationPromoManager::new);
+    }
+
+    private NtpCustomizationPromoManager(Profile profile) {
+        mProfile = profile;
+    }
+
+    /**
      * Returns whether to trigger the NTP theme tip bottom sheet showing.
      *
      * @param windowAndroid The instance of {@link WindowAndroid}
      * @param isLff Whether the current device is a large form factor (LFF) device.
      * @param ntpOpenedCount The number of times that a NTP has been opened.
      */
-    public static boolean canTriggerCustomizationBottomSheet(
+    public boolean canTriggerCustomizationBottomSheet(
             WindowAndroid windowAndroid, boolean isLff, int ntpOpenedCount) {
         CommandLine commandLine = CommandLine.getInstance();
         if (commandLine.hasSwitch(ChromeSwitches.DISABLE_NTP_THEME_PROMO_BOTTOM_SHEET_FOR_TESTING)
@@ -99,8 +119,7 @@ public class NtpCustomizationPromoManager {
 
         // Triggers the bottom sheet if this bottom sheet hasn't been shown before and this isn't
         // the first time that a NTP is open. The bottom sheet is shown once per lifetime.
-        if (ntpOpenedCount <= 1
-                || NtpCustomizationUtils.isThemeTipBottomSheetShownFromSharedPreference()) {
+        if (ntpOpenedCount <= 1 || NtpCustomizationUtils.isThemeTipBottomSheetShown(mProfile)) {
             return false;
         }
 
@@ -120,8 +139,7 @@ public class NtpCustomizationPromoManager {
      * @param windowAndroid The instance of {@link WindowAndroid}
      * @param isLff Whether the current device is a large form factor (LFF) device.
      */
-    public static boolean canShowCustomizationIph(
-            Tab tab, WindowAndroid windowAndroid, boolean isLff) {
+    public boolean canShowCustomizationIph(Tab tab, WindowAndroid windowAndroid, boolean isLff) {
         if (!NtpCustomizationUtils.isNtpThemeEditableByUser(windowAndroid, isLff)) {
             return false;
         }
@@ -133,12 +151,11 @@ public class NtpCustomizationPromoManager {
         }
 
         // The IPH follows up on the theme tip bottom sheet and shares its cool down period.
-        if (!NtpCustomizationUtils.isThemeTipBottomSheetShownFromSharedPreference()) {
+        if (!NtpCustomizationUtils.isThemeTipBottomSheetShown(mProfile)) {
             return false;
         }
 
-        long timestamp =
-                NtpCustomizationUtils.getThemeTipBottomSheetShownTimestampFromSharedPreference();
+        long timestamp = NtpCustomizationUtils.getThemeTipBottomSheetShownTimestamp(mProfile);
         if (timestamp > 0 && TimeUtils.currentTimeMillis() - timestamp < COOL_DOWN_PERIOD_MS) {
             return false;
         }
@@ -164,9 +181,9 @@ public class NtpCustomizationPromoManager {
      * @param snackbarManager The {@link SnackbarManager} to display the snackbar.
      * @param taskId The taskId of the current activity.
      */
-    public static void maybeShowHomepageCustomizationSnackbarOnRecreate(
+    public void maybeShowHomepageCustomizationSnackbarOnRecreate(
             Context context, SnackbarManager snackbarManager, int taskId) {
-        if (sState != SnackBarState.PENDING_ON_RECREATE || sTaskIdForRecreate != taskId) {
+        if (mState != SnackBarState.PENDING_ON_RECREATE || mTaskIdForRecreate != taskId) {
             return;
         }
 
@@ -180,16 +197,16 @@ public class NtpCustomizationPromoManager {
      * @param context The application context.
      * @param snackbarManager The {@link SnackbarManager} to display the snackbar.
      */
-    public static void maybeShowHomepageCustomizationSnackbarOnDismiss(
+    public void maybeShowHomepageCustomizationSnackbarOnDismiss(
             Context context, SnackbarManager snackbarManager) {
-        if (sState != SnackBarState.PROMO_OPEN) return;
+        if (mState != SnackBarState.PROMO_OPEN) return;
 
         showSnackBar(context, snackbarManager);
     }
 
-    private static void showSnackBar(Context context, SnackbarManager snackbarManager) {
-        sState = SnackBarState.SHOWN;
-        NtpCustomizationUtils.setThemeSnackbarShownToSharedPreference(true);
+    private void showSnackBar(Context context, SnackbarManager snackbarManager) {
+        mState = SnackBarState.SHOWN;
+        NtpCustomizationUtils.setThemeSnackbarShown(mProfile, true);
         String messageText = context.getString(R.string.ntp_customization_theme_snackbar_text);
         Snackbar snackbar =
                 Snackbar.make(
@@ -209,51 +226,45 @@ public class NtpCustomizationPromoManager {
      * @param newState The new state of the Snakcbar.
      * @param taskId The taskId of the current activity which updates the Snackbar state.
      */
-    public static void maybeUpdateShowThemeTipSnackbarState(
-            @SnackBarState int newState, int taskId) {
+    public void maybeUpdateShowThemeTipSnackbarState(@SnackBarState int newState, int taskId) {
         boolean forceBottomSheetShow =
                 ChromeFeatureList.sNewTabPageCustomizationThemeDebugForceShowTipBottomSheet
                         .getValue();
-        if ((sState == SnackBarState.SHOWN
-                        || NtpCustomizationUtils.isThemeSnackbarShownFromSharedPreference())
+        if ((mState == SnackBarState.SHOWN || NtpCustomizationUtils.isThemeSnackbarShown(mProfile))
                 && !forceBottomSheetShow) {
             return;
         }
 
         if (newState == SnackBarState.PROMO_OPEN) {
-            if (sState == SnackBarState.NOT_SET || forceBottomSheetShow) {
-                sState = newState;
+            if (mState == SnackBarState.NOT_SET || forceBottomSheetShow) {
+                mState = newState;
             }
         } else if (newState == SnackBarState.PENDING_ON_RECREATE) {
-            if (sState == SnackBarState.PROMO_OPEN) {
-                sState = newState;
-                sTaskIdForRecreate = taskId;
+            if (mState == SnackBarState.PROMO_OPEN) {
+                mState = newState;
+                mTaskIdForRecreate = taskId;
             }
         }
     }
 
+    /** Drops all instances, so that the next {@link #getForProfile} starts from scratch. */
     public static void resetForTesting() {
-        sState = SnackBarState.NOT_SET;
-        sTaskIdForRecreate = 0;
+        sProfileMap.destroy();
     }
 
-    public static @SnackBarState int getStateForTesting() {
-        return sState;
+    public @SnackBarState int getStateForTesting() {
+        return mState;
     }
 
-    public static void setStateForTesting(@SnackBarState int state) {
-        @SnackBarState int oldValue = sState;
-        sState = state;
-        ResettersForTesting.register(() -> sState = oldValue);
+    public void setStateForTesting(@SnackBarState int state) {
+        mState = state;
     }
 
-    public static int getTaskIdForRecreateForTesting() {
-        return sTaskIdForRecreate;
+    public int getTaskIdForRecreateForTesting() {
+        return mTaskIdForRecreate;
     }
 
-    public static void setTaskIdForRecreateForTesting(int taskId) {
-        int oldValue = sTaskIdForRecreate;
-        sTaskIdForRecreate = taskId;
-        ResettersForTesting.register(() -> sTaskIdForRecreate = oldValue);
+    public void setTaskIdForRecreateForTesting(int taskId) {
+        mTaskIdForRecreate = taskId;
     }
 }

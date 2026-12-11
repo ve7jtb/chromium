@@ -111,6 +111,7 @@ class MockSessionControllerObserver : public SessionController::Observer {
               (override));
   MOCK_METHOD(void, OnMicMutedChanged, (bool), (override));
   MOCK_METHOD(void, OnSpeakerChanged, (Speaker), (override));
+  MOCK_METHOD(void, OnVoiceFocusChanged, (), (override));
   MOCK_METHOD(void, OnMicCaptureChanged, (bool), (override));
   MOCK_METHOD(void, OnSystemMicMuteChanged, (bool, bool), (override));
   MOCK_METHOD(void, OnSpeakerVolumeWarning, (SpeakerVolumeWarning), (override));
@@ -175,6 +176,7 @@ class TtcSessionControllerImplTest : public testing::Test {
   base::test::ScopedPowerMonitorTestSource power_monitor_source_;
   TestingProfile profile_;
   base::test::ScopedFeatureList scoped_feature_list_;
+  ScopedNullOutputVolumeMonitor null_volume_monitor_;
   raw_ptr<TtcKeyedService> service_ = nullptr;
   raw_ptr<MockConversation, DisableDanglingPtrDetection> mock_conversation_ =
       nullptr;
@@ -699,6 +701,23 @@ TEST_F(TtcSessionControllerImplTest, SpeakerChangesReachObservers) {
   controller.RemoveObserver(&observer);
 }
 
+TEST_F(TtcSessionControllerImplTest, VoiceFocusChangesReachObservers) {
+  SessionControllerImpl controller(*service_);
+  testing::NiceMock<MockSessionControllerObserver> observer;
+  controller.AddObserver(&observer);
+
+  EXPECT_CALL(observer, OnVoiceFocusChanged()).Times(1);
+  controller.OnVoiceFocusedContentsChanged(nullptr);
+  testing::Mock::VerifyAndClearExpectations(&observer);
+
+  // A finished session no longer follows the user's window.
+  controller.SetSessionLifecycle(SessionLifecycle::kFinished);
+  EXPECT_CALL(observer, OnVoiceFocusChanged()).Times(0);
+  controller.OnVoiceFocusedContentsChanged(nullptr);
+
+  controller.RemoveObserver(&observer);
+}
+
 TEST_F(TtcSessionControllerImplTest, FinishedSessionStopsReportingSpeaker) {
   SessionControllerImpl controller(*service_);
   testing::NiceMock<MockSessionControllerObserver> observer;
@@ -1013,9 +1032,7 @@ class TtcSessionControllerImplSpeakerVolumeTest
     const StateChangedCallback callback_;
   };
 
-  TtcSessionControllerImplSpeakerVolumeTest() {
-    feature_list_.InitAndEnableFeature(kTtcSpeakerVolumeWarning);
-  }
+  TtcSessionControllerImplSpeakerVolumeTest() = default;
 
  protected:
   std::unique_ptr<OutputVolumeMonitor> CreateMonitor(
@@ -1033,7 +1050,6 @@ class TtcSessionControllerImplSpeakerVolumeTest
     monitor_->SetState(state);
   }
 
-  base::test::ScopedFeatureList feature_list_;
   // What the monitor reports when a session creates it.
   std::optional<OutputVolumeState> initial_state_ = kAudible;
   // Whether the platform can read the volume, i.e. `Create()` returns one.
@@ -1121,7 +1137,6 @@ TEST_F(TtcSessionControllerImplSpeakerVolumeTest,
 
   EXPECT_CALL(observer, OnSpeakerVolumeWarning(SpeakerVolumeWarning::kLow));
   SetVolume({.muted = false, .level = 0.05f});
-  controller.OnModelAudioEnvelopeReady({});
 
   const std::vector<actor::ActorJournalRecorder::Entry> entries =
       recorder.GetEntries("TtcSpeakerVolumeWarning");
@@ -1211,6 +1226,25 @@ TEST_F(TtcSessionControllerImplTest,
         }));
     controller.SetSessionLifecycle(SessionLifecycle::kLive);
     EXPECT_EQ(factory_calls, 1);
+  }
+
+  // A language that the word detector does not support: no source is made,
+  // and nothing listens to the microphone.
+  {
+    TestingBrowserProcess::GetGlobal()->SetApplicationLocale("fr-FR");
+    base::ScopedClosureRunner restore_supported_locale(base::BindOnce([]() {
+      TestingBrowserProcess::GetGlobal()->SetApplicationLocale("en-US");
+    }));
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        actor::kActorGetPointerTool, {{"speech_capture", "true"}});
+    SessionControllerImpl controller(*service_);
+    EXPECT_TRUE(controller.pointer_snapshot_cache());
+    EXPECT_CALL(*mock_conversation_, SetAudioCaptureTap).Times(0);
+    raw_ptr<FakeSpeechSource> source = nullptr;
+    controller.SetSpeechSourceFactoryForTesting(make_factory(&source));
+    controller.SetSessionLifecycle(SessionLifecycle::kLive);
+    EXPECT_FALSE(source);
   }
 }
 

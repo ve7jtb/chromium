@@ -26,7 +26,9 @@ ts_library("build_ts") {
 
     "//chrome/browser/resources/about_sys:build_ts",
     "//chrome/browser/resources/access_code_cast:build_ts",
+    "//chrome/browser/resources/actor_internals/tasks_viewer:build_ts",
     "//chrome/browser/resources/actor_overlay:build_ts",
+    "//chrome/browser/resources/agent_permission_prompt:build_ts",
     "//chrome/browser/resources/agents_flyout:build_ts",
     "//chrome/browser/resources/app_home:build_ts",
     "//chrome/browser/resources/app_service_internals:build_ts",
@@ -107,7 +109,6 @@ ts_library("build_ts") {
     "//chrome/browser/resources/side_panel/comments:build_ts",
     "//chrome/browser/resources/side_panel/commerce:build_ts",
     "//chrome/browser/resources/side_panel/customize_chrome:build_ts",
-    "//chrome/browser/resources/side_panel/history:build_ts",
     "//chrome/browser/resources/side_panel/history_clusters:build_ts",
     "//chrome/browser/resources/side_panel/read_anything:build_ts",
     "//chrome/browser/resources/side_panel/reading_list:build_ts",
@@ -197,6 +198,11 @@ ts_library("build_ts") {
   ]
   tsconfig_base = "tsconfig_base.json"
   composite = true
+  metadata = {
+    webui_import_map_entries = [
+      "third_party/lit/v3_0/lit.rollup.js|//resources/lit/v3_0/lit.rollup.js",
+    ]
+  }
   in_files = [
     "cr_lit_element.ts",
     "deduping_mixin.ts",

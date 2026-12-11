@@ -43,12 +43,11 @@ import type {IframeElement} from './iframe.js';
 import type {LogoElement} from './logo.js';
 import {recordBoolean, recordDuration, recordEnumeration, recordLinearValue, recordSparseValueWithPersistentHash, recordVoiceAction, VoiceAction} from './metrics_utils.js';
 import {ParentTrustedDocumentProxy} from './modules/microsoft_auth_frame_connector.js';
-import type {PageCallbackRouter, PageHandlerInterface, Theme} from './new_tab_page.mojom-webui.js';
+import type {Doodle, PageCallbackRouter, PageHandlerInterface, Theme} from './new_tab_page.mojom-webui.js';
 import {browserProxyFactory as newTabPageProxyFactory, NtpBackgroundImageSource} from './new_tab_page.mojom-webui.js';
 import type {NtpComposeboxElement} from './ntp_composebox.js';
 import {BrowserPromoType, browserProxyFactory as ntpPromoProxyFactory, ShowNtpPromosResult} from './ntp_promo.mojom-webui.js';
 import type {NtpSearchboxElement} from './ntp_searchbox.js';
-import type {PresetItem} from './preset_chip/preset_chip.js';
 import {$$, ActionChipsRetrievalState} from './utils.js';
 import type {PageCallbackRouter as WidgetPlatformPageCallbackRouter, PageHandlerInterface as WidgetPlatformPageHandlerInterface, WidgetPlatformState} from './widget_platform.mojom-webui.js';
 import {browserProxyFactory as widgetPlatformProxyFactory} from './widget_platform.mojom-webui.js';
@@ -163,15 +162,6 @@ function recordShowBrowserPromosResult(result: ShowNtpPromosResult) {
 
 const PERMISSION_PROMPT_CSS_CLASS = 'permission-prompt-showing';
 
-// TODO(b/592712212): Replace with localized preset display names once preset
-// metadata is provided by the browser.
-function formatPresetLabel(presetId: string): string {
-  return presetId.split(/[_-]+/)
-      .filter(word => word.length > 0)
-      .map(word => word.charAt(0).toUpperCase() + word.slice(1))
-      .join(' ');
-}
-
 const AppElementBase = HelpBubbleMixinLit(I18nMixinLit(CrLitElement));
 
 export interface AppElement {
@@ -223,6 +213,7 @@ export class AppElement extends AppElementBase {
 
       oneGoogleBarIframePath_: {type: String},
       oneGoogleBarLoaded_: {type: Boolean},
+      doodle_: {type: Object},
       theme_: {type: Object},
       showCustomize_: {type: Boolean},
       showCustomizeChromeText_: {type: Boolean},
@@ -334,8 +325,7 @@ export class AppElement extends AppElementBase {
       },
 
       rhsWidth_: {type: Number},
-      activePresetId_: {type: String},
-      presets_: {type: Array},
+      browseWidgetsDismissed_: {type: Boolean},
       focusModeEnabled_: {type: Boolean, reflect: true},
 
       // =======================================================================
@@ -347,6 +337,8 @@ export class AppElement extends AppElementBase {
         type: Number,
         reflect: true,
       },
+      onboardingLoaded_: {type: Boolean},
+      onboardingShown_: {type: Boolean},
 
       energyEffectEnabled_: {type: Boolean, reflect: true},
       energyEffectAnimationEnabled_: {type: Boolean, reflect: true},
@@ -363,6 +355,7 @@ export class AppElement extends AppElementBase {
 
   protected accessor oneGoogleBarIframePath_: string|undefined;
   protected accessor oneGoogleBarLoaded_: boolean = false;
+  protected accessor doodle_: Doodle|null = null;
   protected accessor theme_: Theme|null = null;
   protected accessor showCustomize_: boolean = false;
   protected accessor showCustomizeChromeText_: boolean = false;
@@ -449,6 +442,8 @@ export class AppElement extends AppElementBase {
       loadTimeData.getBoolean('ntpNextFeaturesEnabled');
   protected readonly widgetPlatformEnabled_: boolean =
       loadTimeData.getBoolean('widgetPlatformEnabled');
+  protected readonly onboardingBannerEnabled_: boolean =
+      this.widgetPlatformEnabled_ && this.modulesEnabled_;
   protected accessor maxTilesInCollapsedState_: number =
       loadTimeData.getInteger('maxTilesInCollapsedState');
   protected accessor maxShortcutsInExpandedState_: number =
@@ -482,8 +477,8 @@ export class AppElement extends AppElementBase {
       loadTimeData.getBoolean('contextMenuAnimationLimitingEnabled');
   protected accessor searchboxCallbackRouter_: SearchboxPageCallbackRouter;
   protected accessor rhsWidth_: number|null = null;
-  protected accessor activePresetId_: string = '';
-  protected accessor presets_: PresetItem[] = [];
+  private accessor browseWidgetsDismissed_: boolean =
+      loadTimeData.getBoolean('browseWidgetsDismissed');
   protected accessor focusModeEnabled_: boolean = this.widgetPlatformEnabled_ &&
       loadTimeData.valueExists('focusModeEnabled') &&
       loadTimeData.getBoolean('focusModeEnabled');
@@ -492,6 +487,8 @@ export class AppElement extends AppElementBase {
   private accessor selectedCustomizeDialogPage_: string|null = null;
   private accessor modulesLoadedStatus_: ModuleLoadStatus =
       ModuleLoadStatus.MODULE_LOAD_IN_PROGRESS;
+  private accessor onboardingLoaded_: boolean = !this.onboardingBannerEnabled_;
+  private accessor onboardingShown_: boolean = false;
   private callbackRouter_: PageCallbackRouter;
   private pageHandler_: PageHandlerInterface;
   private customizeButtonsCallbackRouter_:
@@ -501,13 +498,13 @@ export class AppElement extends AppElementBase {
       WidgetPlatformPageCallbackRouter|null = null;
   private widgetPlatformHandler_: WidgetPlatformPageHandlerInterface|null =
       null;
-  private setWidgetPlatformStateListenerId_: number|null = null;
   private backgroundManager_: BackgroundManager;
   private connectMicrosoftAuthToParentDocumentListenerId_: number|null = null;
   private setThemeListenerId_: number|null = null;
   private setCustomizeChromeSidePanelVisibilityListener_: number|null = null;
   private setWallpaperSearchButtonVisibilityListener_: number|null = null;
   private footerVisibilityUpdatedListener_: number|null = null;
+  private setWidgetPlatformStateListenerId_: number|null = null;
   private setFocusModeEnabledListenerId_: number|null = null;
   private eventTracker_: EventTracker = new EventTracker();
   private shouldPrintPerformance_: boolean = false;
@@ -578,6 +575,8 @@ export class AppElement extends AppElementBase {
 
   override connectedCallback() {
     super.connectedCallback();
+    this.toggleAttribute(
+        'widget-platform-enabled', this.widgetPlatformEnabled_);
     if (!this.enableThreadsRail_) {
       realboxCanShowSecondarySideMediaQueryList.addEventListener(
           'change', this.onRealboxCanShowSecondarySideChanged_);
@@ -642,16 +641,14 @@ export class AppElement extends AppElementBase {
       const widgetPlatformProxy = widgetPlatformProxyFactory.getInstance();
       this.widgetPlatformCallbackRouter_ = widgetPlatformProxy.callbackRouter;
       this.widgetPlatformHandler_ = widgetPlatformProxy.handler;
+      // Initial state comes from loadTimeData; WidgetPlatformProxy fetches the
+      // initial snapshot so we avoid a duplicate updateWidgetPlatformState()
+      // call.
       this.setWidgetPlatformStateListenerId_ =
           this.widgetPlatformCallbackRouter_.setWidgetPlatformState.addListener(
               (state: WidgetPlatformState) => {
-                this.activePresetId_ = state.activePresetId ?? '';
-                this.presets_ = state.presets.map(id => ({
-                                                    id,
-                                                    label: formatPresetLabel(id),
-                                                  }));
+                this.browseWidgetsDismissed_ = state.browseWidgetsDismissed;
               });
-      this.widgetPlatformHandler_.updateWidgetPlatformState();
       this.setFocusModeEnabledListenerId_ =
           this.widgetPlatformCallbackRouter_.setFocusModeEnabled.addListener(
               enabled => {
@@ -729,9 +726,8 @@ export class AppElement extends AppElementBase {
     this.customizeButtonsCallbackRouter_.removeListener(
         this.setCustomizeChromeSidePanelVisibilityListener_!);
     this.callbackRouter_.removeListener(this.footerVisibilityUpdatedListener_!);
-    if (this.setWidgetPlatformStateListenerId_) {
-      assert(this.widgetPlatformCallbackRouter_);
-      this.widgetPlatformCallbackRouter_.removeListener(
+    if (this.setWidgetPlatformStateListenerId_ !== null) {
+      this.widgetPlatformCallbackRouter_?.removeListener(
           this.setWidgetPlatformStateListenerId_);
       this.setWidgetPlatformStateListenerId_ = null;
     }
@@ -774,13 +770,15 @@ export class AppElement extends AppElementBase {
     // showWallpaperSearchButton_, showBackgroundImage_
     this.showCustomizeChromeText_ = this.computeShowCustomizeChromeText_();
 
-    // focusModeEnabled_, modulesEnabled_, modulesShownToUser,
-    // modulesLoadedStatus_
+    // focusModeEnabled_, onboardingLoaded_, onboardingShown_,
+    // modulesEnabled_, modulesShownToUser, modulesLoadedStatus_
     this.showBrowserPromo_ = this.computeShowBrowserPromo_();
 
-    if ((changedPrivateProperties.has('modulesLoadedStatus_') &&
-         this.modulesLoadedStatus_ !==
-             ModuleLoadStatus.MODULE_LOAD_IN_PROGRESS)) {
+    if ((changedPrivateProperties.has('modulesLoadedStatus_') ||
+         changedPrivateProperties.has('onboardingLoaded_')) &&
+        this.modulesLoadedStatus_ !==
+            ModuleLoadStatus.MODULE_LOAD_IN_PROGRESS &&
+        this.onboardingLoaded_) {
       this.recordBrowserPromoMetrics_();
     }
 
@@ -1664,8 +1662,14 @@ export class AppElement extends AppElementBase {
         ModuleLoadStatus.MODULE_LOAD_NOT_ATTEMPTED;
   }
 
+  protected onOnboardingStateChanged_(e: CustomEvent<{shown: boolean}>) {
+    this.onboardingLoaded_ = true;
+    this.onboardingShown_ = e.detail.shown;
+  }
+
   private computeShowBrowserPromo_(): boolean {
-    if (this.focusModeEnabled_) {
+    if (this.focusModeEnabled_ || !this.onboardingLoaded_ ||
+        this.onboardingShown_) {
       return false;
     }
     return !this.modulesEnabled_ ||
@@ -1813,6 +1817,8 @@ export class AppElement extends AppElementBase {
           return;
         case $$(this, 'cr-most-visited'):
           recordClick(NtpElement.MOST_VISITED);
+          return;
+        case $$(this, '#browseWidgets'):
           return;
         case $$(this, '#modules'):
           recordClick(NtpElement.MODULE);
@@ -2028,9 +2034,34 @@ export class AppElement extends AppElementBase {
     });
   }
 
-  protected onPresetSelected_(e: CustomEvent<{presetId: string}>) {
-    this.widgetPlatformHandler_?.setActiveWidgetPreset(
-        e.detail.presetId, /*previewing=*/ false);
+  protected showBrowseWidgets_(): boolean {
+    return this.widgetPlatformEnabled_ && this.modulesEnabled_ &&
+        this.modulesLoadedStatus_ !==
+        ModuleLoadStatus.MODULE_LOAD_IN_PROGRESS &&
+        !this.focusModeEnabled_ && !this.browseWidgetsDismissed_;
+  }
+
+  protected showBrowseWidgetsHeading_(): boolean {
+    return !this.modulesShownToUser && !this.showIndividualPromos_() &&
+        this.onboardingLoaded_ && !this.onboardingShown_;
+  }
+
+  protected onBrowseWidgetsClick_() {
+    this.onCustomizeModule_();
+  }
+
+  protected onBrowseWidgetsDismissClick_() {
+    this.browseWidgetsDismissed_ = true;
+    this.widgetPlatformHandler_?.setBrowseWidgetsDismissed(true);
+    this.showUndoToast_(new CustomEvent('browse-widgets-dismissed', {
+      detail: {
+        message: this.i18n('browseWidgetsDismissedToast'),
+        undo: () => {
+          this.browseWidgetsDismissed_ = false;
+          this.widgetPlatformHandler_?.setBrowseWidgetsDismissed(false);
+        },
+      },
+    }));
   }
 
   protected async onFocusModeChanged_(e: CustomEvent<{focusMode: boolean}>) {
@@ -2053,9 +2084,10 @@ export class AppElement extends AppElementBase {
         Array
             .from(this.shadowRoot.querySelectorAll<HTMLElement>(
                 FOCUS_MODE_CONTENT_SELECTOR))
-            .filter(
-                el => !el.hidden &&
-                    getComputedStyle(el).transitionProperty !== 'none');
+            .filter(el => {
+              return !el.hidden &&
+                  getComputedStyle(el).transitionProperty !== 'none';
+            });
     for (const el of elements) {
       el.style.transition = 'none';
       el.style.translate = `0 -${scrollOffset}px`;
@@ -2073,6 +2105,10 @@ export class AppElement extends AppElementBase {
 
   private hasRealboxOverride(action?: FuseboxAction): boolean {
     return !!action && action?.searchboxOverride === SearchboxOverride.kRealbox;
+  }
+
+  protected onDoodleLoaded_(e: CustomEvent<Doodle|null>) {
+    this.doodle_ = e.detail;
   }
 }
 

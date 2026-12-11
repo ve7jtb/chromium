@@ -20,7 +20,6 @@
 #include "chrome/common/read_anything/read_anything.mojom-shared.h"
 #include "chrome/common/read_anything/read_anything_util.h"
 #include "chrome/renderer/accessibility/ax_tree_distiller.h"
-#include "chrome/renderer/accessibility/phrase_segmentation/dependency_parser_model.h"
 #include "chrome/renderer/accessibility/read_anything/read_aloud_app_model.h"
 #include "chrome/renderer/accessibility/read_anything/read_anything_test_utils.h"
 #include "chrome/test/base/chrome_render_view_test.h"
@@ -30,6 +29,7 @@
 #include "gin/dictionary.h"
 #include "services/metrics/public/cpp/ukm_source_id.h"
 #include "services/strings/grit/services_strings.h"
+#include "testing/gmock/include/gmock/gmock.h"
 #include "third_party/blink/public/platform/scheduler/web_agent_group_scheduler.h"
 #include "third_party/blink/public/web/web_local_frame.h"
 #include "ui/accessibility/accessibility_features.h"
@@ -90,10 +90,6 @@ class MockReadAnythingUntrustedPageHandler
   MOCK_METHOD(void, UninstallVoice, (const std::string& language), (override));
   MOCK_METHOD(void,
               OnLinkClicked,
-              (const ui::AXTreeID& target_tree_id, ui::AXNodeID target_node_id),
-              (override));
-  MOCK_METHOD(void,
-              ScrollToTargetNode,
               (const ui::AXTreeID& target_tree_id, ui::AXNodeID target_node_id),
               (override));
   MOCK_METHOD(void,
@@ -231,10 +227,10 @@ class ReadAnythingAppControllerTest : public ChromeRenderViewTest {
     // Create a tree id.
     tree_id_ = ui::AXTreeID::CreateNewAXTreeID();
 
-    // Set presentation state to opened so distillation is not paused.
+    // Open Reading Mode so distillation is not paused.
     controller_->OnReadingModeShown(
         read_anything::mojom::ReadAnythingOpenTrigger::kAppMenu,
-        read_anything::mojom::ReadAnythingPresentationState::kInSidePanel);
+        read_anything::mojom::ReadAnythingWebUiOwner::kSidePanel);
 
     DoInitialDistillation();
     // Stop the distillation status logging timer started during setup to
@@ -364,10 +360,10 @@ class ReadAnythingAppControllerTest : public ChromeRenderViewTest {
     AccessibilityEventReceived({std::move(update)});
   }
 
-  void EnableReadAnythingTranslateEntryPoint() {
+  void EnableReadAnythingTranslation() {
     scoped_feature_list_.Reset();
     scoped_feature_list_.InitAndEnableFeature(
-        features::kReadAnythingTranslateEntryPoint);
+        features::kReadAnythingTranslation);
   }
 
   void StartLineFocusSession() { controller_->StartLineFocusSession(); }
@@ -479,7 +475,7 @@ class ReadAnythingAppControllerReadabilityTest
     AccessibilityEventReceived({*snapshot});
     controller().OnReadingModeShown(
         read_anything::mojom::ReadAnythingOpenTrigger::kAppMenu,
-        read_anything::mojom::ReadAnythingPresentationState::kInSidePanel);
+        read_anything::mojom::ReadAnythingWebUiOwner::kSidePanel);
     controller().OnActiveAXTreeIDChanged(tree_id_, ukm::kInvalidSourceId,
                                          /*is_pdf=*/false);
   }
@@ -552,19 +548,29 @@ TEST_F(ReadAnythingAppControllerReadabilityTest,
   int axId;
   EXPECT_TRUE(link_dict.Get("axId", &axId));
   EXPECT_EQ(axId, 3);
-  std::string htmlId, target, title, text, textBefore, textAfter;
+  std::string htmlId, target, title, name, textBefore, textAfter;
   EXPECT_TRUE(link_dict.Get("htmlId", &htmlId));
   EXPECT_EQ(htmlId, "link-id-1");
   EXPECT_TRUE(link_dict.Get("target", &target));
   EXPECT_EQ(target, "_blank");
   EXPECT_TRUE(link_dict.Get("title", &title));
   EXPECT_EQ(title, title_text);
-  EXPECT_TRUE(link_dict.Get("text", &text));
-  EXPECT_EQ(text, link_text);
+  EXPECT_TRUE(link_dict.Get("name", &name));
+  EXPECT_EQ(name, link_text);
   EXPECT_TRUE(link_dict.Get("textBefore", &textBefore));
   EXPECT_EQ(textBefore, text_before);
   EXPECT_TRUE(link_dict.Get("textAfter", &textAfter));
   EXPECT_EQ(textAfter, text_after);
+
+  // Keys must match `AxTreeAnchorMetadata` in read_anything.d.ts, so adding or
+  // renaming a key also needs a matching change there.
+  std::vector<std::string> keys;
+  ASSERT_TRUE(gin::ConvertFromV8(
+      v8_env->isolate,
+      link_obj->GetOwnPropertyNames(v8_env->context).ToLocalChecked(), &keys));
+  EXPECT_THAT(keys,
+              testing::UnorderedElementsAre("axId", "htmlId", "target", "title",
+                                            "name", "textBefore", "textAfter"));
 }
 
 TEST_F(ReadAnythingAppControllerReadabilityTest,
@@ -629,7 +635,7 @@ TEST_F(ReadAnythingAppControllerTest,
   EXPECT_CALL(page_handler_, AckReadingModeHidden());
   controller().OnReadingModeHidden(
       /*tab_active=*/true,
-      read_anything::mojom::ReadAnythingPresentationState::kInactive);
+      read_anything::mojom::ReadAnythingWebUiOwner::kController);
   EXPECT_FALSE(read_aloud_model().speech_playing());
 }
 
@@ -643,7 +649,7 @@ TEST_F(ReadAnythingAppControllerTest,
   controller().OnPresentationTransitioned(
       read_anything::mojom::ReadAnythingOpenTrigger::
           kReadAnythingTogglePresentationButton,
-      read_anything::mojom::ReadAnythingPresentationState::kInImmersiveOverlay);
+      read_anything::mojom::ReadAnythingWebUiOwner::kImmersiveOverlay);
   EXPECT_TRUE(read_aloud_model().speech_playing());
   EXPECT_TRUE(model().is_shown());
 }
@@ -658,7 +664,7 @@ TEST_F(ReadAnythingAppControllerTest,
   controller().OnReadingModeShown(
       read_anything::mojom::ReadAnythingOpenTrigger::
           kListenToThisPageContextMenu,
-      read_anything::mojom::ReadAnythingPresentationState::kInSidePanel);
+      read_anything::mojom::ReadAnythingWebUiOwner::kSidePanel);
 
   int set_play_on_open_called_count = 0;
   EXPECT_TRUE(ExecuteJavaScriptAndReturnIntValue(
@@ -678,7 +684,7 @@ TEST_F(ReadAnythingAppControllerTest,
   controller().OnPresentationTransitioned(
       read_anything::mojom::ReadAnythingOpenTrigger::
           kListenToThisPageContextMenu,
-      read_anything::mojom::ReadAnythingPresentationState::kInImmersiveOverlay);
+      read_anything::mojom::ReadAnythingWebUiOwner::kImmersiveOverlay);
 
   int set_play_on_open_called_count = 0;
   EXPECT_TRUE(ExecuteJavaScriptAndReturnIntValue(
@@ -694,7 +700,7 @@ TEST_F(ReadAnythingAppControllerTest,
 
   controller().OnReadingModeShown(
       read_anything::mojom::ReadAnythingOpenTrigger::kOmniboxChip,
-      read_anything::mojom::ReadAnythingPresentationState::kInSidePanel);
+      read_anything::mojom::ReadAnythingWebUiOwner::kSidePanel);
 
   int play_on_open_called_count = 0;
   EXPECT_TRUE(ExecuteJavaScriptAndReturnIntValue(u"playOnOpenCalledCount",
@@ -720,14 +726,14 @@ TEST_F(
   // state and not execute setPlayOnOpen.
   controller().OnReadingModeShown(
       read_anything::mojom::ReadAnythingOpenTrigger::kOmniboxChip,
-      read_anything::mojom::ReadAnythingPresentationState::kInSidePanel);
+      read_anything::mojom::ReadAnythingWebUiOwner::kSidePanel);
   EXPECT_TRUE(read_aloud_model().speech_playing());
   EXPECT_TRUE(read_aloud_model().audio_currently_playing());
   EXPECT_TRUE(model().is_shown());
 
   controller().OnReadingModeShown(
       read_anything::mojom::ReadAnythingOpenTrigger::kAppMenu,
-      read_anything::mojom::ReadAnythingPresentationState::kInSidePanel);
+      read_anything::mojom::ReadAnythingWebUiOwner::kSidePanel);
   EXPECT_TRUE(read_aloud_model().speech_playing());
   EXPECT_TRUE(read_aloud_model().audio_currently_playing());
   EXPECT_TRUE(model().is_shown());
@@ -742,7 +748,7 @@ TEST_F(
   controller().OnReadingModeShown(
       read_anything::mojom::ReadAnythingOpenTrigger::
           kListenToThisPageContextMenu,
-      read_anything::mojom::ReadAnythingPresentationState::kInSidePanel);
+      read_anything::mojom::ReadAnythingWebUiOwner::kSidePanel);
   EXPECT_TRUE(read_aloud_model().speech_playing());
   EXPECT_TRUE(read_aloud_model().audio_currently_playing());
   EXPECT_TRUE(model().is_shown());
@@ -753,7 +759,7 @@ TEST_F(
   controller().OnReadingModeShown(
       read_anything::mojom::ReadAnythingOpenTrigger::
           kListenToThisPageContextMenu,
-      read_anything::mojom::ReadAnythingPresentationState::kInSidePanel);
+      read_anything::mojom::ReadAnythingWebUiOwner::kSidePanel);
   EXPECT_TRUE(read_aloud_model().speech_playing());
   EXPECT_TRUE(read_aloud_model().audio_currently_playing());
   EXPECT_TRUE(model().is_shown());
@@ -784,14 +790,14 @@ TEST_F(
   // and not execute setPlayOnOpen.
   controller().OnReadingModeShown(
       read_anything::mojom::ReadAnythingOpenTrigger::kOmniboxChip,
-      read_anything::mojom::ReadAnythingPresentationState::kInSidePanel);
+      read_anything::mojom::ReadAnythingWebUiOwner::kSidePanel);
   EXPECT_FALSE(read_aloud_model().speech_playing());
   EXPECT_FALSE(read_aloud_model().audio_currently_playing());
   EXPECT_TRUE(model().is_shown());
 
   controller().OnReadingModeShown(
       read_anything::mojom::ReadAnythingOpenTrigger::kAppMenu,
-      read_anything::mojom::ReadAnythingPresentationState::kInSidePanel);
+      read_anything::mojom::ReadAnythingWebUiOwner::kSidePanel);
   EXPECT_FALSE(read_aloud_model().speech_playing());
   EXPECT_FALSE(read_aloud_model().audio_currently_playing());
   EXPECT_TRUE(model().is_shown());
@@ -806,7 +812,7 @@ TEST_F(
   controller().OnReadingModeShown(
       read_anything::mojom::ReadAnythingOpenTrigger::
           kListenToThisPageContextMenu,
-      read_anything::mojom::ReadAnythingPresentationState::kInSidePanel);
+      read_anything::mojom::ReadAnythingWebUiOwner::kSidePanel);
   EXPECT_FALSE(read_aloud_model().speech_playing());
   EXPECT_FALSE(read_aloud_model().audio_currently_playing());
   EXPECT_TRUE(model().is_shown());
@@ -817,7 +823,7 @@ TEST_F(
   controller().OnReadingModeShown(
       read_anything::mojom::ReadAnythingOpenTrigger::
           kListenToThisPageContextMenu,
-      read_anything::mojom::ReadAnythingPresentationState::kInSidePanel);
+      read_anything::mojom::ReadAnythingWebUiOwner::kSidePanel);
   EXPECT_FALSE(read_aloud_model().speech_playing());
   EXPECT_FALSE(read_aloud_model().audio_currently_playing());
   EXPECT_TRUE(model().is_shown());
@@ -896,7 +902,7 @@ TEST_F(ReadAnythingAppControllerTest,
       "};");
   controller().OnReadingModeShown(
       read_anything::mojom::ReadAnythingOpenTrigger::kPdfTranslation,
-      read_anything::mojom::ReadAnythingPresentationState::kInSidePanel);
+      read_anything::mojom::ReadAnythingWebUiOwner::kSidePanel);
   ASSERT_EQ(ReadAnythingAppModel::TranslationState::kAwaiting,
             model().translation_state());
 
@@ -948,7 +954,7 @@ TEST_F(ReadAnythingAppControllerTest,
       "};");
   controller().OnReadingModeShown(
       read_anything::mojom::ReadAnythingOpenTrigger::kPdfTranslation,
-      read_anything::mojom::ReadAnythingPresentationState::kInSidePanel);
+      read_anything::mojom::ReadAnythingWebUiOwner::kSidePanel);
   controller().OnTranslationFailed();
   ASSERT_EQ(ReadAnythingAppModel::TranslationState::kFailed,
             model().translation_state());
@@ -969,7 +975,7 @@ TEST_F(ReadAnythingAppControllerTest,
   base::test::ScopedFeatureList feature_list(translate::kEnableTranslatePdf);
   controller().OnReadingModeShown(
       read_anything::mojom::ReadAnythingOpenTrigger::kPdfTranslation,
-      read_anything::mojom::ReadAnythingPresentationState::kInSidePanel);
+      read_anything::mojom::ReadAnythingWebUiOwner::kSidePanel);
   ASSERT_EQ(ReadAnythingAppModel::TranslationState::kAwaiting,
             model().translation_state());
   // Record the state the WebUI reads each time it's notified.
@@ -1009,7 +1015,7 @@ TEST_F(ReadAnythingAppControllerTest, TranslationState_ExposedToJavaScript) {
 
   controller().OnReadingModeShown(
       read_anything::mojom::ReadAnythingOpenTrigger::kPdfTranslation,
-      read_anything::mojom::ReadAnythingPresentationState::kInSidePanel);
+      read_anything::mojom::ReadAnythingWebUiOwner::kSidePanel);
   EXPECT_TRUE(ExecuteJavaScriptAndReturnIntValue(
       u"chrome.readingMode.translationState", &translation_state));
   EXPECT_EQ(static_cast<int>(ReadAnythingAppModel::TranslationState::kAwaiting),

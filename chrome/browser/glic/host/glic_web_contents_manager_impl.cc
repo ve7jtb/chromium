@@ -1,0 +1,1342 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/glic/host/glic_web_contents_manager_impl.h"
+
+#include <optional>
+#include <utility>
+
+#include "base/check.h"
+#include "base/json/string_escape.h"
+#include "base/notreached.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
+#include "base/timer/elapsed_timer.h"
+#include "chrome/browser/glic/glic_enums.h"
+#include "chrome/browser/glic/glic_net_log.h"
+#include "chrome/browser/glic/host/glic_assistant_switcher.h"
+#include "chrome/browser/glic/host/glic_provider_change_state.h"
+#include "chrome/browser/glic/host/glic_pwc_permission_delegate.h"
+#include "chrome/browser/glic/host/glic_pwc_policy_delegate.h"
+#include "chrome/browser/glic/host/glic_theme_util.h"
+#include "chrome/browser/glic/host/guest_source.h"
+#include "chrome/browser/glic/host/guest_util.h"
+#include "chrome/browser/glic/host/guest_util_internal.h"
+#include "chrome/browser/glic/host/host.h"
+#include "chrome/browser/glic/public/features.h"
+#include "chrome/browser/glic/public/glic_enabling.h"
+#include "chrome/browser/glic/public/glic_instance.h"
+#include "chrome/browser/glic/public/glic_perf_traits_tracker.h"
+#include "chrome/browser/glic/public/glic_provider_change.h"
+#include "chrome/browser/glic/public/glic_provider_metrics.h"
+#include "chrome/browser/glic/public/glic_provider_spec.h"
+#include "chrome/browser/glic/service/metrics/glic_instance_metrics.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/pwc/privileged_web_contents.h"
+#include "chrome/browser/pwc/pwc_component_policy.h"
+#include "chrome/common/chrome_isolated_world_ids.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_widget_host_view.h"
+#include "content/public/browser/web_contents.h"
+#include "net/base/net_errors.h"
+#include "ui/gfx/geometry/size.h"
+
+#if !BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/glic/widget/scoped_modal_dialog_manager_delegate.h"
+#include "ui/views/controls/webview/web_contents_set_background_color.h"
+#endif
+
+#if BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/offscreen_rendering/android/offscreen_rendering_manager_android.h"
+#include "ui/android/view_android.h"
+#include "ui/gfx/geometry/size_conversions.h"
+#endif
+
+namespace glic {
+
+namespace {
+constexpr base::TimeDelta kHibernateDisconnectedClientDelay = base::Seconds(20);
+
+std::u16string GetBootstrapScript() {
+  static constexpr char kBootstrapScriptTemplate[] = R"js(
+(function() {
+window.__glic_bootstrap_active = true;
+const source = $1;
+const ping = () => {
+  if (!window.__glic_bootstrap_active) return;
+  try {
+    window.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'glic-bootstrap', glicApiSource: source },
+      origin: 'chrome://glic',
+      source: window
+    }));
+  } catch (e) {
+    console.error('[Glic Bootstrap Error]', e);
+  }
+  if (!window.__glic_bootstrap_active) return;
+  setTimeout(ping, 50);
+};
+
+document.addEventListener('DOMContentLoaded', ping, { once: true });
+document.addEventListener('readystatechange', ping);
+
+ping();
+})();
+)js";
+
+  std::string guest_source = GetGuestAPISource();
+  std::string escaped_source = base::GetQuotedJSONString(guest_source);
+  std::string js = base::ReplaceStringPlaceholders(
+      kBootstrapScriptTemplate, {std::move(escaped_source)}, nullptr);
+  return base::UTF8ToUTF16(js);
+}
+
+// The relaunch panel variant for `pending_change`. `prior_user` is whether
+// the user had already used the latched provider.
+mojom::ErrorPanelType ErrorForPendingProviderChange(
+    GlicProviderChange pending_change,
+    bool prior_user) {
+  switch (pending_change) {
+    case GlicProviderChange::kGeminiToGeic:
+      return prior_user
+                 ? mojom::ErrorPanelType::
+                       kPendingProviderChangeGeminiToGeicPriorUser
+                 : mojom::ErrorPanelType::kPendingProviderChangeGeminiToGeic;
+    case GlicProviderChange::kGeicToGemini:
+      return mojom::ErrorPanelType::kPendingProviderChangeGeicToGemini;
+    case GlicProviderChange::kGeicToOtherGeic:
+      return mojom::ErrorPanelType::kPendingProviderChangeGeicToOtherGeic;
+    case GlicProviderChange::kNone:
+      NOTREACHED();
+  }
+}
+
+// The user-initiated relaunch panel variant for `choice`, or nullopt if none.
+std::optional<mojom::ErrorPanelType> ErrorForAssistantChoiceRelaunch(
+    AssistantChoiceState choice) {
+  switch (choice) {
+    case AssistantChoiceState::kRelaunchToGeminiEnterprise:
+      return mojom::ErrorPanelType::
+          kPendingProviderChangeGeminiToGeicUserInitiated;
+    case AssistantChoiceState::kRelaunchToGemini:
+      return mojom::ErrorPanelType::
+          kPendingProviderChangeGeicToGeminiUserInitiated;
+    case AssistantChoiceState::kNone:
+    case AssistantChoiceState::kPrompt:
+      return std::nullopt;
+  }
+}
+
+// The provider switch notice variant for `notice`, or nullopt if there's none.
+std::optional<mojom::ErrorPanelType> ErrorForProviderSwitchNotice(
+    GlicProviderChange notice) {
+  switch (notice) {
+    case GlicProviderChange::kGeminiToGeic:
+      return mojom::ErrorPanelType::kProviderSwitchNoticeGeminiToGeic;
+    case GlicProviderChange::kGeicToGemini:
+      return mojom::ErrorPanelType::kProviderSwitchNoticeGeicToGemini;
+    case GlicProviderChange::kGeicToOtherGeic:
+      return mojom::ErrorPanelType::kProviderSwitchNoticeGeicToOtherGeic;
+    case GlicProviderChange::kNone:
+      return std::nullopt;
+  }
+}
+
+std::optional<mojom::ErrorPanelType> ErrorForProfileReadyState(
+    mojom::ProfileReadyState ready_state) {
+  switch (ready_state) {
+    case mojom::ProfileReadyState::kReady:
+      return std::nullopt;
+    case mojom::ProfileReadyState::kSignInRequired:
+      return mojom::ErrorPanelType::kSignIn;
+    case mojom::ProfileReadyState::kIneligibleAccount:
+      return mojom::ErrorPanelType::kIneligibleAccount;
+    case mojom::ProfileReadyState::kLocationMismatch:
+      return mojom::ErrorPanelType::kLocationMismatch;
+    case mojom::ProfileReadyState::kDisabledByAdmin:
+      return mojom::ErrorPanelType::kDisabledByAdmin;
+    case mojom::ProfileReadyState::kIneligible:
+    case mojom::ProfileReadyState::kUnknownError:
+      return mojom::ErrorPanelType::kUnavailable;
+  }
+}
+
+// Mirrors the webview client's mapping of ProfileReadyState to
+// ClientLoadErrorReason. Only called when ErrorForProfileReadyState() returns
+// an error.
+ClientLoadErrorReason ReasonForProfileReadyState(
+    mojom::ProfileReadyState ready_state) {
+  switch (ready_state) {
+    case mojom::ProfileReadyState::kReady:
+      NOTREACHED();
+    case mojom::ProfileReadyState::kSignInRequired:
+      return ClientLoadErrorReason::kSignIn;
+    case mojom::ProfileReadyState::kIneligibleAccount:
+      return ClientLoadErrorReason::kIneligibleAccount;
+    case mojom::ProfileReadyState::kLocationMismatch:
+      return ClientLoadErrorReason::kLocationMismatch;
+    case mojom::ProfileReadyState::kDisabledByAdmin:
+      return ClientLoadErrorReason::kDisabledByAdmin;
+    case mojom::ProfileReadyState::kIneligible:
+    case mojom::ProfileReadyState::kUnknownError:
+      return ClientLoadErrorReason::kUnavailable;
+  }
+}
+
+// A transient error is only displayed if the guest is not ready. A
+// non-transient error is displayed regardless.
+bool IsTransientError(mojom::ErrorPanelType error_type) {
+  switch (error_type) {
+    case mojom::ErrorPanelType::kOffline:
+    case mojom::ErrorPanelType::kError:
+    case mojom::ErrorPanelType::kUnavailable:
+      return true;
+    case mojom::ErrorPanelType::kIneligibleAccount:
+    case mojom::ErrorPanelType::kDisabledByAdmin:
+    case mojom::ErrorPanelType::kDisabledByAdminWithLink:
+    case mojom::ErrorPanelType::kSignIn:
+    case mojom::ErrorPanelType::kLocationMismatch:
+    case mojom::ErrorPanelType::kPendingProviderChangeGeminiToGeic:
+    case mojom::ErrorPanelType::kPendingProviderChangeGeminiToGeicPriorUser:
+    case mojom::ErrorPanelType::kPendingProviderChangeGeicToGemini:
+    case mojom::ErrorPanelType::kPendingProviderChangeGeicToOtherGeic:
+    case mojom::ErrorPanelType::kProviderSwitchNoticeGeminiToGeic:
+    case mojom::ErrorPanelType::kProviderSwitchNoticeGeicToGemini:
+    case mojom::ErrorPanelType::kProviderSwitchNoticeGeicToOtherGeic:
+    case mojom::ErrorPanelType::kAssistantChoice:
+    case mojom::ErrorPanelType::kPendingProviderChangeGeminiToGeicUserInitiated:
+    case mojom::ErrorPanelType::kPendingProviderChangeGeicToGeminiUserInitiated:
+      return false;
+  }
+}
+
+const char* ErrorPanelTypeToHistogramSuffix(mojom::ErrorPanelType error_type) {
+  switch (error_type) {
+    case mojom::ErrorPanelType::kOffline:
+      return "Offline";
+    case mojom::ErrorPanelType::kError:
+      return "Error";
+    case mojom::ErrorPanelType::kUnavailable:
+      return "Unavailable";
+    case mojom::ErrorPanelType::kIneligibleAccount:
+      return "IneligibleAccount";
+    case mojom::ErrorPanelType::kDisabledByAdmin:
+    case mojom::ErrorPanelType::kDisabledByAdminWithLink:
+      return "DisabledByAdmin";
+    case mojom::ErrorPanelType::kSignIn:
+      return "SignIn";
+    case mojom::ErrorPanelType::kLocationMismatch:
+      return "LocationMismatch";
+    case mojom::ErrorPanelType::kPendingProviderChangeGeminiToGeic:
+    case mojom::ErrorPanelType::kPendingProviderChangeGeminiToGeicPriorUser:
+    case mojom::ErrorPanelType::kPendingProviderChangeGeicToGemini:
+    case mojom::ErrorPanelType::kPendingProviderChangeGeicToOtherGeic:
+    case mojom::ErrorPanelType::kPendingProviderChangeGeminiToGeicUserInitiated:
+    case mojom::ErrorPanelType::kPendingProviderChangeGeicToGeminiUserInitiated:
+      return "PendingProviderChange";
+    case mojom::ErrorPanelType::kProviderSwitchNoticeGeminiToGeic:
+    case mojom::ErrorPanelType::kProviderSwitchNoticeGeicToGemini:
+    case mojom::ErrorPanelType::kProviderSwitchNoticeGeicToOtherGeic:
+      return "ProviderSwitchNotice";
+    case mojom::ErrorPanelType::kAssistantChoice:
+      return "AssistantChoice";
+  }
+}
+
+}  // namespace
+
+class GlicWebContentsManagerImpl::Metrics {
+ public:
+  explicit Metrics(Profile* profile) : metric_reporter_(profile) {}
+
+  void Update(DisplayState state,
+              std::optional<mojom::ErrorPanelType> error_type) {
+    const bool is_overlay_or_loading =
+        state == DisplayState::kShowingOverlay ||
+        state == DisplayState::kShowingNativeLoading;
+    const bool is_loading = is_overlay_or_loading && !error_type.has_value();
+    const std::optional<mojom::ErrorPanelType> visible_error =
+        is_overlay_or_loading ? error_type : std::nullopt;
+
+    // 1. Total overlay/placeholder duration (spans loading <-> error).
+    if (is_overlay_or_loading) {
+      if (!total_overlay_timer_) {
+        total_overlay_timer_.emplace();
+      }
+    } else if (total_overlay_timer_) {
+      metric_reporter_.RecordCustomTimes(
+          "Overlay.DisplayDuration", total_overlay_timer_->Elapsed(),
+          base::Milliseconds(1), base::Seconds(60), 50);
+      total_overlay_timer_.reset();
+    }
+
+    // 2. Loading duration.
+    if (is_loading) {
+      if (!loading_timer_) {
+        loading_timer_.emplace();
+      }
+    } else if (loading_timer_) {
+      const char* histogram =
+          state == DisplayState::kShowingGuest
+              ? "Overlay.DisplayDuration.LoadingAndCompleted"
+              : "Overlay.DisplayDuration.Loading";
+      metric_reporter_.RecordCustomTimes(histogram, loading_timer_->Elapsed(),
+                                         base::Milliseconds(1),
+                                         base::Seconds(60), 50);
+      loading_timer_.reset();
+    }
+
+    // 3. Error duration (also handles changing from one ErrorPanelType to
+    // another).
+    if (visible_error != active_error_type_) {
+      if (active_error_type_ && error_timer_) {
+        metric_reporter_.RecordLongTimes(
+            base::StrCat(
+                {"Overlay.DisplayDuration.",
+                 ErrorPanelTypeToHistogramSuffix(*active_error_type_)}),
+            error_timer_->Elapsed());
+      }
+      active_error_type_ = visible_error;
+      if (active_error_type_) {
+        error_timer_.emplace();
+      } else {
+        error_timer_.reset();
+      }
+    }
+  }
+
+ private:
+  GlicMetricReporter metric_reporter_;
+  std::optional<base::ElapsedTimer> total_overlay_timer_;
+  std::optional<base::ElapsedTimer> loading_timer_;
+  std::optional<base::ElapsedTimer> error_timer_;
+  std::optional<mojom::ErrorPanelType> active_error_type_;
+};
+
+GlicWebContentsManagerImpl::GlicWebContentsManagerImpl(Profile* profile,
+                                                       GlicEnabling* enabling,
+                                                       bool initially_hidden)
+    : profile_(profile),
+      enabling_(enabling),
+      metrics_(std::make_unique<Metrics>(profile)),
+      guest_state_{GuestState::kLoading},
+      error_type_subscription_(error_type_.AddObserver(
+          this,
+          &GlicWebContentsManagerImpl::UpdateDisplayState)),
+      overlay_manager_(profile,
+                       this,
+                       error_type_,
+                       guest_state_,
+                       guest_main_page_loaded_),
+      privileged_guest_contents_(pwc::PrivilegedWebContents::Create(
+          pwc::PrivilegedComponent::kGlic,
+          profile,
+          std::make_unique<GlicPwcPolicyDelegate>(profile),
+          {.initially_hidden = initially_hidden})),
+      zoom_controller_(
+          privileged_guest_contents_.get(),
+          profile ? profile->GetPrefs() : nullptr,
+          base::BindRepeating(&GlicWebContentsManagerImpl::OnZoomLevelChange,
+                              base::Unretained(this))) {
+  CHECK(enabling_);
+  CHECK(privileged_guest_contents_);
+  privileged_guest_contents_->SetPermissionDelegate(
+      std::make_unique<GlicPwcPermissionDelegate>(profile));
+  content::WebContents* guest = guest_contents();
+  CHECK(guest);
+
+  SkColor glic_bg_color =
+      GetGlicBackgroundColor(profile, guest->GetColorProvider());
+  guest->SetPageBaseBackgroundColor(glic_bg_color);
+#if !BUILDFLAG(IS_ANDROID)
+  views::WebContentsSetBackgroundColor::CreateForWebContentsWithColor(
+      guest, glic_bg_color);
+#endif
+  if (guest->GetRenderWidgetHostView()) {
+    guest->GetRenderWidgetHostView()->SetBackgroundColor(glic_bg_color);
+  }
+
+  PrepareGlicGuestWebContents(*guest, *this);
+  web_client_manager_.AttachGuestContents(guest);
+  web_client_manager_.SetDelegate(this);
+
+  profile_ready_subscription_ =
+      enabling_->RegisterProfileReadyStateChanged(base::BindRepeating(
+          &GlicWebContentsManagerImpl::OnProfileReadyStateChanged,
+          base::Unretained(this)));
+  // Reload after GEiC sign-in completes if this instance is on the sign-in
+  // panel, or is still loading (with no non-transient panel such as a
+  // provider change prompt) and hasn't navigated to `GetGuestURL()` yet.
+  sign_in_completed_subscription_ = RegisterGlicSignInCompletedCallback(
+      profile_,
+      base::BindRepeating(
+          [](GlicWebContentsManagerImpl* self) {
+            if (self->error_type_.get() == mojom::ErrorPanelType::kSignIn ||
+                (!self->HasNonTransientError() &&
+                 self->guest_state_.get() == GuestState::kLoading &&
+                 self->guest_contents() &&
+                 self->guest_contents()->GetVisibleURL() !=
+                     GetGuestURL(self->profile_))) {
+              self->ClearErrorState();
+              self->LoadGuest();
+            }
+          },
+          base::Unretained(this)));
+
+  UpdateForProfileReadyState(/*is_initial=*/true);
+}
+
+GlicWebContentsManagerImpl::~GlicWebContentsManagerImpl() {
+#if BUILDFLAG(IS_ANDROID)
+  if (guest_contents() &&
+      base::FeatureList::IsEnabled(features::kGlicAndroidOffscreenRendering)) {
+    offscreen_rendering::StopOffscreenRenderingForWebContents(guest_contents());
+  }
+#endif
+}
+
+content::WebContents* GlicWebContentsManagerImpl::guest_contents() const {
+  return privileged_guest_contents_ ? privileged_guest_contents_->web_contents()
+                                    : nullptr;
+}
+
+content::WebContents* GlicWebContentsManagerImpl::overlay_contents() const {
+  return overlay_manager_.web_contents();
+}
+
+mojom::GlicOverlayPageHandler*
+GlicWebContentsManagerImpl::GetOverlayPageHandlerForTesting() {
+  return overlay_manager_.GetPageHandlerForTesting();  // IN-TEST
+}
+
+void GlicWebContentsManagerImpl::OnOverlayResized(const gfx::Size& size) {
+  cached_overlay_size_ = size;
+  ApplySizeToGuest();
+}
+
+void GlicWebContentsManagerImpl::OnOverlayUserInteraction() {
+  if (host_) {
+    host_->OnPanelUserInteraction();
+  }
+}
+
+void GlicWebContentsManagerImpl::OnOverlayRetryClicked() {
+  if (host_) {
+    // Asynchronously request reload on the host so that Mojo message dispatch
+    // and caller promises complete before this manager is destroyed.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&Host::Reload, host_->GetWeakPtr()));
+  }
+}
+
+void GlicWebContentsManagerImpl::OnOverlaySignInClicked() {
+  StartGlicSignIn(
+      profile_, overlay_contents() ? overlay_contents() : guest_contents(),
+      base::BindOnce(
+          [](base::WeakPtr<GlicWebContentsManagerImpl> self,
+             base::WeakPtr<Host> host) {
+            if (self) {
+              if (self->error_type_.get() == mojom::ErrorPanelType::kSignIn) {
+                self->ClearErrorState();
+                self->LoadGuest();
+              }
+            } else if (host) {
+              if (!host->IsAwake()) {
+                host->Awaken();
+              } else if (host->client_load_error_reason() ==
+                         ClientLoadErrorReason::kSignIn) {
+                host->Reload();
+              }
+            }
+          },
+          weak_ptr_factory_.GetWeakPtr(),
+          host_ ? host_->GetWeakPtr() : nullptr));
+}
+
+void GlicWebContentsManagerImpl::OnOverlayClosePanelClicked() {
+  if (host_) {
+    host_->ClosePanel();
+  }
+}
+
+void GlicWebContentsManagerImpl::OnOverlayShowErrorClicked() {
+  if (!guest_contents() || guest_contents()->IsCrashed()) {
+    return;
+  }
+  StopGuestBootstrap();
+  ShowGuestDirectly(GuestState::kGuestError);
+}
+
+void GlicWebContentsManagerImpl::
+    OnOverlayProviderSwitchNoticeContinueClicked() {
+  if (!host_ || host_->provider_change_state().provider_switch_notice() ==
+                    GlicProviderChange::kNone) {
+    return;
+  }
+  host_->provider_change_state().AcknowledgeProviderSwitchNotice();
+  // The profile's ready state hasn't changed. Re-decide what to show now that
+  // the notice is gone: a profile error if there is one, else the client.
+  UpdateForProfileReadyState(/*is_initial=*/true);
+}
+
+void GlicWebContentsManagerImpl::OnOverlayAssistantChoiceAcceptClicked() {
+  if (!host_) {
+    return;
+  }
+  // Updates every instance, including this one, through
+  // `OnProviderChangeStateChanged()`.
+  host_->provider_change_state().AcceptAssistantChoice();
+}
+
+void GlicWebContentsManagerImpl::OnOverlayAssistantChoiceDeclineClicked() {
+  if (!host_) {
+    return;
+  }
+  // Updates every instance, including this one, through
+  // `OnProviderChangeStateChanged()`.
+  host_->provider_change_state().DeclineAssistantChoice();
+}
+
+content::WebContents* GlicWebContentsManagerImpl::EnsureOverlayContents() {
+  return overlay_manager_.EnsureWebContents();
+}
+
+void GlicWebContentsManagerImpl::DestroyOverlayContents() {
+  CancelOverlayDeletion();
+  overlay_manager_.DestroyWebContents();
+}
+
+void GlicWebContentsManagerImpl::ScheduleOverlayDeletion(
+    base::TimeDelta delay) {
+  if (!overlay_contents()) {
+    return;
+  }
+  overlay_deletion_timer_.Start(
+      FROM_HERE, delay,
+      base::BindOnce(&GlicWebContentsManagerImpl::DestroyOverlayContents,
+                     weak_ptr_factory_.GetWeakPtr()));
+}
+
+void GlicWebContentsManagerImpl::CancelOverlayDeletion() {
+  overlay_deletion_timer_.Stop();
+}
+
+void GlicWebContentsManagerImpl::AttachToHost(Host* host) {
+  CHECK(!host_);
+  host_ = host;
+  provider_change_state_subscription_ =
+      host_->provider_change_state().AddChangedCallback(base::BindRepeating(
+          &GlicWebContentsManagerImpl::OnProviderChangeStateChanged,
+          base::Unretained(this)));
+
+  if (guest_contents()) {
+    SetHostForGuest(*guest_contents(), host);
+  }
+
+  // A pending provider change, assistant choice prompt or provider switch
+  // notice takes priority over an error set before the contents were attached,
+  // which describes the latched provider.
+  if (!MaybeShowProviderChangePanel() && client_load_error_.has_value()) {
+    host_->ClientLoadErrorOccurred(*client_load_error_);
+  }
+
+  web_client_manager_.AttachToHost(host);
+  overlay_manager_.ObservePanelState(host->instance().GetPanelState());
+  // Move from warming pool state to attached-hidden state.
+  UpdateDisplayState();
+}
+
+void GlicWebContentsManagerImpl::AttachModalDialogManagerDelegate(
+    ScopedModalDialogManagerDelegate& delegate) {
+#if !BUILDFLAG(IS_ANDROID)
+  if (auto* overlay = overlay_manager_.web_contents()) {
+    delegate.AddWebContents(overlay);
+  }
+  if (auto* guest = guest_contents()) {
+    delegate.AddWebContents(guest);
+  }
+#endif
+}
+
+base::CallbackListSubscription
+GlicWebContentsManagerImpl::RegisterWebContentsChangedCallback(
+    WebContentsChangedCallback callback) {
+  return web_contents_changed_callbacks_.Add(std::move(callback));
+}
+
+bool GlicWebContentsManagerImpl::IsShowingNativeLoading() const {
+  return state_ == DisplayState::kShowingNativeLoading;
+}
+
+base::CallbackListSubscription
+GlicWebContentsManagerImpl::RegisterNativeLoadingChangedCallback(
+    NativeLoadingChangedCallback callback) {
+  return native_loading_changed_callbacks_.Add(std::move(callback));
+}
+
+std::optional<GuestState> GlicWebContentsManagerImpl::GetGuestState() const {
+  return guest_state_.get();
+}
+
+GlicWebClientManager& GlicWebContentsManagerImpl::web_client_manager() {
+  return web_client_manager_;
+}
+
+bool GlicWebContentsManagerImpl::ShouldReloadOnShow() const {
+  if (IsCrashed() || guest_state_.get() == GuestState::kGuestError) {
+    return true;
+  }
+  return error_type_->has_value() && IsTransientError(error_type_->value());
+}
+
+bool GlicWebContentsManagerImpl::IsCrashed() const {
+  return (guest_contents() && guest_contents()->IsCrashed()) ||
+         overlay_manager_.IsCrashed();
+}
+
+void GlicWebContentsManagerImpl::Zoom(mojom::ZoomAction zoom_action,
+                                      ZoomSource source) {
+  zoom_controller_.Zoom(zoom_action, source);
+}
+
+void GlicWebContentsManagerImpl::SetErrorCallback(
+    base::RepeatingClosure callback) {
+  error_callback_ = std::move(callback);
+  // `GlicWebContentsWarmingPool::TakeContainer()` passes a null `callback` to
+  // clear the warming pool's error handler; only post a task if a non-null
+  // callback was registered.
+  if (error_callback_ && ShouldReloadOnShow()) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
+                                                             error_callback_);
+  }
+}
+
+void GlicWebContentsManagerImpl::OnZoomLevelChange() {
+  if (host_) {
+    host_->instance_metrics().OnZoomLevelChange();
+  }
+}
+
+void GlicWebContentsManagerImpl::NotifyWebContentsChanged() {
+  web_contents_changed_callbacks_.Notify(active_web_contents());
+}
+
+void GlicWebContentsManagerImpl::ApplySizeToGuest() {
+  if (!guest_contents()) {
+    return;
+  }
+  gfx::Size target_size;
+  if (host_) {
+    target_size = host_->instance().GetPanelSize();
+    if (!target_size.IsEmpty()) {
+      cached_overlay_size_ = target_size;
+    }
+  }
+  if (target_size.IsEmpty()) {
+    target_size = cached_overlay_size_;
+  }
+  if (target_size.IsEmpty() &&
+      (base::FeatureList::IsEnabled(features::kGlicGuestInitialSize) ||
+       features::IsGlicNativeLoadingPlaceholderEnabled())) {
+    // Give the guest WebContents a non-zero initial viewport while warming in
+    // the background (or while native loading skips overlay WebContents
+    // creation) so Blink layout, ResizeObserver/IntersectionObserver callbacks,
+    // and async UI island hydration complete before the panel swaps to guest.
+    // The exact dimensions are not critical as long as the viewport is
+    // non-empty; 384x675 DIPs matches the default side panel width and lands in
+    // the same narrow-column CSS breakpoint (~352-412 DIPs) used across desktop
+    // side panel, floaty, and Android surfaces.
+    target_size = gfx::Size(384, 675);
+  }
+  if (target_size.IsEmpty()) {
+    return;
+  }
+#if BUILDFLAG(IS_ANDROID)
+  if (gfx::NativeView native_view = guest_contents()->GetNativeView()) {
+    gfx::Size size_px =
+        gfx::ScaleToCeiledSize(target_size, native_view->GetDipScale());
+    native_view->OnSizeChanged(size_px.width(), size_px.height());
+    native_view->OnPhysicalBackingSizeChanged(size_px);
+  }
+#else
+  // Resize the WebContentsView container bounds (and any active
+  // RenderWidgetHostView). Sizing the WebContentsView before
+  // `LoadURLWithParams()` ensures `WebContentsImpl::GetSizeForMainFrame()`
+  // returns `target_size` when creating both the initial RenderWidgetHostView
+  // and any speculative RenderWidgetHostView (e.g. for
+  // Cross-Origin-Opener-Policy or RenderDocument swaps), so the renderer never
+  // observes a 0x0 viewport.
+  guest_contents()->Resize(gfx::Rect(target_size));
+  if (content::RenderWidgetHostView* rwhv =
+          guest_contents()->GetRenderWidgetHostView()) {
+    rwhv->SetSize(target_size);
+  }
+#endif
+  // While the overlay is shown, the guest is not attached to a view, so mark it
+  // visible to let it load and render at full priority.
+  if (is_visible_) {
+    guest_contents()->UpdateWebContentsVisibility(content::Visibility::VISIBLE);
+  }
+}
+
+void GlicWebContentsManagerImpl::ShowGuestDirectly(GuestState state) {
+  CHECK_NE(state, GuestState::kLoading);
+  if (!HasNonTransientError()) {
+    guest_state_.Set(state);
+  }
+  ClearTransientErrorState();
+  UpdateDisplayState();
+  if (error_callback_ && ShouldReloadOnShow()) {
+    error_callback_.Run();
+  }
+}
+
+GlicWebContentsManagerImpl::DisplayState
+GlicWebContentsManagerImpl::CalculateDesiredState() const {
+  if (!is_visible_) {
+    return host_ ? DisplayState::kAttachedHidden : DisplayState::kWarming;
+  }
+  // When an overlay error is active, keep displaying the overlay UI regardless
+  // of whether the guest client connects in the background.
+  if (error_type_->has_value()) {
+    return DisplayState::kShowingOverlay;
+  }
+  if (guest_state_ != GuestState::kLoading ||
+      GlicOverlayContentsManager::ShouldDisableLoadingOverlay(
+          profile_, *guest_main_page_loaded_)) {
+    return DisplayState::kShowingGuest;
+  }
+  if (features::IsGlicNativeLoadingPlaceholderEnabled()) {
+    return DisplayState::kShowingNativeLoading;
+  }
+  return DisplayState::kShowingOverlay;
+}
+
+std::optional<ClientLoadErrorReason>
+GlicWebContentsManagerImpl::CurrentClientLoadErrorReason() const {
+  // Unresponsiveness is deliberately not included: the client is still
+  // connected and can become responsive again without being reloaded.
+  if (error_type_->has_value()) {
+    return client_load_error_ ? std::optional(client_load_error_->reason)
+                              : std::nullopt;
+  }
+  if (web_client_manager_.web_client_state() == mojom::WebClientState::kError) {
+    return ClientLoadErrorReason::kClientError;
+  }
+  if (guest_state_ == GuestState::kGuestError) {
+    return ClientLoadErrorReason::kGuestErrorPage;
+  }
+  return std::nullopt;
+}
+
+void GlicWebContentsManagerImpl::UpdateClientLoadFailed() {
+  if (!host_) {
+    return;
+  }
+  if (std::optional<ClientLoadErrorReason> reason =
+          CurrentClientLoadErrorReason()) {
+    host_->SetClientLoadFailed(*reason);
+  } else {
+    host_->ClearClientLoadFailed();
+  }
+}
+
+void GlicWebContentsManagerImpl::UpdateDisplayState() {
+  UpdateClientLoadFailed();
+  DisplayState desired = CalculateDesiredState();
+  if (state_ != desired) {
+    TransitionTo(desired);
+  }
+  metrics_->Update(state_, *error_type_);
+  UpdateLoadingTimer();
+}
+
+void GlicWebContentsManagerImpl::OnGuestNavigationStarted() {
+  StopGuestBootstrap();
+  guest_main_page_loaded_.Set(false);
+  guest_state_.Set(GuestState::kLoading);
+  ClearTransientErrorState();
+  // If `ErrorPanelType::kSignIn` was set by a guest navigation redirect (rather
+  // than a profile-level account sign-in requirement), clear it so a subsequent
+  // guest navigation or retry can proceed cleanly.
+  if (error_type_.get() == mojom::ErrorPanelType::kSignIn &&
+      GlicEnabling::GetProfileReadyState(profile_) !=
+          mojom::ProfileReadyState::kSignInRequired) {
+    ClearErrorState();
+  }
+  UpdateClientLoadFailed();
+  // Allow the full loading time after navigation. UpdateDisplayState() will
+  // start the timer.
+  loading_timer_.Stop();
+  UpdateDisplayState();
+}
+
+void GlicWebContentsManagerImpl::OnGuestMainPageLoaded() {
+  guest_main_page_loaded_.Set(true);
+  UpdateDisplayState();
+}
+
+void GlicWebContentsManagerImpl::OnGuestNavigated(
+    const GuestNavigationInfo& navigation) {
+  StopGuestBootstrap();
+  guest_main_page_loaded_.Set(false);
+
+  const std::optional<net::Error> guest_net_error =
+      navigation.net_error != net::OK ? std::optional(navigation.net_error)
+                                      : std::nullopt;
+  const std::optional<int> guest_http_response_code =
+      navigation.http_response_code && *navigation.http_response_code >= 400
+          ? navigation.http_response_code
+          : std::nullopt;
+
+  switch (navigation.page_type) {
+    case mojom::GuestPageType::kDisabledByAdmin:
+      guest_state_.Set(GuestState::kLoading);
+      SetGuestNavigationErrorState(
+          mojom::ErrorPanelType::kDisabledByAdminWithLink,
+          {.reason = ClientLoadErrorReason::kDisabledByAdmin});
+      break;
+    case mojom::GuestPageType::kOffline:
+      guest_state_.Set(GuestState::kLoading);
+      SetGuestNavigationErrorState(mojom::ErrorPanelType::kError,
+                                   {.reason = ClientLoadErrorReason::kOffline,
+                                    .net_error = guest_net_error});
+      break;
+    case mojom::GuestPageType::kLoadError:
+      guest_state_.Set(GuestState::kLoading);
+      SetGuestNavigationErrorState(
+          mojom::ErrorPanelType::kError,
+          {.reason = ClientLoadErrorReason::kGuestLoadFailed,
+           .net_error = guest_net_error});
+      break;
+    case mojom::GuestPageType::kHttpClientError:
+      guest_state_.Set(GuestState::kLoading);
+      SetGuestNavigationErrorState(
+          mojom::ErrorPanelType::kError,
+          {.reason = ClientLoadErrorReason::kGuestHttpClientError,
+           .net_error = guest_net_error,
+           .http_response_code = guest_http_response_code});
+      break;
+    case mojom::GuestPageType::kHttpServerError:
+      guest_state_.Set(GuestState::kLoading);
+      SetGuestNavigationErrorState(
+          mojom::ErrorPanelType::kError,
+          {.reason = ClientLoadErrorReason::kGuestHttpServerError,
+           .net_error = guest_net_error,
+           .http_response_code = guest_http_response_code});
+      break;
+    case mojom::GuestPageType::kOriginBlocked:
+      guest_state_.Set(GuestState::kLoading);
+      SetGuestNavigationErrorState(
+          mojom::ErrorPanelType::kError,
+          {.reason = GetGuestOriginBlockedReason(navigation.url, profile_)});
+      break;
+    case mojom::GuestPageType::kSignInRequired:
+      guest_state_.Set(GuestState::kLoading);
+      SetGuestNavigationErrorState(mojom::ErrorPanelType::kSignIn,
+                                   {.reason = ClientLoadErrorReason::kSignIn});
+      break;
+    case mojom::GuestPageType::kLogin:
+      // When the guest encounters a web login or proxy authentication page,
+      // present the guest WebContents directly so the user can enter
+      // credentials.
+      ShowGuestDirectly(GuestState::kLogin);
+      break;
+    case mojom::GuestPageType::kSecurityInterstitial:
+      // When the guest encounters a security interstitial (e.g. an enterprise
+      // warning page), present the guest WebContents directly so the user can
+      // interact with the interstitial.
+      ShowGuestDirectly(GuestState::kSecurityInterstitial);
+      break;
+    case mojom::GuestPageType::kGuestError:
+      // When the guest encounters an in-page error (e.g. /sorry/ or CAPTCHA),
+      // present the guest WebContents directly so the user can see the error
+      // or solve the challenge.
+      ShowGuestDirectly(GuestState::kGuestError);
+      break;
+    case mojom::GuestPageType::kRegular:
+      if (!navigation.is_api_allowed) {
+        guest_state_.Set(GuestState::kLoading);
+        SetGuestNavigationErrorState(
+            mojom::ErrorPanelType::kError,
+            {.reason = ClientLoadErrorReason::kGuestApiNotAllowed});
+      } else {
+        guest_state_.Set(GuestState::kLoading);
+        ClearTransientErrorState();
+        if (!error_type_->has_value()) {
+          StartGuestBootstrap();
+        }
+        UpdateDisplayState();
+      }
+      break;
+  }
+
+  UpdateClientLoadFailed();
+}
+
+void GlicWebContentsManagerImpl::StartGuestBootstrap() {
+  if (GetGlicProviderSpec(profile_).SupportsApiBundleResource()) {
+    return;
+  }
+  if (!guest_contents() || !guest_contents()->GetPrimaryMainFrame()) {
+    return;
+  }
+  guest_contents()->GetPrimaryMainFrame()->ExecuteJavaScriptInIsolatedWorld(
+      GetBootstrapScript(), base::NullCallback(),
+      ISOLATED_WORLD_ID_CHROME_INTERNAL);
+}
+
+void GlicWebContentsManagerImpl::StopGuestBootstrap() {
+  if (GetGlicProviderSpec(profile_).SupportsApiBundleResource()) {
+    return;
+  }
+  if (!guest_contents() || !guest_contents()->GetPrimaryMainFrame()) {
+    return;
+  }
+  static constexpr char16_t kStopScript[] =
+      u"window.__glic_bootstrap_active = false;";
+  guest_contents()->GetPrimaryMainFrame()->ExecuteJavaScriptInIsolatedWorld(
+      kStopScript, base::NullCallback(), ISOLATED_WORLD_ID_CHROME_INTERNAL);
+}
+
+void GlicWebContentsManagerImpl::OnGuestProcessGone(
+    base::TerminationStatus status) {
+  StopGuestBootstrap();
+  guest_main_page_loaded_.Set(false);
+  guest_state_.Set(GuestState::kLoading);
+  SetErrorState(
+      mojom::ErrorPanelType::kError,
+      {.reason = GlicWebClientManager::ReasonForGuestProcessGone(status)});
+}
+
+void GlicWebContentsManagerImpl::OnWebClientCreated() {
+  StopGuestBootstrap();
+  guest_state_.Set(GuestState::kReady);
+  ClearTransientErrorState();
+  // Client script connected; swap to guest if visible and error-free.
+  UpdateDisplayState();
+}
+
+void GlicWebContentsManagerImpl::OnWebClientStateChanged(
+    mojom::WebClientState state) {
+  switch (state) {
+    case mojom::WebClientState::kWarmed:
+      StopGuestBootstrap();
+      [[fallthrough]];
+    case mojom::WebClientState::kResponsive:
+      guest_state_.Set(GuestState::kReady);
+      ClearTransientErrorState();
+      // Client state became responsive; swap to guest if visible and
+      // error-free.
+      UpdateDisplayState();
+      break;
+    case mojom::WebClientState::kError:
+      guest_state_.Set(GuestState::kLoading);
+      SetErrorState(mojom::ErrorPanelType::kError,
+                    {.reason = ClientLoadErrorReason::kClientError});
+      break;
+    case mojom::WebClientState::kUninitialized:
+    case mojom::WebClientState::kUnresponsive:
+      break;
+  }
+}
+
+void GlicWebContentsManagerImpl::LoadGuest() {
+  guest_main_page_loaded_.Set(false);
+  guest_state_.Set(GuestState::kLoading);
+  UpdateClientLoadFailed();
+  ApplySizeToGuest();
+  GURL guest_url = GetGuestURL(profile_);
+  net_log::LogDummyNetworkRequestForTrafficAnnotation(guest_url);
+  guest_contents()->GetController().LoadURLWithParams(
+      content::NavigationController::LoadURLParams(guest_url));
+}
+
+void GlicWebContentsManagerImpl::TransitionTo(DisplayState next_state) {
+  if (state_ == next_state) {
+    return;
+  }
+  const bool was_native_loading = state_ == DisplayState::kShowingNativeLoading;
+  state_ = next_state;
+
+  switch (state_) {
+    case DisplayState::kWarming:
+    case DisplayState::kAttachedHidden:
+      // If the guest is already ready to display, immediately reclaim the
+      // overlay. Otherwise debounce overlay deletion during transient hides
+      // (e.g. tab switches).
+      if (guest_state_ != GuestState::kLoading && !error_type_->has_value()) {
+        ScheduleOverlayDeletion(base::Milliseconds(0));
+      } else {
+        ScheduleOverlayDeletion(base::Milliseconds(100));
+      }
+      break;
+
+    case DisplayState::kShowingNativeLoading:
+      // Notify native loading observers before `NotifyWebContentsChanged()`
+      // clears `active_web_contents()` so embedders suppress inactive
+      // placeholders and hide native web views prior to detaching
+      // `WebContents`.
+      native_loading_changed_callbacks_.Notify(true);
+      // Do not call `EnsureOverlayContents()` for loading when the native
+      // placeholder is active. Reclaim any prior error overlay immediately.
+      ScheduleOverlayDeletion(base::Milliseconds(0));
+      NotifyWebContentsChanged();
+      loading_timer_.Stop();
+      break;
+
+    case DisplayState::kShowingOverlay:
+      CancelOverlayDeletion();
+      EnsureOverlayContents();
+      NotifyWebContentsChanged();
+      // Restart timer when showing overlay to grant full visible loading
+      // duration.
+      if (!error_type_->has_value()) {
+        loading_timer_.Stop();
+      }
+      break;
+
+    case DisplayState::kShowingGuest:
+      CancelOverlayDeletion();
+      NotifyWebContentsChanged();
+      // Stop the timer so UpdateLoadingTimer() restarts it from zero if the
+      // guest is still loading (e.g. under kGlicSsr), granting the full visible
+      // loading duration.
+      loading_timer_.Stop();
+      // Destroy the loading overlay once the guest is ready and swapped.
+      ScheduleOverlayDeletion(base::Milliseconds(0));
+      break;
+  }
+
+  // When leaving native loading, notify after attaching the replacement
+  // `WebContents` (guest or error overlay) so embedders seamlessly transition.
+  if (was_native_loading) {
+    native_loading_changed_callbacks_.Notify(false);
+  }
+
+  // The guest is mounted only while it's the WebContents shown in the panel.
+  // Unlike <webview> mode, a visible panel can be showing the loading/error
+  // overlay WebContents instead, so visibility alone isn't enough here.
+  web_client_manager_.SetGuestMounted(state_ == DisplayState::kShowingGuest);
+}
+
+void GlicWebContentsManagerImpl::SetErrorState(mojom::ErrorPanelType error_type,
+                                               const ClientLoadError& error) {
+  // If we already have a deterministic / policy error state (like sign-in
+  // required, ineligible account, disabled by admin, location mismatch), do not
+  // overwrite it with a generic transient error (e.g. kError or kOffline).
+  if (HasNonTransientError() && IsTransientError(error_type)) {
+    return;
+  }
+  ForceSetErrorState(error_type, error);
+}
+
+void GlicWebContentsManagerImpl::ForceSetErrorState(
+    mojom::ErrorPanelType error_type,
+    const ClientLoadError& error) {
+  StopGuestBootstrap();
+  guest_main_page_loaded_.Set(false);
+  guest_state_.Set(GuestState::kLoading);
+  if (host_) {
+    host_->ClientLoadErrorOccurred(error);
+  }
+  client_load_error_ = error;
+  error_type_.Set(error_type);
+
+  // An error occurred; transition to overlay if visible, or record for when
+  // shown.
+  UpdateDisplayState();
+  if (error_callback_ && ShouldReloadOnShow()) {
+    error_callback_.Run();
+  }
+}
+
+void GlicWebContentsManagerImpl::ClearErrorState() {
+  client_load_error_.reset();
+  error_type_.Set(std::nullopt);
+  UpdateDisplayState();
+}
+
+void GlicWebContentsManagerImpl::ClearTransientErrorState() {
+  if (error_type_->has_value() && IsTransientError(error_type_->value())) {
+    ClearErrorState();
+  }
+}
+
+void GlicWebContentsManagerImpl::UpdateForProfileReadyState(bool is_initial) {
+  // A pending provider change takes priority over profile errors, since a
+  // relaunch replaces the provider they describe. The assistant choice prompt
+  // and the provider switch notice are shown before them too, until the user
+  // responds.
+  if (MaybeShowProviderChangePanel()) {
+    return;
+  }
+  mojom::ProfileReadyState ready_state =
+      GlicEnabling::GetProfileReadyState(profile_);
+  if (std::optional<mojom::ErrorPanelType> error =
+          ErrorForProfileReadyState(ready_state)) {
+    const ClientLoadError load_error{
+        .reason = ReasonForProfileReadyState(ready_state)};
+    // `MaybeShowProviderChangePanel()` just returned false, so any active
+    // provider change panel is stale. Bypass `SetErrorState()`'s non-transient
+    // guard so it doesn't block a transient profile error like `kUnavailable`.
+    if (client_load_error_ &&
+        (client_load_error_->reason ==
+             ClientLoadErrorReason::kPendingProviderChange ||
+         client_load_error_->reason ==
+             ClientLoadErrorReason::kProviderSwitchNotice ||
+         client_load_error_->reason ==
+             ClientLoadErrorReason::kAssistantChoicePrompt)) {
+      ForceSetErrorState(*error, load_error);
+    } else {
+      SetErrorState(*error, load_error);
+    }
+  } else if (is_initial || error_type_->has_value()) {
+    // Transitioned back to ready while showing an error, or initially ready;
+    // ensure error state is cleared and load the guest. Reset the guest first,
+    // so a guest that finished loading behind the error isn't briefly shown.
+    LoadGuest();
+    ClearErrorState();
+  }
+}
+
+bool GlicWebContentsManagerImpl::MaybeSetPendingProviderChangeError() {
+  // A change the user initiated in the assistant choice prompt shows the
+  // user-initiated copy. `pending_provider_change()` is `kNone` then.
+  const std::optional<mojom::ErrorPanelType> choice_relaunch =
+      host_ ? ErrorForAssistantChoiceRelaunch(
+                  host_->provider_change_state().assistant_choice())
+            : std::nullopt;
+  if (choice_relaunch) {
+    if (*error_type_ != *choice_relaunch) {
+      SetErrorState(*choice_relaunch,
+                    {.reason = ClientLoadErrorReason::kPendingProviderChange});
+    }
+    return true;
+  }
+  // Decided once per instance, when its host is created. Contents that aren't
+  // attached to a host yet (e.g. warmed) load normally until they attach.
+  GlicProviderChange pending_change =
+      host_ ? host_->provider_change_state().pending_provider_change()
+            : GlicProviderChange::kNone;
+  if (pending_change == GlicProviderChange::kNone) {
+    return false;
+  }
+  const mojom::ErrorPanelType error = ErrorForPendingProviderChange(
+      pending_change,
+      host_->provider_change_state().onboarded_to_latched_provider());
+  // Don't report the same relaunch panel again if it's already showing.
+  if (*error_type_ != error) {
+    SetErrorState(error,
+                  {.reason = ClientLoadErrorReason::kPendingProviderChange});
+  }
+  return true;
+}
+
+bool GlicWebContentsManagerImpl::MaybeSetProviderSwitchNotice() {
+  const std::optional<mojom::ErrorPanelType> error =
+      host_ ? ErrorForProviderSwitchNotice(
+                  host_->provider_change_state().provider_switch_notice())
+            : std::nullopt;
+  if (!error) {
+    return false;
+  }
+  // Don't report the same notice again if it's already showing.
+  if (*error_type_ != *error) {
+    SetErrorState(*error,
+                  {.reason = ClientLoadErrorReason::kProviderSwitchNotice});
+  }
+  return true;
+}
+
+bool GlicWebContentsManagerImpl::MaybeSetAssistantChoicePrompt() {
+  if (!host_ || host_->provider_change_state().assistant_choice() !=
+                    AssistantChoiceState::kPrompt) {
+    return false;
+  }
+  // Don't report the same prompt again if it's already showing.
+  if (*error_type_ != mojom::ErrorPanelType::kAssistantChoice) {
+    SetErrorState(mojom::ErrorPanelType::kAssistantChoice,
+                  {.reason = ClientLoadErrorReason::kAssistantChoicePrompt});
+  }
+  return true;
+}
+
+bool GlicWebContentsManagerImpl::MaybeShowProviderChangePanel() {
+  return MaybeSetPendingProviderChangeError() ||
+         MaybeSetAssistantChoicePrompt() || MaybeSetProviderSwitchNotice();
+}
+
+void GlicWebContentsManagerImpl::SetGuestNavigationErrorState(
+    mojom::ErrorPanelType error_type,
+    const ClientLoadError& error) {
+  // Warmed contents can finish loading the guest after their host is attached,
+  // while a provider change panel is showing. Keep that panel, like profile
+  // errors do. For the switch notice, the guest reloads once the user
+  // continues.
+  if (MaybeShowProviderChangePanel()) {
+    return;
+  }
+  SetErrorState(error_type, error);
+}
+
+bool GlicWebContentsManagerImpl::HasNonTransientError() const {
+  return error_type_->has_value() && !IsTransientError(error_type_->value());
+}
+
+void GlicWebContentsManagerImpl::OnProfileReadyStateChanged() {
+  UpdateForProfileReadyState(/*is_initial=*/false);
+}
+
+void GlicWebContentsManagerImpl::OnProviderChangeStateChanged() {
+  // Moves between provider change panels (e.g. prompt to relaunch), or loads
+  // the client if a notice, choice prompt, or relaunch panel was cleared.
+  UpdateForProfileReadyState(/*is_initial=*/false);
+}
+
+void GlicWebContentsManagerImpl::SetVisibility(content::Visibility visibility) {
+  is_visible_ = (visibility == content::Visibility::VISIBLE);
+  // Don't keep hidden guest contents, if they're not in a good state. Check on
+  // delay after hide.
+  if (is_visible_) {
+    unconnected_hibernation_timer_.Stop();
+  } else {
+    unconnected_hibernation_timer_.Start(
+        FROM_HERE,
+        std::max(kHibernateDisconnectedClientDelay, GetMaxLoadingTime()), this,
+        &GlicWebContentsManagerImpl::OnHibernationTimerExpired);
+  }
+
+  // Update the guest WebContents visibility before `UpdateDisplayState()` so
+  // that if transitioning to `kShowingGuest` requests a visual state callback
+  // (`InsertVisualStateCallback`) on an already-warmed guest, its
+  // `RenderWidgetHost` is already visible and ready to produce a frame.
+  if (guest_contents()) {
+    guest_contents()->UpdateWebContentsVisibility(visibility);
+  }
+  // Re-evaluate display state on visibility change (swaps to guest/overlay
+  // when visible, or tears down/debounces overlay when hidden).
+  UpdateDisplayState();
+
+  overlay_manager_.SetVisibility(visibility);
+  if (guest_state_.get() == GuestState::kLoading && is_visible_ &&
+      overlay_contents() && overlay_contents()->GetRenderWidgetHostView()) {
+    gfx::Size size =
+        overlay_contents()->GetRenderWidgetHostView()->GetVisibleViewportSize();
+    if (!size.IsEmpty()) {
+      cached_overlay_size_ = size;
+      ApplySizeToGuest();
+    }
+  }
+}
+
+content::WebContents* GlicWebContentsManagerImpl::active_web_contents() const {
+  switch (state_) {
+    case DisplayState::kShowingGuest:
+      return guest_contents();
+    case DisplayState::kShowingOverlay:
+      return overlay_contents();
+    case DisplayState::kShowingNativeLoading:
+    case DisplayState::kAttachedHidden:
+    case DisplayState::kWarming:
+      return nullptr;
+  }
+}
+
+void GlicWebContentsManagerImpl::OnActuatingChanged(bool actuating) {
+  if (!actuating) {
+    is_actuating_ = false;
+    guest_capture_runner_.RunAndReset();
+  }
+  if (!guest_contents()) {
+    return;
+  }
+  is_actuating_ = actuating;
+  if (actuating && !guest_capture_runner_) {
+    guest_capture_runner_ = guest_contents()->IncrementCapturerCount(
+        gfx::Size(), /*stay_hidden=*/true, /*stay_awake=*/true,
+        /*is_activity=*/true);
+  }
+
+  UpdateActuationTracker();
+}
+
+void GlicWebContentsManagerImpl::OnAwaitingResponseChanged(
+    bool awaiting_response) {
+  if (!awaiting_response || !guest_contents()) {
+    awaiting_response_capture_runner_.RunAndReset();
+    return;
+  }
+  if (!awaiting_response_capture_runner_) {
+    awaiting_response_capture_runner_ =
+        guest_contents()->IncrementCapturerCount(
+            gfx::Size(), /*stay_hidden=*/true, /*stay_awake=*/false,
+            /*is_activity=*/true);
+  }
+}
+
+void GlicWebContentsManagerImpl::OnTaskTabsVisibilityChanged(
+    bool has_visible_tab) {
+  is_actuating_on_visible_tab_ = has_visible_tab;
+  UpdateActuationTracker();
+}
+
+void GlicWebContentsManagerImpl::UpdateActuationTracker() {
+  if (!guest_contents()) {
+    return;
+  }
+  GlicActuationState state = GlicActuationState::kNone;
+  if (is_actuating_) {
+    state = is_actuating_on_visible_tab_
+                ? GlicActuationState::kActuatingOnVisibleTab
+                : GlicActuationState::kActuatingOnBackgroundTab;
+  }
+  glic::GlicPerfTraitsTracker::GetInstance()->NotifyActuationStateChanged(
+      guest_contents(), state);
+}
+
+void GlicWebContentsManagerImpl::UpdateLoadingTimer() {
+  bool should_run_timer =
+      guest_state_ == GuestState::kLoading && !error_type_->has_value();
+  if (should_run_timer) {
+    if (!loading_timer_.IsRunning()) {
+      loading_timer_.Start(
+          FROM_HERE, GetMaxLoadingTime(),
+          base::BindOnce(&GlicWebContentsManagerImpl::OnLoadingTimeout,
+                         weak_ptr_factory_.GetWeakPtr()));
+    }
+  } else {
+    loading_timer_.Stop();
+  }
+}
+
+void GlicWebContentsManagerImpl::OnLoadingTimeout() {
+  const ClientLoadErrorReason reason =
+      web_client_manager_.ReasonForClientLoadTimeout();
+  if (!is_visible_ && guest_contents()) {
+    guest_contents()->Stop();
+  }
+  SetErrorState(mojom::ErrorPanelType::kError, {.reason = reason});
+}
+
+void GlicWebContentsManagerImpl::OnHibernationTimerExpired() {
+  if (!host_ || host_->IsWebClientConnected()) {
+    return;
+  }
+  // Route through the instance so eligibility stays unified, any active
+  // embedder is deactivated, and in-flight show-only invocations are cancelled
+  // rather than stranded. May destroy `this` when it returns true.
+  if (!host_->instance_delegate().HibernateIfEligible()) {
+    unconnected_hibernation_timer_.Start(
+        FROM_HERE,
+        std::max(kHibernateDisconnectedClientDelay, GetMaxLoadingTime()), this,
+        &GlicWebContentsManagerImpl::OnHibernationTimerExpired);
+  }
+}
+
+}  // namespace glic

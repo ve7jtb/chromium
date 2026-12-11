@@ -9,6 +9,7 @@
 #import <optional>
 #import <string>
 #import <string_view>
+#import <utility>
 #import <vector>
 
 #import "base/functional/callback.h"
@@ -17,6 +18,7 @@
 #import "base/scoped_observation.h"
 #import "components/actor/core/aggregated_journal.h"
 #import "components/actor/public/mojom/actor_types.mojom.h"
+#import "components/optimization_guide/proto/features/common_quality_data.pb.h"
 #import "components/origin_gating/core/origin_gating_checker.h"
 #import "ios/chrome/browser/intelligence/actor/tools/model/actor_tool_request.h"
 #import "ios/web/public/navigation/web_state_policy_decider.h"
@@ -27,6 +29,7 @@
 
 @class NSError;
 namespace web {
+class BrowserState;
 class FakeNavigationContext;
 class FakeWebState;
 }  // namespace web
@@ -80,6 +83,11 @@ class ResponseSimulatingNavigationManager : public web::FakeNavigationManager {
     simulated_response_url_ = url;
   }
 
+  // Overrides the MIME type used for the simulated `NSURLResponse`.
+  void set_simulated_response_mime_type(std::optional<std::string> mime_type) {
+    simulated_response_mime_type_ = std::move(mime_type);
+  }
+
   // Returns the last `PolicyDecision` produced by `ShouldAllowResponse`.
   const std::optional<web::WebStatePolicyDecider::PolicyDecision>&
   last_response_decision() const {
@@ -92,6 +100,7 @@ class ResponseSimulatingNavigationManager : public web::FakeNavigationManager {
 
   raw_ptr<web::FakeWebState> web_state_ = nullptr;
   std::optional<GURL> simulated_response_url_;
+  std::optional<std::string> simulated_response_mime_type_ = "text/html";
   std::optional<web::WebStatePolicyDecider::PolicyDecision>
       last_response_decision_;
   base::WeakPtrFactory<ResponseSimulatingNavigationManager> weak_ptr_factory_{
@@ -142,6 +151,19 @@ std::unique_ptr<ActorToolRequest> MakeFailingActorToolRequest();
 
 // Creates an Action proto that will fail execution.
 optimization_guide::proto::Action MakeFailingActorAction();
+
+// Builds an `AnnotatedPageContent` proto with `mode` and main-frame document
+// identifier `token`.
+optimization_guide::proto::AnnotatedPageContent BuildAnnotatedPageContent(
+    std::string_view token,
+    optimization_guide::proto::AnnotatedPageContentMode mode);
+
+// Returns an extractable WebState of `browser_state` whose PageContext
+// extraction never completes, so that it only ends when the extraction times
+// out. Replaces the JavaScript features registered on `browser_state` with
+// `PageContextExtractorJavaScriptFeature`.
+std::unique_ptr<web::FakeWebState> CreateWebStateWithHangingExtraction(
+    web::BrowserState* browser_state);
 
 // Returns true if `journal` contains an entry matching `event_name` and, if
 // specified, `entry_type`.

@@ -23,8 +23,9 @@ constexpr std::array kFeaturesExposedToJava = {
     &kAndroidAutofillImprovedVisibilityDetection,
     &kAndroidAutofillFieldsUpdatedOnSelect,
     &kAndroidAutofillSuppressOffscreenDatalist,
-    &kAndroidAutofillIncludeSelectOptionValues,
+    &kAndroidAutofillIncludeAddressSelectOptionValues,
     &kAndroidAutofillRefetchManagerIfDisabled,
+    &kAndroidAutofillFetchServiceInfoAsync,
 };
 
 }  // namespace
@@ -59,10 +60,11 @@ BASE_FEATURE(kAndroidAutofillFieldsUpdatedOnSelect,
 BASE_FEATURE(kAndroidAutofillSuppressOffscreenDatalist,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
-// If enabled, <select> elements include both option display texts and option
+// If enabled, state and country <select> elements whose option values include
+// distinct non-numeric values include both display texts and non-numeric option
 // values in ViewStructure.setAutofillOptions(), and AutofillRequest maps
 // indices from either range back to the corresponding option value.
-BASE_FEATURE(kAndroidAutofillIncludeSelectOptionValues,
+BASE_FEATURE(kAndroidAutofillIncludeAddressSelectOptionValues,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 // If enabled, `AutofillProvider` fetches the `AutofillManager` from its context
@@ -81,6 +83,18 @@ BASE_FEATURE(kAndroidAutofillRefetchManagerIfDisabled,
 // form. This is a kill switch.
 BASE_FEATURE(kAndroidAutofillSkipPrefillKeyboardSuppression,
              base::FEATURE_ENABLED_BY_DEFAULT);
+
+// If enabled, never suppresses the keyboard for prefill bottom sheets, on any
+// Android version and even if the bottom sheet is shown. Keyboard suppression
+// for CredMan is not affected.
+BASE_FEATURE(kAndroidAutofillDisablePrefillKeyboardSuppression,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+// If enabled, `AutofillManagerWrapper` queries
+// `AutofillManager.getAutofillServiceComponentName()` on a background thread
+// instead of blocking the UI thread in its constructor.
+BASE_FEATURE(kAndroidAutofillFetchServiceInfoAsync,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 static int64_t JNI_AndroidAutofillFeatures_GetFeature(JNIEnv* env,
                                                       int32_t ordinal) {

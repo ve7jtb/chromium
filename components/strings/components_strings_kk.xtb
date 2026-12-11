@@ -138,7 +138,6 @@
 <translation id="1227224963052638717">Белгісіз саясат.</translation>
 <translation id="1227677022489889280">Жылжыту себебін көрсетіңіз (міндетті)</translation>
 <translation id="1228893227497259893">Қате нысан идентификаторы</translation>
-<translation id="122989279399348496">Аккаунтқа кірген кезде, <ph name="DOMAIN" /> қолдау көрсетілетін сайттарда <ph name="EMAIL" /> мекенжайын растай алады, сондықтан кіріс қалтасын тексерудің қажеті жоқ.</translation>
 <translation id="1230244617745022071"><ph name="SOURCE" /> (автоматты түрде анықталған)</translation>
 <translation id="1232569758102978740">Атаусыз</translation>
 <translation id="1234539281285007945"><ph name="FIELD_1" /> өрісін толтыру қажет.</translation>
@@ -204,7 +203,6 @@
           <ph name="LIST_ITEM" />Интернет провайдері
         <ph name="END_LIST" /></translation>
 <translation id="133753543318803399">Берген ел</translation>
-<translation id="1337692097987160377">Осы қойындыны бөлісу</translation>
 <translation id="1339601241726513588">Тіркеу домені:</translation>
 <translation id="1340482604681802745">Алып кету мекенжайы</translation>
 <translation id="1343830902827845050">Chrome аккаунтына кіріңіз</translation>
@@ -547,7 +545,6 @@
 <translation id="1919367280705858090">Арнайы қате туралы хабар арқылы көмек алу</translation>
 <translation id="1919526244108283799">400 x 600 мм</translation>
 <translation id="192020519938775529">{COUNT,plural, =0{Жоқ}=1{1 сайт}other{# сайт}}</translation>
-<translation id="192095259937375524">"Осы қойындыны бөлісу" түймесі, сілтемені бөлісу, QR кодын жасау, трансляциялау және т.б. арқылы осы қойындыны бөлісу үшін белсендіріңіз</translation>
 <translation id="1924727005275031552">Жаңа</translation>
 <translation id="1927930548546198515">Chrome бұл функцияны қалай пайдаланатыныңызды (мысалы, сұрауларыңызды және ұсыныстарды қабылдаған немесе елемеген кездегі әрекеттеріңізді) тіркеп отырады.</translation>
 <translation id="1932098463447129402">Келесіден алдын емес</translation>
@@ -2913,6 +2910,7 @@
 <translation id="5841007907672481419">Дереккөз: <ph name="TYPE_1" /></translation>
 <translation id="5843987376989109187">Бұл тілге әзірше қолдау көрсетілмейді.
     <ph name="BEGIN_LINK" />Толық ақпарат<ph name="END_LINK" /></translation>
+<translation id="5847430652732393677">Ұйымыңыз желі трафигін бақылайды</translation>
 <translation id="5848445080378515710">Тапсырысыңызды тексергеннен кейін, <ph name="BNPL_ISSUER_NAME" /> аккаунтына кіруіңіз немесе жаңасын жасауыңыз керек. Бұл аккаунт Google Wallet-те автоматты түрде байланыстырылады.</translation>
 <translation id="5848916806551637625">Pix аккаунты <ph name="ACCOUNT_EMAIL" /> поштасымен байланыстырылады. Pix кодын анықтау функциясын өшіру үшін <ph name="BEGIN_LINK1" />Chrome параметрлеріне<ph name="END_LINK1" /> өтіңіз.</translation>
 <translation id="5851548754964597211">Қойындылар тізімі</translation>
@@ -3341,6 +3339,7 @@
 <translation id="654687379535971584"><ph name="ORIGIN" /> – <ph name="DESTINATION" /></translation>
 <translation id="6547208576736763147">Сол жағын екі рет тесу</translation>
 <translation id="6550245281449521513">Тінтуірді құлыптауға рұқсат берілмеді</translation>
+<translation id="6550289909915742225">Тиімді ұсыныстар мен бонустар</translation>
 <translation id="6551737294564628267"><ph name="ATTRIBUTE_NAME" />, жаңа</translation>
 <translation id="6552244083450538912">Әрекеттеріңіз сіз кірген веб-сайттарға, жұмыс берушіңізге, оқу орныңызға немесе интернет провайдеріңізге көрінуі мүмкін.</translation>
 <translation id="6552566579578780089">Төлемдер</translation>
@@ -3828,7 +3827,6 @@
 <translation id="7399616692258236448">Сіз рұқсат еткеннен басқа барлық сайт үшін локация сұраулары автоматты түрде блокталады.</translation>
 <translation id="7400418766976504921">URL</translation>
 <translation id="7402375256128852434">Соңғы қойындыларды қосу</translation>
-<translation id="7403392780200267761">Сілтемені бөлісу, QR кодын жасау, трансляциялау және т.б. арқылы осы қойындыны бөлісу</translation>
 <translation id="7403591733719184120"><ph name="DEVICE_NAME" /> құрылғыңыз басқарылады</translation>
 <translation id="7404785524901232736">{NUM_SOURCES,plural, =1{Ұсыныс өшірілді. Бастапқы дереккөз жойылмайды.}other{Ұсыныс өшірілді. Бастапқы дереккөздер жойылмайды.}}</translation>
 <translation id="7405878640835614059"><ph name="ENROLLMENT_DOMAIN" /> қосымша функциялар үшін қолданбаларды орнатты. Қолданбалар кейбір деректерді пайдалана алады.</translation>
@@ -4631,6 +4629,7 @@
 <translation id="8755125092386286553">A4x9</translation>
 <translation id="875657606603537618">ендірілген контент</translation>
 <translation id="8757526089434340176">Google Pay ұсынысы қолжетімді</translation>
+<translation id="8757610766390556726">Тиімді ұсыныстар мен бонустарды толтыру</translation>
 <translation id="8758529215314160755">Атыңызды <ph name="BEGIN_LINK" />Google аккаунтында<ph name="END_LINK" /> (<ph name="ACCOUNT" />) өзгертуге болады.</translation>
 <translation id="8759274551635299824">Картаның мерзімі біткен</translation>
 <translation id="87601671197631245">Бұл сайттың қауіпсіздік конфигурациясы ескірген. Бұл сайтқа жіберілетін жеке ақпаратыңыз (мысалы, құпия сөздер, хабарлар не несиелік карта нөмірлері) жария етілуі мүмкін.</translation>
@@ -4781,7 +4780,6 @@
 <translation id="901834265349196618">электрондық пошта</translation>
 <translation id="90196294733273307">Несиелік карта мәліметтері көрсетілген диалогтік терезе</translation>
 <translation id="9020742383383852663">A8</translation>
-<translation id="9021429684248523859"><ph name="SHARE_THIS_PAGE_FOCUSED_FRIENDLY_MATCH_TEXT" />. Сілтемені бөлісу, QR кодын жасау, трансляциялау және т.б. арқылы осы қойындыны бөлісу үшін Tab, сосын Enter пернесін басыңыз.</translation>
 <translation id="902590795160480390">PDF жүктеліп жатыр.</translation>
 <translation id="9026253329950610248">Google Sites</translation>
 <translation id="9027020981272345766">Chrome Enterprise Core нұсқасын пайдаланып көру</translation>

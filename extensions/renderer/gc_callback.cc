@@ -15,33 +15,24 @@ namespace extensions {
 
 GCCallback::GCCallback(ScriptContext* context,
                        const v8::Local<v8::Object>& object,
-                       const v8::Local<v8::Function>& callback,
-                       base::OnceClosure fallback)
-    : GCCallback(context,
-                 object,
-                 callback,
-                 base::OnceClosure(),
-                 std::move(fallback)) {}
+                       const v8::Local<v8::Function>& callback)
+    : GCCallback(context, object, callback, base::OnceClosure()) {}
 
 GCCallback::GCCallback(ScriptContext* context,
                        const v8::Local<v8::Object>& object,
-                       base::OnceClosure callback,
-                       base::OnceClosure fallback)
+                       base::OnceClosure callback)
     : GCCallback(context,
                  object,
                  v8::Local<v8::Function>(),
-                 std::move(callback),
-                 std::move(fallback)) {}
+                 std::move(callback)) {}
 
 GCCallback::GCCallback(ScriptContext* context,
                        const v8::Local<v8::Object>& object,
                        const v8::Local<v8::Function> v8_callback,
-                       base::OnceClosure closure_callback,
-                       base::OnceClosure fallback)
+                       base::OnceClosure closure_callback)
     : context_(context),
       object_(context->isolate(), object),
-      closure_callback_(std::move(closure_callback)),
-      fallback_(std::move(fallback)) {
+      closure_callback_(std::move(closure_callback)) {
   DCHECK(closure_callback_ || !v8_callback.IsEmpty());
   if (!v8_callback.IsEmpty())
     v8_callback_.Reset(context->isolate(), v8_callback);
@@ -80,21 +71,32 @@ void GCCallback::OnObjectGC(const v8::WeakCallbackInfo<GCCallback>& data) {
 }
 
 void GCCallback::RunCallback() {
-  fallback_.Reset();
+  // Capture the callback and delete `this` before invoking it. If the callback
+  // synchronously invalidates the `ScriptContext`, `OnContextInvalidated()`
+  // would otherwise fire through the still-live `WeakPtr` and double-free
+  // `this` (or leave `context_` dangling).
   if (!v8_callback_.IsEmpty()) {
-    v8::Isolate* isolate = context_->isolate();
+    ScriptContext* context = context_;
+    v8::Isolate* isolate = context->isolate();
     v8::HandleScope handle_scope(isolate);
-    context_->SafeCallFunction(
-        v8::Local<v8::Function>::New(isolate, v8_callback_), 0, nullptr);
-  } else if (closure_callback_) {
-    std::move(closure_callback_).Run();
+    v8::Local<v8::Function> callback =
+        v8::Local<v8::Function>::New(isolate, v8_callback_);
+    // Intentionally delete `this` before running the callback; see above.
+    delete this;
+    context->SafeCallFunction(callback, 0, nullptr);
+    return;
+  }
+  if (closure_callback_) {
+    base::OnceClosure closure = std::move(closure_callback_);
+    // Intentionally delete `this` before running the callback; see above.
+    delete this;
+    std::move(closure).Run();
+    return;
   }
   delete this;
 }
 
 void GCCallback::OnContextInvalidated() {
-  if (!fallback_.is_null())
-    std::move(fallback_).Run();
   delete this;
 }
 

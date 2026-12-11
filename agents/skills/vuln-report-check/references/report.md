@@ -1,11 +1,12 @@
 # Report prose rubric
 
-The checker reads report prose only for its length and for steps that contradict
-`preconditions` or `user_interaction`. A report longer than 8,000 characters
-fails on both answers (`report.size`): that is the Chrome Product Security
-limit, and longer reports are not accepted. Move logs, crash traces and long
-explanations into attachments. Review the rest with judgment. This is advice
-only; it never changes the verdict.
+The checker reads report prose only for its length, for steps that contradict
+`preconditions` or `user_interaction`, and for build arguments that name a build
+that is not accepted (`is_debug=true`, or ASan with `DCHECK`s on). A report
+longer than 8,000 characters fails on both answers (`report.size`): that is the
+Chrome Product Security limit, and longer reports are not accepted. Move logs,
+crash traces and long explanations into attachments. Review the rest with
+judgment. This is advice only; it never changes the verdict.
 
 1. **Concrete root cause.** Names the subsystem, class or function, and what is
    freed and then used, or which check is bypassed. Flag prose that only
@@ -18,9 +19,9 @@ only; it never changes the verdict.
 3. **Real security impact.** Memory unsafety in reachable code, UXSS, sandbox
    escape, privilege escalation, or a security UI spoof with real attacker
    value. Not security bugs: a `DCHECK` on a non-security invariant, OOM, a null
-   dereference at `0x0` with no controlled offset, or needing `--no-sandbox` or
-   test-only flags. Claims must match the crashing process in `crash_log` and
-   the `flags`.
+   dereference at `0x0` with no controlled offset, or needing `--no-sandbox`,
+   SwiftShader, or test-only flags. Claims must match the crashing process in
+   `crash_log` and the `flags`.
 4. **Report matches the PoC and config:** port, served paths, `flags`, gestures,
    and what `patch.diff` changes (it may only make an existing bug easier to
    hit).

@@ -60,6 +60,15 @@
 #include "chrome/browser/chrome_browser_application_mac.h"
 #endif  // BUILDFLAG(IS_MAC)
 
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+#include "build/branding_buildflags.h"
+#include "v8/include/v8-initialization.h"
+#if !defined(OFFICIAL_BUILD) || BUILDFLAG(CHROME_FOR_TESTING)
+#include "base/debug/stack_trace.h"
+#include "v8/include/v8-wasm-trap-handler-posix.h"
+#endif  // !defined(OFFICIAL_BUILD) || BUILDFLAG(CHROME_FOR_TESTING)
+#endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID)
 #include "chrome/app/chrome_crash_reporter_client.h"
 #endif
@@ -197,6 +206,27 @@ class BrowserTestChromeContentRendererClient
       new InternalsObjectFrameInjector(render_frame);
     }
   }
+
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+  void SetUpWebAssemblyTrapHandler() override {
+    const base::CommandLine* command_line =
+        base::CommandLine::ForCurrentProcess();
+    if (!command_line->HasSwitch(switches::kDisableCrashpadForTesting)) {
+      ChromeContentRendererClient::SetUpWebAssemblyTrapHandler();
+      return;
+    }
+#if !defined(OFFICIAL_BUILD) || BUILDFLAG(CHROME_FOR_TESTING)
+    if (!command_line->HasSwitch(switches::kDisableInProcessStackTraces)) {
+      if (base::debug::SetStackDumpFirstChanceCallback(
+              v8::TryHandleWebAssemblyTrapPosix)) {
+        v8::V8::EnableWebAssemblyTrapHandler(/*use_v8_signal_handler=*/false);
+      }
+      return;
+    }
+#endif  // !defined(OFFICIAL_BUILD) || BUILDFLAG(CHROME_FOR_TESTING)
+    v8::V8::EnableWebAssemblyTrapHandler(/*use_v8_signal_handler=*/true);
+  }
+#endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
 };
 
 }  // namespace
@@ -242,10 +272,8 @@ std::optional<int> ChromeTestChromeMainDelegate::PostEarlyInitialization(
   if (std::get_if<InvokedInBrowserProcess>(&invoked_in)) {
     // If servicing an `InProcessBrowserTest`, give the test an opportunity to
     // prepopulate Local State with preferences.
-    ChromeFeatureListCreator* chrome_feature_list_creator =
-        chrome_content_browser_client_->startup_data()
-            ->chrome_feature_list_creator();
-    PrefService* const local_state = chrome_feature_list_creator->local_state();
+    PrefService* const local_state =
+        ChromeFeatureListCreator::GetInstance()->local_state();
 #if BUILDFLAG(IS_ANDROID)
     if (auto* test_instance = AndroidBrowserTest::GetCurrent()) {
       test_instance->SetUpLocalStatePrefService(local_state);

@@ -285,11 +285,6 @@ source_set("common") {
   libs = []
   ldflags = []
 
-  allow_circular_includes_from = [
-    ":mojo_bindings",
-    "//content/public/common:interfaces",
-  ]
-
   if (is_posix) {
     sources += [
       "shared_file_util.cc",
@@ -409,6 +404,7 @@ source_set("common") {
 
   if (use_clang_profiling_inside_sandbox) {
     sources += [ "profiling_utils.cc" ]
+    deps += [ "//build/config/compiler:compiler_buildflags" ]
   }
 }
 

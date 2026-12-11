@@ -104,6 +104,7 @@ import org.chromium.chrome.browser.password_manager.FakePasswordCheckupClientHel
 import org.chromium.chrome.browser.password_manager.FakePasswordManagerBackendSupportHelper;
 import org.chromium.chrome.browser.password_manager.PasswordCheckupClientHelperFactory;
 import org.chromium.chrome.browser.password_manager.PasswordManagerBackendSupportHelper;
+import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.privacy.settings.PrivacySettings;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
@@ -131,6 +132,7 @@ import org.chromium.components.search_engines.TemplateUrl;
 import org.chromium.components.search_engines.TemplateUrlService;
 import org.chromium.components.signin.test.util.TestAccounts;
 import org.chromium.components.sync.DataType;
+import org.chromium.components.user_prefs.UserPrefs;
 
 import java.util.Arrays;
 import java.util.List;
@@ -635,6 +637,13 @@ public class ClearBrowsingDataFragmentTest {
         }
     }
 
+    private static void waitForPreferenceScreenClosed(SettingsActivityInterface settingsActivity) {
+        CriteriaHelper.pollUiThread(
+                new PreferenceScreenClosedCriterion(settingsActivity),
+                CriteriaHelper.DEFAULT_MAX_TIME_TO_POLL_LONG,
+                CriteriaHelper.DEFAULT_POLLING_INTERVAL);
+    }
+
     /**
      * Tests that if the dialog about other forms of browsing history is enabled, it will be shown
      * after the deletion completes, if and only if browsing history was checked for deletion and it
@@ -645,7 +654,13 @@ public class ClearBrowsingDataFragmentTest {
     public void testDialogAboutOtherFormsOfBrowsingHistory() throws Exception {
         // Sign in.
         mSigninTestRule.addAccountThenSignin(TestAccounts.ACCOUNT1);
-        OtherFormsOfHistoryDialogFragment.clearShownPreferenceForTesting();
+        // Start with the dialog not shown yet.
+        ThreadUtils.runOnUiThreadBlocking(
+                () ->
+                        UserPrefs.get(mActivityTestRule.getProfile(false))
+                                .setBoolean(
+                                        Pref.CLEAR_BROWSING_DATA_OTHER_FORMS_OF_HISTORY_DIALOG_SHOWN,
+                                        false));
 
         // History is not selected. We still need to select some other datatype, otherwise the
         // "Clear" button won't be enabled.
@@ -659,7 +674,7 @@ public class ClearBrowsingDataFragmentTest {
 
         // The dialog about other forms of history is not shown. The Clear Browsing Data preferences
         // is closed as usual.
-        CriteriaHelper.pollUiThread(new PreferenceScreenClosedCriterion(settingsActivity1));
+        waitForPreferenceScreenClosed(settingsActivity1);
         // Reopen Clear Browsing Data preferences, this time with history selected for clearing.
         setDataTypesToClear(DialogOption.CLEAR_HISTORY);
         final SettingsActivityInterface settingsActivity2 = startPreferences();
@@ -675,6 +690,8 @@ public class ClearBrowsingDataFragmentTest {
                             fragment.getDialogAboutOtherFormsOfBrowsingHistory();
                     Criteria.checkThat(dialog, Matchers.notNullValue());
                     Criteria.checkThat(dialog.getActivity(), Matchers.notNullValue());
+                    Criteria.checkThat(dialog.getDialog(), Matchers.notNullValue());
+                    Criteria.checkThat(dialog.getDialog().isShowing(), Matchers.is(true));
                 });
 
         // Close that dialog.
@@ -682,12 +699,18 @@ public class ClearBrowsingDataFragmentTest {
                 () -> {
                     ClearBrowsingDataFragment fragment =
                             (ClearBrowsingDataFragment) settingsActivity2.getMainFragment();
-                    fragment.getDialogAboutOtherFormsOfBrowsingHistory()
-                            .onClick(null, AlertDialog.BUTTON_POSITIVE);
+                    AlertDialog dialog =
+                            (AlertDialog)
+                                    fragment.getDialogAboutOtherFormsOfBrowsingHistory()
+                                            .getDialog();
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
                 });
 
         // That should close the preference screen as well.
-        CriteriaHelper.pollUiThread(new PreferenceScreenClosedCriterion(settingsActivity2));
+        waitForPreferenceScreenClosed(settingsActivity2);
+        if (SettingsInTab.shouldOpenSettingsInTab()) {
+            assertFalse(mSettingsActivityTestRule.getActivity().isFinishing());
+        }
 
         mCallbackHelper.waitForCallback(1);
         // Verify history cleared.
@@ -703,7 +726,7 @@ public class ClearBrowsingDataFragmentTest {
         // The dialog about other forms of browsing history is still enabled, and history has been
         // selected for deletion. However, the dialog has already been shown before, and therefore
         // we won't show it again. Expect that the preference screen closes.
-        CriteriaHelper.pollUiThread(new PreferenceScreenClosedCriterion(settingsActivity3));
+        waitForPreferenceScreenClosed(settingsActivity3);
 
         int[] expectedTypes = new int[] {BrowsingDataType.HISTORY};
         // Should be cleared again.

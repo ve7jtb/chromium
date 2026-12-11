@@ -20,17 +20,15 @@
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_service_factory.h"
 #import "ios/chrome/browser/intelligence/bwg/utils/gemini_constants.h"
 #import "ios/chrome/browser/optimization_guide/model/optimization_guide_service_factory.h"
-#import "ios/chrome/browser/shared/model/browser/test/test_browser.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
-#import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
 #import "ios/chrome/browser/shared/public/commands/scene_commands.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/signin/model/authentication_service_factory.h"
-#import "ios/chrome/browser/signin/model/identity_manager_factory.h"
 #import "ios/chrome/browser/sync/model/sync_service_factory.h"
 #import "ios/chrome/browser/sync/model/test_sync_service_utils.h"
 #import "ios/chrome/test/ios_chrome_scoped_testing_local_state.h"
+#import "ios/chrome/test/ios_chrome_scoped_testing_variations_service.h"
 #import "ios/web/public/test/web_task_environment.h"
 #import "testing/gmock/include/gmock/gmock.h"
 #import "testing/platform_test.h"
@@ -60,7 +58,6 @@ class GeminiFirstRunMediatorTest : public PlatformTest {
         base::BindOnce(&std::make_unique<FakeGeminiService>));
 
     profile_ = std::move(builder).Build();
-    browser_ = std::make_unique<TestBrowser>(profile_.get());
 
     mock_delegate_ = OCMProtocolMock(@protocol(GeminiFirstRunMediatorDelegate));
     mock_scene_handler_ = OCMProtocolMock(@protocol(SceneCommands));
@@ -77,7 +74,6 @@ class GeminiFirstRunMediatorTest : public PlatformTest {
     mediator_ = nil;
     mock_delegate_ = nil;
     mock_scene_handler_ = nil;
-    browser_.reset();
     profile_.reset();
     PlatformTest::TearDown();
   }
@@ -92,15 +88,13 @@ class GeminiFirstRunMediatorTest : public PlatformTest {
 
     GeminiFirstRunMediator* mediator = [[GeminiFirstRunMediator alloc]
           initWithPrefService:prefs
-                 webStateList:browser_->GetWebStateList()
            baseViewController:nil
                 geminiService:GeminiServiceFactory::GetForProfile(
                                   profile_.get())
         authenticationService:AuthenticationServiceFactory::GetForProfile(
                                   profile_.get())
-              identityManager:IdentityManagerFactory::GetForProfile(
-                                  profile_.get())
                       tracker:tracker
+            variationsService:scoped_variations_service_.Get()
                    entryPoint:entry_point
                  firstRunType:first_run_type
             completionHandler:completion];
@@ -112,8 +106,8 @@ class GeminiFirstRunMediatorTest : public PlatformTest {
  protected:
   web::WebTaskEnvironment task_environment_;
   IOSChromeScopedTestingLocalState scoped_testing_local_state_;
+  IOSChromeScopedTestingVariationsService scoped_variations_service_;
   std::unique_ptr<TestProfileIOS> profile_;
-  std::unique_ptr<Browser> browser_;
   GeminiFirstRunMediator* mediator_ = nil;
   id mock_delegate_ = nil;
   id mock_scene_handler_ = nil;
@@ -129,7 +123,7 @@ TEST_F(GeminiFirstRunMediatorTest, FirstRunConfiguration_Live) {
       shouldShowBrandingHeaderForFirstRunType:GeminiFirstRunType::kLive]);
 }
 
-// Tests steps and branding header for NewUser (Lightweight by default).
+// Tests steps and branding header for NewUser.
 TEST_F(GeminiFirstRunMediatorTest, FirstRunConfiguration_Lightweight) {
   EXPECT_THAT([mediator_ stepsForFirstRunType:GeminiFirstRunType::kNewUser],
               testing::ElementsAre(GeminiFirstRunStepIdentifier::kLightweight));

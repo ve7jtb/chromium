@@ -11,6 +11,7 @@
 #include "base/test/gtest_util.h"
 #include "base/time/time_override.h"
 #include "base/unguessable_token.h"
+#include "media/base/cdm_config.h"
 #include "media/base/media_content_type.h"
 #include "media/base/media_switches.h"
 #include "media/base/media_track.h"
@@ -456,6 +457,31 @@ class TestMediaPlayerObserver final
     received_video_frame_availability_.reset();
   }
 
+  void OnHasHardwareSecureVideoChanged(
+      bool has_hardware_secure_video) override {
+    received_has_hardware_secure_video_ = has_hardware_secure_video;
+    if (hardware_secure_video_run_loop_) {
+      hardware_secure_video_run_loop_->Quit();
+    }
+  }
+
+  void WaitForHasHardwareSecureVideo() {
+    if (received_has_hardware_secure_video_.has_value()) {
+      return;
+    }
+    hardware_secure_video_run_loop_ = std::make_unique<base::RunLoop>();
+    hardware_secure_video_run_loop_->Run();
+    hardware_secure_video_run_loop_.reset();
+  }
+
+  const std::optional<bool>& received_has_hardware_secure_video() const {
+    return received_has_hardware_secure_video_;
+  }
+
+  void ClearHasHardwareSecureVideo() {
+    received_has_hardware_secure_video_.reset();
+  }
+
   // Getters used from HTMLMediaElementTest.
   bool received_media_playing() const { return received_media_playing_; }
 
@@ -493,6 +519,8 @@ class TestMediaPlayerObserver final
   gfx::Size received_media_size_{0, 0};
   std::optional<bool> received_uses_audio_service_;
   std::optional<bool> received_video_frame_availability_;
+  std::optional<bool> received_has_hardware_secure_video_;
+  std::unique_ptr<base::RunLoop> hardware_secure_video_run_loop_;
   media_session::mojom::blink::RemotePlaybackMetadataPtr
       received_remote_playback_metadata_;
 };
@@ -595,6 +623,8 @@ class HTMLMediaElementTestBase : public testing::Test {
 
   bool WasAutoplayInitiated() { return Media()->WasAutoplayInitiated(); }
 
+  bool WasAlwaysMuted() { return Media()->WasAlwaysMuted(); }
+
   bool HasAutoplayIntersectionObserver() const {
     return !!Media()->autoplay_policy_->autoplay_intersection_observer_;
   }
@@ -668,6 +698,11 @@ class HTMLMediaElementTestBase : public testing::Test {
   }
 
   bool MediaShouldBeOpaque() const { return Media()->MediaShouldBeOpaque(); }
+
+  void MediaLoadingFailed(WebMediaPlayer::NetworkState error,
+                          const String& message) {
+    Media()->MediaLoadingFailed(error, message);
+  }
 
   void SetError(MediaError* err) { Media()->MediaEngineError(err); }
 
@@ -814,6 +849,10 @@ class HTMLMediaElementTestBase : public testing::Test {
   void NotifyMutedStatusChange(bool muted) {
     media_->DidPlayerMutedStatusChange(muted);
     media_player_observer().WaitUntilReceivedMessage();
+  }
+
+  void NotifyCdmAttached(const media::CdmConfig& cdm_config) {
+    media_->OnCdmAttached(cdm_config);
   }
 
   bool ReceivedMessageMutedStatusChange(bool muted) {
@@ -1226,6 +1265,70 @@ TEST_P(HTMLMediaElementTest, VideoFrameAvailability) {
   media_player_observer().WaitForVideoFrameAvailability();
   EXPECT_FALSE(
       media_player_observer().received_video_frame_availability().value());
+}
+
+TEST_P(HTMLMediaElementTest, HardwareSecureVideo) {
+  if (GetParam() != MediaTestParam::kVideo) {
+    return;
+  }
+
+  WaitForPlayer();
+
+  auto* video = To<HTMLVideoElement>(Media());
+  auto* player = static_cast<MockWebMediaPlayer*>(video->GetWebMediaPlayer());
+  EXPECT_CALL(*player, HasVideo()).WillRepeatedly(Return(true));
+
+  // Software-secure (L3) encrypted playback should not report hardware-secure
+  // video.
+  NotifyMediaMetadataChanged(/*has_audio=*/true, /*has_video=*/true,
+                             media::AudioCodec::kAAC, media::VideoCodec::kH264,
+                             media::MediaContentType::kPersistent,
+                             /*is_encrypted_media=*/true);
+  media::CdmConfig sw_cdm_config;
+  sw_cdm_config.use_hw_secure_codecs = false;
+  NotifyCdmAttached(sw_cdm_config);
+  test::RunPendingTasks();
+  EXPECT_FALSE(
+      media_player_observer().received_has_hardware_secure_video().has_value());
+
+  // Attaching a hardware-secure (L1) CDM on encrypted video should notify true.
+  media::CdmConfig hw_cdm_config;
+  hw_cdm_config.use_hw_secure_codecs = true;
+  NotifyCdmAttached(hw_cdm_config);
+  media_player_observer().WaitForHasHardwareSecureVideo();
+  EXPECT_TRUE(
+      media_player_observer().received_has_hardware_secure_video().value());
+
+  // Switching to unencrypted metadata clears the hardware-secure video state.
+  media_player_observer().ClearHasHardwareSecureVideo();
+  NotifyMediaMetadataChanged(/*has_audio=*/true, /*has_video=*/true,
+                             media::AudioCodec::kAAC, media::VideoCodec::kH264,
+                             media::MediaContentType::kPersistent,
+                             /*is_encrypted_media=*/false);
+  media_player_observer().WaitForHasHardwareSecureVideo();
+  EXPECT_FALSE(
+      media_player_observer().received_has_hardware_secure_video().value());
+
+  // Switching back to encrypted metadata re-enables the hardware-secure state.
+  media_player_observer().ClearHasHardwareSecureVideo();
+  NotifyMediaMetadataChanged(/*has_audio=*/true, /*has_video=*/true,
+                             media::AudioCodec::kAAC, media::VideoCodec::kH264,
+                             media::MediaContentType::kPersistent,
+                             /*is_encrypted_media=*/true);
+  media_player_observer().WaitForHasHardwareSecureVideo();
+  EXPECT_TRUE(
+      media_player_observer().received_has_hardware_secure_video().value());
+
+  // Audio-only metadata (no video track) clears the hardware-secure state.
+  media_player_observer().ClearHasHardwareSecureVideo();
+  EXPECT_CALL(*player, HasVideo()).WillRepeatedly(Return(false));
+  NotifyMediaMetadataChanged(
+      /*has_audio=*/true, /*has_video=*/false, media::AudioCodec::kAAC,
+      media::VideoCodec::kUnknown, media::MediaContentType::kPersistent,
+      /*is_encrypted_media=*/true);
+  media_player_observer().WaitForHasHardwareSecureVideo();
+  EXPECT_FALSE(
+      media_player_observer().received_has_hardware_secure_video().value());
 }
 
 TEST_P(HTMLMediaElementTest, effectiveMediaVolume) {
@@ -2744,7 +2847,6 @@ TEST_P(HTMLMediaElementTest,
 TEST_P(HTMLMediaElementTest,
        PseudoClassesAndPausedStatePreservedAfterDocumentMove) {
   ScopedDocumentPictureInPictureAPIForTest scoped_feature(false);
-  ScopedCSSMediaElementPseudosForTest scoped_pseudos(true);
 
   const char* origin = "https://a.com";
   SetSecurityOrigin(origin);
@@ -3888,8 +3990,6 @@ TEST_P(HTMLMediaElementTest, AddTrackCrash) {
 }
 
 TEST_P(HTMLMediaElementTest, PlayingAndPausedPseudo) {
-  ScopedCSSMediaElementPseudosForTest scoped_pseudos(true);
-
   // Initially paused.
   EXPECT_TRUE(Media()->matches(AtomicString(":paused")));
   EXPECT_FALSE(Media()->matches(AtomicString(":playing")));
@@ -3906,8 +4006,6 @@ TEST_P(HTMLMediaElementTest, PlayingAndPausedPseudo) {
 }
 
 TEST_P(HTMLMediaElementTest, SeekingPseudo) {
-  ScopedCSSMediaElementPseudosForTest scoped_pseudos(true);
-
   // Set the element up to be seekable to 0.5.
   Media()->SetSrc(SrcSchemeToURL(TestURLScheme::kHttp));
   test::RunPendingTasks();
@@ -3928,8 +4026,6 @@ TEST_P(HTMLMediaElementTest, SeekingPseudo) {
 }
 
 TEST_P(HTMLMediaElementTest, BufferingAndStalledPseudoTransitions) {
-  ScopedCSSMediaElementPseudosForTest scoped_pseudos(true);
-
   // Insert the element and some style so that there's a need to recalculate
   // style.
   Media()->GetDocument().body()->AppendChild(Media());
@@ -4065,8 +4161,6 @@ TEST_P(HTMLMediaElementTest, BufferingAndStalledPseudoTransitions) {
 }
 
 TEST_P(HTMLMediaElementTest, BufferingAndStalledPseudoClearedByLoad) {
-  ScopedCSSMediaElementPseudosForTest scoped_pseudos(true);
-
   // Insert the element and some style so that there's a need to recalculate
   // style.
   Media()->GetDocument().body()->AppendChild(Media());
@@ -4113,8 +4207,6 @@ TEST_P(HTMLMediaElementTest, BufferingAndStalledPseudoClearedByLoad) {
 }
 
 TEST_P(HTMLMediaElementTest, MutedPseudo) {
-  ScopedCSSMediaElementPseudosForTest scoped_pseudos(true);
-
   EXPECT_FALSE(Media()->matches(AtomicString(":muted")));
 
   Media()->setMuted(true);
@@ -4125,8 +4217,6 @@ TEST_P(HTMLMediaElementTest, MutedPseudo) {
 }
 
 TEST_P(HTMLMediaElementTest, VolumeLockedPseudo) {
-  ScopedCSSMediaElementPseudosForTest scoped_pseudos(true);
-
   // :volume-locked never matches so this test isn't very interesting:
   EXPECT_FALSE(Media()->matches(AtomicString(":volume-locked")));
 }
@@ -4629,6 +4719,115 @@ TEST_P(HTMLMediaElementTest, StartPlayerLoadHandlesPlayerClearedDuringLoad) {
   test::RunPendingTasks();
 
   EXPECT_FALSE(Media()->GetWebMediaPlayer());
+}
+
+TEST_P(HTMLMediaElementTest, TaintedMediaHidesErrorMessageAfterHaveMetadata) {
+  Media()->SetSrc(SrcSchemeToURL(TestURLScheme::kHttp));
+  EXPECT_CALL(*MockMediaPlayer(), WouldTaintOrigin())
+      .WillRepeatedly(Return(true));
+  test::RunPendingTasks();
+  ASSERT_TRUE(Media()->GetWebMediaPlayer());
+
+  SetNetworkState(WebMediaPlayer::kNetworkStateLoading);
+  SetReadyState(HTMLMediaElement::kHaveMetadata);
+  EXPECT_FALSE(MediaShouldBeOpaque());
+
+  MediaLoadingFailed(WebMediaPlayer::kNetworkStateDecodeError,
+                     "Invalid top-level ISO BMFF box type GxKx");
+  ASSERT_TRUE(Media()->error());
+  EXPECT_EQ(Media()->error()->code(), MediaError::kMediaErrDecode);
+  EXPECT_TRUE(Media()->error()->message().empty());
+
+  MediaLoadingFailed(WebMediaPlayer::kNetworkStateNetworkError,
+                     "Network details");
+  ASSERT_TRUE(Media()->error());
+  EXPECT_EQ(Media()->error()->code(), MediaError::kMediaErrNetwork);
+  EXPECT_TRUE(Media()->error()->message().empty());
+}
+
+TEST_P(HTMLMediaElementTest,
+       TaintedMediaHidesFormatErrorMessageAfterHaveMetadata) {
+  Media()->SetSrc(SrcSchemeToURL(TestURLScheme::kHttp));
+  EXPECT_CALL(*MockMediaPlayer(), WouldTaintOrigin())
+      .WillRepeatedly(Return(true));
+  test::RunPendingTasks();
+  ASSERT_TRUE(Media()->GetWebMediaPlayer());
+
+  SetNetworkState(WebMediaPlayer::kNetworkStateLoading);
+  SetReadyState(HTMLMediaElement::kHaveMetadata);
+  EXPECT_FALSE(MediaShouldBeOpaque());
+
+  MediaLoadingFailed(WebMediaPlayer::kNetworkStateFormatError,
+                     "Format details");
+  ASSERT_TRUE(Media()->error());
+  EXPECT_EQ(Media()->error()->code(), MediaError::kMediaErrSrcNotSupported);
+  EXPECT_TRUE(Media()->error()->message().empty());
+}
+
+TEST_P(HTMLMediaElementTest,
+       UntaintedMediaPreservesErrorMessageAfterHaveMetadata) {
+  Media()->SetSrc(SrcSchemeToURL(TestURLScheme::kHttp));
+  EXPECT_CALL(*MockMediaPlayer(), WouldTaintOrigin())
+      .WillRepeatedly(Return(false));
+  test::RunPendingTasks();
+  ASSERT_TRUE(Media()->GetWebMediaPlayer());
+
+  SetNetworkState(WebMediaPlayer::kNetworkStateLoading);
+  SetReadyState(HTMLMediaElement::kHaveMetadata);
+  EXPECT_FALSE(MediaShouldBeOpaque());
+
+  MediaLoadingFailed(WebMediaPlayer::kNetworkStateDecodeError,
+                     "Decode details");
+  ASSERT_TRUE(Media()->error());
+  EXPECT_EQ(Media()->error()->code(), MediaError::kMediaErrDecode);
+  EXPECT_EQ(Media()->error()->message(), "Decode details");
+
+  EXPECT_CALL(*MockMediaPlayer(), GetNetworkState())
+      .WillRepeatedly(Return(WebMediaPlayer::kNetworkStateNetworkError));
+  MediaLoadingFailed(WebMediaPlayer::kNetworkStateNetworkError,
+                     "Network details");
+  ASSERT_TRUE(Media()->error());
+  EXPECT_EQ(Media()->error()->code(), MediaError::kMediaErrNetwork);
+  EXPECT_EQ(Media()->error()->message(), "Network details");
+}
+
+TEST_P(HTMLMediaElementTest, MseMediaPreservesErrorMessageAfterHaveMetadata) {
+  Media()->SetSrc(SrcSchemeToURL(TestURLScheme::kHttp));
+  test::RunPendingTasks();
+  ASSERT_TRUE(Media()->GetWebMediaPlayer());
+
+  SetMediaSourceAttachment(base::MakeRefCounted<StubMediaSourceAttachment>());
+  EXPECT_CALL(*MockMediaPlayer(), WouldTaintOrigin())
+      .WillRepeatedly(Return(true));
+
+  SetNetworkState(WebMediaPlayer::kNetworkStateLoading);
+  SetReadyState(HTMLMediaElement::kHaveMetadata);
+
+  MediaLoadingFailed(WebMediaPlayer::kNetworkStateDecodeError,
+                     "MSE decode details");
+  ASSERT_TRUE(Media()->error());
+  EXPECT_EQ(Media()->error()->code(), MediaError::kMediaErrDecode);
+  EXPECT_EQ(Media()->error()->message(), "MSE decode details");
+}
+
+TEST_P(HTMLMediaElementTest, WasAlwaysMutedWithZeroVolume) {
+  Media()->SetSrc(SrcSchemeToURL(TestURLScheme::kHttp));
+  test::RunPendingTasks();
+
+  Media()->setMuted(false);
+  Media()->setVolume(0.0);
+  EXPECT_FALSE(Media()->muted());
+  EXPECT_EQ(0.0, Media()->EffectiveMediaVolume());
+  EXPECT_TRUE(WasAlwaysMuted());
+
+  Media()->Play();
+  SetReadyState(HTMLMediaElement::kHaveEnoughData);
+  test::RunPendingTasks();
+  EXPECT_FALSE(Media()->paused());
+  EXPECT_TRUE(WasAlwaysMuted());
+
+  Media()->setVolume(0.5);
+  EXPECT_FALSE(WasAlwaysMuted());
 }
 
 }  // namespace blink

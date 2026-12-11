@@ -292,7 +292,7 @@ export class SettingsMenuElement extends SettingsMenuElementBase {
     ];
 
     optionIDs.push(SettingsOption.PRESENTATION);
-    if (this.visualBrowserProxy_.isReadAnythingTranslateEntryPointEnabled()) {
+    if (this.visualBrowserProxy_.isReadAnythingTranslationEnabled()) {
       optionIDs.push(SettingsOption.TRANSLATION_REQUESTED);
     }
     optionIDs.push(SettingsOption.LINKS);
@@ -319,7 +319,7 @@ export class SettingsMenuElement extends SettingsMenuElementBase {
       SettingsOption.LINE_FOCUS,
     ];
 
-    if (this.visualBrowserProxy_.isReadAnythingTranslateEntryPointEnabled()) {
+    if (this.visualBrowserProxy_.isReadAnythingTranslationEnabled()) {
       optionIDs.push(SettingsOption.TRANSLATION_REQUESTED);
     }
 
@@ -401,9 +401,10 @@ export class SettingsMenuElement extends SettingsMenuElementBase {
     });
 
     // Add the separator to the first action or toggle item.
-    const firstActionOrToggle = this.options_.find(
-        item => item.itemType === SettingsItemType.TOGGLE ||
-            item.itemType === SettingsItemType.ACTION);
+    const firstActionOrToggle = this.options_.find(item => {
+      return item.itemType === SettingsItemType.TOGGLE ||
+          item.itemType === SettingsItemType.ACTION;
+    });
     if (firstActionOrToggle) {
       firstActionOrToggle.showSeparator = true;
     }

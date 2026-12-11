@@ -312,11 +312,6 @@ crbug.com/1093709 [ Mac13-arm64 ] external/wpt/html/canvas/offscreen/manual/the-
 crbug.com/1315282 [ Mac ] external/wpt/html/canvas/element/text/direction-inherit-rtl.html [ Failure ]
 crbug.com/1315282 [ Mac ] external/wpt/html/canvas/element/text/direction-rtl.html [ Failure ]
 
-# We have mac-specific flakiness in these cross-origin frame tests.
-crbug.com/457930206 [ Mac ] wpt_internal/html/canvas/drawElementImage/privacy/subframe-cross-origin-background-image.https.sub.html [ Failure Pass ]
-crbug.com/457930206 [ Mac ] wpt_internal/html/canvas/drawElementImage/privacy/subframe-cross-origin-frame.https.sub.html [ Failure Pass ]
-crbug.com/457930206 [ Mac ] wpt_internal/html/canvas/drawElementImage/privacy/subframe-cross-origin-html-images.https.sub.html [ Failure Pass ]
-
 # Mac bot-specific flakiness drawing videos to canvas.
 crbug.com/400841 media/video-canvas-draw.html [ Failure ]
 
@@ -853,14 +848,6 @@ crbug.com/1076027 external/wpt/css/css-break/grid/grid-lanes/grid-lanes-fragment
 # Remaining grid-lanes out-of-flow fragmentation failures.
 crbug.com/343257585 external/wpt/css/css-break/grid/grid-lanes/column-grid-lanes-oof-fragmentation-012.html [ Failure ]
 crbug.com/343257585 external/wpt/css/css-break/grid/grid-lanes/row-grid-lanes-oof-fragmentation-006.html [ Failure ]
-# Grid Lanes subgrids into a grid container are not yet supported.
-crbug.com/1076027 external/wpt/css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/track-sizing/grid-lanes-subgrid.html [ Failure ]
-crbug.com/1076027 external/wpt/css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/track-sizing/grid-lanes-subgrid-flex.html [ Failure ]
-crbug.com/1076027 external/wpt/css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/track-sizing/grid-lanes-subgrid-intrinsic-sizing.html [ Failure ]
-crbug.com/1076027 external/wpt/css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/column/grid-lanes-subgrid-002a.html [ Failure ]
-crbug.com/1076027 external/wpt/css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/column/independent-formatting-context.html [ Failure ]
-crbug.com/1076027 external/wpt/css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/row/grid-lanes-subgrid-002a.html [ Failure ]
-crbug.com/1076027 external/wpt/css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/row/independent-formatting-context.html [ Failure ]
 
 # external/wpt/css/css-fonts/... tests triaged away from the default WPT bug ID
 crbug.com/641861 [ Mac ] external/wpt/css/css-fonts/font-family-name-025.html [ Failure Timeout ]
@@ -1146,6 +1133,9 @@ crbug.com/384930424 [ Win ] external/wpt/css/css-values/ident-function-substitut
 
 crbug.com/591927056 external/wpt/css/css-overflow/scroll-markers/scroll-marker-oof-containment-change-container-query.html [ Crash Pass ]
 
+crbug.com/591923433 external/wpt/css/css-anchor-position/position-static-during-interleaved-recalc-crash.html [ Crash ]
+crbug.com/591923433 external/wpt/css/selectors/nth-child-of-whole-subtree-invalidation-crash.html [ Crash ]
+
 # ====== Style team owned tests to here ======
 
 crbug.com/384523570 fast/animation/scroll-animations/scroll-timeline-snapshotting.html [ Failure ]
@@ -1250,7 +1240,6 @@ crbug.com/332331836 external/wpt/html/semantics/popovers/popover-attribute-basic
 
 # Interestfor related tests
 crbug.com/326681249 external/wpt/html/semantics/interestfor/interestfor-svg-a-event-dispatch.tentative.html [ Failure ]
-crbug.com/546131804 external/wpt/html/semantics/interestfor/interestfor-pseudo-element-appearance.tentative.html [ Failure ]
 
 crbug.com/421119389 external/wpt/pointerevents/crashtests/longpress-crash.html [ Crash ]
 
@@ -1937,8 +1926,6 @@ crbug.com/420746629 [ Win11 ] virtual/webnn-service-with-gpu/external/wpt/webnn/
 crbug.com/420746629 [ Win11 ] virtual/webnn-service-with-gpu/external/wpt/webnn/conformance_tests/l2Pool2d.https.any.html?gpu [ Failure ]  # Flaky output
 crbug.com/420746629 [ Win11 ] virtual/webnn-service-with-gpu/external/wpt/webnn/conformance_tests/maxPool2d.https.any.html?gpu [ Failure ]  # Flaky output
 crbug.com/429276267 [ Win11 ] virtual/webnn-service-with-gpu/external/wpt/webnn/conformance_tests/tile.https.any.html?gpu [ Crash ]
-crbug.com/501115605 [ Mac14-arm64 ] virtual/webnn-service-on-npu/external/wpt/webnn/conformance_tests/expand.https.any.html?npu [ Failure ]  # Flaky output
-crbug.com/501115605 [ Mac15-arm64 ] virtual/webnn-service-with-gpu/external/wpt/webnn/conformance_tests/expand.https.any.html?gpu [ Failure ]  # Flaky output
 crbug.com/501115605 [ Mac15 ] virtual/webnn-service-with-gpu/external/wpt/webnn/conformance_tests/expand.https.any.html?gpu [ Failure ]  # Flaky output
 crbug.com/501115605 [ Mac15 ] virtual/webnn-service-on-npu/external/wpt/webnn/conformance_tests/expand.https.any.html?npu [ Failure ]  # Flaky output
 crbug.com/530645748 [ Mac15 ] virtual/webnn-service-on-npu/external/wpt/webnn/conformance_tests/l2Pool2d.https.any.html?npu [ Failure ]  # Flaky output
@@ -2301,7 +2288,7 @@ crbug.com/372097205 [ Android ] external/wpt/visual-viewport/page-and-offset-in-
 
 # Fails on Android-mobile, but passes on Android-desktop.
 [ Android ] external/wpt/audio-output/idlharness.https.window.html [ Failure Pass ]
-[ Android ] external/wpt/visual-viewport/scroll-event-order.html [ Failure Pass ]
+crbug.com/594447039 [ Android ] external/wpt/visual-viewport/scroll-event-order.html [ Crash Failure Pass ]
 
 # Fails on Android-desktop, but passes on Android-mobile.
 crbug.com/480103606 [ Android ] external/wpt/resize-observer/idlharness.window.html [ Failure ]
@@ -2371,10 +2358,6 @@ crbug.com/434975373 external/wpt/svg/styling/nested-svg-sizing-viewport-units.te
 
 crbug.com/435620308 external/wpt/pointerevents/pointerevent_lostpointercapture_remove_setcapture_node.html [ Timeout ]
 
-crbug.com/445726873 external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-001.html [ Failure ]
-crbug.com/445726873 external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-002.html [ Failure ]
-crbug.com/445726873 external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-003.html [ Failure ]
-crbug.com/445726873 external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-004.html [ Failure ]
 crbug.com/445725409 [ Mac15 ] external/wpt/css/css-text/text-autospace/text-autospace-004.html [ Failure ]
 crbug.com/445725409 [ Mac15-arm64 ] external/wpt/css/css-text/text-autospace/text-autospace-004.html [ Failure ]
 crbug.com/445725324 external/wpt/html/rendering/sections/headingoffset-and-headingreset.html [ Failure ]
@@ -2406,6 +2389,15 @@ crbug.com/41482962 external/wpt/svg/styling/css-linked-parameters/img-with-url-f
 crbug.com/41482962 external/wpt/svg/styling/css-linked-parameters/img-with-url-fragment-identifiers-2.html [ Failure ]
 crbug.com/41482962 external/wpt/svg/styling/css-linked-parameters/img-with-url-function-1.html [ Failure ]
 crbug.com/41482962 external/wpt/svg/styling/css-linked-parameters/img-with-url-function-2.html [ Failure ]
+crbug.com/41482962 external/wpt/svg/styling/css-linked-parameters/link-parameters-currentcolor-typed.html [ Failure ]
+crbug.com/41482962 external/wpt/svg/styling/css-linked-parameters/link-parameters-feimage-dynamic.html [ Failure ]
+crbug.com/41482962 external/wpt/svg/styling/css-linked-parameters/link-parameters-feimage-resolution.html [ Failure ]
+crbug.com/41482962 external/wpt/svg/styling/css-linked-parameters/link-parameters-feimage-subregion.html [ Failure ]
+crbug.com/41482962 external/wpt/svg/styling/css-linked-parameters/link-parameters-feimage.html [ Failure ]
+crbug.com/41482962 external/wpt/svg/styling/css-linked-parameters/link-parameters-fragment-identifier-background.html [ Failure ]
+crbug.com/41482962 external/wpt/svg/styling/css-linked-parameters/link-parameters-fragment-identifier.html [ Failure ]
+crbug.com/41482962 external/wpt/svg/styling/css-linked-parameters/link-parameters-fragment-shared-resource.html [ Failure ]
+crbug.com/41482962 external/wpt/svg/styling/css-linked-parameters/link-parameters-invalid-typed-value.html [ Failure ]
 
 crbug.com/418804914 virtual/close-watcher/external/wpt/close-watcher/iframes/dialog-same-origin-nn.html [ Skip Timeout ]
 
@@ -2556,6 +2548,194 @@ crbug.com/579037499 [ Mac14 ] external/wpt/html/document-isolation-policy/naviga
 crbug.com/579037499 [ Mac15 ] external/wpt/html/document-isolation-policy/navigate-across-policies.tentative.https.html [ Pass Timeout ]
 
 # ====== New tests from wpt-importer added here ======
+crbug.com/595745123 external/wpt/css/css-content/quotes-036.html [ Failure ]
+crbug.com/595675725 external/wpt/css/css-text/word-break/word-break-keep-hangul-001.html [ Failure ]
+crbug.com/595695126 external/wpt/dom/events/Event-stopPropagation-cancel-bubbling.html [ Failure ]
+crbug.com/595760557 [ Mac ] external/wpt/webrtc-encoded-transform/RTCRtpScriptTransformer-generateKeyFrame.https.html [ Skip Timeout ]
+crbug.com/595499443 external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-006.html [ Failure ]
+crbug.com/595499443 external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-009.html [ Failure ]
+crbug.com/595499443 external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-011.html [ Failure ]
+crbug.com/595499443 external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-012.html [ Failure ]
+crbug.com/595499443 external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-dynamic-001.html [ Failure ]
+crbug.com/595428712 external/wpt/css/css-text/white-space/trailing-ogham-004.html [ Failure ]
+crbug.com/595428712 external/wpt/css/css-text/white-space/trailing-ogham-006.html [ Failure ]
+crbug.com/595428712 external/wpt/css/css-text/white-space/trailing-ogham-007.html [ Failure ]
+crbug.com/595461254 external/wpt/css/filter-effects/reference-filter-geometry-001.html [ Failure ]
+crbug.com/595461254 external/wpt/css/filter-effects/reference-filter-geometry-002.html [ Failure ]
+crbug.com/595461254 external/wpt/css/filter-effects/reference-filter-geometry-004.html [ Failure ]
+crbug.com/595461254 external/wpt/css/filter-effects/reference-filter-geometry-005.html [ Failure ]
+crbug.com/595461254 external/wpt/css/filter-effects/reference-filter-geometry-007.html [ Failure ]
+crbug.com/595442133 external/wpt/html/semantics/forms/the-select-element/select-placeholder-label-option.html [ Crash Failure ]
+crbug.com/595499443 virtual/disable-css-line-clamp-longhands/external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-006.html [ Failure ]
+crbug.com/595499443 virtual/disable-css-line-clamp-longhands/external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-009.html [ Failure ]
+crbug.com/595499443 virtual/disable-css-line-clamp-longhands/external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-011.html [ Failure ]
+crbug.com/595499443 virtual/disable-css-line-clamp-longhands/external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-012.html [ Failure ]
+crbug.com/595499443 virtual/disable-css-line-clamp-longhands/external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-dynamic-001.html [ Failure ]
+crbug.com/595499443 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-006.html [ Failure ]
+crbug.com/595499443 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-009.html [ Failure ]
+crbug.com/595499443 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-011.html [ Failure ]
+crbug.com/595499443 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-012.html [ Failure ]
+crbug.com/595499443 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-dynamic-001.html [ Failure ]
+crbug.com/595461254 virtual/scalefactor200/external/wpt/css/filter-effects/reference-filter-geometry-001.html [ Failure ]
+crbug.com/595461254 virtual/scalefactor200/external/wpt/css/filter-effects/reference-filter-geometry-002.html [ Failure ]
+crbug.com/595461254 virtual/scalefactor200/external/wpt/css/filter-effects/reference-filter-geometry-004.html [ Failure ]
+crbug.com/595461254 virtual/scalefactor200/external/wpt/css/filter-effects/reference-filter-geometry-005.html [ Failure ]
+crbug.com/595461254 virtual/scalefactor200/external/wpt/css/filter-effects/reference-filter-geometry-007.html [ Failure ]
+crbug.com/595461254 virtual/scalefactor200/external/wpt/css/filter-effects/reference-filter-geometry-008.html [ Failure ]
+crbug.com/595461254 virtual/scalefactor200/external/wpt/css/filter-effects/reference-filter-geometry-009.html [ Failure ]
+crbug.com/595461254 virtual/scalefactor200/external/wpt/css/filter-effects/reference-filter-geometry-010.html [ Failure ]
+crbug.com/595442133 virtual/select-parsing-filtering-disabled/external/wpt/html/semantics/forms/the-select-element/select-placeholder-label-option.html [ Crash Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/armenian/counter-armenian-range.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/counter-style-at-rule/system-extends-symbolic-glyph.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/hebrew/counter-hebrew-range.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/japanese/counter-japanese.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/korean-hangul/counter-korean-hangul.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/korean-hanja/counter-korean-hanja.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/lower-armenian/counter-lower-armenian-range.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/nko-ordinal/counter-nko-ordinal.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-adlam.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-afar.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-agaw.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-ancient-tamil.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-arabic-abjad.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-ari.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-balinese.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-bamum.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-bangla.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-binary.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-blin.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-bodo.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-circled-decimal.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-circled-ideograph.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-circled-katakana.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-circled-korean-consonant.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-circled-korean-syllable.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-circled-lower-latin.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-circled-upper-latin.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-cjk-stem-branch.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-cjk-tally-mark.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-dizi.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-dogri.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-dotted-decimal.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-double-circled-decimal.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-filled-circled-decimal.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-fullwidth-decimal.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-fullwidth-lower-alpha.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-fullwidth-lower-roman.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-fullwidth-upper-alpha.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-fullwidth-upper-roman.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-gedeo.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-greek-lower-ancient.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-greek-lower-modern.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-greek-upper-ancient.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-greek-upper-modern.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-gujarati-alpha.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-gumuz.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-hadiyya.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-hanifi-rohingya.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-harari.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-hindi.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-javanese.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-kaffa.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-kannada-alpha.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-kashmiri.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-kayah-li.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-kebena.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-kembata.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-khmer-consonant.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-konkani.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-konso.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-korean-consonant.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-korean-syllable.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-kunama.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-lanna-hora.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-lanna-tham.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-lepcha.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-limbu.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-lower-alpha-symbolic.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-lower-belorussian.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-lower-bulgarian.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-lower-hexadecimal.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-lower-macedonian.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-lower-oromo-qubee.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-lower-russian-full.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-lower-russian.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-lower-serbian.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-lower-ukrainian-full.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-lower-ukrainian.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-maghrebi-abjad.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-maithili.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-malayalam-alpha.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-manipuri.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-marathi.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-meen.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-meetei.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-mro.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-nag-mundari.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-new-base-60.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-newa.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-nko-cardinal.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-octal.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-odia.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-ol-chiki.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-oromo.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-parenthesized-decimal.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-parenthesized-hangul-consonant.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-parenthesized-hangul-syllable.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-parenthesized-ideograph.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-parenthesized-lower-latin.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-persian-abjad.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-persian-alphabetic.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-punjabi.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-saho.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-sanskrit.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-santali.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-shan.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-sidama.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-silti.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-simple-lower-roman.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-simple-upper-roman.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-sindhi.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-sundanese.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-super-decimal.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-tai-lue.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-tally-mark.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-telugu-alpha.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-thai-alpha.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-tigre.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-upper-alpha-symbolic.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-upper-belorussian.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-upper-bulgarian.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-upper-hexadecimal.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-upper-macedonian.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-upper-oromo-qubee.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-upper-russian-full.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-upper-russian.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-upper-serbian.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-upper-ukrainian-full.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-upper-ukrainian.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-urdu-abjad.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-urdu-alphabetic.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-urdu.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-warang-citi.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-wolaita.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-yemsa.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/ready-made/counter-zhuyin.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/simp-chinese/counter-simp-chinese.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/trad-chinese/counter-trad-chinese.html [ Failure ]
+crbug.com/595269392 external/wpt/css/css-counter-styles/upper-armenian/counter-upper-armenian-range.html [ Failure ]
+crbug.com/595254947 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-057.html [ Failure ]
+crbug.com/595127153 external/wpt/webdriver/tests/bidi/network/auth_required/auth_required.py [ Failure ]
+crbug.com/594926384 external/wpt/webdriver/tests/bidi/browsing_context/capture_screenshot/child_navigable_tentative.py [ Failure ]
+crbug.com/594926384 external/wpt/webdriver/tests/bidi/browsing_context/capture_screenshot/format.py [ Failure ]
+crbug.com/594926384 external/wpt/webdriver/tests/bidi/browsing_context/load/document_open.py [ Failure ]
+crbug.com/594926384 [ Android ] external/wpt/webdriver/tests/bidi/script/realm_created/realm_created.py [ Failure ]
+crbug.com/594926384 external/wpt/webdriver/tests/classic/back/iframe.py [ Failure ]
+crbug.com/594926384 external/wpt/webdriver/tests/classic/forward/iframe.py [ Failure ]
+crbug.com/594634356 external/wpt/content-security-policy/url-hashes/tentative/worklets.https.window.html?header [ Failure ]
+crbug.com/594634356 external/wpt/content-security-policy/url-hashes/tentative/worklets.https.window.html?metatag [ Failure ]
+crbug.com/594645698 external/wpt/css/css-ruby/ruby-line-break-suppression-006.tentative.html [ Failure ]
+crbug.com/594702152 external/wpt/webdriver/tests/bidi/input/perform_actions/pointer_mouse.py [ Failure ]
 crbug.com/594249219 external/wpt/css/css-color-hdr/rec2100-hlg-001.html [ Failure ]
 crbug.com/594249219 external/wpt/css/css-color-hdr/rec2100-hlg-002.html [ Failure ]
 crbug.com/594249219 external/wpt/css/css-color-hdr/rec2100-hlg-003.html [ Failure ]
@@ -2569,9 +2749,6 @@ crbug.com/594249219 external/wpt/css/css-color-hdr/rec2100-pq-004.html [ Failure
 crbug.com/594249219 external/wpt/css/css-color-hdr/rec2100-pq-005.html [ Failure ]
 crbug.com/594249219 external/wpt/css/css-color-hdr/rec2100-pq-006.html [ Failure ]
 crbug.com/594074961 external/wpt/css/css-display/display-visibility/tentative/display-visibility-none-rendering.html [ Failure ]
-crbug.com/594270497 external/wpt/css/css-grid/grid-lanes/baseline/column-grid-lanes-container-baseline-002b.html [ Failure ]
-crbug.com/594270497 external/wpt/css/css-grid/grid-lanes/baseline/column-grid-lanes-container-baseline-003b.html [ Failure ]
-crbug.com/594270497 external/wpt/css/css-grid/grid-lanes/baseline/column-grid-lanes-container-baseline-009.html [ Failure ]
 crbug.com/594264454 external/wpt/html/canvas/element/manual/drawing-images-to-the-canvas/drawimage_css_image_value_view_fragment.html [ Failure ]
 crbug.com/594177477 [ Android ] external/wpt/webdriver/tests/bidi/browsing_context/user_prompt_opened/user_prompt_opened.py [ Failure ]
 crbug.com/594156561 [ Linux ] external/wpt/html-aam/accname-computation-by-element/inputs-with-placeholders.html [ Timeout ]
@@ -2579,7 +2756,6 @@ crbug.com/594085693 [ Linux ] external/wpt/window-management/always-on-top.tenta
 crbug.com/593819836 external/wpt/webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/id_outline_nested_objects.html [ Failure ]
 crbug.com/593636758 external/wpt/css/filter-effects/filter-url-cross-origin-iframe-012.tentative.sub.html [ Failure ]
 crbug.com/593636758 virtual/scalefactor200/external/wpt/css/filter-effects/filter-url-cross-origin-iframe-012.tentative.sub.html [ Failure ]
-crbug.com/593581897 [ Mac ] external/wpt/shadow-dom/focus-navigation/focus-nested-unassignable-slots.html [ Timeout ]
 crbug.com/593589816 [ Android ] external/wpt/webdriver/tests/bidi/network/before_request_sent/before_request_sent.py [ Failure ]
 crbug.com/593253442 external/wpt/webdriver/tests/bidi/log/entry_added/text_tentative.py [ Failure ]
 crbug.com/593138629 external/wpt/html/semantics/scripting-1/the-template-element/template-for/template-for-navigateerror-dynamic-markup-insertion.html [ Crash ]
@@ -2591,14 +2767,12 @@ crbug.com/592980372 external/wpt/compat/webkit-text-stroke-colr-foreground-color
 crbug.com/592980372 external/wpt/compat/webkit-text-stroke-colr-foreground-color-007.html [ Failure ]
 crbug.com/592981520 external/wpt/css/css-fonts/colr-foreground-color-alpha-001.html [ Failure ]
 crbug.com/592981520 external/wpt/css/css-fonts/colr-foreground-color-alpha-002.html [ Failure ]
-crbug.com/592711749 external/wpt/css/css-align/abspos/justify-self-static-position-parent-not-containing-block.html [ Failure ]
 crbug.com/592733898 external/wpt/css/css-anchor-position/position-visibility-anchor-valid.tentative.html [ Failure ]
 crbug.com/592699903 external/wpt/css/css-grid/firefox-bug-1881495.html [ Failure ]
 crbug.com/592699903 external/wpt/css/css-grid/grid-lanes/alignment/row-justify-self-rtl-001.html [ Failure ]
 crbug.com/592699903 external/wpt/css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/grid-lanes-subgrid-flex.html [ Failure ]
 crbug.com/592699903 external/wpt/css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/grid-lanes-subgrid-intrinsic-sizing.html [ Failure ]
 crbug.com/592704443 external/wpt/css/css-inline/text-box-trim/text-box-trim-initial-letter-start-002.html [ Failure ]
-crbug.com/592714479 external/wpt/css/css-overflow/line-clamp/line-clamp-form-button-008.html [ Failure ]
 crbug.com/592700349 external/wpt/css/css-text/letter-spacing/letter-spacing-hyphen-002.html [ Failure ]
 crbug.com/592700349 external/wpt/css/css-text/letter-spacing/letter-spacing-trim-end-001.html [ Failure ]
 crbug.com/592700349 external/wpt/css/css-text/letter-spacing/letter-spacing-trim-end-002.html [ Failure ]
@@ -2619,14 +2793,6 @@ crbug.com/592699906 external/wpt/hr-time/audioworklet-timing-attack.https.html [
 crbug.com/592699906 external/wpt/hr-time/cross-origin-isolated-audioworklet-timing-attack.https.html [ Failure Pass ]
 crbug.com/592714300 external/wpt/svg/linking/reftests/media-fragment-spatial-bare-name.html [ Failure ]
 crbug.com/592714300 external/wpt/svg/linking/reftests/media-fragment-spatial-iframe.html [ Failure ]
-crbug.com/592714479 virtual/disable-css-line-clamp-longhands/external/wpt/css/css-overflow/line-clamp/line-clamp-form-button-008.html [ Failure ]
-crbug.com/592714479 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/discard/line-clamp-056.html [ Failure ]
-crbug.com/592714479 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-051.html [ Failure ]
-crbug.com/592714479 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-052.html [ Failure ]
-crbug.com/592714479 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-054.html [ Failure ]
-crbug.com/592714479 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-055.html [ Failure ]
-crbug.com/592714479 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-form-button-005.html [ Failure ]
-crbug.com/592714479 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-form-button-006.tentative.html [ Failure ]
 crbug.com/592733898 virtual/fragmented-oof-in-cb/external/wpt/css/css-anchor-position/position-visibility-anchor-valid.tentative.html [ Failure ]
 crbug.com/592733899 virtual/scalefactor200/external/wpt/css/printing/filter-on-image-001-print.html [ Failure ]
 crbug.com/590922754 external/wpt/css/css-grid/grid-lanes/alignment/grid-lanes-align-content-contain-size-001.html [ Failure ]
@@ -2930,13 +3096,6 @@ crbug.com/582904060 external/wpt/svg/embedded/image-preserveaspectratio-meet-svg
 crbug.com/582904060 external/wpt/svg/embedded/image-preserveaspectratio-meet-svg-with-size.html [ Failure ]
 crbug.com/582904060 external/wpt/svg/embedded/image-preserveaspectratio-overrides-svg-root.html [ Failure ]
 crbug.com/582904060 external/wpt/svg/embedded/image-preserveaspectratio-slice-svg.html [ Failure ]
-crbug.com/582904060 external/wpt/svg/styling/css-linked-parameters/link-parameters-feimage-dynamic.html [ Failure ]
-crbug.com/582904060 external/wpt/svg/styling/css-linked-parameters/link-parameters-feimage-resolution.html [ Failure ]
-crbug.com/582904060 external/wpt/svg/styling/css-linked-parameters/link-parameters-feimage-subregion.html [ Failure ]
-crbug.com/582904060 external/wpt/svg/styling/css-linked-parameters/link-parameters-feimage.html [ Failure ]
-crbug.com/582904060 external/wpt/svg/styling/css-linked-parameters/link-parameters-fragment-identifier-background.html [ Failure ]
-crbug.com/582904060 external/wpt/svg/styling/css-linked-parameters/link-parameters-fragment-identifier.html [ Failure ]
-crbug.com/582904060 external/wpt/svg/styling/css-linked-parameters/link-parameters-fragment-shared-resource.html [ Failure ]
 crbug.com/582906923 external/wpt/webcodecs/videoFrame-encode-preserves-input.crossOrigin.https.html [ Timeout ]
 crbug.com/582904063 external/wpt/webdriver/tests/classic/get_computed_label/iframe.py [ Failure ]
 crbug.com/582904063 external/wpt/webdriver/tests/classic/get_computed_role/iframe.py [ Failure ]
@@ -2982,7 +3141,6 @@ crbug.com/579016295 external/wpt/css/css-grid/abspos/grid-abspos-staticpos-align
 crbug.com/579026174 external/wpt/css/css-images/object-fit-none-svg-width-only.html [ Failure ]
 crbug.com/579030527 external/wpt/css/css-sizing/aspect-ratio/block-aspect-ratio-shrink-to-fit-ancestor-relayout.html [ Failure ]
 crbug.com/579016027 external/wpt/css/css-text/line-breaking/line-breaking-text-001.html [ Failure ]
-crbug.com/579016027 external/wpt/css/css-text/white-space/tab-stop-threshold-007.html [ Failure ]
 crbug.com/579016025 external/wpt/html/cross-origin-embedder-policy/reporting-cached-and-service-worker-responses.https.html [ Skip Timeout ]
 crbug.com/579037499 external/wpt/html/document-isolation-policy/agent-cluster.tentative.https.html [ Skip Timeout ]
 crbug.com/579037499 external/wpt/html/document-isolation-policy/reporting-cached-and-service-worker-responses.tentative.https.html [ Skip Timeout ]
@@ -2995,6 +3153,7 @@ crbug.com/579025372 external/wpt/html/semantics/forms/the-select-element/customi
 crbug.com/579026175 external/wpt/html/semantics/scripting-1/the-script-element/fetch-src/empty-set-while-connected.html [ Timeout ]
 crbug.com/579025370 external/wpt/jpegxl/conformance-alpha-premultiplied-reftest.html [ Failure ]
 crbug.com/579025370 external/wpt/jpegxl/premultiplied-gray-alpha-grid-reftest.html [ Failure ]
+crbug.com/484065185 external/wpt/jpegxl/bitdepth-10bpc-reftest.html [ Failure ]
 crbug.com/579016480 external/wpt/notifications/crashtests/show-and-close.https.html [ Timeout ]
 crbug.com/579016294 external/wpt/svg/animations/seek-repeat-event-condition.html [ Timeout ]
 crbug.com/579025370 external/wpt/webidl/ecmascript-binding/es-exceptions/DOMException-audioworklet.https.html [ Timeout ]
@@ -3060,9 +3219,6 @@ crbug.com/567625057 external/wpt/html/rendering/non-replaced-elements/form-contr
 crbug.com/567295007 external/wpt/css/css-inline/text-box-trim/text-box-trim-fieldset-001.html [ Failure ]
 crbug.com/567281537 external/wpt/html/semantics/embedded-content/the-iframe-element/sandbox-top-close.sub.window.html [ Failure Pass ]
 crbug.com/567247688 external/wpt/html/semantics/forms/the-select-element/customizable-select/select-picker-option-hover-while-dragging.optional.html [ Failure ]
-crbug.com/567285529 external/wpt/svg/styling/css-linked-parameters/link-parameters-currentcolor-typed.html [ Failure ]
-crbug.com/567285529 external/wpt/svg/styling/css-linked-parameters/link-parameters-currentcolor-untyped.html [ Failure ]
-crbug.com/567285529 external/wpt/svg/styling/css-linked-parameters/link-parameters-invalid-typed-value.html [ Failure ]
 # Base test fails with a variable wall-clock timestamp when ApproximateGeolocationPermission
 # is disabled (cannot use -expected.txt); override inherited [ Failure ] for the virtual suite.
 crbug.com/563060354 external/wpt/geolocation/getCurrentPosition-accuracyMode-cache.https.html [ Failure ]
@@ -3091,7 +3247,6 @@ crbug.com/552539605 external/wpt/svg/linking/reftests/svgview-and-xywh.html [ Fa
 crbug.com/550484948 external/wpt/WebCryptoAPI/derive_bits_keys/derived_bits_length.https.any.html [ Timeout ]
 crbug.com/550484948 external/wpt/WebCryptoAPI/derive_bits_keys/derived_bits_length.https.any.worker.html [ Timeout ]
 crbug.com/546159614 external/wpt/html/rendering/widgets/button-layout/anonymous-button-content-box.html [ Failure ]
-crbug.com/545676304 [ Win ] external/wpt/html/semantics/popovers/popover-top-layer-nesting-hints.html [ Pass Timeout ]
 crbug.com/545718484 external/wpt/mathml/relations/html5-tree/href-target-base.html [ Failure Pass Timeout ]
 crbug.com/543836267 [ Win ] external/wpt/WebCryptoAPI/generateKey/failures_kmac.tentative.https.any.html [ Pass Timeout ]
 crbug.com/540322301 [ Win ] external/wpt/webaudio/the-audio-api/the-audiobuffersourcenode-interface/audiobuffersource-output-channel-count.html [ Pass Timeout ]
@@ -3137,7 +3292,6 @@ crbug.com/508645094 [ Win ] external/wpt/css/css-transitions/idlharness-2.html [
 crbug.com/508631189 [ Win ] external/wpt/svg/types/scripted/SVGAnimatedEnumeration-SVGTextPathElement.html [ Pass Timeout ]
 crbug.com/507921593 external/wpt/css/css-align/baseline-rules/inline-table-inline-block-baseline-vert-rl-export.tentative.html [ Failure ]
 crbug.com/507921593 external/wpt/css/css-align/baseline-rules/inline-table-inline-block-baseline-vert-rl-synthesis.tentative.html [ Failure ]
-crbug.com/507904199 [ Win ] external/wpt/css/css-lists/parsing/counter-increment-computed.html [ Pass Timeout ]
 crbug.com/504770562 [ Win ] external/wpt/mixed-content/gen/srcdoc-inherit.http-rp/opt-in/worklet-animation.https.html [ Pass Timeout ]
 crbug.com/503528461 [ Win ] external/wpt/webtransport/datagram-bad-chunk.https.any.html [ Pass Timeout ]
 crbug.com/503018957 [ Win ] external/wpt/fetch/api/response/response-form-data.html [ Pass Timeout ]
@@ -4919,6 +5073,10 @@ crbug.com/814585 [ Linux ] fast/css3-text/css3-text-decoration/text-underline-po
 # Sheriff failures 2018-02-22
 crbug.com/814964 virtual/gpu-rasterization/images/yuv-decode-eligible/color-profile-border-radius.html [ Failure Pass ]
 
+# Gardener 2026-12-10
+crbug.com/595634394 [ Linux ] virtual/gpu-rasterization/images/yuv-decode-eligible/webp-no-color-profile-lossy.html [ Failure Pass ]
+crbug.com/595634394 [ Mac ] virtual/gpu-rasterization/images/yuv-decode-eligible/webp-no-color-profile-lossy.html [ Failure Pass ]
+
 # These pass on bots with proprietary codecs (most CQ bots) while failing on bots without.
 crbug.com/807110 external/wpt/html/semantics/embedded-content/media-elements/mime-types/canPlayType.html [ Failure Pass ]
 crbug.com/727252 [ Release Win ] external/wpt/media-source/mediasource-config-change-mp4-v-bitrate.html [ Pass Timeout ]
@@ -5615,10 +5773,6 @@ crbug.com/1341689 [ Linux ] media/controls/overflow-menu-focus.html [ Failure Pa
 
 crbug.com/1345752 [ Win ] media/controls/overflow-menu-focus.html [ Failure Pass ]
 
-# http/tests/intersection-observer/cross-origin-iframe-with-nesting.html tests
-crbug.com/1450030 [ Mac ] http/tests/intersection-observer/cross-origin-iframe-with-nesting.html [ Failure Pass Timeout ]
-crbug.com/1450030 [ Release Win11-arm64 ] http/tests/intersection-observer/cross-origin-iframe-with-nesting.html [ Failure Pass Timeout ]
-
 # Flaky tests in mac12-arm64 or mac13-arm64
 crbug.com/40197500 virtual/gpu-rasterization/images/12-55.html [ Crash Failure Pass Timeout ]
 crbug.com/40197500 virtual/gpu-rasterization/images/color-profile-image-filter-all.html [ Crash Failure Pass Timeout ]
@@ -5832,15 +5986,9 @@ crbug.com/445971864 external/wpt/css/css-gaps/multicol/multicol-gap-decorations-
 # Grid-lanes negative outer sizes incorrectly reduce the stacking-axis gap.
 crbug.com/343257585 external/wpt/css/css-gaps/grid-lanes/column-gap-decorations-inset-overlap-spanner.html [ Failure ]
 
-# Gap decorations in fragmented grid-lanes containers are not yet implemented.
-crbug.com/343257585 external/wpt/css/css-gaps/grid-lanes/fragmentation/column-gap-decorations-fragmentation-001.html [ Failure ]
-crbug.com/343257585 external/wpt/css/css-gaps/grid-lanes/fragmentation/column-gap-decorations-fragmentation-002.html [ Failure ]
-crbug.com/343257585 external/wpt/css/css-gaps/grid-lanes/fragmentation/column-gap-decorations-fragmentation-003.html [ Failure ]
-crbug.com/343257585 external/wpt/css/css-gaps/grid-lanes/fragmentation/column-gap-decorations-fragmentation-004.html [ Failure ]
-crbug.com/343257585 external/wpt/css/css-gaps/grid-lanes/fragmentation/column-gap-decorations-fragmentation-005.html [ Failure ]
+# Remaining fragmented grid-lanes gap decoration failures (column 006/009:
+# cross-fragment rule lists; row-*: row containers).
 crbug.com/343257585 external/wpt/css/css-gaps/grid-lanes/fragmentation/column-gap-decorations-fragmentation-006.html [ Failure ]
-crbug.com/343257585 external/wpt/css/css-gaps/grid-lanes/fragmentation/column-gap-decorations-fragmentation-007.html [ Failure ]
-crbug.com/343257585 external/wpt/css/css-gaps/grid-lanes/fragmentation/column-gap-decorations-fragmentation-008.html [ Failure ]
 crbug.com/343257585 external/wpt/css/css-gaps/grid-lanes/fragmentation/column-gap-decorations-fragmentation-009.html [ Failure ]
 crbug.com/343257585 external/wpt/css/css-gaps/grid-lanes/fragmentation/row-gap-decorations-fragmentation-001.html [ Failure ]
 crbug.com/343257585 external/wpt/css/css-gaps/grid-lanes/fragmentation/row-gap-decorations-fragmentation-002.html [ Failure ]
@@ -6852,7 +7000,6 @@ crbug.com/40269432 external/wpt/css/css-fonts/font-display/font-display.html [ F
 
 # Flaky tests on Win11-arm64
 crbug.com/325602826 [ Win11-arm64 ] external/wpt/webrtc-encoded-transform/tentative/RTCEncodedVideoFrame-metadata.https.html [ Failure Pass Timeout ] # Flaky
-crbug.com/326065719 [ Win11-arm64 ] http/tests/xmlhttprequest/simple-cross-origin-progress-events.html [ Failure Pass Timeout ] # Flaky
 crbug.com/326065727 [ Win11-arm64 ] external/wpt/html/cross-origin-embedder-policy/cross-origin-isolated-permission-worker.https.window.html [ Failure Pass Timeout ] # Flaky
 crbug.com/326065972 [ Win11-arm64 ] external/wpt/webrtc-encoded-transform/tentative/RTCPeerConnection-insertable-streams-video.https.html [ Failure Pass Timeout ] # Flaky
 crbug.com/326067001 [ Win11-arm64 ] external/wpt/fedcm/fedcm-authz/fedcm-userinfo-after-resolve.https.html [ Failure Pass Timeout ] # Flaky
@@ -7030,7 +7177,6 @@ crbug.com/374090995 [ Mac14-arm64 ] fast/webgl/offscreenCanvas-transferToImageBi
 [ Debug Mac14 ] fast/peerconnection/RTCPeerConnection-addMultipleTransceivers.html [ Failure Pass ]
 [ Debug Mac14 ] http/tests/devtools/network/network-initiator.js [ Failure Pass ]
 [ Debug Mac14 ] http/tests/misc/load-event-after-removing-child-frame.html [ Failure Pass ]
-[ Debug Mac14 ] http/tests/webfont/font-display-intervention.html [ Failure Pass ]
 [ Debug Mac14 ] media/controls/closed-captions-dynamic-update.html [ Failure Pass ]
 [ Debug Mac14 ] scrollbars/scrollbar-iframe-click-does-not-blur-content.html [ Failure Pass ]
 [ Debug Mac14 ] virtual/fenced-frame-mparch/external/wpt/html/anonymous-iframe/embedding.tentative.https.window.html?13-last [ Failure Pass ]
@@ -7532,7 +7678,6 @@ crbug.com/519462980 [ Mac26-arm64 ] external/wpt/page-lifecycle/child-out-of-vie
 crbug.com/519462980 [ Mac26-arm64 ] external/wpt/page-lifecycle/worker-dispay-none.tentative.html [ Timeout ]
 crbug.com/519462980 [ Mac26-arm64 ] external/wpt/service-workers/cache-storage/crashtests/cache-response-clone.https.html [ Timeout ]
 crbug.com/519462980 [ Mac26-arm64 ] wpt_internal/speculation-rules/prefetch/no-vary-search/prefetch-single-non-immediate-with-hint.https.html?26-26 [ Timeout ]
-crbug.com/519462980 [ Mac26-arm64 ] virtual/webnn-service-with-gpu/external/wpt/webnn/conformance_tests/expand.https.any.html?gpu [ Failure ]
 
 crbug.com/455194902 [ Mac15-arm64 ] wpt_internal/speculation-rules/prefetch/no-vary-search/prefetch-single-non-immediate-with-hint.https.html?13-13 [ Pass Timeout ]
 crbug.com/455194902 [ Mac15-arm64 ] wpt_internal/speculation-rules/prefetch/no-vary-search/prefetch-single-non-immediate-with-hint.https.html?14-14 [ Pass Timeout ]
@@ -7621,27 +7766,18 @@ crbug.com/40336192 external/wpt/css/css-text/white-space/text-wrap-balance-line-
 crbug.com/40336192 external/wpt/css/css-text/white-space/text-wrap-balance-line-clamp-011.html [ Failure ]
 crbug.com/40336192 external/wpt/css/css-text/white-space/text-wrap-balance-line-clamp-012.html [ Failure ]
 # Failures related to https://github.com/w3c/csswg-drafts/issues/14448 (will be fixed upstream in WPT)
-crbug.com/40336192 external/wpt/css/css-overflow/line-clamp/block-ellipsis-013.html [ Failure ]
-crbug.com/40336192 external/wpt/css/css-overflow/line-clamp/block-ellipsis-014.html [ Failure ]
-crbug.com/40336192 external/wpt/css/css-overflow/line-clamp/block-ellipsis-016.html [ Failure ]
-crbug.com/40336192 external/wpt/css/css-overflow/line-clamp/block-ellipsis-017.html [ Failure ]
 crbug.com/40336192 external/wpt/css/css-overflow/line-clamp/block-ellipsis-018.html [ Failure ]
 crbug.com/40336192 external/wpt/css/css-overflow/line-clamp/block-ellipsis-019.html [ Failure ]
 crbug.com/40336192 external/wpt/css/css-overflow/line-clamp/block-ellipsis-020.html [ Failure ]
 crbug.com/40336192 external/wpt/css/css-overflow/line-clamp/block-ellipsis-021.html [ Failure ]
-crbug.com/40336192 external/wpt/css/css-overflow/line-clamp/block-ellipsis-025.html [ Failure ]
 crbug.com/40336192 external/wpt/css/css-overflow/line-clamp/block-ellipsis-036.html [ Failure ]
 crbug.com/40336192 external/wpt/css/css-overflow/line-clamp/block-ellipsis-039.html [ Failure ]
 crbug.com/40336192 external/wpt/css/css-overflow/line-clamp/block-ellipsis-040.html [ Failure ]
-crbug.com/40336192 external/wpt/css/css-overflow/line-clamp/block-ellipsis-041.html [ Failure ]
-crbug.com/40336192 external/wpt/css/css-overflow/line-clamp/block-ellipsis-quirk-001.html [ Failure ]
 crbug.com/40336192 external/wpt/css/css-overflow/line-clamp/block-ellipsis-quirk-002.html [ Failure ]
 crbug.com/40336192 external/wpt/css/css-overflow/line-clamp/block-ellipsis-repaint-003.html [ Failure ]
-crbug.com/40336192 external/wpt/css/css-overflow/line-clamp/line-clamp-auto-009.html [ Failure ]
 crbug.com/40336192 external/wpt/css/css-overflow/line-clamp/line-clamp-with-floats-012.html [ Failure ]
 crbug.com/40336192 external/wpt/css/css-overflow/line-clamp/line-clamp-with-floats-015.html [ Failure ]
 crbug.com/40336192 external/wpt/css/css-overflow/line-clamp/webkit-line-clamp-035.html [ Failure ]
-crbug.com/40336192 external/wpt/css/css-overflow/line-clamp/webkit-line-clamp-036.html [ Failure ]
 crbug.com/40336192 external/wpt/css/css-text/white-space/text-wrap-balance-line-clamp-003.html [ Failure ]
 crbug.com/40336192 external/wpt/css/css-text/white-space/text-wrap-balance-line-clamp-004.html [ Failure ]
 # disable-css-line-clamp-longhands
@@ -7691,11 +7827,16 @@ crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-046.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-047.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-050.html [ Failure ]
+crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-051.html [ Failure ]
+crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-052.html [ Failure ]
+crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-054.html [ Failure ]
+crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-055.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-auto-001.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-auto-002.tentative.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-auto-003.tentative.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-auto-004.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-auto-005.html [ Failure ]
+crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-auto-009.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-auto-011.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-auto-013.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-auto-014.html [ Failure ]
@@ -7773,6 +7914,9 @@ crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-form-button-002.tentative.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-form-button-003.tentative.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-form-button-004.tentative.html [ Failure ]
+crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-form-button-005.html [ Failure ]
+crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-form-button-006.tentative.html [ Failure ]
+crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-form-button-008.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-form-fieldset-002.tentative.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-form-fieldset-003.tentative.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/line-clamp-form-fieldset-004.tentative.html [ Failure ]
@@ -7869,8 +8013,13 @@ crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-009.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-010.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-012.html [ Failure ]
+crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-013.html [ Failure ]
+crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-014.html [ Failure ]
+crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-016.html [ Failure ]
+crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-017.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-022.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-023.html [ Failure ]
+crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-025.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-026.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-027.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-028.html [ Failure ]
@@ -7879,11 +8028,13 @@ crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-032.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-033.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-037.html [ Failure ]
+crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-041.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-043.tentative.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-044.tentative.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-045.tentative.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-bidi-001.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-bidi-002.html [ Failure ]
+crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-quirk-001.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-repaint-001.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-repaint-002.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/block-ellipsis-repaint-004.html [ Failure ]
@@ -7901,6 +8052,18 @@ crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-inline/ba
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-text/white-space/text-wrap-balance-line-clamp-002.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/external/wpt/css/css-text/white-space/text-wrap-balance-line-clamp-007.html [ Failure ]
 crbug.com/40336192 virtual/disable-css-line-clamp/fast/overflow/line-clamp-floats-dont-grow-container.html [ Failure ]
+
+# Won't be implementing `continue: discard` for now
+crbug.com/445726873 external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-001.html [ Failure ]
+crbug.com/445726873 external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-002.html [ Failure ]
+crbug.com/445726873 external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-003.html [ Failure ]
+crbug.com/445726873 external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-004.html [ Failure ]
+crbug.com/445726873 external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-013.html [ Failure ]
+crbug.com/445726873 external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-014.html [ Failure ]
+crbug.com/445726873 external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-015.html [ Failure ]
+crbug.com/445726873 external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-016.html [ Failure ]
+crbug.com/445726873 external/wpt/css/css-overflow/line-clamp/discard/discard-multicol-017.html [ Failure ]
+crbug.com/445726873 virtual/disable-css-line-clamp/external/wpt/css/css-overflow/line-clamp/discard/line-clamp-056.html [ Failure ]
 
 # Dark Mode Failures
 crbug.com/513290098 [ Mac15 ] virtual/dark-mode-default/dark-mode/images/country-flags.html [ Failure Pass ]
@@ -8449,6 +8612,7 @@ crbug.com/450592015 [ Mac13-arm64 ] external/wpt/webxr/idlharness.https.window.h
 crbug.com/450592015 [ Mac14-arm64 ] external/wpt/webxr/idlharness.https.window.html [ Failure ]
 crbug.com/450592015 [ Mac15-arm64 ] external/wpt/webxr/idlharness.https.window.html [ Failure ]
 crbug.com/450592015 [ Win11-arm64 ] external/wpt/webxr/idlharness.https.window.html [ Failure ]
+crbug.com/594445612 [ Android ] external/wpt/webxr/idlharness.https.window.html [ Failure Pass ]
 
 # Disabled for landing behavior change
 crbug.com/439514253 external/wpt/webrtc-extensions/RTCRtpTransceiver-headerExtensionControl.html [ Failure Pass ]
@@ -8650,9 +8814,6 @@ crbug.com/501845333 [ Linux ] virtual/scalefactor200/external/wpt/css/filter-eff
 # Gardener 2026-04-20
 crbug.com/40318224 http/tests/perf/large-inlined-script.html [ Timeout ]
 
-# Gardener 2026-05-05
-crbug.com/466779939 [ Debug Linux ] http/tests/inspector-protocol/tracing/user-marks.js [ Failure Pass ]
-
 # Gardener 2026-05-06
 crbug.com/485661974 [ Mac ] external/wpt/client-hints/critical-ch/request-count.multiple.https.window.html [ Failure ]
 crbug.com/485661974 external/wpt/client-hints/critical-ch/unsafe-method.https.window.html [ Failure Pass ]
@@ -8708,10 +8869,6 @@ crbug.com/40788763 [ Mac ] external/wpt/webrtc/RTCPeerConnection-helper-test.htm
 # Gardener 2026-06-17
 crbug.com/525007363 [ Win10.20h2 ] virtual/webnn-service-on-cpu/external/wpt/webnn/conformance_tests/add.https.any.html?cpu [ Failure Skip ]
 
-# Gardener 2026-06-23
-crbug.com/524086652 [ Mac15-arm64 Release ] webaudio/Analyser/realtimeanalyser-freq-data.html [ Failure Pass ]
-crbug.com/524086652 [ Mac26-arm64 Release ] webaudio/Analyser/realtimeanalyser-freq-data.html [ Failure Pass ]
-
 # TODO(crbug.com/466779634): Flaky. Reenable it.
 crbug.com/466779634 http/tests/devtools/application-panel/resources-panel-iframe-idb.js [ Failure Pass ]
 
@@ -8748,11 +8905,6 @@ crbug.com/539889938 [ Linux ] external/wpt/html/cross-origin-opener-policy/ifram
 
 # Gardener 2026-07-31
 crbug.com/541138839 [ Mac ] wpt_internal/prerender/unload-on-prerender-same-origin-subframe-navigation.https.html [ Failure Pass ]
-
-# Gardener 2026-08-05
-crbug.com/540555511 [ Mac ] external/wpt/html/semantics/embedded-content/the-img-element/sizes/parse-a-sizes-attribute-display-none.html [ Pass Timeout ]
-crbug.com/540555511 [ Mac ] external/wpt/html/semantics/embedded-content/the-img-element/sizes/parse-a-sizes-attribute-quirks-mode.html [ Pass Timeout ]
-crbug.com/540555511 [ Mac ] external/wpt/html/semantics/embedded-content/the-img-element/sizes/parse-a-sizes-attribute-width-1000px.html [ Pass Timeout ]
 
 # Gardener 2026-08-10
 # Timing out on MSAN.
@@ -8881,6 +9033,7 @@ crbug.com/566257733 tables/mozilla/bugs/bug137388-1.html [ Failure Pass ]
 crbug.com/566257733 tables/mozilla/bugs/bug137388-2.html [ Failure Pass ]
 
 # Gardener 2026-11-19
+crbug.com/587966516 [ Android ] external/wpt/webdriver/tests/classic/get_element_tag_name/get.py [ Failure Pass Timeout ]
 crbug.com/587966516 [ Linux ] external/wpt/webdriver/tests/classic/get_element_tag_name/get.py [ Failure Pass Timeout ]
 
 # Gardener 2026-11-18
@@ -8917,9 +9070,6 @@ crbug.com/591173527 [ Debug Linux ] external/wpt/webdriver/tests/classic/perform
 crbug.com/590646349 [ Debug Linux ] external/wpt/webdriver/tests/classic/set_window_rect/user_prompts.py [ Failure Pass Timeout ]
 crbug.com/591308488 [ Debug Linux ] external/wpt/encoding/unsupported-labels.window.html [ Crash Pass ]
 
-# Gardener 2026-11-30
-crbug.com/591849311 [ Debug Linux ] external/wpt/webrtc/RTCIceConnectionState-candidate-pair.https.html [ Failure Pass ]
-
 # Gardener 2026-12-01
 crbug.com/592280800 [ Linux ] external/wpt/webdriver/tests/classic/take_screenshot/user_prompts.py [ Failure Pass Timeout ]
 crbug.com/592362209 [ Linux ] external/wpt/webdriver/tests/bidi/emulation/set_screen_settings_override/user_contexts.py [ Failure Pass Timeout ]
@@ -8928,3 +9078,17 @@ crbug.com/592362209 [ Linux ] external/wpt/webdriver/tests/bidi/emulation/set_sc
 crbug.com/593531583 [ Win10.20h2 ] external/wpt/webnn/conformance_tests/sqrt-near-one-reduce-mean-576.https.any.html?cpu [ Failure Pass ]
 crbug.com/593531583 [ Win10.20h2 ] external/wpt/webnn/conformance_tests/sqrt-near-one-reduce-mean-576.https.any.html?gpu [ Failure Pass ]
 crbug.com/593531583 [ Win10.20h2 ] external/wpt/webnn/conformance_tests/sqrt-near-one-reduce-mean-576.https.any.html?npu [ Failure Pass ]
+
+# Gardener 2026-12-08
+crbug.com/594431295 [ Linux ] virtual/exotic-color-space/images/yuv-decode-eligible/color-profile-image.html [ Failure Pass ]
+crbug.com/594431295 [ Mac ] virtual/exotic-color-space/images/yuv-decode-eligible/color-profile-image.html [ Failure Pass ]
+crbug.com/594431295 [ Linux ] virtual/gpu-rasterization/images/yuv-decode-eligible/color-profile-image.html [ Failure Pass ]
+crbug.com/594431295 [ Mac ] virtual/gpu-rasterization/images/yuv-decode-eligible/color-profile-image.html [ Failure Pass ]
+
+# Gardener 2026-12-09
+crbug.com/595204218 [ Debug Linux ] external/wpt/webdriver/tests/classic/fullscreen_window/stress.py [ Failure Pass ]
+crbug.com/595175750 [ Win11-arm64 ] external/wpt/webnn/conformance_tests/gelu-negative-tails.https.any.html?gpu [ Failure Pass ]
+crbug.com/595175750 [ Win11-arm64 ] external/wpt/webnn/conformance_tests/gelu-negative-tails.https.any.html?npu [ Failure Pass ]
+
+# Gardener 2026-12-10
+crbug.com/595621576 [ Win10.20h2 ] external/wpt/FileAPI/blob/Blob-constructor-large-part.tentative.window.html [ Failure Pass ]

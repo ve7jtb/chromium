@@ -165,6 +165,18 @@ public class ContentFeatureList {
                     ContentInternalFeatures.STRICT_HIGH_RANK_PROCESS_LRU,
                     true);
 
+    public static final MutableFlagWithSafeDefault sClankStartupOptimizations =
+            new MutableFlagWithSafeDefault(
+                    ContentFeatureMap.getInstance(),
+                    ContentInternalFeatures.CLANK_STARTUP_OPTIMIZATIONS,
+                    false);
+
+    public static final MutableFlagWithSafeDefault sAndroidSpeechRecognitionAudioLevels =
+            new MutableFlagWithSafeDefault(
+                    ContentFeatureMap.getInstance(),
+                    ContentFeatures.ANDROID_SPEECH_RECOGNITION_AUDIO_LEVELS,
+                    true);
+
     private static final MutableFlagWithSafeDefault sAndroidSpeechRecognitionInProcessAudio =
             new MutableFlagWithSafeDefault(
                     ContentFeatureMap.getInstance(),
@@ -179,25 +191,6 @@ public class ContentFeatureList {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 && sAndroidSpeechRecognitionInProcessAudio.isEnabled();
     }
-
-    public static final MutableFlagWithSafeDefault sSpareRendererProcessPriority =
-            new MutableFlagWithSafeDefault(
-                    ContentFeatureMap.getInstance(),
-                    ContentFeatures.SPARE_RENDERER_PROCESS_PRIORITY,
-                    false);
-
-    // Add a non-perceptible binding on Android to decrease the chance of the spare process getting
-    // killed before it is taken.
-    public static final MutableBooleanParamWithSafeDefault sSpareRendererAddNotPerceptibleBinding =
-            sSpareRendererProcessPriority.newBooleanParam("not-perceptible-binding", false);
-
-    // Make the spare renderer of the lowest priority so as not to kill other processes during OOM.
-    public static final MutableBooleanParamWithSafeDefault sSpareRendererLowestRanking =
-            sSpareRendererProcessPriority.newBooleanParam("lowest-ranking", false);
-
-    // Skip the timeout when removing the VISIBLE and STRONG binding for the spare renderer.
-    public static final MutableBooleanParamWithSafeDefault sSpareRendererRemoveBindingNoTimeout =
-            sSpareRendererProcessPriority.newBooleanParam("remove-binding-no-timeout", false);
 
     public static final MutableFlagWithSafeDefault sTextClassifierTimeout =
             new MutableFlagWithSafeDefault(

@@ -6,7 +6,6 @@
 
 #import <string_view>
 
-#import "base/files/scoped_temp_dir.h"
 #import "base/functional/bind.h"
 #import "base/functional/callback_helpers.h"
 #import "base/memory/weak_ptr.h"
@@ -17,15 +16,12 @@
 #import "base/test/scoped_command_line.h"
 #import "base/test/scoped_feature_list.h"
 #import "base/test/test_future.h"
-#import "base/values.h"
-#import "base/version.h"
 #import "components/actor/core/actor_switches.h"
 #import "components/actor/core/aggregated_journal.h"
 #import "components/actor/core/safety_list_manager.h"
 #import "components/actor/core/task_source_info.h"
 #import "components/actor/public/mojom/actor_types.mojom.h"
 #import "components/keyed_service/core/keyed_service.h"
-#import "components/optimization_guide/core/filters/optimization_hints_component_update_listener.h"
 #import "components/optimization_guide/core/hints/optimization_guide_decision.h"
 #import "components/optimization_guide/core/hints/optimization_guide_store.h"
 #import "components/optimization_guide/core/hints/optimization_metadata.h"
@@ -42,12 +38,13 @@
 #import "components/password_manager/core/browser/actor_login/actor_login_types.h"
 #import "components/prefs/pref_service.h"
 #import "components/safe_browsing/core/common/safe_browsing_prefs.h"
-#import "ios/chrome/browser/intelligence/actor/model/actor_enterprise_policy_checker_ios.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_task.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_web_state_policy_decider.h"
 #import "ios/chrome/browser/intelligence/actor/public/actor_types.h"
+#import "ios/chrome/browser/intelligence/actor/public/enterprise_policy_checker.h"
 #import "ios/chrome/browser/intelligence/actor/test/controllable_actor_tool.h"
 #import "ios/chrome/browser/intelligence/actor/test/fake_actor_task_intervention_delegate.h"
+#import "ios/chrome/browser/intelligence/actor/test/fake_enterprise_policy_checker.h"
 #import "ios/chrome/browser/intelligence/actor/tools/model/actor_task_form_filling_handler.h"
 #import "ios/chrome/browser/intelligence/actor/tools/model/actor_tool_factory.h"
 #import "ios/chrome/browser/intelligence/actor/tools/model/actor_tool_request.h"
@@ -64,7 +61,6 @@
 #import "ios/chrome/browser/shared/model/browser/browser_list.h"
 #import "ios/chrome/browser/shared/model/browser/browser_list_factory.h"
 #import "ios/chrome/browser/shared/model/browser/test/test_browser.h"
-#import "ios/chrome/browser/shared/model/prefs/pref_names.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
 #import "ios/chrome/browser/signin/model/identity_manager_factory.h"
@@ -187,7 +183,7 @@ class ActorEngineTest : public PlatformTest {
         /*allow_incognito_web_states=*/false, journal_.get(),
         tool_factory_.get(), profile_context_resolver_.get(),
         BrowserListFactory::GetForProfile(profile_.get()),
-        /*policy_checker=*/nullptr, base::DoNothing());
+        policy_checker_.GetWeakPtr(), base::DoNothing());
     engine_ = std::make_unique<ActorEngine>(&execution_updates_delegate_,
                                             task_.get());
   }
@@ -256,8 +252,19 @@ class ActorEngineTest : public PlatformTest {
     engine_->origin_gating_registration_ = std::move(registration);
   }
 
+  void SetIsHintsComponentLoadedCallbackForTesting(
+      ActorOriginGatingCheckerDelegateIOS::IsHintsComponentLoadedCallback
+          callback) {
+    engine_->origin_gating_delegate_
+        .SetIsHintsComponentLoadedCallbackForTesting(callback);
+    task_->engine()
+        .origin_gating_delegate_.SetIsHintsComponentLoadedCallbackForTesting(
+            std::move(callback));
+  }
+
   base::test::ScopedFeatureList scoped_feature_list_;
   web::WebTaskEnvironment task_environment_;
+  NullEnterprisePolicyChecker policy_checker_;
   std::unique_ptr<TestProfileIOS> profile_;
   std::unique_ptr<AggregatedJournal> journal_;
   std::unique_ptr<ActorToolFactory> tool_factory_;
@@ -618,6 +625,9 @@ TEST_F(ActorEngineTest, FailCurrentToolWhenNotInToolInvoke) {
 // Test that IsAcceptableNavigationDestination returns Ok when
 // kActorOriginGating is disabled.
 TEST_F(ActorEngineTest, IsAcceptableNavigationDestination_FeatureDisabled) {
+  base::test::ScopedFeatureList disabled_feature;
+  disabled_feature.InitAndDisableFeature(kActorOriginGating);
+
   base::test::TestFuture<ToolExecutionResult> future;
   engine_->IsAcceptableNavigationDestination(GURL("https://example.com"),
                                              future.GetCallback());
@@ -645,7 +655,7 @@ TEST_F(ActorEngineTest, AddWritableMainframeOrigins_FeatureDisabled) {
                          origin_gating::GatingDecision>
       future;
   checker->ComputeGatingDecision(
-      std::make_unique<origin_gating::GatingDecisionContext>(),
+      std::make_unique<NavigationResponseGatingContext>(std::nullopt),
       origin_gating::GateableEvent(origin_gating::NavigationResponseEvent{
           .source = GURL(kSourceUrl), .destination = GURL(kDestinationUrl)}),
       future.GetCallback());
@@ -684,7 +694,7 @@ TEST_F(ActorEngineTest,
                          origin_gating::GatingDecision>
       decision_future;
   checker->ComputeGatingDecision(
-      std::make_unique<origin_gating::GatingDecisionContext>(),
+      std::make_unique<NavigationResponseGatingContext>(std::nullopt),
       origin_gating::GateableEvent(origin_gating::NavigationResponseEvent{
           .source = GURL(kSourceUrl), .destination = GURL(kDestinationUrl)}),
       decision_future.GetCallback());
@@ -959,7 +969,7 @@ TEST_F(ActorEngineFailCurrentToolTest,
 
   std::vector<std::unique_ptr<ActorToolRequest>> actions;
   actions.push_back(MakeSuccessfulActorToolRequest());
-  base::test::TestFuture<std::vector<ActionResult>> act_future;
+  base::test::TestFuture<PerformActionsResult> act_future;
   task_->Act(std::move(actions), "Acting", act_future.GetCallback());
 
   ASSERT_TRUE(base::test::RunUntil(
@@ -985,7 +995,7 @@ TEST_F(ActorEngineFailCurrentToolTest,
   // `Act()`.
   [intervention_delegate runNavigationConfirmationCompletion:YES];
   EXPECT_TRUE(confirm_future.Get());
-  const std::vector<ActionResult>& results = act_future.Get();
+  const std::vector<ActionResult>& results = act_future.Get().action_results;
   ASSERT_EQ(1u, results.size());
   EXPECT_TRUE(results[0].tool_result.IsOk());
 }
@@ -1002,7 +1012,7 @@ TEST_F(ActorEngineFailCurrentToolTest,
   std::vector<std::unique_ptr<ActorToolRequest>> actions;
   actions.push_back(MakeSuccessfulActorToolRequest());
   actions.push_back(MakeSuccessfulActorToolRequest());
-  base::test::TestFuture<std::vector<ActionResult>> act_future;
+  base::test::TestFuture<PerformActionsResult> act_future;
   task_->Act(std::move(actions), "Acting", act_future.GetCallback());
 
   ASSERT_TRUE(base::test::RunUntil(
@@ -1024,8 +1034,8 @@ TEST_F(ActorEngineFailCurrentToolTest,
       [this]() { return HasTaskDeferredFinishToolInvoke(); }));
   EXPECT_FALSE(act_future.IsReady());
 
-  // Resolve the first confirmation, which transitions back to `kActing` and
-  // posts `FlushDeferredFinishToolInvoke()`.
+  // Resolve the first confirmation, which transitions back to `kActing`,
+  // delivers the decision, and posts `FlushDeferredFinishToolInvoke()`.
   [intervention_delegate runNavigationConfirmationCompletion:YES];
   EXPECT_TRUE(first_confirm_future.Get());
   ASSERT_EQ(ActorTaskState::kActing, task_->GetState());
@@ -1058,7 +1068,7 @@ TEST_F(ActorEngineFailCurrentToolTest,
       [this]() { return !hooks_.execute_callback.is_null(); }));
   CompleteExecution(ToolExecutionResult::Ok());
 
-  const std::vector<ActionResult>& results = act_future.Get();
+  const std::vector<ActionResult>& results = act_future.Get().action_results;
   ASSERT_EQ(2u, results.size());
   EXPECT_TRUE(results[0].tool_result.IsOk());
   EXPECT_TRUE(results[1].tool_result.IsOk());
@@ -1068,9 +1078,6 @@ class ActorEngineOriginGatingTest : public ActorEngineTest {
  public:
   void SetUp() override {
     ActorEngineTest::SetUp();
-    scoped_feature_list_.Reset();
-    scoped_feature_list_.InitWithFeatures({kActorTools, kActorOriginGating},
-                                          {});
     checker_ = engine_->GetOriginGatingChecker();
     ASSERT_NE(checker_, nullptr);
   }
@@ -1125,18 +1132,32 @@ class ActorEngineOriginGatingTest : public ActorEngineTest {
             .navigation_manager = navigation_manager_ptr};
   }
 
-  // Evaluates `event` on `checker` and returns the resulting `GatingDecision`.
+  // Evaluates `event` on `checker` with `context` (which may be null) and
+  // returns the resulting `GatingDecision`.
   origin_gating::GatingDecision ComputeDecision(
       origin_gating::OriginGatingChecker* checker,
-      origin_gating::GateableEvent event) {
+      origin_gating::GateableEvent event,
+      std::unique_ptr<origin_gating::GatingDecisionContext> context) {
     base::test::TestFuture<
         std::unique_ptr<origin_gating::GatingDecisionContext>,
         origin_gating::GatingDecision>
         future;
-    checker->ComputeGatingDecision(
-        std::make_unique<origin_gating::GatingDecisionContext>(),
-        std::move(event), future.GetCallback());
+    checker->ComputeGatingDecision(std::move(context), std::move(event),
+                                   future.GetCallback());
     return future.Get<1>();
+  }
+
+  // Evaluates `event` on `checker` using a default context matching `event`'s
+  // type and returns the resulting `GatingDecision`.
+  origin_gating::GatingDecision ComputeDecision(
+      origin_gating::OriginGatingChecker* checker,
+      origin_gating::GateableEvent event) {
+    std::unique_ptr<origin_gating::GatingDecisionContext> context =
+        event.is_navigation_response()
+            ? std::make_unique<NavigationResponseGatingContext>(
+                  /*response_mime_type=*/std::nullopt)
+            : std::make_unique<origin_gating::GatingDecisionContext>();
+    return ComputeDecision(checker, std::move(event), std::move(context));
   }
 
   // Bound to `profile_`; must be destroyed before `profile_` (and reset in
@@ -1192,7 +1213,7 @@ TEST_F(ActorEngineOriginGatingTest, BlocksListedUrl) {
                          origin_gating::GatingDecision>
       future;
   checker_->ComputeGatingDecision(
-      std::make_unique<origin_gating::GatingDecisionContext>(),
+      std::make_unique<NavigationResponseGatingContext>(std::nullopt),
       origin_gating::GateableEvent(origin_gating::NavigationResponseEvent{
           .source = GURL("https://safe.com"),
           .destination = GURL("https://malicious.com")}),
@@ -1234,7 +1255,7 @@ TEST_F(ActorEngineOriginGatingTest, AllowsListedUrl) {
                          origin_gating::GatingDecision>
       future;
   checker_->ComputeGatingDecision(
-      std::make_unique<origin_gating::GatingDecisionContext>(),
+      std::make_unique<NavigationResponseGatingContext>(std::nullopt),
       origin_gating::GateableEvent(origin_gating::NavigationResponseEvent{
           .source = GURL("https://safe.com"),
           .destination = GURL("https://trusted.com")}),
@@ -1284,7 +1305,7 @@ TEST_F(ActorEngineOriginGatingTest, HandlesEmptySourceUrl) {
                          origin_gating::GatingDecision>
       future;
   checker_->ComputeGatingDecision(
-      std::make_unique<origin_gating::GatingDecisionContext>(),
+      std::make_unique<NavigationResponseGatingContext>(std::nullopt),
       origin_gating::GateableEvent(origin_gating::NavigationResponseEvent{
           .source = GURL(), .destination = GURL("https://malicious.com")}),
       future.GetCallback());
@@ -1315,9 +1336,9 @@ TEST_F(ActorEngineOriginGatingTest, Act_NavigationBlockedByOriginGating) {
   std::vector<std::unique_ptr<ActorToolRequest>> actions;
   actions.push_back(std::make_unique<ActorToolRequest>(action));
 
-  base::test::TestFuture<std::vector<ActionResult>> future;
+  base::test::TestFuture<PerformActionsResult> future;
   task_->Act(std::move(actions), "Navigating", future.GetCallback());
-  const std::vector<ActionResult>& results = future.Get();
+  const std::vector<ActionResult>& results = future.Get().action_results;
 
   ASSERT_EQ(1u, results.size());
   EXPECT_FALSE(results[0].tool_result.IsOk());
@@ -1351,9 +1372,9 @@ TEST_F(ActorEngineOriginGatingTest, Act_NavigationAllowedByOriginGating) {
   std::vector<std::unique_ptr<ActorToolRequest>> actions;
   actions.push_back(std::make_unique<ActorToolRequest>(action));
 
-  base::test::TestFuture<std::vector<ActionResult>> future;
+  base::test::TestFuture<PerformActionsResult> future;
   task_->Act(std::move(actions), "Navigating", future.GetCallback());
-  const std::vector<ActionResult>& results = future.Get();
+  const std::vector<ActionResult>& results = future.Get().action_results;
 
   ASSERT_EQ(1u, results.size());
   EXPECT_TRUE(results[0].tool_result.IsOk());
@@ -1650,23 +1671,18 @@ TEST_F(ActorEngineOriginGatingTest, Act_PageActionMissingTabFails) {
   EXPECT_EQ(GetState(), ActorEngine::State::kFailed);
 }
 
-// Tests that `OriginGatingChecker` blocks a URL listed in
-// `GeminiActOnWebBlockedForURLs` with `DecisionSource::kEnterprisePolicy`.
+// Tests that `OriginGatingChecker` blocks a URL rejected by the task's
+// enterprise policy checker with `DecisionSource::kEnterprisePolicy`.
 TEST_F(ActorEngineOriginGatingTest, BlocksUrlBlockedByEnterprisePolicy) {
-  ActorEnterprisePolicyCheckerIOS policy_checker(profile_->GetPrefs());
-  profile_->GetPrefs()->SetList(
-      prefs::kGeminiActOnWebBlockedForURLs,
-      base::ListValue().Append("blocked.example.com"));
-  ASSERT_TRUE(base::test::RunUntil([&]() {
-    return policy_checker.Evaluate(GURL("https://blocked.example.com")) ==
-           EnterprisePolicyUrlBlockReason::kExplicitlyBlocked;
-  }));
+  FakeEnterprisePolicyChecker policy_checker;
+  policy_checker.SetDefaultUrlBlockReason(
+      EnterprisePolicyUrlBlockReason::kExplicitlyBlocked);
 
   ActorTask task(ActorTaskId(2), "Policy Task", TestSource(),
                  /*allow_incognito_web_states=*/false, journal_.get(),
                  tool_factory_.get(), profile_context_resolver_.get(),
                  BrowserListFactory::GetForProfile(profile_.get()),
-                 &policy_checker, base::DoNothing());
+                 policy_checker.GetWeakPtr(), base::DoNothing());
   origin_gating::OriginGatingChecker* checker =
       task.engine().GetOriginGatingChecker();
   ASSERT_NE(checker, nullptr);
@@ -1675,7 +1691,7 @@ TEST_F(ActorEngineOriginGatingTest, BlocksUrlBlockedByEnterprisePolicy) {
                          origin_gating::GatingDecision>
       future;
   checker->ComputeGatingDecision(
-      std::make_unique<origin_gating::GatingDecisionContext>(),
+      std::make_unique<NavigationResponseGatingContext>(std::nullopt),
       origin_gating::GateableEvent(origin_gating::NavigationResponseEvent{
           .source = GURL("https://safe.com"),
           .destination = GURL("https://blocked.example.com")}),
@@ -1699,20 +1715,15 @@ TEST_F(ActorEngineOriginGatingTest,
   actor::SetSafetyListsForTesting(actor::SafetyListManager::GetInstance(),
                                   mock_rules_json);
 
-  ActorEnterprisePolicyCheckerIOS policy_checker(profile_->GetPrefs());
-  profile_->GetPrefs()->SetList(
-      prefs::kGeminiActOnWebAllowedForURLs,
-      base::ListValue().Append("internal.example.com"));
-  ASSERT_TRUE(base::test::RunUntil([&]() {
-    return policy_checker.Evaluate(GURL("https://internal.example.com")) ==
-           EnterprisePolicyUrlBlockReason::kExplicitlyAllowed;
-  }));
+  FakeEnterprisePolicyChecker policy_checker;
+  policy_checker.SetDefaultUrlBlockReason(
+      EnterprisePolicyUrlBlockReason::kExplicitlyAllowed);
 
   ActorTask task(ActorTaskId(2), "Policy Task", TestSource(),
                  /*allow_incognito_web_states=*/false, journal_.get(),
                  tool_factory_.get(), profile_context_resolver_.get(),
                  BrowserListFactory::GetForProfile(profile_.get()),
-                 &policy_checker, base::DoNothing());
+                 policy_checker.GetWeakPtr(), base::DoNothing());
   origin_gating::OriginGatingChecker* checker =
       task.engine().GetOriginGatingChecker();
   ASSERT_NE(checker, nullptr);
@@ -1721,7 +1732,7 @@ TEST_F(ActorEngineOriginGatingTest,
                          origin_gating::GatingDecision>
       future;
   checker->ComputeGatingDecision(
-      std::make_unique<origin_gating::GatingDecisionContext>(),
+      std::make_unique<NavigationResponseGatingContext>(std::nullopt),
       origin_gating::GateableEvent(origin_gating::NavigationResponseEvent{
           .source = GURL("https://safe.com"),
           .destination = GURL("https://internal.example.com")}),
@@ -1740,7 +1751,7 @@ TEST_F(ActorEngineOriginGatingTest, SameOriginAllowed) {
                          origin_gating::GatingDecision>
       future;
   checker_->ComputeGatingDecision(
-      std::make_unique<origin_gating::GatingDecisionContext>(),
+      std::make_unique<NavigationResponseGatingContext>(std::nullopt),
       origin_gating::GateableEvent(origin_gating::NavigationResponseEvent{
           .source = GURL("https://safe.com/page1"),
           .destination = GURL("https://safe.com/page2")}),
@@ -1758,7 +1769,7 @@ TEST_F(ActorEngineOriginGatingTest, UncachedCrossOriginBlocked) {
                          origin_gating::GatingDecision>
       future;
   checker_->ComputeGatingDecision(
-      std::make_unique<origin_gating::GatingDecisionContext>(),
+      std::make_unique<NavigationResponseGatingContext>(std::nullopt),
       origin_gating::GateableEvent(origin_gating::NavigationResponseEvent{
           .source = GURL("https://safe.com/page1"),
           .destination = GURL("https://uncached.com/page")}),
@@ -1787,7 +1798,7 @@ TEST_F(ActorEngineOriginGatingTest,
                          origin_gating::GatingDecision>
       nav_future;
   checker_->ComputeGatingDecision(
-      std::make_unique<origin_gating::GatingDecisionContext>(),
+      std::make_unique<NavigationResponseGatingContext>(std::nullopt),
       origin_gating::GateableEvent(origin_gating::NavigationResponseEvent{
           .source = GURL("https://other.com"),
           .destination = GURL("https://visited.com/next")}),
@@ -1811,9 +1822,9 @@ TEST_F(ActorEngineOriginGatingTest,
 
   std::vector<std::unique_ptr<ActorToolRequest>> actions;
   actions.push_back(std::make_unique<ActorToolRequest>(action));
-  base::test::TestFuture<std::vector<ActionResult>> future;
+  base::test::TestFuture<PerformActionsResult> future;
   task_->Act(std::move(actions), "Navigating", future.GetCallback());
-  const std::vector<ActionResult>& results = future.Get();
+  const std::vector<ActionResult>& results = future.Get().action_results;
 
   ASSERT_EQ(1u, results.size());
   EXPECT_TRUE(results[0].tool_result.IsOk());
@@ -1837,9 +1848,9 @@ TEST_F(ActorEngineOriginGatingTest,
 
   std::vector<std::unique_ptr<ActorToolRequest>> actions;
   actions.push_back(std::make_unique<ActorToolRequest>(action));
-  base::test::TestFuture<std::vector<ActionResult>> future;
+  base::test::TestFuture<PerformActionsResult> future;
   task_->Act(std::move(actions), "Navigating", future.GetCallback());
-  const std::vector<ActionResult>& results = future.Get();
+  const std::vector<ActionResult>& results = future.Get().action_results;
 
   ASSERT_EQ(1u, results.size());
   EXPECT_FALSE(results[0].tool_result.IsOk());
@@ -1861,7 +1872,7 @@ TEST_F(ActorEngineOriginGatingTest,
                          origin_gating::GatingDecision>
       future;
   checker_->ComputeGatingDecision(
-      std::make_unique<origin_gating::GatingDecisionContext>(),
+      std::make_unique<NavigationResponseGatingContext>(std::nullopt),
       origin_gating::GateableEvent(origin_gating::NavigationResponseEvent{
           .source = GURL("https://safe.com"),
           .destination = GURL("https://granted.com/checkout")}),
@@ -1899,9 +1910,9 @@ TEST_F(ActorEngineOriginGatingTest,
 
   std::vector<std::unique_ptr<ActorToolRequest>> actions;
   actions.push_back(std::make_unique<ActorToolRequest>(action));
-  base::test::TestFuture<std::vector<ActionResult>> future;
+  base::test::TestFuture<PerformActionsResult> future;
   task_->Act(std::move(actions), "Navigating", future.GetCallback());
-  const std::vector<ActionResult>& results = future.Get();
+  const std::vector<ActionResult>& results = future.Get().action_results;
 
   ASSERT_EQ(1u, results.size());
   EXPECT_TRUE(results[0].tool_result.IsOk());
@@ -1917,7 +1928,7 @@ TEST_F(ActorEngineOriginGatingTest,
                          origin_gating::GatingDecision>
       cached_future;
   task_checker->ComputeGatingDecision(
-      std::make_unique<origin_gating::GatingDecisionContext>(),
+      std::make_unique<NavigationResponseGatingContext>(std::nullopt),
       origin_gating::GateableEvent(origin_gating::NavigationResponseEvent{
           .source = GURL("https://safe.com"),
           .destination = GURL("https://critic-approved.com/checkout")}),
@@ -1947,7 +1958,7 @@ TEST_F(ActorEngineOriginGatingTest,
       future;
 
   checker_->ComputeGatingDecision(
-      std::make_unique<origin_gating::GatingDecisionContext>(),
+      std::make_unique<NavigationResponseGatingContext>(std::nullopt),
       origin_gating::GateableEvent(origin_gating::NavigationResponseEvent{
           .source = GURL("https://safe.com"),
           .destination = GURL("https://granted.com/checkout")}),
@@ -1984,9 +1995,9 @@ TEST_F(ActorEngineOriginGatingTest,
 
   std::vector<std::unique_ptr<ActorToolRequest>> actions;
   actions.push_back(std::make_unique<ActorToolRequest>(action));
-  base::test::TestFuture<std::vector<ActionResult>> future;
+  base::test::TestFuture<PerformActionsResult> future;
   task_->Act(std::move(actions), "Navigating", future.GetCallback());
-  const std::vector<ActionResult>& results = future.Get();
+  const std::vector<ActionResult>& results = future.Get().action_results;
 
   ASSERT_EQ(1u, results.size());
   EXPECT_TRUE(results[0].tool_result.IsOk());
@@ -2000,7 +2011,7 @@ TEST_F(ActorEngineOriginGatingTest,
                          origin_gating::GatingDecision>
       cached_future;
   task_checker->ComputeGatingDecision(
-      std::make_unique<origin_gating::GatingDecisionContext>(),
+      std::make_unique<NavigationResponseGatingContext>(std::nullopt),
       origin_gating::GateableEvent(origin_gating::NavigationResponseEvent{
           .source = GURL("https://safe.com"),
           .destination = GURL("https://user-approved.com/checkout")}),
@@ -2037,7 +2048,7 @@ TEST_F(ActorEngineOriginGatingTest,
 
   std::vector<std::unique_ptr<ActorToolRequest>> actions;
   actions.push_back(std::make_unique<ActorToolRequest>(action));
-  base::test::TestFuture<std::vector<ActionResult>> future;
+  base::test::TestFuture<PerformActionsResult> future;
   task_->Act(std::move(actions), "Navigating", future.GetCallback());
 
   ASSERT_TRUE(base::test::RunUntil([intervention_delegate]() {
@@ -2049,7 +2060,7 @@ TEST_F(ActorEngineOriginGatingTest,
 
   [intervention_delegate runNavigationConfirmationCompletion:NO];
 
-  const std::vector<ActionResult>& results = future.Get();
+  const std::vector<ActionResult>& results = future.Get().action_results;
   ASSERT_EQ(1u, results.size());
   EXPECT_FALSE(results[0].tool_result.IsOk());
   EXPECT_EQ(mojom::ActionResultCode::kTriggeredNavigationBlocked,
@@ -2066,7 +2077,7 @@ TEST_F(ActorEngineOriginGatingTest,
                          origin_gating::GatingDecision>
       uncached_future;
   task_checker->ComputeGatingDecision(
-      std::make_unique<origin_gating::GatingDecisionContext>(),
+      std::make_unique<NavigationResponseGatingContext>(std::nullopt),
       origin_gating::GateableEvent(origin_gating::NavigationResponseEvent{
           .source = GURL("https://safe.com"),
           .destination = GURL("https://user-declined.com/checkout")}),
@@ -2102,9 +2113,9 @@ TEST_F(ActorEngineOriginGatingTest,
 
   std::vector<std::unique_ptr<ActorToolRequest>> actions;
   actions.push_back(std::make_unique<ActorToolRequest>(action));
-  base::test::TestFuture<std::vector<ActionResult>> future;
+  base::test::TestFuture<PerformActionsResult> future;
   task_->Act(std::move(actions), "Navigating", future.GetCallback());
-  const std::vector<ActionResult>& results = future.Get();
+  const std::vector<ActionResult>& results = future.Get().action_results;
 
   ASSERT_EQ(1u, results.size());
   EXPECT_TRUE(results[0].tool_result.IsOk());
@@ -2118,7 +2129,7 @@ TEST_F(ActorEngineOriginGatingTest,
                          origin_gating::GatingDecision>
       cached_future;
   task_checker->ComputeGatingDecision(
-      std::make_unique<origin_gating::GatingDecisionContext>(),
+      std::make_unique<NavigationResponseGatingContext>(std::nullopt),
       origin_gating::GateableEvent(origin_gating::NavigationResponseEvent{
           .source = GURL("https://safe.com"),
           .destination = GURL("https://sensitive.com/account")}),
@@ -2150,7 +2161,7 @@ TEST_F(ActorEngineOriginGatingTest,
 
   std::vector<std::unique_ptr<ActorToolRequest>> actions;
   actions.push_back(std::make_unique<ActorToolRequest>(action));
-  base::test::TestFuture<std::vector<ActionResult>> future;
+  base::test::TestFuture<PerformActionsResult> future;
   task_->Act(std::move(actions), "Acting", future.GetCallback());
 
   ASSERT_TRUE(base::test::RunUntil([intervention_delegate]() {
@@ -2159,7 +2170,7 @@ TEST_F(ActorEngineOriginGatingTest,
   EXPECT_TRUE(intervention_delegate.requestNavigationConfirmationCalled);
   [intervention_delegate runNavigationConfirmationCompletion:NO];
 
-  const std::vector<ActionResult>& results = future.Get();
+  const std::vector<ActionResult>& results = future.Get().action_results;
   ASSERT_EQ(1u, results.size());
   EXPECT_FALSE(results[0].tool_result.IsOk());
   EXPECT_EQ(mojom::ActionResultCode::kUrlBlocked,
@@ -2238,10 +2249,10 @@ TEST_F(ActorEngineOriginGatingTest, PageActionRequiresHttpsOrLocalhost) {
 
   std::vector<std::unique_ptr<ActorToolRequest>> actions;
   actions.push_back(std::make_unique<ActorToolRequest>(action));
-  base::test::TestFuture<std::vector<ActionResult>> future;
+  base::test::TestFuture<PerformActionsResult> future;
   task_->Act(std::move(actions), "Acting", future.GetCallback());
 
-  const std::vector<ActionResult>& results = future.Get();
+  const std::vector<ActionResult>& results = future.Get().action_results;
   ASSERT_EQ(1u, results.size());
   EXPECT_FALSE(results[0].tool_result.IsOk());
   EXPECT_EQ(results[0].tool_result.code(),
@@ -2307,7 +2318,7 @@ TEST_F(ActorEngineOriginGatingTest,
 
   std::vector<std::unique_ptr<ActorToolRequest>> actions;
   actions.push_back(std::make_unique<ActorToolRequest>(action));
-  base::test::TestFuture<std::vector<ActionResult>> future;
+  base::test::TestFuture<PerformActionsResult> future;
   task_->Act(std::move(actions), "Acting", future.GetCallback());
 
   ASSERT_TRUE(base::test::RunUntil([intervention_delegate]() {
@@ -2316,7 +2327,7 @@ TEST_F(ActorEngineOriginGatingTest,
   EXPECT_TRUE(intervention_delegate.requestNavigationConfirmationCalled);
   [intervention_delegate runNavigationConfirmationCompletion:NO];
 
-  const std::vector<ActionResult>& results = future.Get();
+  const std::vector<ActionResult>& results = future.Get().action_results;
   ASSERT_EQ(1u, results.size());
   EXPECT_FALSE(results[0].tool_result.IsOk());
   EXPECT_EQ(results[0].tool_result.code(),
@@ -2339,10 +2350,10 @@ TEST_F(ActorEngineOriginGatingTest,
 
   std::vector<std::unique_ptr<ActorToolRequest>> actions;
   actions.push_back(std::make_unique<ActorToolRequest>(action));
-  base::test::TestFuture<std::vector<ActionResult>> future;
+  base::test::TestFuture<PerformActionsResult> future;
   task_->Act(std::move(actions), "Acting", future.GetCallback());
 
-  const std::vector<ActionResult>& results = future.Get();
+  const std::vector<ActionResult>& results = future.Get().action_results;
   ASSERT_EQ(1u, results.size());
   EXPECT_TRUE(results[0].tool_result.IsOk());
   EXPECT_TRUE(intervention_delegate.requestNavigationConfirmationCalled);
@@ -2380,10 +2391,10 @@ TEST_F(ActorEngineOriginGatingTest,
 
   std::vector<std::unique_ptr<ActorToolRequest>> actions;
   actions.push_back(std::make_unique<ActorToolRequest>(action));
-  base::test::TestFuture<std::vector<ActionResult>> future;
+  base::test::TestFuture<PerformActionsResult> future;
   task_->Act(std::move(actions), "Navigating", future.GetCallback());
 
-  const std::vector<ActionResult>& results = future.Get();
+  const std::vector<ActionResult>& results = future.Get().action_results;
   ASSERT_EQ(1u, results.size());
   EXPECT_TRUE(results[0].tool_result.IsOk());
   EXPECT_TRUE(intervention_delegate.requestNavigationConfirmationCalled);
@@ -2422,7 +2433,7 @@ TEST_F(
 
   std::vector<std::unique_ptr<ActorToolRequest>> actions;
   actions.push_back(std::make_unique<ActorToolRequest>(action));
-  base::test::TestFuture<std::vector<ActionResult>> future;
+  base::test::TestFuture<PerformActionsResult> future;
   task_->Act(std::move(actions), "Navigating", future.GetCallback());
 
   ASSERT_TRUE(base::test::RunUntil([intervention_delegate]() {
@@ -2431,7 +2442,7 @@ TEST_F(
   EXPECT_TRUE(intervention_delegate.requestNavigationConfirmationCalled);
   [intervention_delegate runNavigationConfirmationCompletion:NO];
 
-  const std::vector<ActionResult>& results = future.Get();
+  const std::vector<ActionResult>& results = future.Get().action_results;
   ASSERT_EQ(1u, results.size());
   EXPECT_FALSE(results[0].tool_result.IsOk());
   EXPECT_EQ(results[0].tool_result.code(),
@@ -2477,10 +2488,10 @@ TEST_F(ActorEngineOriginGatingTest,
 
   std::vector<std::unique_ptr<ActorToolRequest>> actions;
   actions.push_back(std::make_unique<ActorToolRequest>(action));
-  base::test::TestFuture<std::vector<ActionResult>> act_future;
+  base::test::TestFuture<PerformActionsResult> act_future;
   task_->Act(std::move(actions), "Acting", act_future.GetCallback());
 
-  const std::vector<ActionResult>& results = act_future.Get();
+  const std::vector<ActionResult>& results = act_future.Get().action_results;
   ASSERT_EQ(1u, results.size());
   EXPECT_FALSE(results[0].tool_result.IsOk());
   EXPECT_EQ(results[0].tool_result.code(),
@@ -2537,6 +2548,167 @@ TEST_F(ActorEngineOriginGatingTest,
   EXPECT_EQ(localhost_action.attribution, ActorCustomPredicate::kSafeBrowsing);
 }
 
+struct DangerousMimeTestCase {
+  const char* name;
+  std::optional<std::string_view> mime_type;
+  bool expected_allowed;
+};
+
+class ActorEngineDangerousMimeTypeTest
+    : public ActorEngineOriginGatingTest,
+      public testing::WithParamInterface<DangerousMimeTestCase> {};
+
+// Tests that `BlockDangerousMimeType` blocks JSON, XML, JavaScript, and
+// CSV/TSV navigation responses while allowing safe or unparseable MIME types.
+TEST_P(ActorEngineDangerousMimeTypeTest, EvaluatesMimeType) {
+  const DangerousMimeTestCase& test_case = GetParam();
+  std::optional<std::string> mime_type =
+      test_case.mime_type.has_value()
+          ? std::make_optional<std::string>(*test_case.mime_type)
+          : std::nullopt;
+
+  const origin_gating::GatingDecision decision = ComputeDecision(
+      checker_,
+      origin_gating::GateableEvent(origin_gating::NavigationResponseEvent{
+          .source = GURL(kSourceUrl),
+          .destination = GURL("https://safe.com/api")}),
+      std::make_unique<NavigationResponseGatingContext>(std::move(mime_type)));
+
+  EXPECT_EQ(decision.is_allowed, test_case.expected_allowed);
+  if (test_case.expected_allowed) {
+    EXPECT_EQ(decision.attribution,
+              origin_gating::DecisionSource::kAllowSameOrigin);
+  } else {
+    EXPECT_EQ(decision.attribution, ActorCustomPredicate::kDangerousMimeType);
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    ,
+    ActorEngineDangerousMimeTypeTest,
+    testing::ValuesIn(std::initializer_list<DangerousMimeTestCase>{
+        // JSON
+        {"ApplicationJson", "application/json", false},
+        {"TextJson", "text/json", false},
+        {"ApplicationLdJson", "application/ld+json", false},
+        {"ApplicationHalJson", "application/hal+json", false},
+        // XML
+        {"ApplicationXml", "application/xml", false},
+        {"TextXml", "text/xml", false},
+        {"ImageSvgXml", "image/svg+xml", false},
+        {"ApplicationXhtmlXml", "application/xhtml+xml", false},
+        // JavaScript
+        {"TextJavascript", "text/javascript", false},
+        {"ApplicationJavascript", "application/javascript", false},
+        {"ApplicationXJavascript", "application/x-javascript", false},
+        {"TextEcmascript", "text/ecmascript", false},
+        {"TextJavascript15", "text/javascript1.5", false},
+        // CSV / TSV
+        {"TextCsv", "text/csv", false},
+        {"TextCommaSeparatedValues", "text/comma-separated-values", false},
+        {"TextTsv", "text/tsv", false},
+        {"TextTabSeparatedValues", "text/tab-separated-values", false},
+        // Case-insensitivity and parameters
+        {"UppercaseJsonWithCharset", "Application/JSON; charset=utf-8", false},
+        {"UppercaseCsvWithParam", "TEXT/CSV; header=present", false},
+        // Safe / absent / malformed
+        {"TextHtml", "text/html", true},
+        {"TextPlain", "text/plain", true},
+        {"ApplicationPdf", "application/pdf", true},
+        {"NullMimeType", std::nullopt, true},
+        {"EmptyMimeType", "", true},
+        {"MalformedMimeType", "not-a-mime-type", true},
+    }),
+    [](const testing::TestParamInfo<DangerousMimeTestCase>& info) {
+      return info.param.name;
+    });
+
+// Tests that `BlockDangerousMimeType` runs before enterprise policy, safety
+// list, and origin cache allow rules.
+TEST_F(ActorEngineOriginGatingTest,
+       DangerousMimeTypeOverridesAllowRulesAndCache) {
+  const std::string mock_rules_json = R"json({
+    "navigation_allowed": [
+      {"from": "https://safe.com", "to": "https://trusted.com"}
+    ]
+  })json";
+  actor::SetSafetyListsForTesting(actor::SafetyListManager::GetInstance(),
+                                  mock_rules_json);
+
+  FakeEnterprisePolicyChecker policy_checker;
+  policy_checker.SetDefaultUrlBlockReason(
+      EnterprisePolicyUrlBlockReason::kExplicitlyAllowed);
+
+  ActorTask task(ActorTaskId(2), "Policy Task", TestSource(),
+                 /*allow_incognito_web_states=*/false, journal_.get(),
+                 tool_factory_.get(), profile_context_resolver_.get(),
+                 BrowserListFactory::GetForProfile(profile_.get()),
+                 policy_checker.GetWeakPtr(), base::DoNothing());
+  origin_gating::OriginGatingChecker* checker =
+      task.engine().GetOriginGatingChecker();
+  ASSERT_NE(checker, nullptr);
+
+  // Even when the origin is also user-confirmed in the cache, a dangerous MIME
+  // response must still be blocked.
+  checker->AllowNavigationTo(url::Origin::Create(GURL("https://trusted.com")),
+                             /*is_user_confirmed=*/true);
+
+  const origin_gating::GatingDecision decision = ComputeDecision(
+      checker,
+      origin_gating::GateableEvent(origin_gating::NavigationResponseEvent{
+          .source = GURL(kSourceUrl),
+          .destination = GURL("https://trusted.com/api")}),
+      std::make_unique<NavigationResponseGatingContext>("application/json"));
+
+  EXPECT_FALSE(decision.is_allowed);
+  EXPECT_EQ(decision.attribution, ActorCustomPredicate::kDangerousMimeType);
+}
+
+// Tests that `BlockDangerousMimeType` fails open without crashing when a
+// `kNavigationResponse` event is evaluated with a null context.
+TEST_F(ActorEngineOriginGatingTest, DangerousMimeTypeAllowsNullContext) {
+  base::test::TestFuture<std::unique_ptr<origin_gating::GatingDecisionContext>,
+                         origin_gating::GatingDecision>
+      future;
+  checker_->ComputeGatingDecision(
+      /*context=*/nullptr,
+      origin_gating::GateableEvent(origin_gating::NavigationResponseEvent{
+          .source = GURL(kSourceUrl),
+          .destination = GURL("https://safe.com/page")}),
+      future.GetCallback());
+
+  const origin_gating::GatingDecision& decision = future.Get<1>();
+  EXPECT_TRUE(decision.is_allowed);
+  EXPECT_EQ(decision.attribution,
+            origin_gating::DecisionSource::kAllowSameOrigin);
+}
+
+// Tests that a `NavigateAction` whose response carries a dangerous MIME type
+// is cancelled by `ActorWebStatePolicyDecider` and fails with
+// `kTriggeredNavigationBlocked`.
+TEST_F(ActorEngineOriginGatingTest, Act_DangerousMimeTypeBlocksNavigation) {
+  ControlledTab tab = AddControlledTab(GURL(kSourceUrl));
+  tab.navigation_manager->set_simulated_response_mime_type("application/json");
+
+  optimization_guide::proto::Action action;
+  action.mutable_navigate()->set_url("https://safe.com/data.json");
+  action.mutable_navigate()->set_tab_id(tab.tab_id);
+
+  std::vector<std::unique_ptr<ActorToolRequest>> actions;
+  actions.push_back(std::make_unique<ActorToolRequest>(action));
+  base::test::TestFuture<PerformActionsResult> future;
+  task_->Act(std::move(actions), "Navigating", future.GetCallback());
+
+  const std::vector<ActionResult>& results = future.Get().action_results;
+  ASSERT_EQ(1u, results.size());
+  EXPECT_FALSE(results[0].tool_result.IsOk());
+  EXPECT_EQ(results[0].tool_result.code(),
+            mojom::ActionResultCode::kTriggeredNavigationBlocked);
+  ASSERT_TRUE(tab.navigation_manager->last_response_decision().has_value());
+  EXPECT_TRUE(tab.navigation_manager->last_response_decision()
+                  ->ShouldCancelNavigation());
+}
+
 // Test fixture wiring a stub `OptimizationGuideService` through
 // `OptimizationGuideServiceFactory` so `ActorEngine` exercises a non-null
 // `OptimizationGuideDecider`.
@@ -2547,21 +2719,16 @@ class ActorEngineOptimizationGuideTest : public ActorEngineOriginGatingTest {
     // constructs `TestOptimizationGuideService`.
     scoped_feature_list_.Reset();
     scoped_feature_list_.InitWithFeatures(
-        {kActorTools, kActorOriginGating,
-         optimization_guide::features::kOptimizationHints},
-        {});
+        {kActorTools, optimization_guide::features::kOptimizationHints}, {});
     ActorEngineOriginGatingTest::SetUp();
     optimization_guide_service_ = static_cast<TestOptimizationGuideService*>(
         OptimizationGuideServiceFactory::GetForProfile(profile_.get()));
     ASSERT_NE(optimization_guide_service_, nullptr);
-    // Simulate the Optimization Hints component loading so `ActorEngine`'s
-    // component-loaded callback returns true; actual decisions come from
-    // `TestOptimizationGuideService`.
-    ASSERT_TRUE(temp_dir_.CreateUniqueTempDir());
-    optimization_guide::OptimizationHintsComponentUpdateListener::GetInstance()
-        ->MaybeUpdateHintsComponent(
-            {base::Version("123"),
-             temp_dir_.GetPath().Append(FILE_PATH_LITERAL("dont_care"))});
+    // Override the component-loaded callback instead of mutating the global
+    // `OptimizationHintsComponentUpdateListener` singleton, which would leak
+    // across tests in the same process.
+    SetIsHintsComponentLoadedCallbackForTesting(
+        base::BindRepeating([]() { return true; }));
   }
 
   void TearDown() override {
@@ -2579,7 +2746,6 @@ class ActorEngineOptimizationGuideTest : public ActorEngineOriginGatingTest {
   }
 
   IOSChromeScopedTestingLocalState scoped_testing_local_state_;
-  base::ScopedTempDir temp_dir_;
   raw_ptr<TestOptimizationGuideService> optimization_guide_service_ = nullptr;
 };
 
@@ -2604,7 +2770,7 @@ TEST_F(ActorEngineOptimizationGuideTest,
 
   std::vector<std::unique_ptr<ActorToolRequest>> actions;
   actions.push_back(std::make_unique<ActorToolRequest>(action));
-  base::test::TestFuture<std::vector<ActionResult>> future;
+  base::test::TestFuture<PerformActionsResult> future;
   task_->Act(std::move(actions), "Navigating", future.GetCallback());
 
   ASSERT_TRUE(base::test::RunUntil([intervention_delegate]() {
@@ -2617,7 +2783,7 @@ TEST_F(ActorEngineOptimizationGuideTest,
 
   [intervention_delegate runNavigationConfirmationCompletion:YES];
 
-  const std::vector<ActionResult>& results = future.Get();
+  const std::vector<ActionResult>& results = future.Get().action_results;
   ASSERT_EQ(1u, results.size());
   EXPECT_TRUE(results[0].tool_result.IsOk());
 
@@ -2629,7 +2795,7 @@ TEST_F(ActorEngineOptimizationGuideTest,
                          origin_gating::GatingDecision>
       cached_future;
   task_checker->ComputeGatingDecision(
-      std::make_unique<origin_gating::GatingDecisionContext>(),
+      std::make_unique<NavigationResponseGatingContext>(std::nullopt),
       origin_gating::GateableEvent(origin_gating::NavigationResponseEvent{
           .source = GURL("https://safe.com"),
           .destination = GURL("https://sensitive-opt-guide.com/account")}),
@@ -3009,7 +3175,6 @@ TEST_F(ActorEngineFollowupTest,
 // Tests that a follow-up page action targeting a tab on a blocked URL fails in
 // `kPreExecutionChecks` with `kUrlBlocked` and merges into the parent result.
 TEST_F(ActorEngineFollowupTest, FollowupPageActionBlockedByOriginGating) {
-  base::test::ScopedFeatureList origin_gating_feature(kActorOriginGating);
   const std::string mock_rules_json = R"json({
     "navigation_blocked": [
       {"from": "https://malicious.com", "to": "https://malicious.com"}

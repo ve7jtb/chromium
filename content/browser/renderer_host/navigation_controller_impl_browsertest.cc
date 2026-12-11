@@ -113,6 +113,7 @@
 #include "third_party/blink/public/common/page_state/page_state_serialization.h"
 #include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
 #include "third_party/blink/public/mojom/frame/frame.mojom-test-utils.h"
+#include "third_party/blink/public/mojom/frame/frame.mojom.h"
 #include "third_party/blink/public/mojom/frame/user_activation_update_types.mojom.h"
 #include "ui/display/display_util.h"
 #include "url/url_constants.h"
@@ -8461,6 +8462,110 @@ IN_PROC_BROWSER_TEST_P(NavigationControllerBrowserTest,
   // RenderFrameHostManagerTest.RestoreSubframeFileAccessForHistoryNavigation.
   EXPECT_EQ("", EvalJs(root->child_at(0)->child_at(0),
                        "document.getElementById('itext').value"));
+}
+
+namespace {
+
+bool PageStateHasFormValue(const blink::PageState& page_state,
+                           const std::u16string& value) {
+  blink::ExplodedPageState state;
+  return blink::DecodePageState(page_state.ToEncodedData(), &state) &&
+         std::ranges::contains(state.top.document_state,
+                               std::make_optional(value));
+}
+
+// Checks that an a.com srcdoc frame that takes a removed b.com srcdoc frame's
+// unique name does not get that frame's PageState on a history navigation. See
+// https://crbug.com/590513449.
+void TestSrcdocHistoryNavigationDoesNotGetCrossSitePageState(
+    Shell* shell,
+    net::EmbeddedTestServer* server,
+    bool should_sandbox_srcdoc) {
+  WebContentsImpl* web_contents =
+      static_cast<WebContentsImpl*>(shell->web_contents());
+  IsolateOriginsForTesting(server, web_contents, {"a.com", "b.com"});
+  FrameTreeNode* root = web_contents->GetPrimaryFrameTree().root();
+  auto navigate_via_script = [&](FrameTreeNode* frame,
+                                 const std::string& script) {
+    TestFrameNavigationObserver observer(frame);
+    EXPECT_TRUE(ExecJs(root, script));
+    observer.Wait();
+    EXPECT_TRUE(observer.last_navigation_succeeded());
+  };
+
+  // The frames are created by the parser, so the b.com frames'
+  // FrameNavigationEntries outlive them.
+  ASSERT_TRUE(NavigateToURL(
+      shell, server->GetURL("a.com",
+                            "/navigation_controller/"
+                            "cross_site_srcdoc_and_nocontent_iframes.html")));
+  FrameTreeNode* b_com_srcdoc_frame = root->child_at(0)->child_at(0);
+  FrameTreeNode* a_com_frame = root->child_at(1);
+  const std::string unique_name = b_com_srcdoc_frame->unique_name();
+
+  // The same-document navigation records a.com as the initiator of the b.com
+  // srcdoc frame's FrameNavigationEntry.
+  ASSERT_TRUE(ExecJs(b_com_srcdoc_frame,
+                     "document.body.innerHTML = '<textarea name=t></textarea>';"
+                     "document.body.firstChild.value = 'b.com';"));
+  navigate_via_script(b_com_srcdoc_frame,
+                      "frames[0][0].location.replace('about:srcdoc#x');");
+  ASSERT_TRUE(PageStateHasFormValue(web_contents->GetController()
+                                        .GetLastCommittedEntry()
+                                        ->GetFrameEntry(b_com_srcdoc_frame)
+                                        ->page_state(),
+                                    u"b.com"));
+  // Remove the b.com frame. The previous NavigationEntry keeps the b.com
+  // srcdoc frame's FrameNavigationEntry.
+  navigate_via_script(root,
+                      "document.querySelector('iframe').remove();"
+                      "history.pushState({}, '');");
+
+  // The a.com frame takes the removed srcdoc frame's unique name and loads its
+  // own srcdoc with the same form control.
+  if (should_sandbox_srcdoc) {
+    ASSERT_TRUE(ExecJs(
+        root, "document.querySelector('iframe').sandbox = 'allow-scripts';"));
+  }
+  navigate_via_script(a_com_frame,
+                      JsReplace("frames[0].name = $1;"
+                                "document.querySelector('iframe').srcdoc ="
+                                "    '<textarea name=t></textarea>';",
+                                unique_name));
+  // Whether a sandboxed srcdoc document gets a sandboxed SiteInstance depends
+  // on the site isolation mode (e.g., it does not on Android).
+  auto has_sandboxed_site_instance = [&] {
+    return a_com_frame->current_frame_host()
+        ->GetSiteInstance()
+        ->GetSecurityPrincipal()
+        .IsSandboxed();
+  };
+  const bool had_sandboxed_site_instance = has_sandboxed_site_instance();
+  // Going back loads the b.com srcdoc FrameNavigationEntry in the a.com frame,
+  // which commits in a SiteInstance for a.com.
+  navigate_via_script(a_com_frame, "history.back();");
+
+  EXPECT_EQ(GURL("about:srcdoc#x"), a_com_frame->current_url());
+  EXPECT_EQ(had_sandboxed_site_instance, has_sandboxed_site_instance());
+  // Before the fix, the b.com PageState was kept, so the textarea was restored
+  // with "b.com".
+  EXPECT_EQ("",
+            EvalJs(a_com_frame, "document.querySelector('textarea').value"));
+}
+
+}  // namespace
+
+IN_PROC_BROWSER_TEST_P(NavigationControllerBrowserTest,
+                       SrcdocHistoryNavigationDoesNotGetCrossSitePageState) {
+  TestSrcdocHistoryNavigationDoesNotGetCrossSitePageState(
+      shell(), embedded_test_server(), /*should_sandbox_srcdoc=*/false);
+}
+
+IN_PROC_BROWSER_TEST_P(
+    NavigationControllerBrowserTest,
+    SandboxedSrcdocHistoryNavigationDoesNotGetCrossSitePageState) {
+  TestSrcdocHistoryNavigationDoesNotGetCrossSitePageState(
+      shell(), embedded_test_server(), /*should_sandbox_srcdoc=*/true);
 }
 
 // Verify that we correctly load an injected cross-site iframe if we go back and
@@ -19231,11 +19336,12 @@ IN_PROC_BROWSER_TEST_P(NavigationControllerBrowserTest,
 IN_PROC_BROWSER_TEST_P(NavigationControllerBrowserTestNoServer,
                        ClientRedirectAfterSameDocumentNavigation) {
   net::test_server::ExpectationHandler handler(embedded_test_server());
-  handler.OnRequest("/foo.html").RespondWith("text/html",
-                                             "<html><script>"
-                                             "window.location.replace('#a');"
-                                             "window.location='/title3.html';"
-                                             "</script></html>");
+  handler.OnRequest("/foo.html")
+      .RespondWith("text/html",
+                   "<html><script>"
+                   "window.location.replace('#a');"
+                   "window.location='/title3.html';"
+                   "</script></html>");
   ASSERT_TRUE(embedded_test_server()->Start());
   NavigationControllerImpl& controller = static_cast<NavigationControllerImpl&>(
       shell()->web_contents()->GetController());
@@ -25167,7 +25273,6 @@ IN_PROC_BROWSER_TEST_P(IgnoreDuplicateNavsBrowserTest,
   }
 }
 
-
 class RestrictDuplicateNavsToOriginsBrowserTest
     : public NavigationControllerBrowserTestBase,
       public ::testing::WithParamInterface<
@@ -25320,13 +25425,14 @@ IN_PROC_BROWSER_TEST_P(RestrictDuplicateNavsToOriginsBrowserTest,
               "OnTargetOrigins"),
           base::BucketsAre(base::Bucket(false, 1), base::Bucket(true, 1)));
       histogram_tester.ExpectUniqueSample(
-            "Navigation.RendererInitiated.DuplicateNavIsUnderThreshold2."
-            "OnTargetOrigins",
-            true, 1);
+          "Navigation.RendererInitiated.DuplicateNavIsUnderThreshold2."
+          "OnTargetOrigins",
+          true, 1);
     } else {
       histogram_tester.ExpectTotalCount(
           "Navigation.RendererInitiated.IsDuplicateWithoutThresholdCheck2."
-          "OnTargetOrigins", 0);
+          "OnTargetOrigins",
+          0);
     }
   } else {
     // Otherwise, ensure that the histogram is not recorded.
@@ -25839,17 +25945,25 @@ class RecordNavigationStateChangedDelegate : public WebContentsDelegate {
     changed_flags_ |= changed_flags;
   }
 
+  void VisibleSecurityStateChanged(WebContents* source) override {
+    ++ssl_call_count_;
+  }
+
   int call_count() const { return call_count_; }
+  int changed_flags() const { return changed_flags_; }
+  int ssl_call_count() const { return ssl_call_count_; }
   bool url_invalidated() const { return changed_flags_ & INVALIDATE_TYPE_URL; }
 
   void Reset() {
     call_count_ = 0;
     changed_flags_ = 0;
+    ssl_call_count_ = 0;
   }
 
  private:
   int call_count_ = 0;
   int changed_flags_ = 0;
+  int ssl_call_count_ = 0;
 };
 
 }  // namespace
@@ -25859,9 +25973,16 @@ class NavigationControllerSkipUrlInvalidationBrowserTest
       public ::testing::WithParamInterface<bool> {
  public:
   NavigationControllerSkipUrlInvalidationBrowserTest() {
-    feature_list_.InitWithFeatureState(
-        features::kSkipUrlInvalidationForUnchangedSameDocumentReplacement,
-        IsFeatureEnabled());
+    if (IsFeatureEnabled()) {
+      feature_list_.InitWithFeatures(
+          {features::kSkipUrlInvalidationForUnchangedSameDocumentReplacement},
+          {features::kSkipAllInvalidationsForUnchangedSameDocumentReplacement});
+    } else {
+      feature_list_.InitWithFeatures(
+          {},
+          {features::kSkipUrlInvalidationForUnchangedSameDocumentReplacement,
+           features::kSkipAllInvalidationsForUnchangedSameDocumentReplacement});
+    }
   }
 
   bool IsFeatureEnabled() const { return GetParam(); }
@@ -26356,7 +26477,7 @@ IN_PROC_BROWSER_TEST_P(NavigationControllerBrowserTest,
   // previous unique name, and navigate it to b.com. Its first commit updates
   // `c_frame_entry` in place (see https://crbug.com/849430), which is still
   // the c.com subframe's last committed FrameNavigationEntry.
-  static_cast<mojom::FrameHost*>(c_frame->current_frame_host())
+  static_cast<blink::mojom::LocalFrameHost*>(c_frame->current_frame_host())
       ->DidChangeName("renamed", "renamed");
   ASSERT_EQ("renamed", c_frame->unique_name());
   ASSERT_TRUE(ExecJs(root, R"(
@@ -26366,7 +26487,7 @@ IN_PROC_BROWSER_TEST_P(NavigationControllerBrowserTest,
   )"));
   ASSERT_EQ(2u, root->child_count());
   FrameTreeNode* b_frame = root->child_at(1);
-  static_cast<mojom::FrameHost*>(b_frame->current_frame_host())
+  static_cast<blink::mojom::LocalFrameHost*>(b_frame->current_frame_host())
       ->DidChangeName(unique_name, unique_name);
   ASSERT_EQ(unique_name, b_frame->unique_name());
   GURL b_url(embedded_test_server()->GetURL(
@@ -26429,7 +26550,7 @@ IN_PROC_BROWSER_TEST_P(NavigationControllerBrowserTest,
   // FrameNavigationEntry both belong to the b.com document. The browser must
   // not send the target one to the c.com process, which would also grant that
   // process access to the chosen file.
-  static_cast<mojom::FrameHost*>(c_frame->current_frame_host())
+  static_cast<blink::mojom::LocalFrameHost*>(c_frame->current_frame_host())
       ->DidChangeName(unique_name, unique_name);
   ASSERT_EQ(unique_name, c_frame->unique_name());
   ASSERT_EQ(b_pushed_url, controller.GetEntryAtIndex(b_pushed_index)
@@ -26767,5 +26888,181 @@ IN_PROC_BROWSER_TEST_P(NavigationControllerBrowserTest,
   EXPECT_FALSE(subframe->current_frame_host()
                    ->committed_speculative_rfh_before_navigation_commit());
 }
+
+class NavigationControllerSkipAllInvalidationsBrowserTest
+    : public NavigationControllerBrowserTestBase,
+      public ::testing::WithParamInterface<bool> {
+ public:
+  NavigationControllerSkipAllInvalidationsBrowserTest() {
+    if (IsFeatureEnabled()) {
+      feature_list_.InitWithFeatures(
+          {features::kSkipAllInvalidationsForUnchangedSameDocumentReplacement},
+          {features::kSkipUrlInvalidationForUnchangedSameDocumentReplacement});
+    } else {
+      feature_list_.InitWithFeatures(
+          {},
+          {features::kSkipAllInvalidationsForUnchangedSameDocumentReplacement,
+           features::kSkipUrlInvalidationForUnchangedSameDocumentReplacement});
+    }
+  }
+
+  bool IsFeatureEnabled() const { return GetParam(); }
+
+ protected:
+  void RunSameDocumentNavigation(RecordNavigationStateChangedDelegate& delegate,
+                                 const std::string& script) {
+    delegate.Reset();
+    FrameNavigateParamsCapturer capturer(
+        contents()->GetPrimaryFrameTree().root());
+    capturer.set_wait_for_load(false);
+    EXPECT_TRUE(ExecJs(shell(), script));
+    capturer.Wait();
+    EXPECT_TRUE(capturer.is_same_document());
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+// Verifies that kSkipAllInvalidationsForUnchangedSameDocumentReplacement skips
+// both NavigationStateChanged() and redundant VisibleSecurityStateChanged()
+// notifications for unchanged main-frame same-document replacements, while
+// still firing both for URL-changing replacements, pushState(), and virtual URL
+// changes.
+IN_PROC_BROWSER_TEST_P(NavigationControllerSkipAllInvalidationsBrowserTest,
+                       SameDocumentNavigations) {
+  GURL url(embedded_test_server()->GetURL("/title1.html"));
+  EXPECT_TRUE(NavigateToURL(shell(), url));
+
+  RecordNavigationStateChangedDelegate delegate;
+  contents()->SetDelegate(&delegate);
+
+  // history.replaceState() with the current URL.
+  // Note: WebContentsImpl::LoadingStateChanged() may still independently emit
+  // INVALIDATE_TYPE_LOAD for a same-document commit; verify that none of the
+  // commit-driven invalidations (URL, TAB, TITLE, AUDIO, ICON) or redundant
+  // VisibleSecurityStateChanged() notifications fire when enabled.
+  constexpr int kNonLoadInvalidationFlags =
+      INVALIDATE_TYPE_ALL & ~INVALIDATE_TYPE_LOAD;
+  RunSameDocumentNavigation(delegate,
+                            "history.replaceState({}, '', location.href)");
+  EXPECT_EQ(IsFeatureEnabled() ? 0 : kNonLoadInvalidationFlags,
+            delegate.changed_flags() & kNonLoadInvalidationFlags);
+  EXPECT_EQ(!IsFeatureEnabled(), delegate.ssl_call_count() > 0);
+  EXPECT_EQ(url, contents()->GetLastCommittedURL());
+
+  // history.replaceState() with a different URL must still notify both.
+  GURL replaced_url(embedded_test_server()->GetURL("/replaced"));
+  RunSameDocumentNavigation(delegate,
+                            "history.replaceState({}, '', '/replaced')");
+  EXPECT_GT(delegate.call_count(), 0);
+  EXPECT_GT(delegate.ssl_call_count(), 0);
+  EXPECT_EQ(static_cast<int>(INVALIDATE_TYPE_ALL), delegate.changed_flags());
+  EXPECT_EQ(replaced_url, contents()->GetLastCommittedURL());
+
+  // history.pushState() with the current URL creates a new entry and must still
+  // notify both.
+  RunSameDocumentNavigation(delegate,
+                            "history.pushState({}, '', location.href)");
+  EXPECT_GT(delegate.call_count(), 0);
+  EXPECT_GT(delegate.ssl_call_count(), 0);
+  EXPECT_EQ(static_cast<int>(INVALIDATE_TYPE_ALL), delegate.changed_flags());
+  EXPECT_EQ(replaced_url, contents()->GetLastCommittedURL());
+
+  // location.replace() to a new fragment notifies both; repeating it with the
+  // same fragment skips commit-driven invalidations and SSL notifications when
+  // enabled.
+  GURL fragment_url(embedded_test_server()->GetURL("/replaced#foo"));
+  RunSameDocumentNavigation(delegate, "location.replace('#foo')");
+  EXPECT_GT(delegate.call_count(), 0);
+  EXPECT_GT(delegate.ssl_call_count(), 0);
+  EXPECT_EQ(fragment_url, contents()->GetLastCommittedURL());
+
+  RunSameDocumentNavigation(delegate, "location.replace('#foo')");
+  EXPECT_EQ(IsFeatureEnabled() ? 0 : kNonLoadInvalidationFlags,
+            delegate.changed_flags() & kNonLoadInvalidationFlags);
+  EXPECT_EQ(!IsFeatureEnabled(), delegate.ssl_call_count() > 0);
+  EXPECT_EQ(fragment_url, contents()->GetLastCommittedURL());
+
+  // Virtual URL change during a same-document replacement must still notify.
+  NavigationEntryImpl* entry =
+      contents()->GetController().GetLastCommittedEntry();
+  const GURL virtual_url("http://virtual.example.com/");
+  BrowserURLHandlerImpl::URLHandler null_handler = nullptr;
+  BrowserURLHandlerImpl::URLHandler reset_to_real_url =
+      [](GURL* url, BrowserContext* browser_context) { return true; };
+  BrowserURLHandlerImpl::GetInstance()->AddHandlerPair(null_handler,
+                                                       reset_to_real_url);
+  entry->SetVirtualURL(virtual_url);
+  entry->set_update_virtual_url_with_url(true);
+  RunSameDocumentNavigation(delegate,
+                            "history.replaceState({}, '', location.href)");
+  EXPECT_GT(delegate.call_count(), 0);
+  EXPECT_GT(delegate.ssl_call_count(), 0);
+  EXPECT_EQ(fragment_url, entry->GetVirtualURL());
+  BrowserURLHandlerImpl::GetInstance()->RemoveHandlerForTesting(null_handler);
+
+  contents()->SetDelegate(shell());
+}
+
+// Verifies that when a browser-initiated navigation is pending, an unchanged
+// history.replaceState() skips notifications while preserving the pending
+// entry, and canceling or committing the pending navigation still fires both
+// NavigationStateChanged() and VisibleSecurityStateChanged().
+IN_PROC_BROWSER_TEST_P(NavigationControllerSkipAllInvalidationsBrowserTest,
+                       SameDocumentReplaceStateWithPendingBrowserNavigation) {
+  GURL initial_url(embedded_test_server()->GetURL("/title1.html"));
+  EXPECT_TRUE(NavigateToURL(shell(), initial_url));
+
+  RecordNavigationStateChangedDelegate delegate;
+  contents()->SetDelegate(&delegate);
+  NavigationControllerImpl& controller = contents()->GetController();
+
+  GURL pending_url(embedded_test_server()->GetURL("/title2.html"));
+  TestNavigationManager stalled_navigation(contents(), pending_url);
+  controller.LoadURL(pending_url, Referrer(), ui::PAGE_TRANSITION_TYPED,
+                     std::string());
+  ASSERT_TRUE(stalled_navigation.WaitForRequestStart());
+  ASSERT_NE(nullptr, controller.GetPendingEntry());
+
+  RunSameDocumentNavigation(
+      delegate, "history.replaceState({step: 1}, '', location.href)");
+  EXPECT_EQ(!IsFeatureEnabled(), delegate.call_count() > 0);
+  EXPECT_EQ(!IsFeatureEnabled(), delegate.ssl_call_count() > 0);
+  ASSERT_NE(nullptr, controller.GetPendingEntry());
+  EXPECT_EQ(pending_url, contents()->GetVisibleURL());
+
+  // Canceling the pending navigation discards it and must notify.
+  delegate.Reset();
+  contents()->Stop();
+  EXPECT_GT(delegate.call_count(), 0);
+  EXPECT_TRUE(delegate.url_invalidated());
+  EXPECT_EQ(nullptr, controller.GetPendingEntry());
+  EXPECT_EQ(initial_url, contents()->GetVisibleURL());
+
+  // Committing a pending browser-initiated navigation must notify both.
+  TestNavigationManager committing_navigation(contents(), pending_url);
+  controller.LoadURL(pending_url, Referrer(), ui::PAGE_TRANSITION_TYPED,
+                     std::string());
+  ASSERT_TRUE(committing_navigation.WaitForRequestStart());
+  RunSameDocumentNavigation(
+      delegate, "history.replaceState({step: 2}, '', location.href)");
+  EXPECT_EQ(!IsFeatureEnabled(), delegate.call_count() > 0);
+  EXPECT_EQ(!IsFeatureEnabled(), delegate.ssl_call_count() > 0);
+
+  delegate.Reset();
+  ASSERT_TRUE(committing_navigation.WaitForNavigationFinished());
+  EXPECT_TRUE(committing_navigation.was_successful());
+  EXPECT_GT(delegate.call_count(), 0);
+  EXPECT_GT(delegate.ssl_call_count(), 0);
+  EXPECT_TRUE(delegate.url_invalidated());
+  EXPECT_EQ(pending_url, contents()->GetVisibleURL());
+
+  contents()->SetDelegate(shell());
+}
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         NavigationControllerSkipAllInvalidationsBrowserTest,
+                         ::testing::Bool());
 
 }  // namespace content

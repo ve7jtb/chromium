@@ -53,7 +53,6 @@
 #include "chrome/browser/ui/views/tabs/tab/tab_context_menu_controller.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/tab_groups/tab_group_id.h"
-#include "components/tabs/public/tab_collection_types.h"
 #include "components/tabs/public/tab_context_menu_command.h"
 #include "components/tabs/public/tab_group.h"
 #include "components/tabs/public/tab_interface.h"
@@ -516,24 +515,18 @@ void TabStripCollectionController::ShowTabContextMenu(
     TabCollectionNode* collection_node,
     const gfx::Point& point,
     ui::mojom::MenuSourceType source_type) {
-  tabs::ConstChildPtr node_data = collection_node->GetNodeData();
-  CHECK(std::holds_alternative<tabs::ConstDanglingUntriagedTabInterface>(
-      node_data));
-  const tabs::TabInterface* tab =
-      std::get<tabs::ConstDanglingUntriagedTabInterface>(node_data);
-
-  std::optional<int> tab_index = model_->GetIndexOfTab(tab);
-  if (!tab_index.has_value()) {
+  const tabs::TabInterface* tab = collection_node->GetTabInterface();
+  if (!model_->ContainsTab(tab)) {
     return;
   }
 
+  const tabs::TabHandle handle = tab->GetHandle();
   context_menu_controller_ =
-      std::make_unique<TabContextMenuController>(tab->GetHandle(), this);
+      std::make_unique<TabContextMenuController>(handle, this);
 
   auto model = std::make_unique<TabMenuModel>(
       context_menu_controller_.get(),
-      TabMenuModelDelegate::From(browser_view_->browser()), model_,
-      tab_index.value());
+      TabMenuModelDelegate::From(browser_view_->browser()), model_, handle);
 
   CHECK(browser_view_->tab_strip_view());
   expand_on_hover_lock_ = browser_view_->tab_strip_view()->GetExpandOnHoverLock(
@@ -599,8 +592,8 @@ bool TabStripCollectionController::IsContextMenuCommandChecked(
 bool TabStripCollectionController::IsContextMenuCommandEnabled(
     tabs::TabInterface* tab,
     TabStripModel::ContextMenuCommand command_id) {
-  return model_->IsContextMenuCommandEnabled(model_->GetIndexOfTab(tab),
-                                             command_id);
+  return model_->IsContextMenuCommandEnabled(
+      tab ? tab->GetHandle() : tabs::TabHandle::Null(), command_id);
 }
 
 bool TabStripCollectionController::IsContextMenuCommandAlerted(
@@ -612,7 +605,8 @@ void TabStripCollectionController::ExecuteContextMenuCommand(
     tabs::TabInterface* tab,
     TabStripModel::ContextMenuCommand command_id,
     int event_flags) {
-  model_->ExecuteContextMenuCommand(model_->GetIndexOfTab(tab), command_id);
+  model_->ExecuteContextMenuCommand(
+      tab ? tab->GetHandle() : tabs::TabHandle::Null(), command_id);
 }
 
 bool TabStripCollectionController::GetContextMenuAccelerator(
@@ -1141,6 +1135,18 @@ bool TabStripCollectionController::CanPaintThrobberToLayer() const {
 
 base::AutoReset<bool> TabStripCollectionController::ScopedAnimateLayout() {
   return base::AutoReset<bool>(&is_animating_layout_change_, true);
+}
+
+void TabStripCollectionController::OnWillCloseAllTabs() {
+  animation_coordinator_.BeginFastRemoval();
+  if (tab_closing_helper_) {
+    // Clear closing mode without scheduling a layout pass or animation.
+    tab_closing_helper_->ResetTabClosingMode();
+  }
+}
+
+void TabStripCollectionController::OnCloseAllTabsStopped() {
+  animation_coordinator_.EndFastRemoval();
 }
 
 void TabStripCollectionController::OnHoverStateRefreshed() {

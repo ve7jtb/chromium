@@ -18,7 +18,7 @@ import {NetworkType} from 'chrome://resources/mojo/chromeos/services/network_con
 import {assertEquals, assertNull, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import {FakeNetworkConfig} from 'chrome://webui-test/chromeos/fake_network_config_mojom.js';
 import {FakePasspointService} from 'chrome://webui-test/chromeos/fake_passpoint_service_mojom.js';
-import {flushTasks, waitAfterNextRender} from 'chrome://webui-test/polymer_test_util.js';
+import {flushTasks, waitAfterNextRender} from 'chrome://webui-test/chromeos/polymer_test_util.js';
 import {eventToPromise} from 'chrome://webui-test/test_util.js';
 
 import {FakePageHandler} from '../app_management/fake_page_handler.js';
@@ -327,5 +327,36 @@ suite('PasspointSubpage', () => {
     row.click();
     const showDetailEvent = await showDetailPromise;
     assertEquals('wifi1_guid', showDetailEvent.detail.guid);
+  });
+
+  test('Removal dialog escapes friendly name', async () => {
+    const friendlyName = '<a href="chrome://flags">Settings</a></b><b>';
+    await init({
+      id: 'sub-id',
+      domains: [],
+      friendlyName,
+      provisioningSource: '',
+      expirationEpochMs: 0n,
+      trustedCa: null,
+    });
+
+    const removeButton = getButton('removeButton');
+    removeButton.click();
+    await waitAfterNextRender(removeButton);
+    const dialog = getRemovalDialog();
+    assertTrue(!!dialog);
+
+    const description = dialog.querySelector('localized-link');
+    assertTrue(!!description);
+    const container = description.shadowRoot!.querySelector('#container');
+    assertTrue(!!container);
+    const links = container.querySelectorAll('a');
+    assertEquals(1, links.length);
+    assertEquals('Learn more', links[0]!.textContent);
+    assertEquals(
+        `${friendlyName} will be removed from this device only. ` +
+            'To make changes to your subscription, contact the ' +
+            'subscription provider. Learn more',
+        container.textContent);
   });
 });

@@ -4,15 +4,23 @@
 
 #import "ios/chrome/browser/download/model/vcard_tab_helper.h"
 
-#import "base/base_paths.h"
+#import <Contacts/Contacts.h>
+
+#import <string>
+
 #import "base/files/file_path.h"
 #import "base/functional/callback.h"
+#import "base/location.h"
 #import "base/memory/raw_ptr.h"
 #import "base/memory/weak_ptr.h"
 #import "base/notreached.h"
 #import "base/observer_list.h"
-#import "base/path_service.h"
+#import "base/task/sequenced_task_runner.h"
+#import "base/task/thread_pool/thread_pool_instance.h"
+#import "base/test/metrics/histogram_tester.h"
+#import "base/test/scoped_feature_list.h"
 #import "base/test/task_environment.h"
+#import "base/test/test_future.h"
 #import "ios/chrome/browser/download/model/download_tab_helper_test_util.h"
 #import "ios/chrome/browser/download/model/download_test_util.h"
 #import "ios/chrome/browser/download/model/vcard_tab_helper_delegate.h"
@@ -21,6 +29,7 @@
 #import "ios/web/public/download/download_task_observer.h"
 #import "ios/web/public/test/fakes/fake_download_task.h"
 #import "ios/web/public/test/fakes/fake_web_state.h"
+#import "net/base/net_errors.h"
 #import "testing/platform_test.h"
 #import "third_party/ocmock/OCMock/OCMock.h"
 #import "third_party/ocmock/gtest_support.h"
@@ -116,55 +125,56 @@ class VcardTabHelperTest : public PlatformTest {
   }
 
   // Starts an in-flight vCard download and returns the non-owning task pointer.
-  web::FakeDownloadTask* StartInFlightVcardDownload() {
-    auto task =
-        std::make_unique<web::FakeDownloadTask>(GURL(kUrl), kVcardMimeType);
+  web::FakeDownloadTask* StartInFlightVcardDownload(
+      const std::string& mime_type = kVcardMimeType) {
+    auto task = std::make_unique<web::FakeDownloadTask>(GURL(kUrl), mime_type);
     web::FakeDownloadTask* task_ptr = task.get();
     tab_helper()->Download(std::move(task));
     return task_ptr;
   }
 
+  // Flushes ThreadPool parsing tasks and pending main-sequence replies.
+  void FlushPendingTasks() {
+    base::ThreadPoolInstance::Get()->FlushForTesting();
+    base::test::TestFuture<void> future;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, future.GetCallback());
+    ASSERT_TRUE(future.Wait());
+  }
+
+  // Runs a valid vCard download with `mime_type` and verifies the parsed
+  // contact and originating WebState are forwarded to the delegate.
+  void VerifyValidVcardDownload(const std::string& mime_type) {
+    OCMockObject<VcardTabHelperDelegate>* mock_handler =
+        InstallStrictDelegate();
+    web::FakeDownloadTask* task_ptr = StartInFlightVcardDownload(mime_type);
+
+    OCMExpect([mock_handler
+        openVcardContact:[OCMArg checkWithBlock:^BOOL(CNContact* contact) {
+          return [contact.givenName isEqualToString:@"Mark"] &&
+                 [contact.familyName isEqualToString:@"Chang"];
+        }]
+             forWebState:&web_state_]);
+
+    task_ptr->SetResponseData(LoadSampleVcardData());
+    task_ptr->SetDone(true);
+    FlushPendingTasks();
+
+    EXPECT_OCMOCK_VERIFY(mock_handler);
+  }
+
+  base::test::TaskEnvironment task_environment_;
   web::FakeWebState web_state_;
 };
 
 // Tests downloading a valid vcard file.
 TEST_F(VcardTabHelperTest, ValidVcardFile) {
-  auto task =
-      std::make_unique<web::FakeDownloadTask>(GURL(kUrl), kVcardMimeType);
-  web::FakeDownloadTask* task_ptr = task.get();
-  tab_helper()->Download(std::move(task));
-
-  NSData* data = LoadSampleVcardData();
-
-  // Verify that openVcardFromData was correctly dispatched.
-  id mockHandler = OCMProtocolMock(@protocol(VcardTabHelperDelegate));
-  tab_helper()->set_delegate(mockHandler);
-  OCMExpect([mockHandler openVcardFromData:data]);
-
-  task_ptr->SetResponseData(data);
-  task_ptr->SetDone(true);
-
-  EXPECT_OCMOCK_VERIFY(mockHandler);
+  VerifyValidVcardDownload(kVcardMimeType);
 }
 
 // Tests downloading a valid vcard file with the older text/x-vcard MIME type.
 TEST_F(VcardTabHelperTest, ValidXVcardFile) {
-  auto task =
-      std::make_unique<web::FakeDownloadTask>(GURL(kUrl), kXVcardMimeType);
-  web::FakeDownloadTask* task_ptr = task.get();
-  tab_helper()->Download(std::move(task));
-
-  NSData* data = LoadSampleVcardData();
-
-  // Verify that openVcardFromData was correctly dispatched.
-  id mockHandler = OCMProtocolMock(@protocol(VcardTabHelperDelegate));
-  tab_helper()->set_delegate(mockHandler);
-  OCMExpect([mockHandler openVcardFromData:data]);
-
-  task_ptr->SetResponseData(data);
-  task_ptr->SetDone(true);
-
-  EXPECT_OCMOCK_VERIFY(mockHandler);
+  VerifyValidVcardDownload(kXVcardMimeType);
 }
 
 // Tests that vCard downloads triggered while the tab is hidden are dropped and
@@ -246,8 +256,179 @@ TEST_F(VcardTabHelperTest, InFlightDownloadCancelledOnNavigationFinish) {
   EXPECT_OCMOCK_VERIFY(mock_handler);
 }
 
+// Tests that vCard downloads exceeding the size limit are rejected and recorded
+// pre-start, mid-flight, and at response read, while the exact size limit is
+// accepted without recording the rejection histogram.
+TEST_F(VcardTabHelperTest, RejectsDownloadsExceedingSizeLimit) {
+  OCMockObject<VcardTabHelperDelegate>* mock_handler = InstallStrictDelegate();
+  base::HistogramTester histogram_tester;
+
+  // Rejected before starting when Content-Length exceeds the limit, without
+  // cancelling an already-active download.
+  web::FakeDownloadTask* mid_flight = StartInFlightVcardDownload();
+  base::WeakPtr<web::DownloadTask> weak_mid_flight = mid_flight->GetWeakPtr();
+  DownloadCancellationObserver cancellation_observer(mid_flight);
+  ASSERT_TRUE(weak_mid_flight);
+  auto pre_start =
+      std::make_unique<web::FakeDownloadTask>(GURL(kUrl), kVcardMimeType);
+  pre_start->SetTotalBytes(3 * 1024 * 1024);
+  base::WeakPtr<web::DownloadTask> weak_pre_start = pre_start->GetWeakPtr();
+  tab_helper()->Download(std::move(pre_start));
+  EXPECT_FALSE(weak_pre_start);
+  EXPECT_FALSE(cancellation_observer.cancelled());
+  ASSERT_TRUE(weak_mid_flight);
+  histogram_tester.ExpectBucketCount(
+      kIOSVcardDownloadExceededSizeLimitHistogram, 3, 1);
+
+  // Aborted mid-flight when received bytes exceed the limit.
+  mid_flight->SetResponseData(LoadSampleVcardData());
+  mid_flight->SetReceivedBytes(4 * 1024 * 1024);
+  EXPECT_TRUE(cancellation_observer.cancelled());
+  EXPECT_FALSE(weak_mid_flight);
+  histogram_tester.ExpectBucketCount(
+      kIOSVcardDownloadExceededSizeLimitHistogram, 4, 1);
+
+  // Dropped at response read if response data exceeds the limit without updated
+  // byte counts.
+  web::FakeDownloadTask* large_data_task = StartInFlightVcardDownload();
+  NSData* large_data =
+      [NSMutableData dataWithLength:kMaxVcardDownloadBytes + 1];
+  large_data_task->SetResponseData(large_data);
+  large_data_task->SetDone(true);
+  histogram_tester.ExpectBucketCount(
+      kIOSVcardDownloadExceededSizeLimitHistogram, 2, 1);
+
+  // Exact limit is accepted pre-start, in progress updates, and on response
+  // read without recording the rejection histogram.
+  NSMutableData* exact_limit_data = [LoadSampleVcardData() mutableCopy];
+  ASSERT_LE(exact_limit_data.length,
+            static_cast<NSUInteger>(kMaxVcardDownloadBytes));
+  std::string padding(kMaxVcardDownloadBytes - exact_limit_data.length, '\n');
+  [exact_limit_data appendBytes:padding.data() length:padding.size()];
+  auto exact_limit_task =
+      std::make_unique<web::FakeDownloadTask>(GURL(kUrl), kVcardMimeType);
+  exact_limit_task->SetTotalBytes(kMaxVcardDownloadBytes);
+  web::FakeDownloadTask* exact_limit = exact_limit_task.get();
+  base::WeakPtr<web::DownloadTask> weak_exact_limit = exact_limit->GetWeakPtr();
+  tab_helper()->Download(std::move(exact_limit_task));
+  ASSERT_TRUE(weak_exact_limit);
+  OCMExpect([mock_handler openVcardContact:OCMOCK_ANY forWebState:&web_state_]);
+  exact_limit->SetReceivedBytes(kMaxVcardDownloadBytes);
+  ASSERT_TRUE(weak_exact_limit);
+  exact_limit->SetResponseData(exact_limit_data);
+  exact_limit->SetDone(true);
+  FlushPendingTasks();
+
+  histogram_tester.ExpectTotalCount(kIOSVcardDownloadExceededSizeLimitHistogram,
+                                    3);
+  EXPECT_OCMOCK_VERIFY(mock_handler);
+}
+
+// Tests that `kIOSVcardDownloadSizeLimit` supports overriding `max_bytes` via
+// Finch and disabling enforcement when turned off.
+TEST_F(VcardTabHelperTest, SizeLimitFeatureParamAndKillSwitch) {
+  OCMockObject<VcardTabHelperDelegate>* mock_handler = InstallStrictDelegate();
+  base::HistogramTester histogram_tester;
+
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(kIOSVcardDownloadSizeLimit,
+                                                    {{"max_bytes", "1024"}});
+
+    auto over_param =
+        std::make_unique<web::FakeDownloadTask>(GURL(kUrl), kVcardMimeType);
+    over_param->SetTotalBytes(1025);
+    base::WeakPtr<web::DownloadTask> weak_over_param = over_param->GetWeakPtr();
+    tab_helper()->Download(std::move(over_param));
+    EXPECT_FALSE(weak_over_param);
+    histogram_tester.ExpectUniqueSample(
+        kIOSVcardDownloadExceededSizeLimitHistogram, 0, 1);
+
+    NSData* sample_data = LoadSampleVcardData();
+    ASSERT_LE(sample_data.length, 1024U);
+    web::FakeDownloadTask* under_param = StartInFlightVcardDownload();
+    OCMExpect([mock_handler openVcardContact:OCMOCK_ANY
+                                 forWebState:&web_state_]);
+    under_param->SetResponseData(sample_data);
+    under_param->SetDone(true);
+    FlushPendingTasks();
+    EXPECT_OCMOCK_VERIFY(mock_handler);
+  }
+
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndDisableFeature(kIOSVcardDownloadSizeLimit);
+
+    NSMutableData* large_data = [LoadSampleVcardData() mutableCopy];
+    std::string padding(kMaxVcardDownloadBytes + 1 - large_data.length, '\n');
+    [large_data appendBytes:padding.data() length:padding.size()];
+    auto task =
+        std::make_unique<web::FakeDownloadTask>(GURL(kUrl), kVcardMimeType);
+    task->SetTotalBytes(kMaxVcardDownloadBytes + 1);
+    web::FakeDownloadTask* task_ptr = task.get();
+    base::WeakPtr<web::DownloadTask> weak_task = task_ptr->GetWeakPtr();
+    tab_helper()->Download(std::move(task));
+    ASSERT_TRUE(weak_task);
+    OCMExpect([mock_handler openVcardContact:OCMOCK_ANY
+                                 forWebState:&web_state_]);
+    task_ptr->SetReceivedBytes(kMaxVcardDownloadBytes + 1);
+    ASSERT_TRUE(weak_task);
+    task_ptr->SetResponseData(large_data);
+    task_ptr->SetDone(true);
+    FlushPendingTasks();
+    EXPECT_OCMOCK_VERIFY(mock_handler);
+  }
+
+  histogram_tester.ExpectTotalCount(kIOSVcardDownloadExceededSizeLimitHistogram,
+                                    1);
+}
+
+// Tests that failed, cancelled, error-bearing, or empty tasks never dispatch to
+// the delegate.
+TEST_F(VcardTabHelperTest, DropsFailedDownloads) {
+  OCMockObject<VcardTabHelperDelegate>* mock_handler = InstallStrictDelegate();
+
+  for (web::DownloadTask::State state :
+       {web::DownloadTask::State::kFailed,
+        web::DownloadTask::State::kFailedNotResumable,
+        web::DownloadTask::State::kCancelled}) {
+    web::FakeDownloadTask* task = StartInFlightVcardDownload();
+    base::WeakPtr<web::DownloadTask> weak_task = task->GetWeakPtr();
+    ASSERT_TRUE(weak_task);
+    task->SetResponseData(LoadSampleVcardData());
+    task->SetState(state);
+    EXPECT_FALSE(weak_task);
+  }
+
+  // `State::kComplete` with non-OK net error is also rejected.
+  web::FakeDownloadTask* errored = StartInFlightVcardDownload();
+  base::WeakPtr<web::DownloadTask> weak_errored = errored->GetWeakPtr();
+  ASSERT_TRUE(weak_errored);
+  errored->SetResponseData(LoadSampleVcardData());
+  errored->SetErrorCode(net::ERR_FAILED);
+  errored->SetDone(true);
+  EXPECT_FALSE(weak_errored);
+
+  // Empty response data is dropped instead of forwarded.
+  web::FakeDownloadTask* empty = StartInFlightVcardDownload();
+  empty->SetResponseData([NSData data]);
+  empty->SetDone(true);
+
+  // Non-empty malformed vCard data is dropped and resets processing state.
+  web::FakeDownloadTask* malformed = StartInFlightVcardDownload();
+  malformed->SetResponseData(
+      [@"not a vcard" dataUsingEncoding:NSUTF8StringEncoding]);
+  malformed->SetDone(true);
+
+  FlushPendingTasks();
+  EXPECT_OCMOCK_VERIFY(mock_handler);
+
+  VerifyValidVcardDownload(kVcardMimeType);
+}
+
 // Tests that starting a second vCard download cancels and replaces the active
-// in-flight task.
+// in-flight task, and new downloads are dropped while background parsing is in
+// progress.
 TEST_F(VcardTabHelperTest, ConcurrentDownloadReplacesActiveTask) {
   OCMockObject<VcardTabHelperDelegate>* mock_handler = InstallStrictDelegate();
 
@@ -262,17 +443,66 @@ TEST_F(VcardTabHelperTest, ConcurrentDownloadReplacesActiveTask) {
   EXPECT_FALSE(weak_first);
   ASSERT_TRUE(weak_second);
 
-  NSData* valid_data = LoadSampleVcardData();
-  OCMExpect([mock_handler openVcardFromData:valid_data]);
-  second->SetResponseData(valid_data);
+  OCMExpect([mock_handler openVcardContact:OCMOCK_ANY forWebState:&web_state_]);
+  second->SetResponseData(LoadSampleVcardData());
   second->SetDone(true);
 
+  // A third download arriving while off-main-thread parsing is active is
+  // dropped so multiple concurrent tasks do not queue up.
+  auto while_parsing =
+      std::make_unique<web::FakeDownloadTask>(GURL(kUrl), kVcardMimeType);
+  base::WeakPtr<web::DownloadTask> weak_while_parsing =
+      while_parsing->GetWeakPtr();
+  tab_helper()->Download(std::move(while_parsing));
+  EXPECT_FALSE(weak_while_parsing);
+
+  FlushPendingTasks();
   EXPECT_OCMOCK_VERIFY(mock_handler);
+
+  // After parsing finishes, a subsequent download is accepted again.
+  EXPECT_TRUE(StartInFlightVcardDownload()->GetWeakPtr());
+}
+
+// Tests that cross-document navigation or hiding the tab during background
+// parsing discards the stale contact callback, keeps dropping overlapping
+// downloads until the in-flight parse exits, and re-enables downloads after.
+TEST_F(VcardTabHelperTest, CancelsBackgroundParsingOnNavigationOrHide) {
+  OCMockObject<VcardTabHelperDelegate>* mock_handler = InstallStrictDelegate();
+
+  web::FakeDownloadTask* navigation_task = StartInFlightVcardDownload();
+  navigation_task->SetResponseData(LoadSampleVcardData());
+  navigation_task->SetDone(true);
+  DispatchCrossDocumentNavigationStarted(&web_state_);
+
+  // A download arriving after `DidStartNavigation()` while the prior parse is
+  // still running must be dropped until the background callback returns.
+  auto after_navigation =
+      std::make_unique<web::FakeDownloadTask>(GURL(kUrl), kVcardMimeType);
+  base::WeakPtr<web::DownloadTask> weak_after_navigation =
+      after_navigation->GetWeakPtr();
+  tab_helper()->Download(std::move(after_navigation));
+  EXPECT_FALSE(weak_after_navigation);
+
+  FlushPendingTasks();
+  EXPECT_OCMOCK_VERIFY(mock_handler);
+
+  web::FakeDownloadTask* hide_task = StartInFlightVcardDownload();
+  hide_task->SetResponseData(LoadSampleVcardData());
+  hide_task->SetDone(true);
+  web_state_.WasHidden();
+  // Show before flushing so the test verifies cancellation on `WasHidden()`
+  // rather than the visibility check in `OnVcardParsed()`.
+  web_state_.WasShown();
+  FlushPendingTasks();
+  EXPECT_OCMOCK_VERIFY(mock_handler);
+
+  VerifyValidVcardDownload(kVcardMimeType);
 }
 
 // Tests that starting a second vCard download while a completed download's
-// asynchronous response read is still pending cancels the superseded read.
-TEST_F(VcardTabHelperTest, ConcurrentDownloadCancelsPendingResponseRead) {
+// asynchronous response read is still pending drops the second download and
+// completes the first.
+TEST_F(VcardTabHelperTest, DropsConcurrentDownloadDuringPendingResponseRead) {
   OCMockObject<VcardTabHelperDelegate>* mock_handler = InstallStrictDelegate();
 
   web::DownloadTask::ResponseDataReadCallback pending_read_callback;
@@ -283,18 +513,46 @@ TEST_F(VcardTabHelperTest, ConcurrentDownloadCancelsPendingResponseRead) {
   first_ptr->TriggerComplete();
   ASSERT_TRUE(pending_read_callback);
 
-  // Start a second download before `first`'s GetResponseData() callback runs.
-  web::FakeDownloadTask* second = StartInFlightVcardDownload();
+  // A second download arriving while `first`'s `GetResponseData()` read is
+  // still pending is dropped rather than queueing concurrent processing.
+  auto second =
+      std::make_unique<web::FakeDownloadTask>(GURL(kUrl), kVcardMimeType);
+  base::WeakPtr<web::DownloadTask> weak_second = second->GetWeakPtr();
+  tab_helper()->Download(std::move(second));
+  EXPECT_FALSE(weak_second);
 
-  // Completing `first`'s stale read must not invoke the delegate.
+  // Completing `first`'s read parses and delivers its contact.
+  OCMExpect([mock_handler openVcardContact:OCMOCK_ANY forWebState:&web_state_]);
   std::move(pending_read_callback).Run(LoadSampleVcardData());
+  FlushPendingTasks();
+  EXPECT_OCMOCK_VERIFY(mock_handler);
+}
+
+// Tests that cross-document navigation while `GetResponseData()` is pending
+// keeps dropping overlapping downloads until the read replies, discards the
+// stale payload, and re-enables subsequent downloads.
+TEST_F(VcardTabHelperTest, CancelsPendingResponseReadOnNavigation) {
+  OCMockObject<VcardTabHelperDelegate>* mock_handler = InstallStrictDelegate();
+
+  web::DownloadTask::ResponseDataReadCallback pending_read_callback;
+  auto first =
+      std::make_unique<DeferredResponseDataTask>(&pending_read_callback);
+  DeferredResponseDataTask* first_ptr = first.get();
+  tab_helper()->Download(std::move(first));
+  first_ptr->TriggerComplete();
+  ASSERT_TRUE(pending_read_callback);
+
+  DispatchCrossDocumentNavigationStarted(&web_state_);
+
+  auto during_read =
+      std::make_unique<web::FakeDownloadTask>(GURL(kUrl), kVcardMimeType);
+  base::WeakPtr<web::DownloadTask> weak_during_read = during_read->GetWeakPtr();
+  tab_helper()->Download(std::move(during_read));
+  EXPECT_FALSE(weak_during_read);
+
+  std::move(pending_read_callback).Run(LoadSampleVcardData());
+  FlushPendingTasks();
   EXPECT_OCMOCK_VERIFY(mock_handler);
 
-  // Completing `second` delivers only the newer download's data.
-  NSData* second_data = LoadSampleVcardData();
-  OCMExpect([mock_handler openVcardFromData:second_data]);
-  second->SetResponseData(second_data);
-  second->SetDone(true);
-
-  EXPECT_OCMOCK_VERIFY(mock_handler);
+  VerifyValidVcardDownload(kVcardMimeType);
 }

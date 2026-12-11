@@ -38,6 +38,7 @@
 #include "pdf/preview_mode_client.h"
 #include "pdf/v8_value_converter.h"
 #include "services/screen_ai/buildflags/buildflags.h"
+#include "third_party/blink/public/common/dom/dom_node_id.h"
 #include "third_party/blink/public/mojom/annotation/annotation.mojom.h"
 #include "third_party/blink/public/platform/cross_variant_mojo_util.h"
 #include "third_party/blink/public/platform/web_string.h"
@@ -51,6 +52,7 @@
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/cursor/cursor.h"
 #include "ui/base/cursor/mojom/cursor_type.mojom-shared.h"
+#include "ui/base/mojom/window_open_disposition.mojom-forward.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/gfx/geometry/vector2d_f.h"
@@ -324,8 +326,9 @@ class PdfViewWebPlugin final : public PDFiumEngineClient,
   bool ExecuteEditCommand(const blink::WebString& name,
                           const blink::WebString& value) override;
   blink::WebURL LinkAtPosition(const gfx::Point& /*position*/) const override;
-  std::optional<WordAtPosition> GetWordAtPosition(
+  std::optional<TextForLookup> GetWordAtPosition(
       const gfx::PointF& position) override;
+  std::optional<TextForLookup> GetSelectedTextForLookup() override;
   bool StartFind(const blink::WebString& search_text,
                  bool case_sensitive,
                  int identifier) override;
@@ -371,7 +374,7 @@ class PdfViewWebPlugin final : public PDFiumEngineClient,
   void ScrollBy(const gfx::Vector2d& delta) override;
   void ScrollToPage(int page) override;
   void NavigateTo(const std::string& url,
-                  WindowOpenDisposition disposition) override;
+                  ui::mojom::WindowOpenDisposition disposition) override;
   void NavigateToDestination(int page,
                              const float* x,
                              const float* y,
@@ -493,7 +496,8 @@ class PdfViewWebPlugin final : public PDFiumEngineClient,
       mojo::PendingReceiver<blink::mojom::AnnotationAgent> agent_receiver,
       blink::mojom::AnnotationType type,
       blink::mojom::SelectorPtr selector,
-      std::optional<int> search_range_start_node_id) override;
+      const std::optional<blink::DOMNodeIdType>& search_range_start_node_id)
+      override;
   void CreateAgentFromSelection(
       blink::mojom::AnnotationType type,
       CreateAgentFromSelectionCallback callback) override;
@@ -670,8 +674,8 @@ class PdfViewWebPlugin final : public PDFiumEngineClient,
   void HandleViewportMessage(const base::DictValue& message);
 
   void SaveToBuffer(pdf::mojom::SaveRequestType request_type,
-                    const std::string& token);
-  void SaveToFile(const std::string& token);
+                    std::string_view token);
+  void SaveToFile(std::string_view token);
 
   // For a call in `SaveBlockToBuffer()`, ensures `offset` and `block_size` have
   // expected values and returns the effective `block_size`.

@@ -19,6 +19,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
 #include "chrome/browser/glic/glic_enums.h"
+#include "chrome/browser/glic/host/client_load_error.h"
 #include "chrome/browser/glic/host/glic.mojom.h"
 #include "chrome/browser/glic/host/glic_webui.mojom.h"
 #include "chrome/browser/glic/public/glic_cui_tracker.h"
@@ -297,9 +298,12 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
   void OnWebUiStateChanged(mojom::WebUiState state);
 
   // Called when the client failed to become usable. Records the
-  // Glic.ClientError structured metrics event, joined to the in-flight
-  // invocation if there is one.
-  void OnClientLoadError(ClientLoadErrorReason reason);
+  // Glic.ClientLoadError structured metrics event, joined to the in-flight
+  // invocation if there is one. When `error.net_error` is present and
+  // non-`net::OK`, records it as a positive `NetErrorCodes` value
+  // (`-static_cast<int>(*error.net_error)`). When `error.http_response_code` is
+  // present and positive, records it as `HttpResponseCode`.
+  void OnClientLoadError(const ClientLoadError& error);
 
   // Called when the client is ready to show.
   void OnClientReady();
@@ -416,8 +420,8 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
     base::TimeTicks input_submitted_time_;
     base::TimeTicks action_result_submitted_time_;
     // Set to true in OnResponseStarted() and set to false in
-    // OnResponseStopped(). This is a workaround copied from GlicMetrics and
-    // should be removed, see crbug.com/399151164.
+    // OnResponseStopped(). This is a workaround that should be removed, see
+    // crbug.com/399151164.
     bool response_started_ = false;
     // When OnResponseStarted() was first called for this turn; null until
     // then.
@@ -425,6 +429,10 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
     bool did_request_context_ = false;
     EmbedderType ui_mode_ = EmbedderType::kUnknown;
     mojom::WebClientMode input_mode_ = mojom::WebClientMode::kUnknown;
+    // The invocation source that last opened the panel when the input was
+    // submitted. The panel can be opened again before the response stops.
+    mojom::InvocationSource invocation_source_ =
+        mojom::InvocationSource::kUnsupported;
     mojom::PromptType prompt_type_ = mojom::PromptType::kUnspecified;
     bool pending_scroll_complete_ = false;
     ukm::SourceId chosen_source_id_ = ukm::NoURLSourceId();
@@ -482,7 +490,6 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
       ZeroStateSuggestionsInteraction interaction);
 
   void RecordSkillsInvokeFunnelStep(SkillsInvokeFunnel invoke_funnel);
-  void RecordAndResetAutoOpenPdfMetric();
   void RecordOptInImpression();
   void MaybeRecordOptInImpression();
 
@@ -664,9 +671,6 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
   base::TimeTicks creation_time_;
   base::TimeTicks floaty_open_time_;
   std::map<tabs::TabHandle, base::TimeTicks> side_panel_open_times_;
-  std::vector<tabs::TabHandle> tabs_with_side_panel_;
-  ukm::SourceId auto_open_pdf_source_id_ = ukm::kInvalidSourceId;
-  base::TimeTicks auto_open_pdf_start_time_;
 
   std::unique_ptr<GlicStateTracker> activity_tracker_;
   std::unique_ptr<GlicStateTracker> visibility_tracker_;

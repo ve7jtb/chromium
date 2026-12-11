@@ -51,6 +51,15 @@ void RecordVerticalTabStripModeChanged(bool is_vertical,
           is_vertical ? "SwitchToVerticalTabStrip_FromWhatsNew"
                       : "SwitchToHorizontalTabStrip_FromWhatsNew"));
       break;
+    case VerticalTabStripEntryPoint::kIph:
+      base::RecordAction(base::UserMetricsAction(
+          is_vertical ? "SwitchToVerticalTabStrip_FromIph"
+                      : "SwitchToHorizontalTabStrip_FromIph"));
+      break;
+    case VerticalTabStripEntryPoint::kUndoInfoBar:
+      base::RecordAction(base::UserMetricsAction(
+          "SwitchToHorizontalTabStrip_FromUndoInfoBar"));
+      break;
     default:
       NOTREACHED();
   }

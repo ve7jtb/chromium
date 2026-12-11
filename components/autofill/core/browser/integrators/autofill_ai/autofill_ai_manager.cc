@@ -341,11 +341,9 @@ AutofillAiManager::AutofillAiManager(
     update_strike_db_ =
         std::make_unique<AutofillAiUpdateStrikeDatabase>(strike_database);
   }
-  if (base::FeatureList::IsEnabled(features::kAutofillAmbientAutofill)) {
-    autofill_managers_observation_.Observe(
-        client, ScopedAutofillManagersObservation::InitializationPolicy::
-                    kObservePreexistingManagers);
-  }
+  autofill_managers_observation_.Observe(
+      client, ScopedAutofillManagersObservation::InitializationPolicy::
+                  kObservePreexistingManagers);
   if (AutofillAiPersonalContextAccessManager* access_manager =
           client_->GetAutofillAiPersonalContextAccessManager()) {
     autofill_ai_personal_context_access_manager_observation_.Observe(
@@ -415,10 +413,6 @@ void AutofillAiManager::OnAutofillAiSuggestionsShown(
                      base::Time::Now());
     }
   }
-}
-
-void AutofillAiManager::OnFormSeen(const FormStructure& form) {
-  UpdateLoggerReadinessData(form);
 }
 
 void AutofillAiManager::OnFormInteracted(const FormStructure& form,
@@ -503,10 +497,20 @@ void AutofillAiManager::OnEditedAutofilledField(const FormStructure& form,
   logger_.OnEditedAutofilledField(form, field, ukm_source_id);
 }
 
+void AutofillAiManager::OnFieldTypesDetermined(AutofillManager& manager,
+                                               FormGlobalId form_id,
+                                               FieldTypeSource source,
+                                               bool small_forms_were_parsed) {
+  if (const FormStructure* form = manager.FindCachedFormById(form_id)) {
+    UpdateLoggerReadinessData(*form);
+  }
+}
+
 void AutofillAiManager::OnAfterLoadedServerPredictions(
     AutofillManager& manager,
     base::span<const FormGlobalId> forms) {
-  if (MayPerformAutofillAiAction(*client_,
+  if (base::FeatureList::IsEnabled(features::kAutofillAmbientAutofill) &&
+      MayPerformAutofillAiAction(*client_,
                                  AutofillAiAction::kAmbientAutofill)) {
     PrefetchAmbientAutofillContext(*client_, manager);
   }
@@ -566,14 +570,7 @@ bool AutofillAiManager::OnFormSubmitted(const FormStructure& form,
   //    entity. If the user has Wallet enabled and the resulting entity is not a
   //    duplicate of data saved in Wallet, a save prompt to Wallet is shown. On
   //    acceptance, the local entity is removed.
-  // 4. The user submits a form where no save, update, or migration prompt is
-  //    shown, and the last accepted suggestion on the form was for an eligible
-  //    saved Wallet pass. In this case, a Wallet reminder notice is shown.
-  bool prompt_or_notice_shown = MaybeImportForm(form, ukm_source_id);
-  if (!prompt_or_notice_shown) {
-    prompt_or_notice_shown = MaybeShowWalletReminderNotice(form);
-  }
-  return prompt_or_notice_shown;
+  return MaybeImportForm(form, ukm_source_id);
 }
 
 bool AutofillAiManager::MaybeImportForm(const FormStructure& form,

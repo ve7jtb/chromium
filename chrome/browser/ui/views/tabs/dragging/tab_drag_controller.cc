@@ -22,8 +22,6 @@
 #include "base/metrics/histogram_functions.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/pickle.h"
-#include "base/run_loop.h"
-#include "base/scoped_observation.h"
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
 #include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
@@ -64,7 +62,6 @@
 #include "components/viz/common/frame_sinks/copy_output_result.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
-#include "content/public/common/content_features.h"
 #include "ui/base/base_window.h"
 #include "ui/base/clipboard/clipboard_constants.h"
 #include "ui/base/dragdrop/os_exchange_data_provider_factory.h"
@@ -103,6 +100,7 @@
 #include "base/debug/dump_without_crashing.h"
 #include "base/strings/string_number_conversions.h"
 #include "components/crash/core/common/crash_key.h"
+#include "components/remote_cocoa/app_shim/features.h"
 #include "components/remote_cocoa/browser/window.h"
 #endif
 
@@ -110,10 +108,6 @@
 #include "ui/aura/env.h"                            // nogncheck
 #include "ui/aura/window.h"                         // nogncheck
 #include "ui/wm/core/window_modality_controller.h"  // nogncheck
-#endif
-
-#if BUILDFLAG(IS_LINUX)
-#include "ui/views/widget/desktop_aura/desktop_drag_drop_client_ozone.h"
 #endif
 
 using content::OpenURLParams;
@@ -140,31 +134,6 @@ bool IsWebUIOmniboxPopupWindow(gfx::NativeWindow window) {
          widget->GetNativeWindowProperty(views::kWidgetIdentifierKey) ==
              omnibox::kOmniboxWebUIPopupWidgetId;
 }
-
-class VisibilityWaiter : public views::WidgetObserver {
- public:
-  explicit VisibilityWaiter(views::Widget* widget) {
-    observation_.Observe(widget);
-  }
-  void Wait() { run_loop_.Run(); }
-
- private:
-  void OnWidgetVisibilityChanged(views::Widget* widget, bool visible) override {
-    if (visible) {
-      run_loop_.Quit();
-    }
-  }
-  void OnWidgetDestroying(views::Widget* widget) override {
-    observation_.Reset();
-    run_loop_.Quit();
-  }
-
-  // Required to cooperatively halt the OS drag session while awaiting
-  // WebUI paint without blocking the UI thread.
-  base::RunLoop run_loop_{base::RunLoop::Type::kNestableTasksAllowed};
-  base::ScopedObservation<views::Widget, views::WidgetObserver> observation_{
-      this};
-};
 
 constexpr char kTabDraggingPresentationTimeHistogram[] =
     "Browser.TabDragging.PresentationTime";
@@ -356,17 +325,16 @@ class TabDragController::SourceTabStripEmptinessTracker
  public:
   explicit SourceTabStripEmptinessTracker(TabStripModel* tabstrip,
                                           TabDragController* parent)
-      : tab_strip_(tabstrip), parent_(parent) {
-    tab_strip_->AddObserver(this);
+      : parent_(parent) {
+    tabstrip->AddObserver(this);
   }
 
  private:
   void TabStripEmpty() override {
-    tab_strip_->RemoveObserver(this);
+    TabStripModelObserver::StopObservingAll(this);
     parent_->OnSourceTabStripEmpty();
   }
 
-  const raw_ptr<TabStripModel, AcrossTasksDanglingUntriaged> tab_strip_;
   const raw_ptr<TabDragController> parent_;
 };
 
@@ -799,12 +767,10 @@ TabDragController::Liveness TabDragController::Drag(
   // asked to exit the nested run loop, but are still in it. We should ignore
   // any events until we actually exit the nested run loop, to avoid potentially
   // starting another one (see https://crbug.com/41493121). Similarly, if we're
-  // kStopped but haven't been destroyed yet, or if we are waiting for the
-  // detached window to show, we should ignore events.
+  // `kStopped` but haven't been destroyed yet, we should ignore events.
   if (current_state_ == DragState::kWaitingToExitRunLoop ||
       current_state_ == DragState::kWaitingToDragTabs ||
-      current_state_ == DragState::kStopped ||
-      current_state_ == DragState::kWaitingForWindowToShow) {
+      current_state_ == DragState::kStopped) {
     return Liveness::kAlive;
   }
 
@@ -1137,20 +1103,30 @@ TabDragController::Liveness TabDragController::ContinueDragging(
     // the target display's work area. This is not enabled or tested on other
     // desktop platforms because their interactive UI test environments do not
     // support mocking multi-display layouts.
-    display::Display current_display =
-        display::Screen::Get()->GetDisplayNearestPoint(point_in_screen);
-    if (current_display.id() != last_sized_display_id_) {
-      last_sized_display_id_ = current_display.id();
-      gfx::Size new_size = CalculateDraggedWindowSize(attached_context_);
-      views::Widget* browser_widget = GetAttachedBrowserWidget();
-      gfx::Rect bounds = browser_widget->GetWindowBoundsInScreen();
-      if (bounds.size() != new_size) {
-        browser_widget->GetRootView()->SetSize(new_size);
-        browser_widget->LayoutRootViewIfNecessary();
-        const gfx::Vector2d drag_offset = CalculateWindowDragOffset();
-        bounds.set_origin(point_in_screen - drag_offset);
-        bounds.set_size(new_size);
-        browser_widget->SetBounds(bounds);
+    if (base::FeatureList::IsEnabled(
+            remote_cocoa::features::
+                kSuppressAppKitFrameAdjustmentsDuringMoveLoop)) {
+      display::Display current_display =
+          display::Screen::Get()->GetDisplayNearestPoint(point_in_screen);
+      if (current_display.id() != last_sized_display_id_) {
+        last_sized_display_id_ = current_display.id();
+        gfx::Size new_size = CalculateDraggedWindowSize(attached_context_);
+        views::Widget* browser_widget = GetAttachedBrowserWidget();
+        gfx::Rect bounds = browser_widget->GetWindowBoundsInScreen();
+        if (bounds.size() != new_size) {
+          browser_widget->GetRootView()->SetSize(new_size);
+          browser_widget->LayoutRootViewIfNecessary();
+          const gfx::Vector2d drag_offset = CalculateWindowDragOffset();
+          bounds.set_origin(point_in_screen - drag_offset);
+          bounds.set_size(new_size);
+          base::WeakPtr<TabDragController> ref = weak_factory_.GetWeakPtr();
+          // `SetBounds()` synchronously dispatches AppKit geometry callbacks
+          // that can reentrantly end the drag and destroy `this`.
+          browser_widget->SetBounds(bounds);
+          if (!ref) {
+            return Liveness::kDeleted;
+          }
+        }
       }
     }
 #endif
@@ -1976,43 +1952,26 @@ TabDragController::DetachIntoNewBrowserAndRunMoveLoop(
   }
   dragged_widget->SetVisibilityChangedAnimationsEnabled(true);
 
-  // When the WebUIReloadButtonDeferBrowserViewShow param is on,
-  // InitialWebUIManager::RequestDeferShow() holds the detached window's show
-  // until the toolbar WebUI loads, so the window can still be invisible here.
-  // To prevent the mouse drag from racing ahead of the window rendering and
-  // dispatching inputs to the wrong target, we wait for the widget to properly
-  // show itself before starting the nested move loop.
-  if (base::FeatureList::IsEnabled(features::kInitialWebUI)) {
-    if (!dragged_widget->IsVisible()) {
-      current_state_ = DragState::kWaitingForWindowToShow;
-      VisibilityWaiter waiter(dragged_widget);
-
-#if BUILDFLAG(IS_LINUX)
-      // VisibilityWaiter runs a kNestableTasksAllowed loop while the user holds
-      // the pointer button, before the move loop's own suppression scope is
-      // established; suppress data drags for its duration as well.
-      auto suppress_data_drag =
-          views::DesktopDragDropClientOzone::ScopedSuppressForWindowMove();
-#endif
-      // Wait() runs a nested message loop that may process events closing the
-      // window or ending the drag, destroying `this`.
-      waiter.Wait();
-      if (!ref) {
-        return Liveness::kDeleted;
-      }
-      current_state_ = DragState::kDraggingWindow;
-    }
-  }
-
 #if BUILDFLAG(IS_MAC)
   // Set the window origin after making it visible, to avoid child windows (such
   // as the find bar) being misplaced on Mac. See https://crbug.com/403129048
   dragged_widget->LayoutRootViewIfNecessary();
   const gfx::Vector2d drag_offset = CalculateWindowDragOffset();
-  dragged_widget->SetBounds(
-      gfx::Rect(point_in_screen - drag_offset, widget_size));
-  last_sized_display_id_ =
-      display::Screen::Get()->GetDisplayNearestPoint(point_in_screen).id();
+  const gfx::Rect detached_bounds(point_in_screen - drag_offset, widget_size);
+  if (base::FeatureList::IsEnabled(
+          remote_cocoa::features::
+              kSuppressAppKitFrameAdjustmentsDuringMoveLoop)) {
+    last_sized_display_id_ =
+        display::Screen::Get()->GetDisplayNearestPoint(point_in_screen).id();
+    dragged_widget->SetBounds(detached_bounds);
+  } else {
+    dragged_widget->SetBoundsConstrained(detached_bounds);
+  }
+  // `SetBounds()` / `SetBoundsConstrained()` may synchronously dispatch
+  // AppKit geometry callbacks that end the drag and destroy `this`.
+  if (!ref) {
+    return Liveness::kDeleted;
+  }
 #endif
 
   // Activate() may trigger a focus loss or window event that ends the drag,

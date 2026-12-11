@@ -1033,23 +1033,23 @@ TEST_F(VirtualCtap2DeviceTest, InjectLargeBlob) {
   // Inject two large blobs.
   LargeBlob blob1({'b', 'l', 'o', 'b', '1'}, 5);
   device_->mutable_state()->InjectLargeBlob(
-      &device_->mutable_state()->registrations.at(credential1), blob1);
+      device_->mutable_state()->FindRegistration(credential1), blob1);
 
   LargeBlob blob2({'b', 'l', 'o', 'b', '2'}, 5);
   device_->mutable_state()->InjectLargeBlob(
-      &device_->mutable_state()->registrations.at(credential2), blob2);
+      device_->mutable_state()->FindRegistration(credential2), blob2);
 
   // Replace the first one with a new one.
   LargeBlob blob3({'b', 'l', 'o', 'b', '3'}, 5);
   device_->mutable_state()->InjectLargeBlob(
-      &device_->mutable_state()->registrations.at(credential1), blob3);
+      device_->mutable_state()->FindRegistration(credential1), blob3);
 
   std::optional<LargeBlob> blob_cred1 = device_->mutable_state()->GetLargeBlob(
-      device_->mutable_state()->registrations.at(credential1));
+      *device_->mutable_state()->FindRegistration(credential1));
   EXPECT_EQ(*blob_cred1, blob3);
 
   std::optional<LargeBlob> blob_cred2 = device_->mutable_state()->GetLargeBlob(
-      device_->mutable_state()->registrations.at(credential2));
+      *device_->mutable_state()->FindRegistration(credential2));
   EXPECT_EQ(*blob_cred2, blob2);
 }
 
@@ -1131,7 +1131,7 @@ TEST_F(VirtualCtap2DeviceTest, CmtgKeySimulateFailure) {
   auto parsed_response = ReadCTAPMakeCredentialResponse(
       FidoTransportProtocol::kUsbHumanInterfaceDevice, DecodeCBOR(*response));
   ASSERT_TRUE(parsed_response);
-  EXPECT_FALSE(parsed_response->cmtg_key);
+  EXPECT_FALSE(parsed_response->cmtg_keys);
 }
 
 TEST_F(VirtualCtap2DeviceTest, CmtgKeyIndexOutOfBounds) {
@@ -1163,7 +1163,7 @@ TEST_F(VirtualCtap2DeviceTest, CmtgKeyIndexOutOfBounds) {
           .GetCredentialId();
 
   // Set the selected index to an out-of-bounds value.
-  state->registrations[credential_id].selected_cmtg_key_index = 100;
+  state->FindRegistration(credential_id)->selected_cmtg_key_index = 100;
 
   CtapGetAssertionRequest get_request("acme.com", test_data::kClientDataJson);
   get_request.allow_list = {
@@ -1185,7 +1185,7 @@ TEST_F(VirtualCtap2DeviceTest, CmtgKeyIndexOutOfBounds) {
   ASSERT_TRUE(parsed_get_response);
   // It falls back silently to index 0, so the request succeeds with the first
   // key.
-  EXPECT_TRUE(parsed_get_response->cmtg_key);
+  EXPECT_TRUE(parsed_get_response->cmtg_keys);
 }
 
 TEST_F(VirtualCtap2DeviceTest, GetAssertionNoSignatureCounter) {

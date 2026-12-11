@@ -1218,6 +1218,17 @@ chromium-metrics-reviews@google.com.
              management capabilities)"/>
 </enum>
 
+<!-- LINT.IfChange(EnterpriseNetworkNameCacheWaitOutcome) -->
+
+<enum name="EnterpriseNetworkNameCacheWaitOutcome">
+  <int value="0" label="Already completed"/>
+  <int value="1" label="Completed"/>
+  <int value="2" label="Timed out"/>
+  <int value="3" label="Canceled"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/policy/core/common/cloud/network_name_cache.h:EnterpriseNetworkNameCacheWaitOutcome) -->
+
 <enum name="EnterpriseObfuscationError">
   <int value="0" label="Success"/>
   <int value="1" label="Obfuscation process failed"/>
@@ -2716,6 +2727,7 @@ chromium-metrics-reviews@google.com.
   <int value="1500" label="IsolatedModeForceInstalledExtensionsSettings"/>
   <int value="1501"
       label="DeviceSystemNetworkRequestsAutoSelectCertificateForUrls"/>
+  <int value="1502" label="WebRtcRtpHeaderEncryptionEnabled"/>
 </enum>
 
 <enum name="EnterprisePoliciesSources">
@@ -2907,6 +2919,15 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(//ios/chrome/browser/enterprise/proxy/model/proxy_service_controller.h:SecureGatewayProxyAuthChallengeResult) -->
+
+<!-- LINT.IfChange(EnterpriseSecureGatewayStartupGateOpenReason) -->
+
+<enum name="EnterpriseSecureGatewayStartupGateOpenReason">
+  <int value="0" label="Rules applied"/>
+  <int value="1" label="Deadline (fail open)"/>
+</enum>
+
+<!-- LINT.ThenChange(//ios/chrome/browser/enterprise/proxy/model/enterprise_proxy_startup_gate.h:OpenReason) -->
 
 <!-- LINT.IfChange(EnterpriseSecureGatewayStaticErrorPageRedirectOutcome) -->
 
@@ -3351,6 +3372,21 @@ chromium-metrics-reviews@google.com.
   <int value="2" label="ownership taken"/>
 </enum>
 
+<!-- LINT.IfChange(PingSsoFailureReason) -->
+
+<enum name="PingSsoFailureReason">
+  <int value="0" label="Authorization controller failed with an OS error"/>
+  <int value="1" label="No HTTP response in authorization credential"/>
+  <int value="2" label="SSO extension returned an error"/>
+  <int value="3" label="Missing protocol version"/>
+  <int value="4" label="Unexpected protocol version"/>
+  <int value="5" label="Missing auth headers field"/>
+  <int value="6" label="Auth headers field is not a valid JSON object"/>
+  <int value="7" label="All returned auth headers were rejected"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/enterprise/platform_auth/extensible_enterprise_sso_ping.h:PingSsoFailureReason) -->
+
 <!-- LINT.IfChange(PlatformManagementStatus) -->
 
 <enum name="PlatformManagementStatus">
@@ -3557,6 +3593,13 @@ chromium-metrics-reviews@google.com.
   <int value="3" label="PolicyData parse error"/>
   <int value="4" label="Missing policy value"/>
   <int value="5" label="CloudPolicySettings parse error"/>
+  <int value="6" label="Validation bad initial signature"/>
+  <int value="7" label="Validation bad key verification signature"/>
+  <int value="8" label="Validation wrong policy type"/>
+  <int value="9" label="Validation bad user"/>
+  <int value="10" label="Validation bad timestamp"/>
+  <int value="11" label="Missing account info"/>
+  <int value="12" label="Validation other error"/>
 </enum>
 
 <!-- LINT.ThenChange(//components/policy/core/browser/cloud/user_cloud_management_status_fetcher.h:UserCloudPolicyParseResult) -->

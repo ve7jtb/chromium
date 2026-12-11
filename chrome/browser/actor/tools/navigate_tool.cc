@@ -4,21 +4,15 @@
 
 #include "chrome/browser/actor/tools/navigate_tool.h"
 
-#include <memory>
 #include <utility>
 
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
-#include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/site_policy.h"
-#include "chrome/browser/actor/tools/navigate_tool_request.h"
 #include "chrome/browser/actor/tools/observation_delay_controller.h"
-#include "chrome/browser/actor/tools/tab_management_tool.h"
 #include "chrome/browser/actor/tools/tool_callbacks.h"
 #include "chrome/browser/actor/tools/tool_delegate.h"
-#include "chrome/browser/actor/tools/tool_result.h"
 #include "chrome/browser/actor/tools/validate_url_util.h"
-#include "chrome/browser/profiles/profile.h"
 #include "chrome/common/actor.mojom.h"
 #include "chrome/common/actor/action_result.h"
 #include "components/actor/core/actor_features.h"
@@ -30,7 +24,6 @@
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents.h"
 #include "third_party/abseil-cpp/absl/strings/str_format.h"
-#include "ui/base/mojom/window_open_disposition.mojom.h"
 #include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
 #include "url/origin.h"
@@ -42,18 +35,14 @@ namespace actor {
 
 NavigateTool::NavigateTool(TaskId task_id,
                            ToolDelegate& tool_delegate,
-                           ActorSurface& actor_surface,
+                           ActorSurface* actor_surface,
                            const GURL& url)
     : Tool(task_id, tool_delegate),
-      WebContentsObserver(actor_surface.GetWebContents()),
+      WebContentsObserver(actor_surface ? actor_surface->GetWebContents()
+                                        : nullptr),
       url_(url),
-      actor_surface_handle_(actor_surface.GetHandle()) {}
-
-NavigateTool::NavigateTool(TaskId task_id,
-                           ToolDelegate& tool_delegate,
-                           SessionID window_id,
-                           const GURL& url)
-    : Tool(task_id, tool_delegate), url_(url), window_id_(window_id) {}
+      actor_surface_handle_(actor_surface ? actor_surface->GetHandle()
+                                          : ActorSurfaceHandle::Null()) {}
 
 NavigateTool::~NavigateTool() = default;
 
@@ -62,27 +51,14 @@ void NavigateTool::Validate(DeprecatedToolCallback callback) {
                                                std::move(callback));
 }
 
-mojom::ActionResultPtr NavigateTool::TimeOfUseValidation(
-    const optimization_guide::proto::AnnotatedPageContent* last_observation) {
-  if (window_id_.has_value()) {
-    return ValidateWindowId(*window_id_);
-  }
-  return MakeOkResult();
-}
-
 void NavigateTool::Invoke(DeprecatedToolCallback callback) {
-  if (window_id_.has_value()) {
-    create_tab_tool_ = std::make_unique<TabManagementTool>(
-        task_id(), tool_delegate(), window_id_->id(),
-        ::ui::mojom::WindowOpenDisposition::kNewBackgroundTab);
-    create_tab_tool_->Invoke(base::BindOnce(&NavigateTool::OnTabCreated,
-                                            weak_ptr_factory_.GetWeakPtr(),
-                                            std::move(callback)));
-    return;
-  }
-
   CHECK(web_contents());
   invoke_callback_ = std::move(callback);
+
+  if (base::FeatureList::IsEnabled(kActorNavigateToolTimeout)) {
+    timeout_timer_.Start(FROM_HERE, kActorNavigateToolTimeoutParam.Get(), this,
+                         &NavigateTool::OnTimeout);
+  }
 
   if (base::FeatureList::IsEnabled(kGlicNavigateUsingLoadURL)) {
     content::NavigationController::LoadURLParams params(url_);
@@ -99,9 +75,7 @@ void NavigateTool::Invoke(DeprecatedToolCallback callback) {
     if (handle) {
       NavigationHandleCallback(*handle);
     } else {
-      PostResponseTask(
-          std::move(invoke_callback_),
-          MakeResult(mojom::ActionResultCode::kNavigateFailedToStart));
+      FinishInvoke(MakeResult(mojom::ActionResultCode::kNavigateFailedToStart));
     }
     return;
   }
@@ -129,33 +103,8 @@ void NavigateTool::Invoke(DeprecatedToolCallback callback) {
                              weak_ptr_factory_.GetWeakPtr()));
 }
 
-void NavigateTool::UpdateTaskAfterInvoke(ActorTask& task,
-                                         ToolResult result,
-                                         ToolResultCallback callback) const {
-  if (!window_id_.has_value() || !result.Ok()) {
-    Tool::UpdateTaskAfterInvoke(task, std::move(result), std::move(callback));
-    return;
-  }
-  CHECK(!actor_surface_handle_.is_null());
-  // Note: This runs before the follow-up navigation action starts.
-  task.AddActorSurface(actor_surface_handle_, /*stop_task_on_detach=*/true,
-                       base::BindOnce(&ToolResult::FromDeprecatedActionResult)
-                           .Then(std::move(callback)));
-}
-
-void NavigateTool::OnTabCreated(DeprecatedToolCallback callback,
-                                ToolResult result) {
-  if (!result.Ok()) {
-    std::move(callback).Run(std::move(result.deprecated_action_result()));
-    return;
-  }
-
-  actor_surface_handle_ = create_tab_tool_->GetTargetActorSurface();
-  CHECK(!actor_surface_handle_.is_null());
-
-  tool_delegate().EnqueueFollowupAction(
-      std::make_unique<NavigateToolRequest>(actor_surface_handle_, url_));
-  std::move(callback).Run(MakeOkResult(/*requires_page_stabilization=*/false));
+void NavigateTool::NotifyPaused() {
+  timeout_timer_.Stop();
 }
 
 std::string NavigateTool::DebugString() const {
@@ -168,10 +117,7 @@ std::string NavigateTool::JournalEvent() const {
 
 std::unique_ptr<ObservationDelayController> NavigateTool::GetObservationDelayer(
     ObservationDelayController::PageStabilityConfig page_stability_config) {
-  if (window_id_.has_value()) {
-    // The follow-up `NavigateTool` waits for the page to settle.
-    return nullptr;
-  }
+  CHECK(web_contents());
   return std::make_unique<ObservationDelayController>(
       *web_contents()->GetPrimaryMainFrame(), task_id(), journal(),
       page_stability_config);
@@ -193,10 +139,7 @@ void NavigateTool::DidFinishNavigation(NavigationHandle* navigation_handle) {
             ? MakeOkResult()
             : MakeResult(mojom::ActionResultCode::kNavigateCommittedErrorPage);
 
-    if (invoke_callback_) {
-      PostResponseTask(std::move(invoke_callback_), std::move(result));
-      return;
-    }
+    FinishInvoke(std::move(result));
   }
 }
 
@@ -205,6 +148,30 @@ void NavigateTool::NavigationHandleCallback(NavigationHandle& handle) {
       url_, task_id(), "NavigateTool::NavigationHandleCallback",
       JournalDetailsBuilder().Add("id", handle.GetNavigationId()).Build());
   pending_navigation_handle_id_ = handle.GetNavigationId();
+}
+
+void NavigateTool::OnTimeout() {
+  JournalDetailsBuilder details;
+  if (pending_navigation_handle_id_) {
+    details.Add("id", *pending_navigation_handle_id_);
+  }
+  journal().Log(url_, task_id(), "NavigateTool::OnTimeout",
+                std::move(details).Build());
+
+  // Finish with kToolTimeout first so the DidFinishNavigation that Stop()
+  // triggers synchronously is a no-op in FinishInvoke().
+  FinishInvoke(MakeResult(mojom::ActionResultCode::kToolTimeout));
+  if (web_contents()) {
+    web_contents()->Stop();
+  }
+}
+
+void NavigateTool::FinishInvoke(mojom::ActionResultPtr result) {
+  if (!invoke_callback_) {
+    return;
+  }
+  timeout_timer_.Stop();
+  PostResponseTask(std::move(invoke_callback_), std::move(result));
 }
 
 }  // namespace actor

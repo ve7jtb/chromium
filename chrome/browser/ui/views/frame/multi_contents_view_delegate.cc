@@ -4,6 +4,8 @@
 
 #include "chrome/browser/ui/views/frame/multi_contents_view_delegate.h"
 
+#include <optional>
+
 #include "chrome/browser/sessions/session_service.h"
 #include "chrome/browser/sessions/session_service_factory.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -14,16 +16,16 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
 #include "chrome/browser/ui/views/frame/multi_contents_drop_target_view.h"
+#include "chrome/browser/ui/views/frame/multi_contents_view_drop_target_controller.h"
 #include "components/sessions/core/session_id.h"
 #include "components/split_tabs/split_tab_visual_data.h"
 #include "components/tabs/public/split_tab_data.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_handle.h"
-#include "content/public/common/url_constants.h"
 #include "ui/base/dragdrop/os_exchange_data.h"
 #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
 #include "ui/base/page_transition_types.h"
-#include "url/url_constants.h"
+#include "url/gurl.h"
 
 MultiContentsViewDelegateImpl::MultiContentsViewDelegateImpl(
     BrowserWindowInterface& browser)
@@ -92,22 +94,17 @@ void MultiContentsViewDelegateImpl::ResizeWebContents(double start_ratio,
   }
 }
 
-void MultiContentsViewDelegateImpl::HandleLinkDrop(
+bool MultiContentsViewDelegateImpl::HandleLinkDrop(
     MultiContentsDropTargetView::DropSide side,
     const ui::DropTargetEvent& event) {
-  auto urls = event.data().GetURLs(ui::FilenameToURLPolicy::CONVERT_FILENAMES);
-  CHECK(!urls.empty());
+  const std::optional<GURL> url =
+      MultiContentsViewDropTargetController::GetDroppableUrl(event.data());
+  if (!url.has_value()) {
+    return false;
+  }
   tabs::TabInterface* active_tab = tab_strip_model_->GetActiveTab();
-  CHECK(!active_tab->IsSplit());
-
-  // Disallow javascript: URLs to prevent self-XSS.
-  std::vector<GURL> filtered_urls;
-  for (const auto& url_info : urls) {
-    if (url_info.url.SchemeIs(url::kJavaScriptScheme)) {
-      filtered_urls.emplace_back(content::kBlockedURL);
-    } else {
-      filtered_urls.push_back(url_info.url);
-    }
+  if (!active_tab || active_tab->IsSplit()) {
+    return false;
   }
 
   // Insert the tab before or after the active tab, according to the drop side.
@@ -120,10 +117,11 @@ void MultiContentsViewDelegateImpl::HandleLinkDrop(
           ? split_tabs::SplitTabLayout::kStacked
           : split_tabs::SplitTabLayout::kSideBySide);
 
+  const tabs::TabHandle active_tab_handle = active_tab->GetHandle();
+
   // We currently only support creating a split with one link; i.e., the first
-  // link in the provided list.
-  NavigateParams params(&browser_.get(), filtered_urls.front(),
-                        ui::PAGE_TRANSITION_LINK);
+  // allowed link in the provided list.
+  NavigateParams params(&browser_.get(), *url, ui::PAGE_TRANSITION_LINK);
   params.tabstrip_index = new_tab_idx;
   params.disposition = ui::mojom::WindowOpenDisposition::kNewForegroundTab;
   params.initiator_origin = event.data().GetRendererTaintedOrigin();
@@ -134,17 +132,34 @@ void MultiContentsViewDelegateImpl::HandleLinkDrop(
     params.group = active_tab->GetGroup().value();
   }
 
-  // If the navigation failed, don't try to create a split view.
-  if (!Navigate(&params)) {
-    return;
+  // Do not create a split if the navigation failed or targeted another browser
+  // (e.g., an incognito singleton redirect).
+  if (!Navigate(&params) || params.browser != &browser_.get() ||
+      !params.navigated_or_inserted_contents) {
+    return false;
   }
 
-  // Create a split with the previously active tab, which should be before or
-  // after the newly created tab.
+  tabs::TabInterface* const active_tab_after_nav = active_tab_handle.Get();
+  tabs::TabInterface* const inserted_tab =
+      tabs::TabInterface::MaybeGetFromContents(
+          params.navigated_or_inserted_contents);
+  const int inserted_index = inserted_tab
+                                 ? tab_strip_model_->GetIndexOfTab(inserted_tab)
+                                 : TabStripModel::kNoTab;
+  const int active_index =
+      active_tab_after_nav
+          ? tab_strip_model_->GetIndexOfTab(active_tab_after_nav)
+          : TabStripModel::kNoTab;
+  if (inserted_index == TabStripModel::kNoTab ||
+      active_index == TabStripModel::kNoTab || inserted_index == active_index ||
+      active_tab_after_nav->IsSplit() || inserted_tab->IsSplit()) {
+    return false;
+  }
+
   tab_strip_model_->AddToNewSplit(
-      {new_tab_idx +
-       (side == MultiContentsDropTargetView::DropSide::START ? 1 : -1)},
-      split_data, split_tabs::SplitTabCreatedSource::kDragAndDropLink);
+      {inserted_index, active_index}, split_data,
+      split_tabs::SplitTabCreatedSource::kDragAndDropLink);
+  return true;
 }
 
 void MultiContentsViewDelegateImpl::HandleTabDrop(

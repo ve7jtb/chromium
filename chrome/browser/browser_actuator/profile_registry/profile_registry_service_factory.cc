@@ -11,21 +11,17 @@
 #include "base/feature_list.h"
 #include "base/no_destructor.h"
 #include "chrome/browser/browser_actuator/local_actuation/local_actuation_names.h"
+#include "chrome/browser/browser_actuator/profile_registry/profile_registry_metrics.h"
 #include "chrome/browser/browser_actuator/profile_registry/profile_registry_service.h"
 #include "chrome/browser/browser_process.h"
-#include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/profiles/profile_attributes_entry.h"
-#include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_selections.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/sync/device_info_sync_service_factory.h"
 #include "chrome/common/chrome_paths_internal.h"
-#include "chrome/common/pref_names.h"
 #include "components/browser_actuator/public/features.h"
 #include "components/keyed_service/core/keyed_service.h"
-#include "components/prefs/pref_service.h"
 #include "content/public/browser/browser_context.h"
 #include "crypto/apple/keychain_util.h"
 
@@ -61,45 +57,43 @@ bool ProfileRegistryServiceFactory::ServiceIsCreatedWithBrowserContext() const {
 std::unique_ptr<KeyedService>
 ProfileRegistryServiceFactory::BuildServiceInstanceForBrowserContext(
     content::BrowserContext* context) const {
-  if (!base::FeatureList::IsEnabled(kBrowserActuatorProfileRegistry) ||
-      !chrome::IsUsingDefaultDataDirectory().value_or(false) ||
-      !crypto::apple::ExecutableHasKeychainAccessGroupEntitlement(
+  if (!base::FeatureList::IsEnabled(kBrowserActuatorProfileRegistry)) {
+    return nullptr;
+  }
+  if (!chrome::IsUsingDefaultDataDirectory().value_or(false)) {
+    RecordProfileRegistryServiceCreationResult(
+        ProfileRegistryServiceCreationResult::kNonDefaultUserDataDir);
+    return nullptr;
+  }
+  if (!crypto::apple::ExecutableHasKeychainAccessGroupEntitlement(
           kLocalActuationKeychainAccessGroup)) {
+    RecordProfileRegistryServiceCreationResult(
+        ProfileRegistryServiceCreationResult::kMissingKeychainEntitlement);
     return nullptr;
   }
 
   Profile* profile = Profile::FromBrowserContext(context);
   if (!profile) {
+    RecordProfileRegistryServiceCreationResult(
+        ProfileRegistryServiceCreationResult::kMissingDependencies);
     return nullptr;
   }
 
   ProfileManager* profile_manager =
       g_browser_process ? g_browser_process->profile_manager() : nullptr;
-  // Chrome marks an unloaded profile ephemeral before loading it for deletion;
-  // still create the service when deleting so it removes any existing entry.
-  if (!IsProfileDirectoryMarkedForDeletion(profile->GetPath())) {
-    if (profile->GetPrefs() &&
-        profile->GetPrefs()->GetBoolean(prefs::kForceEphemeralProfiles)) {
-      return nullptr;
-    }
-    if (profile_manager) {
-      if (ProfileAttributesEntry* entry =
-              profile_manager->GetProfileAttributesStorage()
-                  .GetProfileAttributesWithPath(profile->GetPath());
-          entry && entry->IsEphemeral()) {
-        return nullptr;
-      }
-    }
-  }
 
   signin::IdentityManager* identity_manager =
       IdentityManagerFactory::GetForProfile(profile);
   syncer::DeviceInfoSyncService* device_info_sync_service =
       DeviceInfoSyncServiceFactory::GetForProfile(profile);
   if (!identity_manager || !device_info_sync_service) {
+    RecordProfileRegistryServiceCreationResult(
+        ProfileRegistryServiceCreationResult::kMissingDependencies);
     return nullptr;
   }
 
+  RecordProfileRegistryServiceCreationResult(
+      ProfileRegistryServiceCreationResult::kCreated);
   return std::make_unique<ProfileRegistryService>(
       profile, identity_manager, device_info_sync_service, profile_manager);
 }

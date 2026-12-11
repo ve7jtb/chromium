@@ -385,9 +385,6 @@ Try waiting a few minutes before switching accounts. If you switch accounts now,
       <message name="IDS_IOS_DEFAULT_BROWSER_PIP_ACCESSIBILITY_ANNOUNCEMENT" desc="Accessibility announcement for the default browser fullscreen video instructions. [iOS only]" is_accessibility_with_no_ui="true">
         Full screen video of how to set Chromium as default
       </message>
-      <message name="IDS_IOS_DEFAULT_BROWSER_PIP_TEXT_VIDEO_ACCESSIBILITY_DESCRIPTION" desc="Accessibility description for the default browser picture-in-picture text video instructions. [iOS only]" is_accessibility_with_no_ui="true">
-        Full screen video of how to set Chromium as default: Open Chromium settings in iOS, tap on "Default Browser App", and select Chromium.
-      </message>
       <message name="IDS_IOS_DEFAULT_BROWSER_TAILORED_ALL_TABS_DESCRIPTION" desc="Chromium version of the description for the 'All your tabs' default browser promotion modal. [iOS only]">
         Set Chromium as default to sync your tabs, passwords, and payment info on all your devices
       </message>
@@ -521,6 +518,12 @@ Things to consider:
       </message>
       <message name="IDS_IOS_FIRST_RUN_WELCOME_SCREEN_SUBTITLE" desc="The subtitle of the welcome screen presented to the user on First Run [iOS only]">
         Get more done with a simple, secure, and faster-than-ever Chromium.
+      </message>
+      <message name="IDS_IOS_GEMINI_ACTOR_CONSENT_FIRST_BOX_BODY" desc="Body text for the first box on the Gemini Actor (Chromium auto browse) Consent page.">
+        Gemini in Chromium uses auto browse to work in your tabs and help you get things done, like book appointments, create shopping carts, and more. It shows its steps and tries to confirm before taking sensitive ones. You can stop or take over anytime.
+      </message>
+      <message name="IDS_IOS_GEMINI_ACTOR_CONSENT_TITLE" desc="Main title text for the Gemini Actor (Chromium auto browse) Consent page.">
+        Get things done with Chromium auto browse
       </message>
       <message name="IDS_IOS_GEMINI_SUGGESTIONS_ADAPT_DESCRIPTION" desc="Description explaining that Chromium adapts suggestions based on user selection or ignoring.">
         If you select or ignore a suggestion, Chromium will adapt to help show you more relevant suggestions in the future.
@@ -762,6 +765,9 @@ Things to consider:
       </message>
       <message name="IDS_IOS_MAGIC_STACK_TIP_CONTEXT_MENU_DESCRIPTION" desc="The description of the context menu for the Chrome Tips Magic Stack card.">
         This card shows you suggestions on how to get the most out of Chromium.
+      </message>
+      <message name="IDS_IOS_MAGIC_STACK_TIP_GEMINI_TITLE" desc="The title of the Gemini tip for the Magic Stack.">
+        Try Gemini in Chromium
       </message>
       <message name="IDS_IOS_MAGIC_STACK_TIP_LENS_DEFAULT_TITLE" desc="The default title of the Lens tip for the Magic Stack.">
         Search

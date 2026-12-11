@@ -173,10 +173,6 @@ class WebGPUDecoderImpl final : public WebGPUDecoder {
   ContextResult Initialize(const GpuFeatureInfo& gpu_feature_info) override;
 
   // DecoderContext implementation.
-  base::WeakPtr<DecoderContext> AsWeakPtr() override {
-    return weak_ptr_factory_.GetWeakPtr();
-  }
-  const gles2::ContextState* GetContextState() override { NOTREACHED(); }
   void Destroy(bool have_context) override;
   bool MakeCurrent() override {
     if (gl_context_.get()) {
@@ -189,32 +185,6 @@ class WebGPUDecoderImpl final : public WebGPUDecoder {
   const gles2::FeatureInfo* GetFeatureInfo() const override { NOTREACHED(); }
   Capabilities GetCapabilities() override { return {}; }
   GLCapabilities GetGLCapabilities() override { return {}; }
-  void RestoreGlobalState() const override { NOTREACHED(); }
-  void ClearAllAttributes() const override { NOTREACHED(); }
-  void RestoreAllAttributes() const override { NOTREACHED(); }
-  void RestoreState(const gles2::ContextState* prev_state) override {
-    NOTREACHED();
-  }
-  void RestoreActiveTexture() const override { NOTREACHED(); }
-  void RestoreAllTextureUnitAndSamplerBindings(
-      const gles2::ContextState* prev_state) const override {
-    NOTREACHED();
-  }
-  void RestoreActiveTextureUnitBinding(unsigned int target) const override {
-    NOTREACHED();
-  }
-  void RestoreBufferBinding(unsigned int target) override { NOTREACHED(); }
-  void RestoreBufferBindings() const override { NOTREACHED(); }
-  void RestoreFramebufferBindings() const override { NOTREACHED(); }
-  void RestoreRenderbufferBindings() override { NOTREACHED(); }
-  void RestoreProgramBindings() const override { NOTREACHED(); }
-  void RestoreTextureState(unsigned service_id) override { NOTREACHED(); }
-  void RestoreTextureUnitBindings(unsigned unit) const override {
-    NOTREACHED();
-  }
-  void RestoreVertexAttribArray(unsigned index) override { NOTREACHED(); }
-  void RestoreAllExternalTextureBindingsIfNeeded() override { NOTREACHED(); }
-  QueryManager* GetQueryManager() override { NOTREACHED(); }
   void SetQueryCallback(unsigned int query_client_id,
                         base::OnceClosure callback) override {
     NOTREACHED();
@@ -253,18 +223,6 @@ class WebGPUDecoderImpl final : public WebGPUDecoder {
     }
   }
 
-  TextureBase* GetTextureBase(uint32_t client_id) override { NOTREACHED(); }
-  void SetLevelInfo(uint32_t client_id,
-                    int level,
-                    unsigned internal_format,
-                    unsigned width,
-                    unsigned height,
-                    unsigned depth,
-                    unsigned format,
-                    unsigned type,
-                    const gfx::Rect& cleared_rect) override {
-    NOTREACHED();
-  }
   bool WasContextLost() const override {
     NOTIMPLEMENTED();
     return false;
@@ -326,7 +284,6 @@ class WebGPUDecoderImpl final : public WebGPUDecoder {
                     int depth) override {
     NOTREACHED();
   }
-  bool initialized() const override { return true; }
   void SetLogCommands(bool log_commands) override { NOTIMPLEMENTED(); }
   gles2::Outputter* outputter() const override {
     NOTIMPLEMENTED();
@@ -484,6 +441,9 @@ class WebGPUDecoderImpl final : public WebGPUDecoder {
     // Get an unowned reference to the wgpu::Texture for the shared image.
     virtual wgpu::Texture texture() const = 0;
     virtual Mailbox mailbox() const = 0;
+    // Ends access and returns true iff the SharedImage contents are initialized
+    // after ending access.
+    virtual bool EndAccess() = 0;
   };
 
   // Wraps a |DawnImageRepresentation| as a wgpu::Texture.
@@ -498,6 +458,15 @@ class WebGPUDecoderImpl final : public WebGPUDecoder {
 
     wgpu::Texture texture() const override { return access_->texture(); }
     Mailbox mailbox() const override { return representation_->mailbox(); }
+    bool EndAccess() override {
+      if (!access_) {
+        return representation_->IsCleared();
+      }
+      bool is_initialized = dawn::native::IsTextureSubresourceInitialized(
+          access_->texture().Get(), 0, 1, 0, 1);
+      access_.reset();
+      return is_initialized && representation_->IsCleared();
+    }
 
    private:
     std::unique_ptr<DawnImageRepresentation> representation_;
@@ -590,7 +559,14 @@ class WebGPUDecoderImpl final : public WebGPUDecoder {
       return result;
     }
 
-    ~SharedImageRepresentationAndAccessSkiaFallback() override {
+    ~SharedImageRepresentationAndAccessSkiaFallback() override { EndAccess(); }
+
+    bool EndAccess() final {
+      if (!texture_) {
+        return representation_->IsCleared();
+      }
+      bool is_initialized = dawn::native::IsTextureSubresourceInitialized(
+          texture_.Get(), 0, 1, 0, 1);
       // If we have write access, flush any writes by uploading
       // into the SkSurface.
       if ((usage_ & kAllowedWritableMailboxTextureUsages) != 0 ||
@@ -608,6 +584,8 @@ class WebGPUDecoderImpl final : public WebGPUDecoder {
       }
 
       texture_.Destroy();
+      texture_ = nullptr;
+      return is_initialized && representation_->IsCleared();
     }
 
     wgpu::Texture texture() const override { return texture_.Get(); }
@@ -966,6 +944,7 @@ class WebGPUDecoderImpl final : public WebGPUDecoder {
 
     wgpu::Texture texture() const override { return texture_.Get(); }
     Mailbox mailbox() const override { return mailbox_; }
+    bool EndAccess() override { return false; }
 
    private:
     wgpu::Texture texture_;
@@ -1562,12 +1541,13 @@ WGPUFuture WebGPUDecoderImpl::RequestDeviceImpl(
   // fallback (Swiftshader) instead of OpenGLES Adapter can still be
   // selected.
   // Make sure the adapter backend type is OpenGLES.
-  // Then if on Desktop GL via ANGLE, require GL texture sharing.
+  // Then request ANGLETextureSharing regardless of the ANGLE implementation,
+  // to keep texture names consistent between Dawn's context and the shared GL
+  // context.
   wgpu::AdapterInfo adapter_info = {};
   adapter_obj.GetInfo(&adapter_info);
   if (adapter_info.backendType == wgpu::BackendType::OpenGLES &&
-      gl::GetANGLEImplementation() == gl::ANGLEImplementation::kOpenGL) {
-    DCHECK(adapter_obj.HasFeature(wgpu::FeatureName::ANGLETextureSharing));
+      adapter_obj.HasFeature(wgpu::FeatureName::ANGLETextureSharing)) {
     required_features.push_back(wgpu::FeatureName::ANGLETextureSharing);
   }
 #endif
@@ -2328,10 +2308,7 @@ error::Error WebGPUDecoderImpl::HandleDissociateMailboxForPresent(
   }
 
   Mailbox mailbox = it->second->mailbox();
-  wgpu::Texture texture = it->second->texture();
-  DCHECK(texture);
-  bool is_initialized =
-      dawn::native::IsTextureSubresourceInitialized(texture.Get(), 0, 1, 0, 1);
+  bool is_initialized = it->second->EndAccess();
 
   associated_shared_image_map_.erase(it);
   // The compositor renders uninitialized textures as red. If the texture is
@@ -2545,8 +2522,17 @@ bool WebGPUDecoderImpl::ClearSharedImageWithSkia(const Mailbox& mailbox) {
     DLOG(ERROR) << "ClearSharedImage: SharedContextState submit failed";
     return false;
   }
+  // Check both GL errors and gr_context()->abandoned(): on Ganesh-GL, Skia can
+  // drain GL_OUT_OF_MEMORY out of the GL error queue during Flush() (e.g.
+  // GL_ALLOC_CALL) or SubmitIfNecessary() (e.g. under DrDC or when signaling
+  // end semaphores, where GrGLGpu::onSubmitToGpu() calls
+  // clearErrorsAndCheckForOOM() and still returns true). Checking abandoned()
+  // rather than oomed() observes Skia's OOM flag without resetting it, and also
+  // catches non-OOM abandonments.
   if (check_gl_errors &&
-      DrainGLErrors(gl::g_current_gl_context) != GL_NO_ERROR) {
+      (DrainGLErrors(gl::g_current_gl_context) != GL_NO_ERROR ||
+       (shared_context_state_->gr_context() &&
+        shared_context_state_->gr_context()->abandoned()))) {
     return false;
   }
   representation->SetCleared();

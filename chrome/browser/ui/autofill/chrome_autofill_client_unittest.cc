@@ -6,6 +6,7 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -23,7 +24,6 @@
 #include "build/build_config.h"
 #include "chrome/browser/affiliations/affiliation_service_factory.h"
 #include "chrome/browser/autofill/autofill_entity_data_manager_factory.h"
-#include "chrome/browser/autofill/mock_autofill_agent.h"
 #include "chrome/browser/autofill/personal_data_manager_factory.h"
 #include "chrome/browser/autofill/ui/ui_util.h"
 #include "chrome/browser/personal_context/personal_context_eligibility_service_factory.h"
@@ -128,6 +128,7 @@
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/actor_task_options.h"
 #include "chrome/browser/actor/actor_test_util.h"
+#include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/glic/glic_profile_manager.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/glic/public/glic_keyed_service.h"
@@ -1073,6 +1074,47 @@ TEST_F(ChromeAutofillClientTest,
       UpdateDataListValues(ElementsAre(Field(&SelectOption::value, u"val"))));
   client()->UpdateAutofillDataListValues(token1, options);
 }
+
+// Tests that no suggestions are shown if their delegate is destroyed before
+// the asynchronous task that shows them runs.
+TEST_F(ChromeAutofillClientTest,
+       ShowAutofillSuggestions_AbortsIfDelegateIsDestroyed) {
+  NiceMock<MockAutofillPopupController> previous_controller;
+  test_api(*client()).set_suggestion_controller(
+      previous_controller.GetWeakPtr());
+  auto delegate = std::make_unique<MockAutofillSuggestionDelegate>();
+  client()->ShowAutofillSuggestions(AutofillClient::PopupOpenArgs(),
+                                    delegate->GetWeakPtr());
+  delegate.reset();
+
+  // The previous popup is neither recycled nor replaced.
+  EXPECT_CALL(previous_controller, MayRecycle).Times(0);
+  EXPECT_CALL(previous_controller, Hide).Times(0);
+  task_environment()->RunUntilIdle();
+  EXPECT_EQ(test_api(*client()).suggestion_controller().get(),
+            &previous_controller);
+}
+
+// Tests that `Show()` is not called if recycling the previous controller
+// re-entrantly hides and invalidates it.
+TEST_F(ChromeAutofillClientTest,
+       ShowAutofillSuggestions_AbortsIfRecyclingInvalidatesController) {
+  NiceMock<MockAutofillPopupController> previous_controller;
+  test_api(*client()).set_suggestion_controller(
+      previous_controller.GetWeakPtr());
+  NiceMock<MockAutofillSuggestionDelegate> delegate;
+
+  EXPECT_CALL(previous_controller, MayRecycle).WillOnce(Return(true));
+  EXPECT_CALL(previous_controller, Recycle).WillOnce([&] {
+    previous_controller.InvalidateWeakPtrs();
+  });
+  EXPECT_CALL(previous_controller, Show).Times(0);
+
+  client()->ShowAutofillSuggestions(AutofillClient::PopupOpenArgs(),
+                                    delegate.GetWeakPtr());
+  task_environment()->RunUntilIdle();
+  EXPECT_FALSE(test_api(*client()).suggestion_controller());
+}
 #endif  // !BUILDFLAG(IS_ANDROID)
 
 TEST_F(ChromeAutofillClientTest, IsAutofillProfileEnabled_BlockedByPolicy) {
@@ -1346,7 +1388,9 @@ class MockAutofillAiAttributionVerificationSheetBridge
 
   MOCK_METHOD(void,
               RequestShowContent,
-              (const std::vector<EntityAttributeUpdateDetails>&,
+              (const std::u16string&,
+               const std::u16string&,
+               const std::vector<EntityAttributeUpdateDetails>&,
                AutofillClient::AutofillAiVerificationDecisionCallback),
               (override));
 };
@@ -1363,13 +1407,19 @@ TEST_F(ChromeAutofillClientTest,
 
   const EntityInstance entity = test::GetPassportEntityInstance(
       {.record_type = EntityInstance::RecordType::kPersonalContext});
+  const std::u16string expected_title = l10n_util::GetStringFUTF16(
+      IDS_AUTOFILL_AI_ATTRIBUTION_VERIFICATION_SHEET_TITLE,
+      entity.type().GetNameForI18n());
+  const std::u16string expected_subtitle = l10n_util::GetStringUTF16(
+      IDS_AUTOFILL_AI_ATTRIBUTION_VERIFICATION_SHEET_SUBTITLE);
   const std::vector<EntityAttributeUpdateDetails> expected_attributes =
       EntityAttributeUpdateDetails::GetUpdatedAttributesDetails(
           entity, /*old_entity=*/std::nullopt, client()->GetAppLocale());
   ASSERT_FALSE(expected_attributes.empty());
 
-  EXPECT_CALL(*bridge_ptr, RequestShowContent(expected_attributes, _))
-      .WillOnce(base::test::RunOnceCallback<1>(
+  EXPECT_CALL(*bridge_ptr, RequestShowContent(expected_title, expected_subtitle,
+                                              expected_attributes, _))
+      .WillOnce(base::test::RunOnceCallback<3>(
           AutofillClient::AutofillAiVerificationDecision::kConfirm));
 
   base::MockCallback<AutofillClient::AutofillAiVerificationDecisionCallback>
@@ -1380,6 +1430,64 @@ TEST_F(ChromeAutofillClientTest,
   client()->ShowAutofillAiAttributionVerification(
       entity, GURL("https://mail.google.com/mail/u/0/#inbox/1"),
       gfx::RectF(0, 0, 10, 10), decision_cb.Get());
+}
+
+TEST_F(ChromeAutofillClientTest,
+       ShowAutofillAiAttributionVerification_UsesSourceSpecificSubtitle) {
+  auto mock_bridge =
+      std::make_unique<MockAutofillAiAttributionVerificationSheetBridge>(
+          web_contents());
+  MockAutofillAiAttributionVerificationSheetBridge* bridge_ptr =
+      mock_bridge.get();
+  test_api(*client()).set_autofill_ai_attribution_verification_sheet_bridge(
+      std::move(mock_bridge));
+
+  using Payload = EntityInstance::PersonalContextRecordTypePayload;
+  const GURL photos_url("https://photos.google.com/photo/1");
+  const GURL gmail_url("https://mail.google.com/mail/u/0/#inbox/1");
+  const EntityInstance entity = test::GetPassportEntityInstance(
+      {.record_type = Payload{
+           .sources = {
+               Payload::Source{GURL(), Payload::PhotosSourceMetadata{}},
+               Payload::Source{photos_url, Payload::PhotosSourceMetadata{}},
+               Payload::Source{gmail_url,
+                               Payload::GmailSourceMetadata{"Passport email"}},
+           }}});
+  const std::u16string expected_title = l10n_util::GetStringFUTF16(
+      IDS_AUTOFILL_AI_ATTRIBUTION_VERIFICATION_SHEET_TITLE,
+      entity.type().GetNameForI18n());
+  const std::vector<EntityAttributeUpdateDetails> expected_attributes =
+      EntityAttributeUpdateDetails::GetUpdatedAttributesDetails(
+          entity, /*old_entity=*/std::nullopt, client()->GetAppLocale());
+
+  EXPECT_CALL(
+      *bridge_ptr,
+      RequestShowContent(
+          expected_title,
+          l10n_util::GetStringUTF16(
+              IDS_AUTOFILL_AI_ATTRIBUTION_VERIFICATION_SHEET_SUBTITLE_PHOTOS),
+          expected_attributes, _));
+  client()->ShowAutofillAiAttributionVerification(
+      entity, photos_url, gfx::RectF(0, 0, 10, 10), base::DoNothing());
+
+  EXPECT_CALL(
+      *bridge_ptr,
+      RequestShowContent(
+          expected_title,
+          l10n_util::GetStringUTF16(
+              IDS_AUTOFILL_AI_ATTRIBUTION_VERIFICATION_SHEET_SUBTITLE_GMAIL),
+          expected_attributes, _));
+  client()->ShowAutofillAiAttributionVerification(
+      entity, gmail_url, gfx::RectF(0, 0, 10, 10), base::DoNothing());
+
+  EXPECT_CALL(*bridge_ptr,
+              RequestShowContent(
+                  expected_title,
+                  l10n_util::GetStringUTF16(
+                      IDS_AUTOFILL_AI_ATTRIBUTION_VERIFICATION_SHEET_SUBTITLE),
+                  expected_attributes, _));
+  client()->ShowAutofillAiAttributionVerification(
+      entity, GURL(), gfx::RectF(0, 0, 10, 10), base::DoNothing());
 }
 
 TEST_F(ChromeAutofillClientTest,

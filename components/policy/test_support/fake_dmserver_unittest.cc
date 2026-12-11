@@ -245,9 +245,9 @@ class FakeDMServerTest : public testing::Test {
   // Returns a server whose debounce timer runs on `debounce_runner_`.
   FakeDMServer CreateFakeDMServer(
       base::OnceClosure shutdown_cb = base::DoNothing()) {
-    return FakeDMServer(
-        policy_blob_path_.MaybeAsASCII(), client_state_path_.MaybeAsASCII(),
-        /*grpc_unix_socket_path=*/"", debounce_runner_, std::move(shutdown_cb));
+    return FakeDMServer(policy_blob_path_, client_state_path_,
+                        /*grpc_unix_socket_path=*/"", debounce_runner_,
+                        std::move(shutdown_cb));
   }
 
   // Waits until the file watcher has seen a change of the policy file.
@@ -1333,20 +1333,29 @@ TEST_F(FakeDMServerTest, HandlePolicyRequestWithJsonFormatSucceeds) {
         "username" : "tast-user@managedchrome.com",
         "state_keys" : [ "fake_state_key" ],
         "allowed_policy_types" : [
-          "%s",
-          "%s"
+          "%s", "%s", "%s", "%s", "%s", "%s"
         ]
       }
     }
   )",
           policy::dm_protocol::kChromeMachineLevelUserCloudPolicyType,
-          policy::dm_protocol::GetChromeUserPolicyType())));
+          policy::dm_protocol::GetChromeUserPolicyType(),
+          policy::dm_protocol::kChromeMachineLevelUserCloudPolicyIosType,
+          policy::dm_protocol::kChromeMachineLevelUserCloudPolicyAndroidType,
+          policy::dm_protocol::kChromeUserPolicyIosType,
+          policy::dm_protocol::kChromeUserPolicyAndroidType)));
 
   em::DeviceManagementRequest request_proto;
-  request_proto.mutable_policy_request()->add_requests()->set_policy_type(
-      policy::dm_protocol::kChromeMachineLevelUserCloudPolicyType);
-  request_proto.mutable_policy_request()->add_requests()->set_policy_type(
-      policy::dm_protocol::GetChromeUserPolicyType());
+  for (const char* policy_type :
+       {policy::dm_protocol::kChromeMachineLevelUserCloudPolicyType,
+        policy::dm_protocol::GetChromeUserPolicyType(),
+        policy::dm_protocol::kChromeMachineLevelUserCloudPolicyIosType,
+        policy::dm_protocol::kChromeMachineLevelUserCloudPolicyAndroidType,
+        policy::dm_protocol::kChromeUserPolicyIosType,
+        policy::dm_protocol::kChromeUserPolicyAndroidType}) {
+    request_proto.mutable_policy_request()->add_requests()->set_policy_type(
+        policy_type);
+  }
 
   Response response =
       SendRequest(fake_dmserver.GetServiceURL(),
@@ -1355,22 +1364,20 @@ TEST_F(FakeDMServerTest, HandlePolicyRequestWithJsonFormatSucceeds) {
                   std::move(request_proto));
   EXPECT_EQ(response.status, net::HTTP_OK);
   ASSERT_NO_FATAL_FAILURE(response.AssertValidProto());
-  EXPECT_EQ(response.proto().policy_response().responses_size(), 2);
+  EXPECT_EQ(response.proto().policy_response().responses_size(), 6);
 
-  base::flat_map<std::string, em::PolicyFetchResponse> responses;
+  base::flat_map<std::string, em::PolicyData> policy_data_by_type;
   for (const auto& r : response.proto().policy_response().responses()) {
     em::PolicyData policy_data;
     ASSERT_TRUE(policy_data.ParseFromString(r.policy_data()));
-    responses[policy_data.policy_type()] = r;
+    policy_data_by_type[policy_data.policy_type()] = std::move(policy_data);
   }
 
   {
-    em::PolicyData policy_data;
-    ASSERT_TRUE(policy_data.ParseFromString(
-        responses[policy::dm_protocol::kChromeMachineLevelUserCloudPolicyType]
-            .policy_data()));
+    const auto& machine_data = policy_data_by_type
+        [policy::dm_protocol::kChromeMachineLevelUserCloudPolicyType];
     em::CloudPolicySettings settings;
-    ASSERT_TRUE(settings.ParseFromString(policy_data.policy_value()));
+    ASSERT_TRUE(settings.ParseFromString(machine_data.policy_value()));
     EXPECT_TRUE(settings.has_allowdinosaureasteregg());
     EXPECT_TRUE(settings.allowdinosaureasteregg().value());
     EXPECT_TRUE(settings.has_extensioninstallforcelist());
@@ -1378,15 +1385,23 @@ TEST_F(FakeDMServerTest, HandlePolicyRequestWithJsonFormatSucceeds) {
         settings.extensioninstallforcelist().value().entries(),
         testing::ElementsAre("extension_id_1;https://example.com/update1",
                              "extension_id_2"));
+    EXPECT_EQ(
+        policy_data_by_type
+            [policy::dm_protocol::kChromeMachineLevelUserCloudPolicyIosType]
+                .policy_value(),
+        machine_data.policy_value());
+    EXPECT_EQ(
+        policy_data_by_type
+            [policy::dm_protocol::kChromeMachineLevelUserCloudPolicyAndroidType]
+                .policy_value(),
+        machine_data.policy_value());
   }
 
   {
-    em::PolicyData policy_data;
-    ASSERT_TRUE(policy_data.ParseFromString(
-        responses[policy::dm_protocol::GetChromeUserPolicyType()]
-            .policy_data()));
+    const auto& user_data =
+        policy_data_by_type[policy::dm_protocol::GetChromeUserPolicyType()];
     em::CloudPolicySettings settings;
-    ASSERT_TRUE(settings.ParseFromString(policy_data.policy_value()));
+    ASSERT_TRUE(settings.ParseFromString(user_data.policy_value()));
     EXPECT_TRUE(settings.has_homepagelocation());
     EXPECT_EQ(settings.homepagelocation().value(), "http://example.com");
     EXPECT_TRUE(settings.has_managedbookmarks());
@@ -1394,6 +1409,13 @@ TEST_F(FakeDMServerTest, HandlePolicyRequestWithJsonFormatSucceeds) {
               R"([{"name":"Google","url":"google.com"}])");
     EXPECT_EQ(settings.managedbookmarks().policy_options().mode(),
               em::PolicyOptions::MANDATORY);
+    EXPECT_EQ(policy_data_by_type[policy::dm_protocol::kChromeUserPolicyIosType]
+                  .policy_value(),
+              user_data.policy_value());
+    EXPECT_EQ(
+        policy_data_by_type[policy::dm_protocol::kChromeUserPolicyAndroidType]
+            .policy_value(),
+        user_data.policy_value());
   }
 }
 
@@ -1688,7 +1710,8 @@ TEST_F(FakeDMServerTest, ParseFlagsUnknownSwitch) {
     base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
     command_line.AppendSwitchASCII("policy-blob-path", "/tmp/x.json");
     EXPECT_EQ(ParseFlags(command_line, config), ParseFlagsResult::kSuccess);
-    EXPECT_EQ(config.policy_blob_path, "/tmp/x.json");
+    EXPECT_EQ(config.policy_blob_path,
+              base::FilePath(FILE_PATH_LITERAL("/tmp/x.json")));
   }
   {
     base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
@@ -1750,30 +1773,44 @@ TEST_F(FakeDMServerTest, ParseFlagsFcmPort) {
 }
 
 TEST_F(FakeDMServerTest, ParseFlagsDataLocation) {
-  base::ScopedPathOverride home(base::DIR_HOME, base::FilePath("/home/user"),
+  base::ScopedPathOverride home(base::DIR_HOME,
+                                base::FilePath(FILE_PATH_LITERAL("/home/user")),
                                 /*should_skip_check=*/true);
   {
     FakeServerConfig config;
     base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
     ASSERT_EQ(ParseFlags(command_line, config), ParseFlagsResult::kSuccess);
-    EXPECT_EQ(config.policy_blob_path, "/home/user/.fake-dmserver/policy.json");
-    EXPECT_EQ(config.client_state_path, "/home/user/.fake-dmserver/state.json");
+    EXPECT_EQ(config.policy_blob_path,
+              base::FilePath(FILE_PATH_LITERAL("/home/user"))
+                  .AppendASCII(".fake-dmserver")
+                  .AppendASCII("policy.json"));
+    EXPECT_EQ(config.client_state_path,
+              base::FilePath(FILE_PATH_LITERAL("/home/user"))
+                  .AppendASCII(".fake-dmserver")
+                  .AppendASCII("state.json"));
   }
   {
     FakeServerConfig config;
     base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
     command_line.AppendSwitchASCII("data-dir", "/tmp/dm");
     ASSERT_EQ(ParseFlags(command_line, config), ParseFlagsResult::kSuccess);
-    EXPECT_EQ(config.policy_blob_path, "/tmp/dm/policy.json");
-    EXPECT_EQ(config.client_state_path, "/tmp/dm/state.json");
+    EXPECT_EQ(config.policy_blob_path,
+              base::FilePath(FILE_PATH_LITERAL("/tmp/dm"))
+                  .AppendASCII("policy.json"));
+    EXPECT_EQ(
+        config.client_state_path,
+        base::FilePath(FILE_PATH_LITERAL("/tmp/dm")).AppendASCII("state.json"));
   }
   {
     FakeServerConfig config;
     base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
     command_line.AppendSwitchASCII("policy-path", "/tmp/policies/x.json");
     ASSERT_EQ(ParseFlags(command_line, config), ParseFlagsResult::kSuccess);
-    EXPECT_EQ(config.policy_blob_path, "/tmp/policies/x.json");
-    EXPECT_EQ(config.client_state_path, "/tmp/policies/state.json");
+    EXPECT_EQ(config.policy_blob_path,
+              base::FilePath(FILE_PATH_LITERAL("/tmp/policies/x.json")));
+    EXPECT_EQ(config.client_state_path,
+              base::FilePath(FILE_PATH_LITERAL("/tmp/policies"))
+                  .AppendASCII("state.json"));
   }
   {
     FakeServerConfig config;
@@ -1781,8 +1818,11 @@ TEST_F(FakeDMServerTest, ParseFlagsDataLocation) {
     command_line.AppendSwitchASCII("data-dir", "/tmp/dm");
     command_line.AppendSwitchASCII("policy-path", "/tmp/policies/x.json");
     ASSERT_EQ(ParseFlags(command_line, config), ParseFlagsResult::kSuccess);
-    EXPECT_EQ(config.policy_blob_path, "/tmp/policies/x.json");
-    EXPECT_EQ(config.client_state_path, "/tmp/dm/state.json");
+    EXPECT_EQ(config.policy_blob_path,
+              base::FilePath(FILE_PATH_LITERAL("/tmp/policies/x.json")));
+    EXPECT_EQ(
+        config.client_state_path,
+        base::FilePath(FILE_PATH_LITERAL("/tmp/dm")).AppendASCII("state.json"));
   }
   {
     FakeServerConfig config;
@@ -1790,8 +1830,11 @@ TEST_F(FakeDMServerTest, ParseFlagsDataLocation) {
     command_line.AppendSwitchASCII("data-dir", "/tmp/dm");
     command_line.AppendSwitchASCII("client-state-path", "/tmp/y.json");
     ASSERT_EQ(ParseFlags(command_line, config), ParseFlagsResult::kSuccess);
-    EXPECT_EQ(config.policy_blob_path, "/tmp/dm/policy.json");
-    EXPECT_EQ(config.client_state_path, "/tmp/y.json");
+    EXPECT_EQ(config.policy_blob_path,
+              base::FilePath(FILE_PATH_LITERAL("/tmp/dm"))
+                  .AppendASCII("policy.json"));
+    EXPECT_EQ(config.client_state_path,
+              base::FilePath(FILE_PATH_LITERAL("/tmp/y.json")));
   }
 }
 
@@ -2013,15 +2056,13 @@ TEST_F(FakeDMServerTest, PolicyFileChangesAreDebounced) {
 }
 
 TEST_F(FakeDMServerTest, StartFakeServerWithOccupiedFcmPort) {
-  FakeDMServer server1(policy_blob_path_.MaybeAsASCII(),
-                       client_state_path_.MaybeAsASCII(),
+  FakeDMServer server1(policy_blob_path_, client_state_path_,
                        /*grpc_unix_socket_path=*/"", debounce_runner_);
   ASSERT_TRUE(server1.StartFakeServer(/*port=*/0, /*fcm_port=*/0));
   int occupied_fcm_port = server1.GetFcmPort();
   ASSERT_GT(occupied_fcm_port, 0);
 
-  FakeDMServer server2(policy_blob_path_.MaybeAsASCII(),
-                       client_state_path_.MaybeAsASCII(),
+  FakeDMServer server2(policy_blob_path_, client_state_path_,
                        /*grpc_unix_socket_path=*/"", debounce_runner_);
   EXPECT_TRUE(server2.StartFakeServer(/*port=*/0, occupied_fcm_port));
   EXPECT_EQ(server2.GetFcmPort(), 0);
@@ -2030,8 +2071,7 @@ TEST_F(FakeDMServerTest, StartFakeServerWithOccupiedFcmPort) {
 }
 
 TEST_F(FakeDMServerTest, StartFakeServerWithFcmDisabled) {
-  FakeDMServer fake_dmserver(policy_blob_path_.MaybeAsASCII(),
-                             client_state_path_.MaybeAsASCII(),
+  FakeDMServer fake_dmserver(policy_blob_path_, client_state_path_,
                              /*grpc_unix_socket_path=*/"", debounce_runner_);
   EXPECT_TRUE(fake_dmserver.StartFakeServer(/*port=*/0, std::nullopt));
   EXPECT_EQ(fake_dmserver.GetFcmPort(), 0);

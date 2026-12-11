@@ -1572,6 +1572,304 @@ class TestRunGN2BPUnitTest(unittest.TestCase):
         )
         self.assertIn("libz", base_mod.target["android_arm64"].shared_libs)
 
+    def test_jni_undefined_glob_ldflag_ignored(self):
+        self.assertFalse(
+            gen_android_bp.translators._is_allowed_ldflag(
+                "-Wl,--undefined-glob=Java_*"
+            )
+        )
+
+    def test_generate_expired_histograms_array_sanitizer(self):
+        android_tc = "//build/toolchain/android:android_clang_arm64"
+        label = "//components/cronet/android:cronet_expired_histograms_array"
+        gn_desc = {
+            label: {
+                "type": "action",
+                "script": "//tools/metrics/histograms/generate_expired_histograms_array.py",
+                "toolchain": android_tc,
+                "inputs": [
+                    "//chrome/MAJOR_BRANCH_DATE",
+                    "//chrome/VERSION",
+                    "//tools/metrics/histograms/metadata/net/histograms.xml",
+                    "//tools/metrics/histograms/setup_modules.py",
+                    "//tools/metrics/histograms/variants.xml",
+                ],
+                "outputs": [
+                    "//out/Release/gen/components/cronet/android/cronet_expired_histograms_array.h",
+                ],
+                "args": [
+                    "-ncronet",
+                    "--subset",
+                    "-ogen",
+                    "-Hcomponents/cronet/android/cronet_expired_histograms_array.h",
+                    "-d../../chrome/MAJOR_BRANCH_DATE",
+                    "-m../../chrome/VERSION",
+                    "../../tools/metrics/histograms/metadata/net/histograms.xml",
+                    "../../tools/metrics/histograms/variants.xml",
+                ],
+                "deps": [],
+            },
+        }
+        gn = gn_utils.GnParser({}, {})
+        gn.parse_gn_desc(gn_desc, label)
+        gn.propagate_properties()
+
+        ctx = gen_android_bp.translation_context.TranslationContext("tot")
+        bp = gen_android_bp.soong_ast.Blueprint()
+        (mod,) = gen_android_bp.translators.create_modules_from_target(
+            bp,
+            gn,
+            label,
+            parent_gn_type=None,
+            is_test_target=False,
+            context=ctx,
+        )
+        self.assertEqual(mod.type, "cc_genrule")
+        self.assertEqual(
+            mod.out,
+            {"components/cronet/android/cronet_expired_histograms_array.h"},
+        )
+        self.assertEqual(mod.genrule_headers, {mod.name})
+        self.assertEqual(mod.genrule_srcs, set())
+        self.assertEqual(mod.srcs, set())
+        self.assertEqual(
+            mod.tool_files,
+            {
+                "chrome/MAJOR_BRANCH_DATE",
+                "chrome/VERSION",
+                "tools/metrics/histograms/generate_expired_histograms_array.py",
+                "tools/metrics/histograms/metadata/net/histograms.xml",
+                "tools/metrics/histograms/setup_modules.py",
+                "tools/metrics/histograms/variants.xml",
+            },
+        )
+        self.assertEqual(
+            mod.cmd,
+            [
+                "mkdir -p $(genDir)/components/cronet/android && ",
+                "$(location tools/metrics/histograms/generate_expired_histograms_array.py)",
+                "-ncronet",
+                "--subset",
+                "'-o$(genDir)'",
+                "-Hcomponents/cronet/android/cronet_expired_histograms_array.h",
+                "'-d$(location chrome/MAJOR_BRANCH_DATE)'",
+                "'-m$(location chrome/VERSION)'",
+                "'$(location tools/metrics/histograms/metadata/net/histograms.xml)'",
+                "'$(location tools/metrics/histograms/variants.xml)'",
+            ],
+        )
+
+        # Also verify separated -o and --output_dir / -d / -m flag forms.
+        for out_args in (["-o", "gen"], ["--output_dir", "gen"]):
+            sep_target = gn_utils.GnParser.Target(label, "action")
+            sep_target.script = "//tools/metrics/histograms/generate_expired_histograms_array.py"
+            sep_target.common.outputs.add(
+                "components/cronet/android/cronet_expired_histograms_array.h"
+            )
+            sep_target.common.args = [
+                *out_args,
+                "-d",
+                "../../chrome/MAJOR_BRANCH_DATE",
+                "-m",
+                "../../chrome/VERSION",
+                "../../tools/metrics/histograms/variants.xml",
+            ]
+            sanitizer = gen_android_bp.translators.action_sanitizers.GenerateExpiredHistogramsArraySanitizer(
+                sep_target, None, ctx
+            )
+            sanitizer.sanitize()
+            self.assertEqual(
+                sanitizer.args.get_args(),
+                [
+                    out_args[0],
+                    "$(genDir)",
+                    "-d",
+                    "$(location chrome/MAJOR_BRANCH_DATE)",
+                    "-m",
+                    "$(location chrome/VERSION)",
+                    "$(location tools/metrics/histograms/variants.xml)",
+                ],
+            )
+
+    def test_aosp_address_sorter_translation(self):
+        self.assertTrue(
+            gn_utils.is_aosp_address_sorter_target("//net:aosp_address_sorter")
+        )
+        self.assertTrue(
+            gn_utils.is_aosp_address_sorter_target(
+                "//net:aosp_address_sorter__testing"
+            )
+        )
+        self.assertFalse(
+            gn_utils.is_aosp_address_sorter_target(
+                "//net:aosp_address_sorter_extra"
+            )
+        )
+
+        def _make_gn_desc(toolchain, arch_cflags):
+            common_cflags = [
+                "-nostdinc++",
+                "-isystem../../third_party/libc++/src/include",
+            ]
+            common_cflags_cc = ["-std=c++23"]
+            common_defines = [
+                "_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE",
+            ]
+            common_include_dirs = ["//buildtools/third_party/libc++/"]
+            return {
+                "//components/cronet/android:cronet": {
+                    "type": "shared_library",
+                    "toolchain": toolchain,
+                    "sources": ["//components/cronet/android/cronet.cc"],
+                    "cflags": common_cflags + arch_cflags,
+                    "cflags_cc": common_cflags_cc,
+                    "defines": common_defines,
+                    "include_dirs": common_include_dirs,
+                    "deps": ["//net:net"],
+                },
+                "//net:net": {
+                    "type": "static_library",
+                    "toolchain": toolchain,
+                    "sources": ["//net/android/network_library.cc"],
+                    "cflags": common_cflags + arch_cflags,
+                    "cflags_cc": common_cflags_cc,
+                    "defines": common_defines,
+                    "include_dirs": common_include_dirs,
+                    "deps": ["//net:aosp_address_sorter"],
+                },
+                "//net:aosp_address_sorter": {
+                    "type": "source_set",
+                    "toolchain": toolchain,
+                    "sources": [],
+                    "cflags": common_cflags + arch_cflags,
+                    "cflags_cc": common_cflags_cc,
+                    "defines": common_defines,
+                    "include_dirs": common_include_dirs,
+                    "deps": [],
+                },
+            }
+
+        gn_desc_arm64 = _make_gn_desc(
+            "//build/toolchain/android:android_clang_arm64",
+            ["-fexperimental-relative-c++-abi-vtables"],
+        )
+        gn_desc_x64 = _make_gn_desc(
+            "//build/toolchain/android:android_clang_x64",
+            [],
+        )
+
+        gn = gn_utils.GnParser({}, {})
+        for gn_desc in (gn_desc_arm64, gn_desc_x64):
+            gn.parse_gn_desc(
+                gn_desc,
+                "//components/cronet/android:cronet",
+                is_test_target=False,
+            )
+            gn.parse_gn_desc(
+                gn_desc,
+                "//components/cronet/android:cronet",
+                is_test_target=True,
+            )
+        gn.propagate_properties()
+        for target in gn.all_targets.values():
+            target.finalize()
+
+        ctx = gen_android_bp.translation_context.TranslationContext("tot")
+        bp = gen_android_bp.soong_ast.Blueprint()
+        gen_android_bp.translators.create_modules_from_target(
+            bp,
+            gn,
+            "//components/cronet/android:cronet",
+            parent_gn_type=None,
+            is_test_target=False,
+            context=ctx,
+        )
+        gen_android_bp.translators.create_modules_from_target(
+            bp,
+            gn,
+            "//components/cronet/android:cronet__testing",
+            parent_gn_type=None,
+            is_test_target=True,
+            context=ctx,
+        )
+
+        final_bps = gen_android_bp._break_down_blueprint(bp)
+        self.assertIn("net", final_bps)
+
+        for suffix in ("", "__testing"):
+            sorter_name = f"tot_cronet_net_aosp_address_sorter{suffix}"
+            net_name = f"tot_cronet_net_net{suffix}"
+            cronet_name = f"tot_cronet_components_cronet_android_cronet{suffix}"
+
+            self.assertIn(sorter_name, final_bps["net"].modules)
+            sorter_mod = final_bps["net"].modules[sorter_name]
+            self.assertEqual(sorter_mod.type, "cc_library_static")
+            self.assertTrue(sorter_mod.has_input_files())
+            self.assertEqual(
+                sorter_mod.srcs, {":libresolv_address_sorter_srcs"}
+            )
+            self.assertEqual(
+                sorter_mod.header_libs, {"libresolv_address_sorter_headers"}
+            )
+            self.assertEqual(sorter_mod.cpp_std, "c++23")
+            self.assertEqual(sorter_mod.defaults, {"tot_cronet_cc_defaults"})
+            self.assertFalse(sorter_mod.host_supported)
+            self.assertTrue(sorter_mod.device_supported)
+            self.assertIn("-U_LIBCPP_HARDENING_MODE", sorter_mod.cflags)
+            self.assertIn(
+                "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE",
+                sorter_mod.cflags,
+            )
+            self.assertIn(
+                "-fexperimental-relative-c++-abi-vtables",
+                sorter_mod.target["android_arm64"].cflags,
+            )
+            self.assertNotIn(
+                "-fexperimental-relative-c++-abi-vtables",
+                sorter_mod.target["android_x86_64"].cflags,
+            )
+            self.assertIn(
+                "external/cronet/tot/third_party/libc++/src/include",
+                sorter_mod.target["android_arm64"].include_dirs,
+            )
+            self.assertIn(
+                "external/cronet/tot/third_party/libc++/src/include",
+                sorter_mod.target["android_x86_64"].include_dirs,
+            )
+            self.assertIn(
+                "external/cronet/tot/buildtools/third_party/libc++/",
+                sorter_mod.include_dirs,
+            )
+
+            net_mod = final_bps["net"].modules[net_name]
+            self.assertIn(
+                "libresolv_address_sorter_headers", net_mod.header_libs
+            )
+
+            cronet_mod = final_bps["components/cronet/android"].modules[
+                cronet_name
+            ]
+            self.assertIn(sorter_name, cronet_mod.whole_static_libs)
+
+        rendered_net_bp = "\n".join(final_bps["net"].to_string())
+        self.assertIn(
+            'name: "tot_cronet_net_aosp_address_sorter"', rendered_net_bp
+        )
+        self.assertIn('":libresolv_address_sorter_srcs"', rendered_net_bp)
+        self.assertIn('"libresolv_address_sorter_headers"', rendered_net_bp)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            with unittest.mock.patch.object(
+                gen_android_bp, "REPOSITORY_ROOT", tmp_dir
+            ):
+                generated_paths = set(
+                    gen_android_bp.extract_copybara_paths(
+                        gn, bp, final_bps, ctx
+                    )
+                )
+        self.assertNotIn(":libresolv_address_sorter_srcs", generated_paths)
+        self.assertIn("net/Android.bp", generated_paths)
+
 
 if __name__ == '__main__':
     # This allows you to run the file directly

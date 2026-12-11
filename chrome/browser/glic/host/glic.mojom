@@ -207,6 +207,10 @@ struct UserProfileInfo {
   // ring.
   // @glic_optional
   bool has_avatar_ring;
+
+  // Returns the avatar icon for the profile, if available. Encoded as a PNG
+  // image.
+  // @glic_ts_field avatarIcon(): Promise<Blob|undefined>;
 };
 
 // @generate glic_api
@@ -659,6 +663,9 @@ struct SkillPreview {
   // per-skill enablement.
   // @glic_optional
   bool enabled = true;
+
+  // Whether the skill is contextually relevant to the current tab.
+  // @glic_ts_field isContextual?: boolean;
 };
 
 // @generate glic_api
@@ -1333,9 +1340,6 @@ interface WebClientHandler {
   ActivateTabWithUrl(url.mojom.Url exact_url, ActivateTabOptions? options)
       => (TabData? tab_data);
 
-  // Creates a new popup window.
-  OpenLinkInPopup(url.mojom.Url url, int32 popup_width, int32 popup_height);
-
   // Opens the glic settings page.
   OpenGlicSettingsPage(OpenSettingsOptions options);
 
@@ -1824,6 +1828,9 @@ struct PanelOpeningData {
   // user was or wasn't in a specific FRE state.
   // @glic_optional
   FreOverride fre_override = kUnspecified;
+
+  // @deprecated Use `conversationInfo` instead.
+  // @glic_ts_field conversationId?: string;
 };
 
 // @generate glic_api
@@ -1878,6 +1885,8 @@ struct CaptureRegionPayload {
   bool capture_region_handoff;
 };
 
+// @generate glic_api
+// Union representing source-specific payloads.
 union InvocationPayload {
   UniversalCartPayload universal_cart;
 
@@ -2110,6 +2119,7 @@ struct AdditionalContext {
   // @glic_type string
   int32? tab_id;
   // Origin of the frame where the data came from (if it came from a frame).
+  // @glic_type LegacyOrigin
   url.mojom.Origin? origin;
   // url of the frame where the data came from (if it came from a frame).
   url.mojom.Url? frameUrl;
@@ -2397,6 +2407,7 @@ struct WebPageData {
 // Text information about a web document.
 struct DocumentData {
   // Origin of the document.
+  // @glic_type LegacyOrigin
   url.mojom.Origin origin;
   // The innerText of the document at its current state.
   // Currently includes embedded same-origin iframes.
@@ -2411,6 +2422,7 @@ struct DocumentData {
 // Information about a PDF document.
 struct PdfDocumentData {
   // Origin of the PDF document. This may not match the origin of the tab.
+  // @glic_type LegacyOrigin
   url.mojom.Origin origin;
   // Raw PDF bytes.
   // @glic_type ReadableStream<Uint8Array>
@@ -2487,6 +2499,16 @@ struct TabData {
   bool? is_window_active;
   // Lightweight page features detected on the page.
   array<LightweightPageFeature>? lightweight_page_features;
+
+  // Returns the favicon for the tab, encoded as a PNG image. An image is
+  // returned only if the page is loaded enough for it to be available and the
+  // page specifies a favicon.
+  //
+  // @deprecated Use `getTabFaviconById` instead. This does not work on
+  //     Android.
+  // Favicons may be omitted if the client capability
+  // `IGNORES_TAB_DATA_FAVICONS` is present on this instance.
+  // @glic_ts_field favicon?(): Promise<Blob|undefined>;
 };
 
 // Data about the focused tab state.

@@ -4,6 +4,7 @@
 
 #include "components/variations/processed_study.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <set>
 #include <string>
@@ -163,7 +164,9 @@ bool ValidateAndComputeTotalProbability(
         DVLOG(1) << study.name() << " with sticky activation has experiment ("
                  << experiment.name() << ") with an experiment ID.";
         return false;
-      } else if (study.activation_type() == Study::ACTIVATE_ON_QUERY) {
+      } else if (study.activation_type() == Study::ACTIVATE_ON_QUERY ||
+                 study.activation_type() ==
+                     Study::ACTIVATE_ON_QUERY_RUNTIME_INHERIT) {
         LogInvalidReason(
             InvalidStudyReason::kExperimentIdInActivateOnQueryStudy);
         DVLOG(1) << study.name() << " with query activation has experiment ("
@@ -276,10 +279,10 @@ bool ValidateStudyAndComputeTotalProbability(
 
   for (const auto& experiment : study.experiment()) {
     const auto& flag = experiment.forcing_flag();
-    // Forcing flags are passed to CommandLine::HasSwitch. It should be safe to
-    // pass invalid flags to that, but we do validation to prevent triggering
-    // the DCHECK there.
-    if (base::ToLowerASCII(flag) != flag) {
+    // Forcing flags are passed to `CommandLine::HasSwitch()`, so validate them
+    // here to avoid triggering the CHECK there.
+    if (!base::IsStringASCII(flag) ||
+        std::ranges::any_of(flag, &base::IsAsciiUpper<char>)) {
       LogInvalidReason(InvalidStudyReason::kInvalidForcingFlag);
       DVLOG(1) << study.name() << " has an invalid forcing flag " << flag;
       return false;

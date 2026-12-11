@@ -136,7 +136,7 @@ enum AppMenuAction {
   MENU_ACTION_SHOW_SYNC_PASSPHRASE_DIALOG = 114,
   MENU_ACTION_SHOW_MANAGEMENT_PAGE = 115,
   MENU_ACTION_REPORT_UNSAFE_SITE = 116,
-  MENU_ACTION_SHARING_HUB_SCREENSHOT = 117,
+  // Obsolete: MENU_ACTION_SHARING_HUB_SCREENSHOT = 117,
   MENU_ACTION_TAKE_SCREENSHOT = 118,
   MENU_ACTION_TAB_SEARCH = 119,
   MENU_ACTION_TOGGLE_VERTICAL_TABS = 120,
@@ -261,6 +261,7 @@ class AppMenuModel : public ui::SimpleMenuModel,
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kContextualTasksSubmenuItem);
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kFindAndEditMenuItem);
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kCutMenuItem);
+  DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kCopyMenuItem);
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kPasteMenuItem);
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kSaveAndShareMenuItem);
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kCastTitleItem);
@@ -280,7 +281,6 @@ class AppMenuModel : public ui::SimpleMenuModel,
   static constexpr int kRecentTabsMenuPlaceholder = IDC_RECENT_TABS_MENU;
   static constexpr int kOtherDeviceTabsMenuPlaceholder =
       IDC_OTHER_DEVICE_TABS_MENU;
-  static constexpr int kSharingHubMenuPlaceholder = IDC_SHARING_HUB_MENU;
   static constexpr int kProfileMenuPlaceholder = IDC_PROFILE_MENU_IN_APP_MENU;
   static constexpr int kReadingListMenuPlaceholder = IDC_READING_LIST_MENU;
   static constexpr int kExtensionsSubmenuPlaceholder = IDC_EXTENSIONS_SUBMENU;

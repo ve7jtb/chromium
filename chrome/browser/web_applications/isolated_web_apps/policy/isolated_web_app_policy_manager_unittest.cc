@@ -5,6 +5,7 @@
 #include "chrome/browser/web_applications/isolated_web_apps/policy/isolated_web_app_policy_manager.h"
 
 #include <memory>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -241,7 +242,7 @@ class IsolatedWebAppPolicyManagerTestBase : public IsolatedWebAppTest {
   }
 
   void SetUp() override {
-    IwaKeyDistributionInfoProvider::GetInstanceForTesting()
+    test::GetKeyDistributionInfoProviderForTesting()
         .SkipManagedAllowlistChecksForTesting(true);
 
     IsolatedWebAppTest::SetUp();
@@ -263,7 +264,7 @@ class IsolatedWebAppPolicyManagerTestBase : public IsolatedWebAppTest {
   }
 
   void TearDown() override {
-    IwaKeyDistributionInfoProvider::GetInstanceForTesting()
+    test::GetKeyDistributionInfoProviderForTesting()
         .SkipManagedAllowlistChecksForTesting(false);
     IsolatedWebAppTest::TearDown();
   }
@@ -566,7 +567,7 @@ class IsolatedWebAppManagedAllowlistTest
 
   void SetUp() override {
     IsolatedWebAppPolicyManagerTestBase::SetUp();
-    IwaKeyDistributionInfoProvider::GetInstanceForTesting()
+    test::GetKeyDistributionInfoProviderForTesting()
         .SkipManagedAllowlistChecksForTesting(false);
   }
 };
@@ -589,7 +590,8 @@ TEST_F(IsolatedWebAppManagedAllowlistTest, AllowedAppInstalled) {
   EXPECT_OK(test::KeyDistributionComponentBuilder(base::Version("1.0.1"))
                 .AddToManagedAllowlist(web_bundle_id_1())
                 .Build()
-                .UploadFromComponentFolder());
+                .UploadFromComponentFolder(
+                    test::GetKeyDistributionInfoProviderForTesting()));
 
   test::AddForceInstalledIwaToPolicy(
       profile()->GetPrefs(),
@@ -627,9 +629,10 @@ TEST_F(IsolatedWebAppManagedAllowlistTest, NotAllowedAppInstallationRefused) {
   EXPECT_OK(test::KeyDistributionComponentBuilder(base::Version("1.0.1"))
                 .WithManagedAllowlist({})  // For clarity only
                 .Build()
-                .UploadFromComponentFolder());
+                .UploadFromComponentFolder(
+                    test::GetKeyDistributionInfoProviderForTesting()));
 
-  EXPECT_FALSE(IwaKeyDistributionInfoProvider::GetInstanceForTesting()
+  EXPECT_FALSE(test::GetKeyDistributionInfoProviderForTesting()
                    .IsManagedInstallPermitted(web_bundle_id_1().id()));
 
   test::AddForceInstalledIwaToPolicy(
@@ -1079,11 +1082,8 @@ TEST_F(IsolatedWebAppRetryTest, RetryTimeStepsCorrect) {
         IwaTestServerConfigurator::CreateForceInstallPolicyEntry(
             web_bundle_id));
 
-    for (size_t i = 0; i < desired_retry_time_steps_in_seconds.size() - 1;
-         ++i) {
-      const int& current_time_step = desired_retry_time_steps_in_seconds[i];
-      const int& next_time_step = desired_retry_time_steps_in_seconds[i + 1];
-
+    for (auto [current_time_step, next_time_step] :
+         std::views::pairwise(desired_retry_time_steps_in_seconds)) {
       // Another (failed) attempt to install the isolated web app
       task_environment().FastForwardBy(base::TimeDelta(base::Seconds(1)));
 
@@ -1269,7 +1269,7 @@ class IsolatedWebAppPolicyManagerOnDemandUpdateDownloadedTest
  protected:
   void SetUp() override {
     IsolatedWebAppTest::SetUp();
-    auto& kd_provider = IwaKeyDistributionInfoProvider::GetInstanceForTesting();
+    auto& kd_provider = test::GetKeyDistributionInfoProviderForTesting();
     kd_provider.SkipManagedAllowlistChecksForTesting(true);
     base::test::TestFuture<base::expected<void, IwaComponentUpdateError>>
         component_updated_future;
@@ -1280,11 +1280,6 @@ class IsolatedWebAppPolicyManagerOnDemandUpdateDownloadedTest
                                               /*component_data=*/{},
                                               IsIwaComponentPreloaded());
     ASSERT_THAT(component_updated_future.Take(), base::test::HasValue());
-  }
-
-  void TearDown() override {
-    IsolatedWebAppTest::TearDown();
-    IwaKeyDistributionInfoProvider::DestroyInstanceForTesting();
   }
 
   IsolatedWebAppUrlInfo url_info() const {

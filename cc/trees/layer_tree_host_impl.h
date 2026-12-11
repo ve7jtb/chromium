@@ -21,7 +21,6 @@
 #include "base/containers/lru_cache.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
-#include "base/memory/raw_ptr_exclusion.h"
 #include "base/memory/shared_memory_mapping.h"
 #include "base/rand_util.h"
 #include "base/task/sequenced_task_runner.h"
@@ -59,6 +58,7 @@
 #include "cc/trees/layer_tree_host.h"
 #include "cc/trees/layer_tree_mutator.h"
 #include "cc/trees/layer_tree_settings.h"
+#include "cc/trees/low_latency_decider.h"
 #include "cc/trees/managed_memory_policy.h"
 #include "cc/trees/mutator_host_delegate.h"
 #include "cc/trees/presentation_time_callback_buffer.h"
@@ -470,8 +470,10 @@ class CC_EXPORT LayerTreeHostImpl : public TileManagerClient,
 
   size_t SourceAnimationFrameNumberForTesting() const;
 
-  void RegisterScrollbarAnimationController(ElementId scroll_element_id,
-                                            float initial_opacity);
+  void RegisterScrollbarAnimationController(
+      ElementId scroll_element_id,
+      float initial_opacity,
+      LayerTreeSettings::ScrollbarAnimator animator);
   void DidRegisterScrollbarLayer(ElementId scroll_element_id,
                                  ScrollbarOrientation orientation);
   void DidUnregisterScrollbarLayer(ElementId scroll_element_id,
@@ -533,6 +535,7 @@ class CC_EXPORT LayerTreeHostImpl : public TileManagerClient,
   void SetExternalTilePriorityConstraints(
       const gfx::Rect& viewport_rect,
       const gfx::Transform& transform) override;
+  void SetTopControlsVisibleHeight(int height) override;
   std::optional<viz::HitTestRegionList> BuildHitTestData() override;
   void DidLoseLayerTreeFrameSink() override;
   void DidReceiveCompositorFrameAck() override;
@@ -681,6 +684,13 @@ class CC_EXPORT LayerTreeHostImpl : public TileManagerClient,
   // See comment in equivalent InputHandler method for what this means.
   ActivelyScrollingType GetActivelyScrollingType() const;
   bool IsHandlingInteraction() const;
+  void SetLowLatencyDeadlineState(
+      scoped_refptr<LowLatencyDeadlineState> deadline_state);
+  std::optional<base::TimeTicks> UpdateAndQueryLowLatencyUntil();
+  bool UpdateAndQueryPrefersLowLatency();
+  LowLatencyDecider& low_latency_decider_for_testing() {
+    return low_latency_decider_;
+  }
   bool IsCurrentScrollMainRepainted() const;
   void SetExternalPinchGestureActive(bool active);
   void set_force_smooth_wheel_scrolling_for_testing(bool enabled) {
@@ -983,6 +993,9 @@ class CC_EXPORT LayerTreeHostImpl : public TileManagerClient,
   bool AnimatePageScale(base::TimeTicks monotonic_time);
   bool AnimateScrollbars(base::TimeTicks monotonic_time);
   bool AnimateBrowserControls(base::TimeTicks monotonic_time);
+  // Scrolls the viewport by `scroll_delta` so that the page stays where it is
+  // on screen while the top controls move. Returns true if it scrolled.
+  bool CounterScrollForBrowserControls(const gfx::Vector2dF& scroll_delta);
 
   void UpdateTileManagerMemoryPolicy(const ManagedMemoryPolicy& policy);
 
@@ -1397,6 +1410,8 @@ class CC_EXPORT LayerTreeHostImpl : public TileManagerClient,
   // InputDelegate, which normally provides this information, is not present
   // in the Viz process.
   bool is_handling_interaction_from_client_ = false;
+
+  LowLatencyDecider low_latency_decider_;
 
   // Only used in TreesInViz mode. Stores tracked element rects passed from the
   // client so that they can be added to generated frame metadata in Viz.

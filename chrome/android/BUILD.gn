@@ -336,7 +336,6 @@ if (_is_default_toolchain) {
       "//chrome/browser/android/browserservices/verification:java",
       "//chrome/browser/android/content:java",
       "//chrome/browser/android/cookies:java",
-      "//chrome/browser/android/crypto:java",
       "//chrome/browser/android/customtabs:java",
       "//chrome/browser/android/customtabs/branding:java",
       "//chrome/browser/android/extensions:java",
@@ -345,6 +344,7 @@ if (_is_default_toolchain) {
       "//chrome/browser/android/messages:java",
       "//chrome/browser/android/metrics:java",
       "//chrome/browser/android/screenshot_protection:java",
+      "//chrome/browser/android/session_crypto:java",
       "//chrome/browser/autofill/android:java",
       "//chrome/browser/auxiliary_search:java",
       "//chrome/browser/auxiliary_search:module_java",
@@ -454,6 +454,7 @@ if (_is_default_toolchain) {
       "//chrome/browser/notifications/chime/android:java",
       "//chrome/browser/ntp_customization:java",
       "//chrome/browser/ntp_customization:public_java",
+      "//chrome/browser/offscreen_rendering/android:java",
       "//chrome/browser/omaha/android:java",
       "//chrome/browser/omaha/android:ui_java",
       "//chrome/browser/open_in_app/android:java",
@@ -1009,6 +1010,7 @@ if (_is_default_toolchain) {
       "//chrome/browser/finds/android:java",
       "//chrome/browser/hub/internal:java",
       "//chrome/browser/mandatory_reauth/android/internal:java",
+      "//chrome/browser/offscreen_rendering/android:java",
       "//chrome/browser/partnerbookmarks:java",
       "//chrome/browser/password_edit_dialog/android:java",
       "//chrome/browser/password_manager/android/add_username_dialog:java",
@@ -1233,6 +1235,7 @@ if (_is_default_toolchain) {
       "//chrome/browser/mandatory_reauth/android/internal:junit",
       "//chrome/browser/notifications:junit_tests",
       "//chrome/browser/ntp_customization:junit",
+      "//chrome/browser/offscreen_rendering/android:junit",
       "//chrome/browser/omaha/android:junit",
       "//chrome/browser/open_in_app/android:junit",
       "//chrome/browser/optimization_guide/android:junit",
@@ -1248,8 +1251,10 @@ if (_is_default_toolchain) {
       "//chrome/browser/profiles/android:junit",
       "//chrome/browser/quick_delete:junit",
       "//chrome/browser/readaloud/android:junit",
+      "//chrome/browser/reader_mode/android:junit",
       "//chrome/browser/recent_tabs:junit",
       "//chrome/browser/recent_tabs/internal:junit",
+      "//chrome/browser/renderer_host/android:junit",
       "//chrome/browser/safe_browsing/android:junit",
       "//chrome/browser/safety_check/android:junit",
       "//chrome/browser/safety_hub/android:junit",
@@ -1403,6 +1408,7 @@ if (_is_default_toolchain) {
       "//base:base_java",
       "//base:base_java_test_support",
       "//chrome/android:chrome_java",
+      "//chrome/browser/android/intents:java",
       "//chrome/browser/download/android:file_provider_java",
       "//chrome/browser/profiles/android:java",
       "//components/download/public/common:public_java",
@@ -1434,7 +1440,6 @@ if (_is_default_toolchain) {
       "javatests/src/org/chromium/chrome/browser/FederatedIdentityTestUtils.java",
       "javatests/src/org/chromium/chrome/browser/customtabs/CustomTabActivityTestRule.java",
       "javatests/src/org/chromium/chrome/browser/customtabs/CustomTabsTestUtils.java",
-      "javatests/src/org/chromium/chrome/browser/modaldialog/ChromeModalDialogTestUtils.java",
       "javatests/src/org/chromium/chrome/browser/tab/TabWebContentsDestroyerCleanupHook.java",
       "javatests/src/org/chromium/chrome/browser/webapps/TestFetchStorageCallback.java",
       "javatests/src/org/chromium/chrome/browser/webapps/WebappActivityTestRule.java",
@@ -1534,6 +1539,7 @@ if (_is_default_toolchain) {
       "javatests:chrome_test_java_org.chromium.chrome.browser.incognito",
       "javatests:chrome_test_java_org.chromium.chrome.browser.media",
       "javatests:chrome_test_java_org.chromium.chrome.browser.metrics",
+      "javatests:chrome_test_java_org.chromium.chrome.browser.multidisplay",
       "javatests:chrome_test_java_org.chromium.chrome.browser.native_page",
       "javatests:chrome_test_java_org.chromium.chrome.browser.notifications",
       "javatests:chrome_test_java_org.chromium.chrome.browser.ntp",
@@ -1548,7 +1554,6 @@ if (_is_default_toolchain) {
       "javatests:chrome_test_java_org.chromium.chrome.browser.privacy",
       "javatests:chrome_test_java_org.chromium.chrome.browser.profiles",
       "javatests:chrome_test_java_org.chromium.chrome.browser.provider",
-      "javatests:chrome_test_java_org.chromium.chrome.browser.reader_mode",
       "javatests:chrome_test_java_org.chromium.chrome.browser.search_engines",
       "javatests:chrome_test_java_org.chromium.chrome.browser.settings",
       "javatests:chrome_test_java_org.chromium.chrome.browser.share",
@@ -1590,6 +1595,7 @@ if (_is_default_toolchain) {
       "//chrome/browser/prefetch/android:javatests",
       "//chrome/browser/privacy_guide/android:javatests",
       "//chrome/browser/quick_delete:javatests",
+      "//chrome/browser/reader_mode/android:javatests",
       "//chrome/browser/renderer_host/android:javatests",
       "//chrome/browser/safe_browsing/android:javatests",
       "//chrome/browser/safety_check/android:javatests",
@@ -1818,7 +1824,11 @@ if (_is_default_toolchain) {
           "javatests/src/org/chromium/chrome/browser/vr/util/ArTestRuleUtils.java",
         ]
 
-        deps = [ "//chrome/android:chrome_test_xr_java" ]
+        deps = [
+          "//base/test:public_transit_java",
+          "//chrome/android:chrome_test_xr_java",
+          "//chrome/test/android:chrome_java_transit",
+        ]
         deps += chrome_test_xr_java_deps
 
         data = [
@@ -2372,10 +2382,8 @@ if (_is_default_toolchain) {
     ]
 
     if (enable_chrome_android_internal) {
-      data_deps += [
-        "//clank/build/bot/filters:chrome_public_unit_test_apk_filters",
-        "//internal/testing/filters:chrome_public_unit_test_apk_filters",
-      ]
+      data_deps +=
+          [ "//internal/testing/filters:chrome_public_unit_test_apk_filters" ]
     }
 
     # Required by //build/config/android/test/resource_overlay:javatests
@@ -2452,10 +2460,8 @@ if (_is_default_toolchain) {
     ]
 
     if (enable_chrome_android_internal) {
-      data_deps += [
-        "//clank/build/bot/filters:chrome_public_test_apk_filters",
-        "//internal/testing/filters:chrome_public_test_apk_filters",
-      ]
+      data_deps +=
+          [ "//internal/testing/filters:chrome_public_test_apk_filters" ]
     }
 
     additional_apks = [

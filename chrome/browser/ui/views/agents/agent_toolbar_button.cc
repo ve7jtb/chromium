@@ -7,6 +7,7 @@
 #include "base/functional/bind.h"
 #include "chrome/browser/agents/agent.h"
 #include "chrome/browser/agents/agent_window_controller.h"
+#include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/views/agents/agent_toolbar_buttons_container.h"
 #include "skia/ext/image_operations.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
@@ -25,6 +26,7 @@ AgentToolbarButton::AgentToolbarButton(BrowserWindowInterface* browser,
                                         base::Unretained(this))),
       browser_(browser),
       extension_id_(agent.extension_id),
+      title_(agent.title),
       icon_(agent.icon),
       container_(container) {
   SetTooltipText(agent.title);
@@ -37,6 +39,34 @@ AgentToolbarButton::AgentToolbarButton(BrowserWindowInterface* browser,
 }
 
 AgentToolbarButton::~AgentToolbarButton() = default;
+
+void AgentToolbarButton::UpdateFromAgent(const Agent& agent) {
+  CHECK_EQ(extension_id_, agent.extension_id);
+  if (agent.title != title_) {
+    title_ = agent.title;
+    SetTooltipText(title_);
+    GetViewAccessibility().SetName(title_);
+  }
+  // Rasterizing and resizing the icon isn't free, so skip it if the icon
+  // didn't change.
+  if (agent.icon != icon_) {
+    icon_ = agent.icon;
+    UpdateIcon();
+  }
+}
+
+void AgentToolbarButton::SetSidePanelActive(bool is_active) {
+  if (is_active == side_panel_anchor_highlight_.has_value()) {
+    return;
+  }
+  if (is_active) {
+    side_panel_anchor_highlight_ = AddAnchorHighlight();
+    GetViewAccessibility().SetIsExpanded();
+  } else {
+    side_panel_anchor_highlight_.reset();
+    GetViewAccessibility().RemoveExpandCollapseState();
+  }
+}
 
 void AgentToolbarButton::UpdateIcon() {
   if (!GetColorProvider()) {
@@ -70,8 +100,6 @@ void AgentToolbarButton::OnMouseEntered(const ui::MouseEvent& event) {
   if (!GetWidget() || !GetWidget()->IsActive()) {
     return;
   }
-  // TODO(erikchen): Close the flyout when the mouse leaves both the button and
-  // the flyout.
   show_flyout_timer_.Start(FROM_HERE, kHoverDelay, this,
                            &AgentToolbarButton::ShowFlyout);
 }
@@ -88,6 +116,13 @@ void AgentToolbarButton::CancelPendingFlyout() {
 void AgentToolbarButton::ButtonPressed() {
   show_flyout_timer_.Stop();
   container_->CloseFlyout();
+  container_->MarkConversationsSeen(extension_id_);
+  if (is_side_panel_active()) {
+    if (SidePanelUI* side_panel_ui = SidePanelUI::From(browser_)) {
+      side_panel_ui->Close();
+      return;
+    }
+  }
   if (AgentWindowController* controller =
           AgentWindowController::From(browser_)) {
     controller->OpenAgentWebsite(extension_id_);

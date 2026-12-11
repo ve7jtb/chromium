@@ -5,8 +5,10 @@
 #include "content/browser/web_contents/file_chooser_impl.h"
 
 #include <algorithm>
+#include <utility>
 
 #include "base/files/file_util.h"
+#include "base/functional/callback_helpers.h"
 #include "base/logging.h"
 #include "base/memory/ptr_util.h"
 #include "base/task/thread_pool.h"
@@ -159,7 +161,12 @@ FileChooserImpl::CreateForTesting(RenderFrameHostImpl* render_frame_host) {
 }
 
 FileChooserImpl::FileChooserImpl(RenderFrameHostImpl* render_frame_host)
-    : render_frame_host_id_(render_frame_host->GetGlobalId()) {}
+    : render_frame_host_id_(render_frame_host->GetGlobalId()) {
+  if (WebContentsImpl* web_contents =
+          WebContentsImpl::FromRenderFrameHostImpl(render_frame_host)) {
+    web_contents_ = web_contents->GetWeakPtr();
+  }
+}
 
 FileChooserImpl::~FileChooserImpl() = default;
 
@@ -179,7 +186,9 @@ void FileChooserImpl::OpenFileChooser(blink::mojom::FileChooserParamsPtr params,
     return;
   }
 #endif
+  is_intercepted_by_devtools_ = false;
   callback_ = std::move(callback);
+  is_directory_enumeration_ = false;
   auto listener = base::MakeRefCounted<FileSelectListenerImpl>(this);
   listener_impl_ = listener.get();
   // Do not allow messages with absolute paths in them as this can permit a
@@ -244,7 +253,9 @@ void FileChooserImpl::EnumerateChosenDirectory(
     std::move(callback).Run(nullptr);
     return;
   }
+  is_intercepted_by_devtools_ = false;
   callback_ = std::move(callback);
+  is_directory_enumeration_ = true;
   auto listener =
       base::MakeRefCounted<FileSelectListenerImpl>(this, std::move(shared_dir));
   listener_impl_ = listener.get();
@@ -264,20 +275,44 @@ void FileChooserImpl::FileSelected(
     return;
   }
 
-  listener_impl_ = nullptr;
-  if (!render_frame_host()) {
-    std::move(callback_).Run(nullptr);
+  cancel_devtools_interception_.ReplaceClosure(base::NullCallback());
+  RenderFrameHostImpl* rfh = render_frame_host();
+  if (!rfh || !rfh->IsActive()) {
+    FileSelectionCanceled();
     return;
   }
+
+  if (is_directory_enumeration_ || files.empty()) {
+    FinishFileSelection(base_dir, std::move(files));
+    return;
+  }
+
+  GetContentClient()->browser()->CheckFileChooserFilesAllowedByPolicy(
+      rfh, std::move(files), mode,
+      base::BindOnce(&FileChooserImpl::FinishFileSelection,
+                     weak_factory_.GetWeakPtr(), base_dir));
+}
+
+void FileChooserImpl::FinishFileSelection(
+    const base::FilePath& base_dir,
+    std::vector<blink::mojom::FileChooserFileInfoPtr> files) {
+  RenderFrameHostImpl* rfh = render_frame_host();
+  if (!rfh || !rfh->IsActive()) {
+    FileSelectionCanceled();
+    return;
+  }
+  listener_impl_ = nullptr;
+  cancel_devtools_interception_.ReplaceClosure(base::NullCallback());
+  ClearActiveInWebContents();
   storage::FileSystemContext* file_system_context = nullptr;
-  const ChildProcessId pid = render_frame_host()->GetProcess()->GetID();
+  const ChildProcessId pid = rfh->GetProcess()->GetID();
   auto* policy = ChildProcessSecurityPolicyImpl::GetInstance();
   // Grant the security access requested to the given files.
   for (const auto& file : files) {
     if (file->is_file_system()) {
       if (!file_system_context) {
         file_system_context =
-            render_frame_host()->GetStoragePartition()->GetFileSystemContext();
+            rfh->GetStoragePartition()->GetFileSystemContext();
       }
       policy->GrantReadFileSystem(
           pid, file_system_context
@@ -292,12 +327,29 @@ void FileChooserImpl::FileSelected(
 
 void FileChooserImpl::FileSelectionCanceled() {
   listener_impl_ = nullptr;
+  cancel_devtools_interception_.ReplaceClosure(base::NullCallback());
+  ClearActiveInWebContents();
   std::move(callback_).Run(nullptr);
+}
+
+void FileChooserImpl::SetCancelDevToolsInterception(base::OnceClosure cancel) {
+  is_intercepted_by_devtools_ = true;
+  if (!listener_impl_) {
+    return;
+  }
+  cancel_devtools_interception_.ReplaceClosure(std::move(cancel));
 }
 
 RenderFrameHostImpl* FileChooserImpl::render_frame_host() {
   RenderFrameHostImpl* rfh = RenderFrameHostImpl::FromID(render_frame_host_id_);
   return (rfh && rfh->IsRenderFrameLive()) ? rfh : nullptr;
+}
+
+void FileChooserImpl::ClearActiveInWebContents() {
+  if (web_contents_) {
+    static_cast<WebContentsImpl*>(web_contents_.get())
+        ->ClearActiveFileChooser(this);
+  }
 }
 
 }  // namespace content

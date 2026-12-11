@@ -28,6 +28,7 @@
 
 #include "base/check_op.h"
 #include "base/dcheck_is_on.h"
+#include "base/functional/function_ref.h"
 #include "base/types/pass_key.h"
 #include "net/cookies/site_for_cookies.h"
 #include "third_party/blink/public/common/fenced_frame/redacted_fenced_frame_config.h"
@@ -196,6 +197,14 @@ class CORE_EXPORT Page final : public GarbageCollected<Page>,
   void InitialStyleChanged();
   void UAStyleChanged();
   void UpdateAcceleratedCompositingSettings();
+
+  // Returns true if this Page is backed by a compositor (e.g., a composited
+  // WebView or popup), and false for non-composited auxiliary/test pages (e.g.,
+  // SVGImage, overlays, WebViewPlugin, print frames, default DummyPageHolder).
+  bool DoesComposite() const { return does_composite_; }
+  void SetDoesCompositeForTesting(bool does_composite) {
+    does_composite_ = does_composite;
+  }
 
   ViewportDescription GetViewportDescription() const;
 
@@ -569,6 +578,8 @@ class CORE_EXPORT Page final : public GarbageCollected<Page>,
   // SettingsDelegate overrides.
   void SettingsChanged(SettingsDelegate::ChangeType) override;
 
+  void ForEachActiveDocument(base::FunctionRef<void(Document&)>) const;
+
   void AcceptLanguagesChanged();
 
   // Connect the Page to the `opener_`'s related pages, if those exist.
@@ -651,6 +662,7 @@ class CORE_EXPORT Page final : public GarbageCollected<Page>,
   mojom::blink::PageLifecycleStatePtr lifecycle_state_;
 
   bool is_ordinary_;
+  bool does_composite_;
 
   bool is_cursor_visible_;
 

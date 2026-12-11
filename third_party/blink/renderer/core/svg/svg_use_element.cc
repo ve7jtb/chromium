@@ -219,22 +219,13 @@ void SVGUseElement::UpdateTargetReference() {
   const String& url_string = HrefString();
   // Resolve the URL using the originating document, which can be different if
   // this element was sourced from a resource document.
-  Document& document =
-      RuntimeEnabledFeatures::SvgUseNestedResourceDocumentsEnabled()
-          ? OriginatingTreeScope().GetDocument()
-          : GetDocument();
+  Document& document = OriginatingTreeScope().GetDocument();
   element_url_ = document.CompleteURL(url_string);
   element_url_is_local_ = url_string.starts_with('#');
   if (!IsStructurallyExternal() || !GetDocument().IsActive() ||
       !element_url_.IsValid()) {
     UpdateDocumentContent(nullptr);
     pending_event_.Cancel();
-    return;
-  }
-
-  if (!element_url_.HasFragmentIdentifier() &&
-      !RuntimeEnabledFeatures::
-          AllowSvgUseToReferenceExternalDocumentRootEnabled()) {
     return;
   }
 

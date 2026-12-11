@@ -44,7 +44,8 @@ class GlicSelectionWidgetDelegate : public views::BubbleDialogDelegate {
       ActionDelegate& action_delegate,
       const gfx::Rect& anchor_rect,
       const std::u16string& selected_text,
-      const GlicSelectionInlineCueFeatureParams& feature_params);
+      const GlicSelectionInlineCueFeatureParams& feature_params,
+      bool use_small_chip);
   ~GlicSelectionWidgetDelegate() override;
 
   void ShowWidget();
@@ -55,8 +56,6 @@ class GlicSelectionWidgetDelegate : public views::BubbleDialogDelegate {
 
   void UpdatePosition();
 
-  views::ClientView* CreateClientView(views::Widget* widget) override;
-
   gfx::Rect GetBubbleBounds() override;
 
   void OnBeforeBubbleWidgetInit(views::Widget::InitParams* params,
@@ -66,6 +65,7 @@ class GlicSelectionWidgetDelegate : public views::BubbleDialogDelegate {
   friend class GlicSelectionWidgetTest;
 
   const raw_ref<ActionDelegate> action_delegate_;
+  const bool use_small_chip_;
   gfx::Rect original_anchor_rect_;
   std::unique_ptr<views::Widget> widget_;
   base::WeakPtrFactory<GlicSelectionWidgetDelegate> weak_ptr_factory_{this};

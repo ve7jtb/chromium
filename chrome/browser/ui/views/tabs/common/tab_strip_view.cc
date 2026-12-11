@@ -10,9 +10,11 @@
 #include "base/check_deref.h"
 #include "base/check_op.h"
 #include "base/functional/bind.h"
+#include "base/location.h"
 #include "base/memory/raw_ptr.h"
 #include "base/metrics/histogram_macros.h"
 #include "base/scoped_multi_source_observation.h"
+#include "base/time/time.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -41,7 +43,6 @@
 #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_scroll_bar.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
-#include "components/tabs/public/tab_collection_types.h"
 #include "components/tabs/public/tab_group.h"
 #include "content/public/browser/navigation_controller.h"
 #include "ui/accessibility/ax_enums.mojom.h"
@@ -280,6 +281,11 @@ TabStripView::TabStripView(RootTabCollectionNode* collection_node)
         tab_scroll_button_container_->AddVisibleChangedCallback(
             base::BindRepeating(&TabStripView::OnScrollButtonsVisibilityChanged,
                                 base::Unretained(this))));
+    callback_subscriptions_.emplace_back(
+        tab_scroll_button_container_->RegisterOnMouseEnteredCallback(
+            base::BindRepeating(&TabStripView::HideHoverCard,
+                                base::Unretained(this),
+                                HoverCardUpdateType::kHover)));
     if (PrefService* prefs = GetPrefs()) {
       pref_change_registrar_.Init(prefs);
       pref_change_registrar_.Add(
@@ -311,6 +317,11 @@ TabStripView::~TabStripView() {
 void TabStripView::Layout(PassKey) {
   LayoutSuperclass<views::View>(this);
   UpdateScrollViewLayers();
+  if (tab_scroll_button_container_) {
+    // ScrollView layout can update the scroll range or clamp the offset without
+    // firing scroll callbacks.
+    tab_scroll_button_container_->UpdateButtonStates();
+  }
 }
 
 views::View::Views TabStripView::GetChildrenInZOrder() {
@@ -330,12 +341,23 @@ views::View::Views TabStripView::GetChildrenInZOrder() {
 void TabStripView::AddedToWidget() {
   views::Widget* const widget = GetWidget();
   widget_observation_.Observe(widget);
+  if (tab_scroll_button_container_) {
+    if (views::FocusManager* focus_manager = GetFocusManager()) {
+      focus_manager->AddFocusChangeListener(this);
+    }
+  }
   if (widget->IsVisible()) {
     is_first_window_presentation_ = false;
   }
 }
 
 void TabStripView::RemovedFromWidget() {
+  scroll_hover_refresh_timer_.Stop();
+  if (tab_scroll_button_container_) {
+    if (views::FocusManager* focus_manager = GetFocusManager()) {
+      focus_manager->RemoveFocusChangeListener(this);
+    }
+  }
   widget_observation_.Reset();
 }
 
@@ -345,11 +367,8 @@ void TabStripView::OnMouseEntered(const ui::MouseEvent& event) {
 }
 
 void TabStripView::OnMouseExited(const ui::MouseEvent& event) {
-  if (TabHoverCardController* hover_card_controller =
-          collection_node_->GetController()->GetHoverCardController()) {
-    hover_card_controller->UpdateHoverCard(nullptr,
-                                           HoverCardUpdateType::kHover);
-  }
+  scroll_hover_refresh_timer_.Stop();
+  HideHoverCard(HoverCardUpdateType::kHover);
 }
 
 void TabStripView::OnBoundsChanged(const gfx::Rect& previous_bounds) {
@@ -380,12 +399,7 @@ void TabStripView::OnWidgetActivationChanged(views::Widget* widget,
     }
   }
 
-  if (TabHoverCardController* hover_card_controller =
-          collection_node_->GetController()->GetHoverCardController();
-      hover_card_controller) {
-    hover_card_controller->UpdateHoverCard(nullptr,
-                                           HoverCardUpdateType::kEvent);
-  }
+  HideHoverCard(HoverCardUpdateType::kEvent);
 }
 
 void TabStripView::OnWidgetVisibilityChanged(views::Widget* widget,
@@ -401,6 +415,14 @@ void TabStripView::OnWidgetBoundsChanged(views::Widget* widget,
                                          const gfx::Rect& new_bounds) {
   SynthesizeMouseMoveWithoutHoverCardUpdate(widget,
                                             collection_node_->GetController());
+}
+
+void TabStripView::OnDidChangeFocus(views::View* focused_before,
+                                    views::View* focused_now) {
+  if (focused_now && tab_scroll_button_container_ &&
+      tab_scroll_button_container_->Contains(focused_now)) {
+    HideHoverCard(HoverCardUpdateType::kFocus);
+  }
 }
 
 void TabStripView::OnChildrenAdded(const tabs::TabCollectionNodes& handles) {
@@ -428,6 +450,11 @@ void TabStripView::OnChildrenAdded(const tabs::TabCollectionNodes& handles) {
 }
 
 void TabStripView::OnChildrenRemoved() {
+  if (collection_node_->GetController()
+          ->animation_coordinator()
+          .fast_removal_enabled()) {
+    return;
+  }
   UpdateSeparatorVisibility();
 }
 
@@ -445,10 +472,7 @@ void TabStripView::OnChildMoved(TabCollectionNode* moved_node) {
   bool is_active_tab = false;
   if (active_tab) {
     if (moved_node->type() == TabCollectionNode::Type::TAB) {
-      const tabs::TabInterface* tab =
-          std::get<tabs::ConstDanglingUntriagedTabInterface>(
-              moved_node->GetNodeData());
-      is_active_tab = (tab == active_tab);
+      is_active_tab = (moved_node->GetTabInterface() == active_tab);
     } else if (moved_node->type() == TabCollectionNode::Type::SPLIT) {
       is_active_tab = moved_node->Contains(active_tab->GetHandle());
     }
@@ -462,10 +486,7 @@ void TabStripView::OnChildMoved(TabCollectionNode* moved_node) {
   if (is_active_tab || has_focus) {
     switch (moved_node->type()) {
       case TabCollectionNode::Type::TAB: {
-        const tabs::TabInterface* tab =
-            std::get<tabs::ConstDanglingUntriagedTabInterface>(
-                moved_node->GetNodeData());
-        OnActiveTabChanged(tab);
+        OnActiveTabChanged(moved_node->GetTabInterface());
         break;
       }
       case TabCollectionNode::Type::SPLIT:
@@ -511,6 +532,17 @@ void TabStripView::OnActiveTabChanged(const tabs::TabInterface* active_tab) {
         collection_node_->GetNodeForHandle(active_tab->GetHandle());
     CHECK(activated_node);
     ScrollToFitViews(activated_node->view(), nullptr);
+  }
+}
+
+void TabStripView::OnTabDragEnded() {
+  ScrollToFitTabs(collection_node_->GetController()->GetActiveTab(), nullptr);
+  if (views::View* primary_view = target_views_tracker_->primary_view()) {
+    if (pinned_tabs_container_view_->Contains(primary_view)) {
+      pinned_tabs_scroll_view_->InvalidateLayout();
+    } else if (unpinned_tabs_container_view_->Contains(primary_view)) {
+      unpinned_tabs_scroll_view_->InvalidateLayout();
+    }
   }
 }
 
@@ -1020,7 +1052,9 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
   } else {
     // Request a final scroll to ensure the tracked views are moved beyond the
     // overflow gradient if necessary.
-    scroll_view->ScrollByOffset(scroll_offset);
+    if (!scroll_offset.IsOrigin()) {
+      scroll_view->ScrollByOffset(scroll_offset);
+    }
     EnableOverflowVisuals(scroll_view);
   }
 }
@@ -1077,26 +1111,28 @@ gfx::Rect TabStripView::GetBoundsInScrollViewContents(
   return bounds;
 }
 
-gfx::Rect TabStripView::GetOpaqueVisibleRectForScrollTarget(
-    views::ScrollView* scroll_view,
-    const gfx::Rect& target_bounds) const {
-  gfx::Rect opaque_visible_rect = scroll_view->GetOpaqueVisibleRect();
-  if (orientation_ == TabStripOrientation::kVertical) {
-    return opaque_visible_rect;
+const HorizontalTabStripOverflowIndicatorView* TabStripView::GetLeftIndicator(
+    const views::ScrollView* scroll_view) const {
+  return scroll_view == pinned_tabs_scroll_view_
+             ? pinned_left_overflow_indicator_.get()
+             : unpinned_left_overflow_indicator_.get();
+}
+
+const HorizontalTabStripOverflowIndicatorView* TabStripView::GetRightIndicator(
+    const views::ScrollView* scroll_view) const {
+  return scroll_view == pinned_tabs_scroll_view_
+             ? pinned_right_overflow_indicator_.get()
+             : unpinned_right_overflow_indicator_.get();
+}
+
+gfx::Insets TabStripView::GetHorizontalOverflowIndicatorInsets(
+    const views::ScrollView* scroll_view) const {
+  if (orientation_ != TabStripOrientation::kHorizontal || !scroll_view) {
+    return gfx::Insets();
   }
 
-  // `ScrollView::GetOpaqueVisibleRect()` only accounts for gradient masks
-  // (used by vertical tabs). For horizontal tabs, inset by the painted width
-  // of any visible custom overflow indicators (or indicators that will become
-  // visible after scrolling `target_bounds` into view) so scrolled-to-fit tabs
-  // clear both the indicator shadow and seam padding.
-  const gfx::Rect visible_rect = scroll_view->GetVisibleRect();
-  const auto* left_indicator = scroll_view == pinned_tabs_scroll_view_
-                                   ? pinned_left_overflow_indicator_.get()
-                                   : unpinned_left_overflow_indicator_.get();
-  const auto* right_indicator = scroll_view == pinned_tabs_scroll_view_
-                                    ? pinned_right_overflow_indicator_.get()
-                                    : unpinned_right_overflow_indicator_.get();
+  const auto* left_indicator = GetLeftIndicator(scroll_view);
+  const auto* right_indicator = GetRightIndicator(scroll_view);
   const bool has_pinned =
       pinned_tabs_scroll_view_ && pinned_tabs_scroll_view_->width() > 0;
   const bool has_unpinned =
@@ -1114,21 +1150,46 @@ gfx::Rect TabStripView::GetOpaqueVisibleRectForScrollTarget(
       (scroll_view == pinned_tabs_scroll_view_ && has_unpinned)
           ? TabStyle::Get()->GetTabOverlap() / 2
           : 0;
+  return gfx::Insets::TLBR(
+      0,
+      left_indicator
+          ? left_overlap +
+                HorizontalTabStripOverflowIndicatorView::kShadowThickness
+          : 0,
+      0,
+      right_indicator
+          ? right_overlap +
+                HorizontalTabStripOverflowIndicatorView::kShadowThickness
+          : 0);
+}
+
+gfx::Rect TabStripView::GetOpaqueVisibleRectForScrollTarget(
+    views::ScrollView* scroll_view,
+    const gfx::Rect& target_bounds) const {
+  gfx::Rect opaque_visible_rect = scroll_view->GetOpaqueVisibleRect();
+  if (orientation_ == TabStripOrientation::kVertical) {
+    return opaque_visible_rect;
+  }
+
+  // `ScrollView::GetOpaqueVisibleRect()` only accounts for gradient masks
+  // (used by vertical tabs). For horizontal tabs, inset by the painted width
+  // of any visible custom overflow indicators (or indicators that will become
+  // visible after scrolling `target_bounds` into view) so scrolled-to-fit tabs
+  // clear both the indicator shadow and seam padding.
+  const gfx::Rect visible_rect = scroll_view->GetVisibleRect();
+  const auto* left_indicator = GetLeftIndicator(scroll_view);
+  const auto* right_indicator = GetRightIndicator(scroll_view);
+  const gfx::Insets max_insets =
+      GetHorizontalOverflowIndicatorInsets(scroll_view);
   const int left_indicator_width =
       left_indicator
-          ? std::min(
-                left_overlap +
-                    HorizontalTabStripOverflowIndicatorView::kShadowThickness,
-                std::max(0, target_bounds.x()))
+          ? std::min(max_insets.left(), std::max(0, target_bounds.x()))
           : 0;
   const int right_indicator_width =
-      right_indicator
-          ? std::min(
-                right_overlap +
-                    HorizontalTabStripOverflowIndicatorView::kShadowThickness,
-                std::max(0, scroll_view->contents()->width() -
-                                target_bounds.right()))
-          : 0;
+      right_indicator ? std::min(max_insets.right(),
+                                 std::max(0, scroll_view->contents()->width() -
+                                                 target_bounds.right()))
+                      : 0;
   const bool will_show_left =
       left_indicator &&
       (left_indicator->GetVisible() ||
@@ -1197,6 +1258,15 @@ void TabStripView::UpdateScrollViewLayers() {
   UpdateScrollViewViewportClip(pinned_tabs_scroll_view_);
   UpdateScrollViewViewportClip(unpinned_tabs_scroll_view_);
 
+  if (pinned_tabs_scroll_view_) {
+    pinned_tabs_scroll_view_->SetPreferredViewportMargins(
+        GetHorizontalOverflowIndicatorInsets(pinned_tabs_scroll_view_));
+  }
+  if (unpinned_tabs_scroll_view_) {
+    unpinned_tabs_scroll_view_->SetPreferredViewportMargins(
+        GetHorizontalOverflowIndicatorInsets(unpinned_tabs_scroll_view_));
+  }
+
   const bool draw_pinned_above_unpinned = ShouldDrawPinnedAboveUnpinned();
   if (draw_pinned_above_unpinned != is_drawing_pinned_above_unpinned_) {
     is_drawing_pinned_above_unpinned_ = draw_pinned_above_unpinned;
@@ -1206,16 +1276,33 @@ void TabStripView::UpdateScrollViewLayers() {
 
 void TabStripView::OnContentsScrolled() {
   UpdateScrollViewLayers();
-  HideHoverCardOnScroll();
-  SynthesizeMouseMoveWithoutHoverCardUpdate(GetWidget(),
-                                            collection_node_->GetController());
+  HideHoverCard(HoverCardUpdateType::kAnimating);
+  ScheduleHoverStateRefreshAfterScroll();
 }
 
-void TabStripView::HideHoverCardOnScroll() {
+void TabStripView::ScheduleHoverStateRefreshAfterScroll() {
+  if (!IsMouseHovered()) {
+    scroll_hover_refresh_timer_.Stop();
+    return;
+  }
+  constexpr base::TimeDelta kScrollHoverRefreshDelay = base::Milliseconds(100);
+  scroll_hover_refresh_timer_.Start(
+      FROM_HERE, kScrollHoverRefreshDelay,
+      base::BindOnce(&TabStripView::RefreshHoverStateAfterScroll,
+                     base::Unretained(this)));
+}
+
+void TabStripView::RefreshHoverStateAfterScroll() {
+  if (IsMouseHovered()) {
+    SynthesizeMouseMoveWithoutHoverCardUpdate(
+        GetWidget(), collection_node_->GetController());
+  }
+}
+
+void TabStripView::HideHoverCard(HoverCardUpdateType update_type) {
   if (TabHoverCardController* hover_card_controller =
           collection_node_->GetController()->GetHoverCardController()) {
-    hover_card_controller->UpdateHoverCard(nullptr,
-                                           HoverCardUpdateType::kAnimating);
+    hover_card_controller->UpdateHoverCard(nullptr, update_type);
   }
 }
 

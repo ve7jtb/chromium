@@ -630,6 +630,15 @@ RenderWidgetTargetResult RenderWidgetHostInputEventRouter::FindViewAtLocation(
     return {root_view, /*should_query_view=*/false, *transformed_point};
   }
 
+  // An active unbounded surface renders above the root view (and may extend
+  // outside its owning iframe's Viz hit-test region), so check it before Viz
+  // hit-testing.
+  if (RenderWidgetHostViewInput* unbounded_target =
+          root_view->GetUnboundedSurfaceTargetAtPoint(point, transformed_point);
+      unbounded_target && IsViewInMap(unbounded_target)) {
+    return {unbounded_target, /*should_query_view=*/false, *transformed_point};
+  }
+
   viz::FrameSinkId frame_sink_id;
   bool query_renderer = false;
   viz::HitTestQuery* query =
@@ -679,6 +688,11 @@ void RenderWidgetHostInputEventRouter::RouteMouseEvent(
     const ui::LatencyInfo& latency) {
   if (!IsViewInMap(root_view)) {
     return;
+  }
+  if (!root_view->IsPointerLocked()) {
+    if (CursorManager* cursor_manager = root_view->GetCursorManager()) {
+      cursor_manager->UpdateCursorPositionForMouseEvent(*event);
+    }
   }
   event_targeter_->FindTargetAndDispatch(root_view, *event, latency);
 }
@@ -824,6 +838,11 @@ void RenderWidgetHostInputEventRouter::RouteMouseWheelEvent(
   if (!IsViewInMap(root_view)) {
     return;
   }
+  if (!root_view->IsPointerLocked()) {
+    if (CursorManager* cursor_manager = root_view->GetCursorManager()) {
+      cursor_manager->UpdateCursorPosition(event->PositionInWidget());
+    }
+  }
   event_targeter_->FindTargetAndDispatch(root_view, *event, latency);
 }
 
@@ -867,12 +886,18 @@ void RenderWidgetHostInputEventRouter::DispatchMouseWheelEvent(
       wheel_target_ = target;
     } else {
       if (wheel_target_) {
-        // If middle click autoscroll is in progress, browser routes all input
-        // events to single renderer. So if autoscroll is in progress, route
-        // mouse wheel events to the |target| instead of |wheel_target_|.
+        // Non-end mouse wheel events stop autoscroll before reaching
+        // `DispatchMouseWheelEvent()`. Only synthetic zero-delta wheel-end
+        // events (e.g. queued during an async hit test or flushed on autoscroll
+        // start) reach here while autoscroll is in progress, and they must
+        // still finish on `wheel_target_` instead of `target`.
+        const bool is_wheel_scroll_end =
+            RenderWidgetTargeter::IsWheelScrollEndEvent(mouse_wheel_event);
         DCHECK(!target || event_targeter_->is_auto_scroll_in_progress());
-        if (!event_targeter_->is_auto_scroll_in_progress())
+        if (!event_targeter_->is_auto_scroll_in_progress() ||
+            is_wheel_scroll_end) {
           target = wheel_target_;
+        }
       } else if ((mouse_wheel_event.phase ==
                       blink::WebMouseWheelEvent::kPhaseEnded ||
                   mouse_wheel_event.momentum_phase ==
@@ -1766,6 +1791,7 @@ void RenderWidgetHostInputEventRouter::DispatchTouchscreenGestureEvent(
     if (!pinch_zoom_target) {
       embedded_touchscreen_pinch_in_progress_ = false;
       embedded_touchscreen_pinch_needs_wrapping_scroll_sequence_ = false;
+      ScopedInputDispatchPin pin(root_view);
       root_view->GestureEventAck(
           gesture_event, blink::mojom::InputEventResultSource::kBrowser,
           blink::mojom::InputEventResultState::kNoConsumerExists);
@@ -1892,6 +1918,7 @@ void RenderWidgetHostInputEventRouter::DispatchTouchscreenGestureEvent(
   }
 
   if (!touchscreen_gesture_target_) {
+    ScopedInputDispatchPin pin(root_view);
     root_view->GestureEventAck(
         gesture_event, blink::mojom::InputEventResultSource::kBrowser,
         blink::mojom::InputEventResultState::kNoConsumerExists);
@@ -2013,6 +2040,7 @@ void RenderWidgetHostInputEventRouter::DispatchTouchpadGestureEvent(
       wheel_target_->ProcessGestureEvent(gesture_fling, latency);
       last_fling_start_target_ = wheel_target_;
     } else {
+      ScopedInputDispatchPin pin(root_view);
       root_view->GestureEventAck(
           touchpad_gesture_event,
           blink::mojom::InputEventResultSource::kBrowser,
@@ -2031,6 +2059,7 @@ void RenderWidgetHostInputEventRouter::DispatchTouchpadGestureEvent(
       ScopedInputDispatchPin pin(target);
       target->ProcessGestureEvent(touchpad_gesture_event, latency);
     } else {
+      ScopedInputDispatchPin pin(root_view);
       root_view->GestureEventAck(
           touchpad_gesture_event,
           blink::mojom::InputEventResultSource::kBrowser,
@@ -2047,6 +2076,7 @@ void RenderWidgetHostInputEventRouter::DispatchTouchpadGestureEvent(
   }
 
   if (!touchpad_gesture_target_) {
+    ScopedInputDispatchPin pin(root_view);
     root_view->GestureEventAck(
         touchpad_gesture_event, blink::mojom::InputEventResultSource::kBrowser,
         blink::mojom::InputEventResultState::kNoConsumerExists);
@@ -2307,8 +2337,9 @@ void RenderWidgetHostInputEventRouter::SetCursor(const ui::Cursor& cursor) {
   }
   if (auto* cursor_manager = last_mouse_move_root_view_->GetCursorManager()) {
     for (auto it : owner_map_) {
-      if (it.second)
-        cursor_manager->UpdateCursor(it.second.get(), cursor);
+      if (it.second) {
+        cursor_manager->UpdateBrowserCursor(it.second.get(), cursor);
+      }
     }
   }
 }
@@ -2394,6 +2425,15 @@ std::optional<gfx::PointF>
 RenderWidgetHostInputEventRouter::GetMiddleClickTargetLocation(
     RenderWidgetHostViewInput* view) const {
   return event_targeter_->GetMiddleClickTargetLocation(view);
+}
+
+void RenderWidgetHostInputEventRouter::StopAutoscroll() {
+  event_targeter_->StopAutoscroll();
+}
+
+void RenderWidgetHostInputEventRouter::StopAutoscrollForView(
+    RenderWidgetHostViewInput* view) {
+  event_targeter_->StopAutoscrollForView(view);
 }
 
 void RenderWidgetHostInputEventRouter::CancelAutoscroll(

@@ -4,6 +4,8 @@
 
 #include "chrome/browser/contextual_cueing/features.h"
 
+#include "base/time/time.h"
+
 namespace contextual_cueing {
 
 BASE_FEATURE(kContextualCueingV2, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -20,6 +22,11 @@ const base::FeatureParam<double> kEduClassifierThreshold(
 const base::FeatureParam<double> kShoppingClassifierThreshold(
     &kContextualCueingV2,
     "ContextualCueingV2ShoppingClassifierThreshold",
+    0.9);
+
+const base::FeatureParam<double> kTravelClassifierThreshold(
+    &kContextualCueingV2,
+    "ContextualCueingV2TravelClassifierThreshold",
     0.9);
 
 const base::FeatureParam<bool> kDiscardShoppingPdfs(
@@ -93,6 +100,11 @@ const base::FeatureParam<double> kDismissBackoffMultiplierBase(
     "ContextualCueingV2DismissBackoffMultiplierBase",
     2.0);
 
+const base::FeatureParam<base::TimeDelta> kMaxDismissBackoffTime(
+    &kContextualCueingV2,
+    "ContextualCueingV2MaxDismissBackoffTime",
+    base::Days(32));
+
 const base::FeatureParam<base::TimeDelta> kClickBackoffTime(
     &kContextualCueingV2,
     "ContextualCueingV2ClickBackoffTime",
@@ -129,6 +141,17 @@ const base::FeatureParam<int> kUcbMaxExploreImpressions(
     &kContextualCueingV2,
     "ContextualCueingV2MultiSourceUcbMaxExploreImpressions",
     50);
+
+BASE_FEATURE(kContextualCueingV2UcbControlArm,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+const base::FeatureParam<double> kUcbControlArmBaselineThreshold(
+    &kContextualCueingV2UcbControlArm,
+    "ContextualCueingV2UcbControlArmBaselineThreshold",
+    0.0);
+const base::FeatureParam<double> kUcbControlArmReexploreProbability(
+    &kContextualCueingV2UcbControlArm,
+    "ContextualCueingV2UcbControlArmReexploreProbability",
+    0.05);
 
 const base::FeatureParam<std::string> kHelpCenterArticleLink(
     &kContextualCueingV2,

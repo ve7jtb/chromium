@@ -187,8 +187,21 @@ public class ActorForegroundServiceControllerImpl implements ActorForegroundServ
     public void provisionBackgroundTabForTask(
             Profile profile, int taskId, Callback<@Nullable Tab> callback) {
         ThreadUtils.assertOnUiThread();
+        if (!ActorUtils.isBackgroundActuationEnabled()) {
+            callback.onResult(null);
+            return;
+        }
+        ensureBackgroundActuationManagerCreated();
         assert mBackgroundActuationManager != null;
         mBackgroundActuationManager.provisionBackgroundTabForTask(profile, taskId, callback);
+    }
+
+    @Override
+    public void discardBackgroundTabForTask(Profile profile, int taskId, Tab tab) {
+        ThreadUtils.assertOnUiThread();
+        if (mBackgroundActuationManager != null) {
+            mBackgroundActuationManager.discardBackgroundTabForTask(profile, taskId, tab);
+        }
     }
 
     @Override
@@ -203,10 +216,15 @@ public class ActorForegroundServiceControllerImpl implements ActorForegroundServ
             int taskId,
             @TabId int targetTabId,
             @Nullable String glicConversationId,
-            @ActorTaskState int taskState) {
+            @ActorTaskState int taskState,
+            @ActorRoutingSource int routingSource) {
+        assert routingSource != ActorRoutingSource.INVALID;
         Intent intent =
                 IntentHandler.createTrustedBringTabToFrontIntent(
-                        targetTabId, IntentHandler.BringToFrontSource.NOTIFICATION);
+                        targetTabId,
+                        routingSource == ActorRoutingSource.NOTIFICATION
+                                ? IntentHandler.BringToFrontSource.NOTIFICATION
+                                : IntentHandler.BringToFrontSource.INVALID);
         intent.putExtra(ActorNotificationFactory.EXTRA_SHOW_ACTOR_CONTROL, true);
         if (ChromeFeatureList.sActorNotificationIntentRouting.isEnabled()
                 && !TextUtils.isEmpty(glicConversationId)) {
@@ -214,6 +232,7 @@ public class ActorForegroundServiceControllerImpl implements ActorForegroundServ
         }
         intent.putExtra(NotificationConstants.EXTRA_ACTOR_TASK_ID, taskId);
         intent.putExtra(NotificationConstants.EXTRA_ACTOR_TASK_STATE, taskState);
+        intent.putExtra(NotificationConstants.EXTRA_ACTOR_ROUTING_SOURCE, routingSource);
         return intent;
     }
 

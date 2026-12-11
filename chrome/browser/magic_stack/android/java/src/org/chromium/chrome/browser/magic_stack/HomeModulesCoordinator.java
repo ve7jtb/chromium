@@ -24,11 +24,14 @@ import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.magic_stack.ModuleRegistry.OnViewCreatedCallback;
 import org.chromium.chrome.browser.ntp.NewTabPageUtils;
 import org.chromium.chrome.browser.ntp.NewTabPageUtils.PaddingStyle;
+import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.components.browser_ui.styles.SemanticColorUtils;
 import org.chromium.components.browser_ui.widget.displaystyle.DisplayStyleObserver;
 import org.chromium.components.browser_ui.widget.displaystyle.UiConfig;
+import org.chromium.components.prefs.PrefChangeRegistrar;
+import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.modelutil.MVCListAdapter.ModelList;
 import org.chromium.ui.modelutil.PropertyModel;
@@ -46,6 +49,7 @@ public class HomeModulesCoordinator implements ModuleDelegate, OnViewCreatedCall
     private HomeModulesMediator mMediator;
     private final HomeModulesRecyclerView mRecyclerView;
     private final ModuleRegistry mModuleRegistry;
+    private final PrefChangeRegistrar mPrefChangeRegistrar;
 
     private ModelList mModel;
     private HomeModulesContextMenuManager mHomeModulesContextMenuManager;
@@ -94,7 +98,7 @@ public class HomeModulesCoordinator implements ModuleDelegate, OnViewCreatedCall
 
                     @Override
                     public void allCardsConfigChanged(boolean isEnabled) {
-                        mRecyclerView.setVisibility(isEnabled ? View.VISIBLE : View.GONE);
+                        HomeModulesCoordinator.this.allCardsConfigChanged(isEnabled);
                     }
                 };
         mHomeModulesConfigManager.addListener(mHomeModulesStateListener);
@@ -137,6 +141,9 @@ public class HomeModulesCoordinator implements ModuleDelegate, OnViewCreatedCall
                         moduleRegistry,
                         mModuleDelegateHost,
                         mHomeModulesConfigManager);
+
+        mPrefChangeRegistrar = UserPrefs.get(profile).createPrefChangeRegistrar();
+        mPrefChangeRegistrar.addObserver(Pref.NTP_MODULES_VISIBLE, this::onCardsPolicyChanged);
     }
 
     // Creates an Adapter and attaches it to the recyclerview if it hasn't yet.
@@ -272,8 +279,17 @@ public class HomeModulesCoordinator implements ModuleDelegate, OnViewCreatedCall
         return callback;
     }
 
+    /** Reacts when all the home modules are turned on or off. */
+    private void allCardsConfigChanged(boolean isEnabled) {
+        if (areCardsManagedByPolicy()) return;
+
+        mRecyclerView.setVisibility(isEnabled ? View.VISIBLE : View.GONE);
+    }
+
     /** Reacts when the home modules' specific module type is disabled or enabled. */
     void onModuleConfigChanged(@ModuleType int moduleType, boolean isEnabled) {
+        if (areCardsManagedByPolicy()) return;
+
         // Updates the enabled module list.
         mMediator.onModuleConfigChanged(moduleType, isEnabled);
 
@@ -291,6 +307,25 @@ public class HomeModulesCoordinator implements ModuleDelegate, OnViewCreatedCall
                 }
             }
         }
+    }
+
+    // TODO(b/582312549): Remove this method once CrossDeviceSettingImporter supports the
+    // NTPCardsVisible policy.
+    /**
+     * Returns whether the NTPCardsVisible policy manages the cards, in which case the user's card
+     * prefs don't apply, e.g. when they're changed by Synced Set Up. When the policy is removed,
+     * the user's prefs apply once the NTP is recreated.
+     */
+    private boolean areCardsManagedByPolicy() {
+        return HomeModulesUtils.areCardsManagedByPolicy(UserPrefs.get(mProfile));
+    }
+
+    /** Hides the magic stack when the NTPCardsVisible policy disables the cards. */
+    @VisibleForTesting
+    void onCardsPolicyChanged() {
+        if (!HomeModulesUtils.areCardsDisabledByPolicy(UserPrefs.get(mProfile))) return;
+
+        mMediator.hide();
     }
 
     /** Asks all of the modules being shown to reload their data if necessary. */
@@ -437,6 +472,7 @@ public class HomeModulesCoordinator implements ModuleDelegate, OnViewCreatedCall
 
     @SuppressWarnings("NullAway") // Restrict non-@Nullable assumptions to before destroy().
     public void destroy() {
+        mPrefChangeRegistrar.destroy();
         hide();
         if (mUiConfig != null) {
             assumeNonNull(mDisplayStyleObserver);

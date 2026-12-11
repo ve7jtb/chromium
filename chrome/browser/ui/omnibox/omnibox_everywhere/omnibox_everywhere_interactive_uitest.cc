@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 #include "base/check_deref.h"
+#include "base/functional/callback_helpers.h"
 #include "base/strings/stringprintf.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/bind.h"
@@ -33,6 +34,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/chrome_pages.h"
+#include "chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_context_menu_controller.h"
 #include "chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_controller.h"
 #include "chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_prefs.h"
 #include "chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_ui_manager.h"
@@ -65,6 +67,7 @@
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "extensions/buildflags/buildflags.h"
+#include "mojo/public/cpp/bindings/remote.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "third_party/blink/public/mojom/page/draggable_region.mojom.h"
@@ -77,6 +80,8 @@
 #include "ui/display/screen.h"
 #include "ui/events/event_constants.h"
 #include "ui/events/keycodes/keyboard_codes.h"
+#include "ui/views/controls/menu/menu_config.h"
+#include "ui/views/controls/menu/menu_item_view.h"
 #include "ui/views/interaction/interactive_views_test.h"
 #include "ui/views/test/widget_activation_waiter.h"
 #include "ui/views/test/widget_test.h"
@@ -84,6 +89,7 @@
 #include "ui/views/widget/widget_delegate.h"
 #include "ui/views/window/dialog_client_view.h"
 #include "ui/views/window/dialog_delegate.h"
+#include "ui/webui/resources/cr_components/composebox/composebox.mojom.h"
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 #include "extensions/browser/view_type_utils.h"
@@ -138,6 +144,8 @@ class OmniboxEverywhereBrowserTest : public InteractiveBrowserTest {
     ASSERT_TRUE(temp_start_menu_dir_.CreateUniqueTempDir());
     start_menu_override_.emplace(base::DIR_START_MENU,
                                  temp_start_menu_dir_.GetPath());
+    taskbar_pins_override_.emplace(base::DIR_TASKBAR_PINS);
+    implicit_app_shortcuts_override_.emplace(base::DIR_IMPLICIT_APP_SHORTCUTS);
 #endif
     InteractiveBrowserTest::SetUp();
   }
@@ -346,6 +354,8 @@ class OmniboxEverywhereBrowserTest : public InteractiveBrowserTest {
 #if BUILDFLAG(IS_WIN)
   base::ScopedTempDir temp_start_menu_dir_;
   std::optional<base::ScopedPathOverride> start_menu_override_;
+  std::optional<base::ScopedPathOverride> taskbar_pins_override_;
+  std::optional<base::ScopedPathOverride> implicit_app_shortcuts_override_;
 #endif
 };
 
@@ -810,6 +820,46 @@ IN_PROC_BROWSER_TEST_F(OmniboxEverywhereBrowserTest, VoicePermissionState) {
   EXPECT_FALSE(ui_manager.widget()->IsVisible());
   ui_manager.Shutdown();
   EXPECT_FALSE(ui_manager.widget());
+}
+
+IN_PROC_BROWSER_TEST_F(OmniboxEverywhereBrowserTest,
+                       BindsProductionHandlersOnlyInPopup) {
+  GetController()->OnInvoke(InvocationSource::kGlobalHotkey,
+                            browser()->GetProfile());
+  content::WebContents* popup_contents = GetUIManager()->web_contents();
+  ASSERT_TRUE(popup_contents);
+  ASSERT_TRUE(content::WaitForLoadStop(popup_contents));
+  ASSERT_TRUE(popup_contents->GetWebUI());
+  auto* popup_ui =
+      popup_contents->GetWebUI()->GetController()->GetAs<OmniboxEverywhereUI>();
+  ASSERT_TRUE(popup_ui);
+  EXPECT_TRUE(base::test::RunUntil(
+      [&]() { return popup_ui->omnibox_handler() != nullptr; }));
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), GURL(chrome::kChromeUIOmniboxEverywhereURL)));
+  content::WebContents* tab_contents =
+      browser()->tab_strip_model()->GetActiveWebContents();
+  ASSERT_TRUE(tab_contents->GetWebUI());
+  auto* tab_ui =
+      tab_contents->GetWebUI()->GetController()->GetAs<OmniboxEverywhereUI>();
+  ASSERT_TRUE(tab_ui);
+
+  mojo::Remote<composebox::mojom::PageHandlerFactory> composebox_factory;
+  tab_ui->BindInterface(composebox_factory.BindNewPipeAndPassReceiver());
+  composebox_factory.FlushForTesting();
+  EXPECT_FALSE(composebox_factory.is_connected());
+
+  mojo::Remote<searchbox::mojom::PageHandlerFactory> searchbox_factory;
+  tab_ui->BindInterface(tab_contents->GetPrimaryMainFrame(),
+                        searchbox_factory.BindNewPipeAndPassReceiver());
+  searchbox_factory.FlushForTesting();
+  EXPECT_FALSE(searchbox_factory.is_connected());
+
+  mojo::Remote<omnibox_everywhere::mojom::PageHandlerFactory> page_factory;
+  tab_ui->BindInterface(page_factory.BindNewPipeAndPassReceiver());
+  page_factory.FlushForTesting();
+  EXPECT_FALSE(page_factory.is_connected());
 }
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -1688,6 +1738,142 @@ IN_PROC_BROWSER_TEST_F(OmniboxEverywhereEphemeralBrowserTest,
                   }),
                   // Dismiss the widget to cleanly release keep-alives.
                   InvokeViaHotkey(), CheckWidgetVisible(false));
+}
+
+IN_PROC_BROWSER_TEST_F(OmniboxEverywhereBrowserTest,
+                       OverflowMenuShowsCustomizeKeyboardShortcutAccelerator) {
+  PrefService* local_state = g_browser_process->local_state();
+  ASSERT_TRUE(local_state);
+  base::ScopedClosureRunner reset_prefs(base::BindOnce([]() {
+    if (g_browser_process && g_browser_process->local_state()) {
+      g_browser_process->local_state()->ClearPref(
+          prefs::kOmniboxEverywhereHotkey);
+      g_browser_process->local_state()->ClearPref(prefs::kHotkeyEnabled);
+    }
+  }));
+  local_state->ClearPref(prefs::kOmniboxEverywhereHotkey);
+  local_state->ClearPref(prefs::kHotkeyEnabled);
+
+  PrefService* profile_prefs = browser()->GetProfile()->GetPrefs();
+  profile_prefs->SetBoolean(prefs::kFreDismissed, true);
+  // Hide most visited tiles so opening the overflow menu does not trigger a
+  // popup auto-resize that cancels the open Views menu.
+  profile_prefs->SetInteger(
+      prefs::kOmniboxEverywhereShowShortcuts,
+      static_cast<int>(prefs::ShowShortcutsPrefValue::kDisabled));
+
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kOmniboxWebContentsId);
+  DEFINE_LOCAL_CUSTOM_ELEMENT_EVENT_TYPE(kOverflowMenuClosedEvent);
+
+  const DeepQuery kOverflowMenuButton = {
+      "omnibox-everywhere-app",
+      "omnibox-everywhere-omnibox",
+      "#overflowMenuButton",
+  };
+
+  StateChange overflow_menu_closed;
+  overflow_menu_closed.where = kOverflowMenuButton;
+  overflow_menu_closed.type = StateChange::Type::kExistsAndConditionTrue;
+  overflow_menu_closed.test_function =
+      "el => el.getAttribute('aria-expanded') === 'false'";
+  overflow_menu_closed.event = kOverflowMenuClosedEvent;
+
+  auto check_menu_item_shortcut = [this](std::u16string expected_shortcut) {
+    return InAnyContext(
+        WaitForShow(OmniboxEverywhereContextMenuController::
+                        kCustomizeKeyboardShortcutMenuItem),
+        MoveMouseTo(OmniboxEverywhereContextMenuController::
+                        kCustomizeKeyboardShortcutMenuItem),
+        CheckView(OmniboxEverywhereContextMenuController::
+                      kCustomizeKeyboardShortcutMenuItem,
+                  [expected_shortcut](views::MenuItemView* item) {
+                    std::u16string accel_text;
+                    const bool shown =
+                        views::MenuConfig::instance().ShouldShowAcceleratorText(
+                            item, &accel_text);
+                    return expected_shortcut.empty()
+                               ? !shown
+                               : (shown && accel_text == expected_shortcut);
+                  }));
+  };
+
+  auto check_overflow_menu_shortcut = [&](std::u16string expected_shortcut) {
+    return Steps(
+        MoveMouseTo(kOmniboxWebContentsId, kOverflowMenuButton),
+        InSameContextAs(kOmniboxWebContentsId, ClickMouse(ui_controls::LEFT)),
+        check_menu_item_shortcut(std::move(expected_shortcut)), Do([]() {
+          GetUIManager()->context_menu_controller_for_testing()->Cancel();
+        }),
+        InAnyContext(WaitForHide(OmniboxEverywhereContextMenuController::
+                                     kCustomizeKeyboardShortcutMenuItem)),
+        WaitForStateChange(kOmniboxWebContentsId, overflow_menu_closed));
+  };
+
+  const std::u16string alt_space_text =
+      ui::Accelerator(ui::VKEY_SPACE, ui::EF_ALT_DOWN).GetShortcutText();
+  const std::u16string ctrl_shift_space_text =
+      ui::Accelerator(ui::VKEY_SPACE, ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN)
+          .GetShortcutText();
+
+  int expected_body_height = 0;
+
+  RunTestSequence(
+      InvokeViaHotkey(), CheckWidgetVisible(true),
+      WaitForWidgetActiveState(true),
+      WaitForOmniboxWebUIReady(kOmniboxWebContentsId),
+      CheckResult(
+          []() {
+            return content::WaitForLoadStop(GetUIManager()->web_contents());
+          },
+          true),
+      Do([&expected_body_height]() {
+        expected_body_height =
+            content::EvalJs(
+                GetUIManager()->web_contents(),
+                "Math.round(document.body.getBoundingClientRect().height)")
+                .ExtractInt();
+      }),
+      // Wait for Blink's initial auto-resize to sync the widget bounds so a
+      // late ResizeDueToAutoResize does not cancel an open Views menu.
+      CheckResult(
+          [&expected_body_height]() {
+            return base::test::RunUntil([expected_body_height]() {
+              views::Widget* widget = GetUIManager()->widget();
+              if (!widget || expected_body_height <= 0) {
+                return false;
+              }
+              const gfx::Size size = widget->GetSize();
+              return size.width() == OmniboxEverywhereUIManager::
+                                         GetPopupExpandedFixedWidth() &&
+                     size.height() == expected_body_height;
+            });
+          },
+          true),
+      WaitForPointDraggable(kOmniboxWebContentsId, kOverflowMenuButton, false),
+      // Unbound by default: no accelerator shown in the 3-dot overflow menu.
+      check_overflow_menu_shortcut(std::u16string()),
+      // Binding a hotkey displays it in the 3-dot overflow menu.
+      Do([local_state]() {
+        local_state->SetString(prefs::kOmniboxEverywhereHotkey, "Alt+Space");
+      }),
+      check_overflow_menu_shortcut(alt_space_text),
+      // Updating the hotkey is reflected on the next menu open.
+      Do([local_state]() {
+        local_state->SetString(prefs::kOmniboxEverywhereHotkey,
+                               "Ctrl+Shift+Space");
+      }),
+      check_overflow_menu_shortcut(ctrl_shift_space_text),
+#if BUILDFLAG(IS_WIN)
+      // On Windows, the right-click Views context menu also shows the shortcut.
+      MoveMouseTo(kOmniboxWebContentsId, kOverflowMenuButton),
+      InSameContextAs(kOmniboxWebContentsId, ClickMouse(ui_controls::RIGHT)),
+      check_menu_item_shortcut(ctrl_shift_space_text), Do([]() {
+        GetUIManager()->context_menu_controller_for_testing()->Cancel();
+      }),
+      InAnyContext(WaitForHide(OmniboxEverywhereContextMenuController::
+                                   kCustomizeKeyboardShortcutMenuItem)),
+#endif  // BUILDFLAG(IS_WIN)
+      DismissViaHotkey());
 }
 
 }  // namespace omnibox_everywhere

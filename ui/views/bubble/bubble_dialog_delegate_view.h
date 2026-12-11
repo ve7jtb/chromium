@@ -47,16 +47,12 @@
 #include "ui/base/cocoa/bubble_closer.h"
 #endif
 
-class AccountChooserDialogView;
 class AppDialogView;
 class BruschettaUninstallerView;
 class ChromeLabsBubbleView;
-class ColorPickerViewTest;
 class ContentSettingBubbleContents;
 class CriticalNotificationBubbleView;
-class CrostiniExpiredContainerWarningView;
 class CrostiniForceCloseView;
-class CrostiniPackageInstallFailureView;
 class CrostiniRecoveryView;
 class CrostiniUninstallerView;
 class CrostiniUpdateFilesystemView;
@@ -134,8 +130,6 @@ class SharesheetBubbleView;
 namespace autofill {
 class CardUnmaskAuthenticationSelectionDialogView;
 class CardUnmaskPromptViews;
-class LocalCardMigrationDialogView;
-class LocalCardMigrationErrorDialogView;
 }  // namespace autofill
 
 namespace captions {
@@ -157,7 +151,6 @@ class LensRegionSearchInstructionsView;
 
 namespace media_router {
 class CastDialogView;
-class MediaRemotingDialogView;
 }  // namespace media_router
 
 namespace toasts {
@@ -180,10 +173,6 @@ namespace test {
 class TestCustomHelpBubbleView;
 }
 }  // namespace user_education
-
-namespace webid {
-class AccountSelectionBubbleView;
-}
 
 namespace views {
 
@@ -217,13 +206,20 @@ class VIEWS_EXPORT BubbleDialogDelegate
     : public DialogDelegate,
       public ui::AnchoredDialogRegistry::FocusTarget {
  public:
+  // Creates a bubble anchored to `anchor` with a TOP_LEFT arrow. Use
+  // SetArrow(), set_shadow_config() and SetAutosize() to configure the bubble
+  // before its widget is created.
+  explicit BubbleDialogDelegate(BubbleAnchor anchor = {});
+  explicit BubbleDialogDelegate(View* anchor_view);
+
+  // DEPRECATED: Use the constructors above with SetArrow(),
+  // set_shadow_config() and SetAutosize() instead. Existing callers will be
+  // migrated and these constructors removed.
   BubbleDialogDelegate(
       BubbleAnchor anchor,
       BubbleBorder::Arrow arrow,
       BubbleBorder::Shadow shadow = BubbleBorder::DIALOG_SHADOW,
       bool autosize = false);
-
-  // Compatibility alias for old type.
   BubbleDialogDelegate(
       View* anchor_view,
       BubbleBorder::Arrow arrow,
@@ -234,9 +230,9 @@ class VIEWS_EXPORT BubbleDialogDelegate
   ~BubbleDialogDelegate() override;
 
   // DialogDelegate:
-  BubbleDialogDelegate* AsBubbleDialogDelegate() override;
+  BubbleDialogDelegate* AsBubbleDialogDelegate() final;
   std::unique_ptr<FrameView> CreateFrameView(Widget* widget) override;
-  ClientView* CreateClientView(Widget* widget) override;
+  ClientView* CreateClientView(Widget* widget) final;
   ax::mojom::Role GetAccessibleWindowRole() final;
 
   // ui::AnchoredDialogRegistry::FocusTarget:
@@ -408,7 +404,9 @@ class VIEWS_EXPORT BubbleDialogDelegate
   // Returns the shadow configuration as set. Unlike GetShadow(), this does not
   // account for platform support (e.g. window compositing).
   const ShadowConfiguration& shadow_config() const { return shadow_config_; }
+  // Must be called before the bubble's widget is created.
   void set_shadow_config(const ShadowConfiguration& shadow_config) {
+    CHECK(!GetWidget());
     shadow_config_ = shadow_config;
   }
 
@@ -429,8 +427,11 @@ class VIEWS_EXPORT BubbleDialogDelegate
 
   const BorderStyle& border_style() const { return border_style_; }
   // Must be called before the bubble's widget is created (i.e. before
-  // CreateBubble()). Calling it afterwards has no effect.
-  void set_border_style(const BorderStyle& style) { border_style_ = style; }
+  // CreateBubble()).
+  void set_border_style(const BorderStyle& style) {
+    CHECK(!GetWidget());
+    border_style_ = style;
+  }
 
   // Call this method to inform BubbleDialogDelegate that the return value of
   // GetAnchorRect() has changed. You only need to do this if you have
@@ -456,8 +457,11 @@ class VIEWS_EXPORT BubbleDialogDelegate
   bool GetSubtitleAllowCharacterBreak() const;
   void SetSubtitleAllowCharacterBreak(bool allow);
 
-  // No setter: autosize_ should not be changed after construction.
   bool is_autosized() const { return autosize_; }
+  // Sets whether the bubble's widget resizes itself to fit its contents. Must
+  // be called before the bubble's widget is created (i.e. before
+  // CreateBubble()).
+  void SetAutosize(bool autosize);
 
   //////////////////////////////////////////////////////////////////////////////
   // Miscellaneous bubble behaviors:
@@ -517,7 +521,11 @@ class VIEWS_EXPORT BubbleDialogDelegate
   void set_parent_window(gfx::NativeView window) { parent_window_ = window; }
 
   bool has_parent() { return has_parent_; }
-  void set_has_parent(bool has_parent) { has_parent_ = has_parent; }
+  // Must be called before the bubble's widget is created.
+  void set_has_parent(bool has_parent) {
+    CHECK(!GetWidget());
+    has_parent_ = has_parent;
+  }
 
   // Whether the bubble accepts mouse events or not.
   bool accept_events() const { return accept_events_; }
@@ -565,15 +573,14 @@ class VIEWS_EXPORT BubbleDialogDelegate
   ui::ColorVariant background_color() const { return background_color_; }
   void SetBackgroundColor(ui::ColorVariant color);
 
-  // TODO(crbug.com/431219296): Deprecate after API migration.
-  gfx::Insets footnote_margins() const { return frame_margins().footnote; }
-
   // Sets the content margins to a default picked for smaller bubbles.
   void UseCompactMargins();
 
-  // Set/Get the layer type of the bubble widget and client view.
+  // Set/Get the layer type of the bubble widget and client view. The setter
+  // must be called before the bubble's widget is created.
   ui::LayerType layer_type() const { return layer_type_; }
   void set_layer_type(ui::LayerType layer_type) {
+    CHECK(!GetWidget());
     CHECK(layer_type == ui::LAYER_TEXTURED ||
           layer_type == ui::LAYER_NOT_DRAWN);
     layer_type_ = layer_type;
@@ -605,8 +612,7 @@ class VIEWS_EXPORT BubbleDialogDelegate
   // should be called only if you need to force update the bounds of the widget
   // and/or position of the bubble, for example if the size of the bubble's
   // content view changed.
-  // TODO(crbug.com/41493925) Not recommended; Use autosize in the constructor
-  // instead.
+  // TODO(crbug.com/41493925) Not recommended; Use SetAutosize() instead.
   void SizeToContents();
 
   // Override this method if you want to position the bubble regardless of its
@@ -618,9 +624,11 @@ class VIEWS_EXPORT BubbleDialogDelegate
 
   // This sets the callback to customize how the BubbleFrameView calculates the
   // available screen bounds. When it is not set, the default implementation in
-  // BubbleFrameView is used.
+  // BubbleFrameView is used. Must be called before the bubble's widget is
+  // created.
   void set_available_screen_bounds_callback(
       GetAvailableScreenBoundsCallback callback) {
+    CHECK(!GetWidget());
     available_screen_bounds_callback_ = std::move(callback);
   }
 
@@ -682,12 +690,15 @@ class VIEWS_EXPORT BubbleDialogDelegate
   // deliberately unspecified.
   //
   // TODO(ellyjones): Get rid of these.
-  virtual void OnWidgetClosing(Widget* widget) {}
   virtual void OnWidgetDestroying(Widget* widget) {}
   virtual void OnWidgetActivationChanged(Widget* widget, bool active) {}
   virtual void OnWidgetDestroyed(Widget* widget) {}
   virtual void OnWidgetBoundsChanged(Widget* widget, const gfx::Rect& bounds) {}
   virtual void OnWidgetVisibilityChanged(Widget* widget, bool visible) {}
+
+  // Called once when the bubble widget begins closing. Subclasses that override
+  // this must call the base implementation.
+  virtual void OnBubbleWidgetClosing();
 
  private:
   static Widget* CreateBubbleInternal(
@@ -721,9 +732,6 @@ class VIEWS_EXPORT BubbleDialogDelegate
   friend class BubbleWidgetObserver;
   friend class TestBubbleUmaLogger;
 
-  friend class BubbleBorderDelegate;
-  friend class BubbleWindowTargeter;
-
   // Notify the BubbleDialogDelegate about changes in the anchor Widget. You do
   // not need to call these yourself.
   void OnAnchorWidgetDestroying();
@@ -731,7 +739,7 @@ class VIEWS_EXPORT BubbleDialogDelegate
 
   // Notify the BubbleDialogDelegate about changes in the bubble Widget. You do
   // not need to call these yourself.
-  void OnBubbleWidgetClosing();
+  void HandleBubbleWidgetClosing();
   void OnBubbleWidgetVisibilityChanged(bool visible);
   void OnBubbleWidgetActivationChanged(bool active);
 
@@ -778,6 +786,7 @@ class VIEWS_EXPORT BubbleDialogDelegate
   std::unique_ptr<AnchorViewObserver> anchor_view_observer_;
   std::unique_ptr<AnchorWidgetObserver> anchor_widget_observer_;
   std::unique_ptr<BubbleWidgetObserver> bubble_widget_observer_;
+  bool bubble_widget_closing_handled_ = false;
   bool adjust_if_offscreen_ = true;
   bool adjust_if_offscreen_explicitly_set_ = false;
   bool focus_traversable_from_anchor_view_ = true;
@@ -882,10 +891,14 @@ class VIEWS_EXPORT BubbleDialogDelegateView : public View,
 
   // For use with std::make_unique<>(). Callers still must be in the friend list
   // below, just as with the private constructor.
-  explicit BubbleDialogDelegateView(
+  explicit BubbleDialogDelegateView(BddvPassKey, View* anchor_view = nullptr)
+      : BubbleDialogDelegateView(BubbleAnchor(anchor_view)) {}
+  // DEPRECATED: Use the constructor above with SetArrow(), set_shadow_config()
+  // and SetAutosize() instead.
+  BubbleDialogDelegateView(
       BddvPassKey,
-      View* anchor_view = nullptr,
-      BubbleBorder::Arrow arrow = views::BubbleBorder::TOP_LEFT,
+      View* anchor_view,
+      BubbleBorder::Arrow arrow,
       BubbleBorder::Shadow shadow = BubbleBorder::DIALOG_SHADOW,
       bool autosize = false)
       : BubbleDialogDelegateView(BubbleAnchor(anchor_view),
@@ -915,22 +928,15 @@ class VIEWS_EXPORT BubbleDialogDelegateView : public View,
   gfx::Size GetMaximumSize() const final;
 
  private:
-  FRIEND_TEST_ALL_PREFIXES(BubbleDelegateTest, CreateDelegate);
-  FRIEND_TEST_ALL_PREFIXES(BubbleDelegateTest, NonClientHitTest);
-
   // DO NOT ADD TO THIS LIST!
   // These existing cases are "grandfathered in", but there shouldn't be more.
   // See comments atop class.
-  friend class ::AccountChooserDialogView;
   friend class ::AppDialogView;
   friend class ::BruschettaUninstallerView;
   friend class ::ChromeLabsBubbleView;
-  friend class ::ColorPickerViewTest;
   friend class ::ContentSettingBubbleContents;
   friend class ::CriticalNotificationBubbleView;
-  friend class ::CrostiniExpiredContainerWarningView;
   friend class ::CrostiniForceCloseView;
-  friend class ::CrostiniPackageInstallFailureView;
   friend class ::CrostiniRecoveryView;
   friend class ::CrostiniUninstallerView;
   friend class ::CrostiniUpdateFilesystemView;
@@ -997,14 +1003,11 @@ class VIEWS_EXPORT BubbleDialogDelegateView : public View,
   friend class ::ash::sharesheet::SharesheetBubbleView;
   friend class ::autofill::CardUnmaskAuthenticationSelectionDialogView;
   friend class ::autofill::CardUnmaskPromptViews;
-  friend class ::autofill::LocalCardMigrationDialogView;
-  friend class ::autofill::LocalCardMigrationErrorDialogView;
   friend class ::captions::CaptionBubble;
   friend class ::chromeos::MultitaskMenu;
   friend class ::lens::LensPreselectionBubble;
   friend class ::lens::LensRegionSearchInstructionsView;
   friend class ::media_router::CastDialogView;
-  friend class ::media_router::MediaRemotingDialogView;
   friend class ::toasts::ToastView;
   friend class ::ui::ime::AnnouncementView;
   friend class ::ui::ime::CandidateWindowView;
@@ -1014,7 +1017,6 @@ class VIEWS_EXPORT BubbleDialogDelegateView : public View,
   friend class ::ui::ime::UndoWindow;
   friend class ::user_education::HelpBubbleView;
   friend class ::user_education::test::TestCustomHelpBubbleView;
-  friend class ::webid::AccountSelectionBubbleView;
   friend class AnchorTestBubbleDialogDelegateView;
   friend class FocusManagerTestBubbleDialogDelegateView;
   friend class FrameViewTestBubbleDialogDelegateView;
@@ -1039,19 +1041,24 @@ class VIEWS_EXPORT BubbleDialogDelegateView : public View,
   FRIEND_TEST_ALL_PREFIXES(test::InteractionTestUtilViewsTest, ActivateSurface);
   FRIEND_TEST_ALL_PREFIXES(test::InteractionTestUtilViewsTest, Confirm);
 
-  // |shadow| usually doesn't need to be explicitly set, just uses the default
-  // argument. Unless on Mac when the bubble needs to use Views base shadow,
-  // override it with suitable bubble border type.
-  explicit BubbleDialogDelegateView(
-      BubbleAnchor anchor = {},
-      BubbleBorder::Arrow arrow = views::BubbleBorder::TOP_LEFT,
+  // Creates a bubble anchored to `anchor` with a TOP_LEFT arrow. Use
+  // SetArrow(), set_shadow_config() and SetAutosize() to configure the bubble
+  // before its widget is created.
+  explicit BubbleDialogDelegateView(BubbleAnchor anchor = {});
+  explicit BubbleDialogDelegateView(views::View* anchor_view)
+      : BubbleDialogDelegateView(BubbleAnchor(anchor_view)) {}
+
+  // DEPRECATED: Use the constructors above with SetArrow(),
+  // set_shadow_config() and SetAutosize() instead. Existing callers will be
+  // migrated and these constructors removed.
+  BubbleDialogDelegateView(
+      BubbleAnchor anchor,
+      BubbleBorder::Arrow arrow,
       BubbleBorder::Shadow shadow = BubbleBorder::DIALOG_SHADOW,
       bool autosize = false);
-
-  // Compat alias for old type.
-  explicit BubbleDialogDelegateView(
+  BubbleDialogDelegateView(
       views::View* anchor_view,
-      BubbleBorder::Arrow arrow = views::BubbleBorder::TOP_LEFT,
+      BubbleBorder::Arrow arrow,
       BubbleBorder::Shadow shadow = BubbleBorder::DIALOG_SHADOW,
       bool autosize = false)
       : BubbleDialogDelegateView(BubbleAnchor(anchor_view),
@@ -1094,7 +1101,6 @@ VIEW_BUILDER_METHOD(set_frame_margins,
 VIEW_BUILDER_METHOD(set_use_round_corners, bool)
 VIEW_BUILDER_METHOD(set_corner_radius, int)
 VIEW_BUILDER_METHOD(set_draggable, bool)
-VIEW_BUILDER_METHOD(set_use_custom_frame, bool)
 VIEW_BUILDER_METHOD(set_fixed_width, int)
 VIEW_BUILDER_METHOD(set_highlight_button_when_shown, bool)
 VIEW_BUILDER_PROPERTY(base::OnceClosure, AcceptCallback)

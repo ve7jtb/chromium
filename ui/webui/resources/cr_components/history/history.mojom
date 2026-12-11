@@ -341,9 +341,6 @@ interface PageHandler {
   // revisiting the history page.
   SetLastSelectedTab(int32 last_tab);
 
-  // Notify the backend that the side panel UI is ready to be shown.
-  ShowSidePanelUI();
-
   // Requests the signed in user's account info and notifies the browser process
   // that the UI is ready to receive account info updates.
   RequestAccountInfo() => (AccountInfo account_info);
@@ -367,6 +364,12 @@ interface PageHandler {
   NavigateToUrl(url.mojom.Url url,
                 bool open_in_new_tab,
                 ui.mojom.ClickModifiers modifiers);
+
+  // Navigates to a clicked history entry URL on behalf of the WebUI using
+  // `modifiers` to compute the window open disposition, and starts Pick Up
+  // revisit dwell tracking on the navigated foreground tab.
+  [EnableIfNot=is_android]
+  OpenHistoryEntry(url.mojom.Url url, ui.mojom.ClickModifiers modifiers);
 
   // Opens the conversation associated with the given critical action in
   // split view. `source` identifies the requesting surface. With

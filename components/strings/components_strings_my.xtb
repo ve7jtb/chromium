@@ -138,7 +138,6 @@
 <translation id="1227224963052638717">မသိရ မူဝါဒ</translation>
 <translation id="1227677022489889280">ရွှေ့ပြောင်းရန်အတွက် အကြောင်းရင်းပေးရန် (လိုအပ်သည်)</translation>
 <translation id="1228893227497259893">မှားယွင်းသည့် အဆောက်အဦး မည်သူမည်ဝါဖြစ်ကြောင်း ဖော်ထုတ်ကိရိယာ</translation>
-<translation id="122989279399348496">သင်လက်မှတ်ထိုးဝင်ထားစဉ် <ph name="DOMAIN" /> သည် ပံ့ပိုးထားသော ဝဘ်ဆိုက်များတွင် <ph name="EMAIL" /> ကို အတည်ပြုပေးနိုင်သဖြင့် သင်သည် ဝင်စာစစ်ရန် မလိုပါ</translation>
 <translation id="1230244617745022071"><ph name="SOURCE" /> (အလိုအလျောက် သိရှိသည်)</translation>
 <translation id="1232569758102978740">ခေါင်းစဉ်မဲ့</translation>
 <translation id="1234539281285007945"><ph name="FIELD_1" /> လိုအပ်သည်</translation>
@@ -204,7 +203,6 @@
           <ph name="LIST_ITEM" />သင်၏ အင်တာနက်ဝန်ဆောင်မှုပေးသူ
         <ph name="END_LIST" /></translation>
 <translation id="133753543318803399">ထုတ်ပေးသောနိုင်ငံ</translation>
-<translation id="1337692097987160377">ဤတဘ်ကို မျှဝေရန်</translation>
 <translation id="1339601241726513588">စာရင်းသွင်းရန် ဒိုမိန်း</translation>
 <translation id="1340482604681802745">ထုတ်ယူရန် လိပ်စာ</translation>
 <translation id="1343830902827845050">Chrome သို့လက်မှတ်ထိုးဝင်ပါ</translation>
@@ -548,7 +546,6 @@
 <translation id="1919367280705858090">မှားယွင်းကြောင်း မက်ဆေ့ဂျ်အချို့အတွက် အကူအညီ ရယူရန်</translation>
 <translation id="1919526244108283799">၄၀၀ x ၆၀၀ မီလီမီတာ</translation>
 <translation id="192020519938775529">{COUNT,plural, =0{တစ်ခုမျှမရှိပါ}=1{ဝဘ်ဆိုက် ၁ ခု}other{ဝဘ်ဆိုက် # ခု}}</translation>
-<translation id="192095259937375524">လင့်ခ်မျှဝေခြင်း၊ QR ကုဒ် ပြုလုပ်ခြင်း၊ ကာစ်လုပ်ခြင်းစသည်တို့ဖြင့် ဤတဘ်ကိုမျှဝေရန်အတွက် ‘ဤတဘ်ကိုမျှဝေရန်’ ခလုတ်ကို နှိပ်နိုင်သည်</translation>
 <translation id="1924727005275031552">အသစ်</translation>
 <translation id="1927930548546198515">အကြံပြုချက်များ လက်ခံသည့်အခါ သို့မဟုတ် လျစ်လျူရှုသည့်အခါ သင်၏တောင်းဆိုချက်များနှင့် အပြုအမူကဲ့သို့သော လုပ်ဆောင်ချက်အသုံးပြုပုံကို Chrome က မှတ်တမ်းတင်သည်</translation>
 <translation id="1932098463447129402">မတိုင်မှီမဟုတ်</translation>
@@ -2915,6 +2912,7 @@
 <translation id="5841007907672481419"><ph name="TYPE_1" /> မှ</translation>
 <translation id="5843987376989109187">ဤဘာသာစကားကို မပံ့ပိုးသေးပါ။
     <ph name="BEGIN_LINK" />ပိုမိုလေ့လာရန်<ph name="END_LINK" /></translation>
+<translation id="5847430652732393677">သင့်အဖွဲ့အစည်းသည် ကွန်ရက်ဒေတာ စီးဆင်းမှုကို စောင့်ကြည့်သည်</translation>
 <translation id="5848445080378515710">သင့်မှာယူမှုကို စစ်ပြီးပါက <ph name="BNPL_ISSUER_NAME" /> ဖြင့် အကောင့်သို့ လက်မှတ်ထိုးဝင်ရမည် (သို့) အကောင့်ဖွင့်ရမည်။ ဤအကောင့်ကို Google Wallet တွင် အလိုအလျောက် လင့်ခ်ချိတ်ပါမည်။</translation>
 <translation id="5848916806551637625">Pix အကောင့်ကို <ph name="ACCOUNT_EMAIL" /> နှင့် လင့်ခ်ချိတ်ပါမည်။ Pix ကုဒ် သိရှိစနစ်ကို ပိတ်ရန် <ph name="BEGIN_LINK1" />Chrome ဆက်တင်များ<ph name="END_LINK1" /> သို့ သွားပါ။</translation>
 <translation id="5851548754964597211">တဲပ် စာရင်း</translation>
@@ -3342,6 +3340,7 @@
 <translation id="654687379535971584"><ph name="ORIGIN" /> - <ph name="DESTINATION" /></translation>
 <translation id="6547208576736763147">ဘယ်ဘက်တွင် နှစ်ချက်ဖောက်ရန်</translation>
 <translation id="6550245281449521513">မောက်စ်လော့ခ်ချခြင်း ခွင့်မပြုတော့ပါ</translation>
+<translation id="6550289909915742225">အထူးဈေးနှုန်းနှင့် ဆုလာဘ်များ</translation>
 <translation id="6551737294564628267"><ph name="ATTRIBUTE_NAME" />- အသစ်</translation>
 <translation id="6552244083450538912">သင့်လုပ်ဆောင်ချက်ကို အောက်ပါတို့က မြင်နိုင်သည်- သင်ဝင်ကြည့်သည့် ဝဘ်ဆိုက်များ၊ သင်၏အလုပ်ရှင် (သို့) ကျောင်း၊ သင်၏ အင်တာနက်ဝန်ဆောင်မှုပေးသူ</translation>
 <translation id="6552566579578780089">ငွေပေးချေမှုများ</translation>
@@ -3830,7 +3829,6 @@
 <translation id="7399616692258236448">သင်ခွင့်ပြုထားသည့် ဝဘ်ဆိုက်များအတွက်မှလွဲ၍ တည်နေရာတောင်းဆိုချက်များကို အလိုအလျောက် ပိတ်ထားသည်</translation>
 <translation id="7400418766976504921">URL</translation>
 <translation id="7402375256128852434">လတ်တလောတဘ်များ ထည့်ရန်</translation>
-<translation id="7403392780200267761">လင့်ခ်ကို မျှဝေခြင်း၊ QR ကုဒ် ပြုလုပ်ခြင်း၊ ကာစ်လုပ်ခြင်းစသည်တို့ဖြင့် ဤတဘ်ကို မျှဝေနိုင်သည်</translation>
 <translation id="7403591733719184120">သင်၏ <ph name="DEVICE_NAME" /> ကို စီမံခန့်ခွဲထားပါသည်</translation>
 <translation id="7404785524901232736">{NUM_SOURCES,plural, =1{အကြံပြုချက်ကို ဖယ်ရှားလိုက်သည်။ သင်၏ မူလရင်းမြစ်ကို ဖျက်မည်မဟုတ်ပါ။}other{အကြံပြုချက်ကို ဖယ်ရှားလိုက်သည်။ သင်၏ မူလရင်းမြစ်များကို ဖျက်မည်မဟုတ်ပါ။}}</translation>
 <translation id="7405878640835614059"><ph name="ENROLLMENT_DOMAIN" /> က ထပ်ဆောင်းဝန်ဆောင်မှုများအတွက် အပလီကေးရှင်းများ ထည့်သွင်းထားသည်။ အပလီကေးရှင်းများက သင့်ဒေတာအချို့ကို ဝင်သုံးခွင့်ရှိပါသည်။</translation>
@@ -4634,6 +4632,7 @@
 <translation id="8755125092386286553">A4x9</translation>
 <translation id="875657606603537618">မြှုပ်သွင်းထားသော အကြောင်းအရာ</translation>
 <translation id="8757526089434340176">Google Pay ကမ်းလှမ်းချက် ရနိုင်သည်</translation>
+<translation id="8757610766390556726">အထူးဈေးနှုန်းနှင့် ဆုလာဘ်များ ဖြည့်ရန်</translation>
 <translation id="8758529215314160755">သင့်အမည်ကို သင်၏ <ph name="BEGIN_LINK" />Google Account<ph name="END_LINK" /> <ph name="ACCOUNT" /> တွင် ပြင်နိုင်သည်</translation>
 <translation id="8759274551635299824">ဤကဒ်သက်တမ်း ကုန်သွားပါပြီ</translation>
 <translation id="87601671197631245">ဤဝဘ်ဆိုက်သည် လုံခြုံရေး စီစဉ်သတ်မှတ်ချက်အဟောင်းကို အသုံးပြုသည့်အတွက် သင်၏အချက်အလက်များ (ဥပမာ စကားဝှက်များ၊ မက်ဆေ့ဂျ်များ သို့မဟုတ် ခရက်ဒစ်ကတ်များ) ကို ဤဝဘ်ဆိုက်သို့ပို့သည့်အခါ ပေါက်ကြားသွားနိုင်ပါသည်။</translation>
@@ -4784,7 +4783,6 @@
 <translation id="901834265349196618">အီးမေးလ်</translation>
 <translation id="90196294733273307">ခရက်ဒစ်ကတ် အသေးစိတ်အချက်များပါသော ဒိုင်ယာလော့ကို ပြထားသည်</translation>
 <translation id="9020742383383852663">A8</translation>
-<translation id="9021429684248523859"><ph name="SHARE_THIS_PAGE_FOCUSED_FRIENDLY_MATCH_TEXT" />၊ လင့်ခ်ကို မျှဝေခြင်း၊ QR ကုဒ် ပြုလုပ်ခြင်း၊ ကာစ်လုပ်ခြင်းစသည်တို့ဖြင့် ဤတဘ်ကို မျှဝေရန် တဘ်နှိပ်ပြီးနောက် Enter နှိပ်ပါ</translation>
 <translation id="902590795160480390">PDF ဖွင့်နေသည်</translation>
 <translation id="9026253329950610248">Google Sites</translation>
 <translation id="9027020981272345766">Chrome Enterprise Core ကို စမ်းကြည့်ရန်</translation>

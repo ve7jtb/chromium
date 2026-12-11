@@ -61,6 +61,7 @@
 #include "third_party/blink/renderer/core/workers/worker_classic_script_loader.h"
 #include "third_party/blink/renderer/core/workers/worker_clients.h"
 #include "third_party/blink/renderer/core/workers/worker_global_scope.h"
+#include "third_party/blink/renderer/platform/bindings/dom_wrapper_world.h"
 #include "third_party/blink/renderer/platform/bindings/enumeration_base.h"
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
 #include "third_party/blink/renderer/platform/bindings/script_state.h"
@@ -79,11 +80,17 @@
 namespace blink {
 
 DedicatedWorker* DedicatedWorker::Create(
-    ExecutionContext* context,
+    ScriptState* script_state,
     const V8UnionTrustedScriptURLOrUSVString* url,
     const WorkerOptions* options,
     ExceptionState& exception_state) {
+  ExecutionContext* context = ExecutionContext::From(script_state);
   DCHECK(context->IsContextThread());
+  if (script_state->World().IsRestrictedIsolatedWorld()) {
+    exception_state.ThrowSecurityError(
+        "Worker creation is disabled in this isolated world.");
+    return nullptr;
+  }
   UseCounter::Count(context, WebFeature::kWorkerStart);
   if (context->IsContextDestroyed()) {
     exception_state.ThrowDOMException(DOMExceptionCode::kInvalidAccessError,
@@ -403,7 +410,8 @@ void DedicatedWorker::OnWorkerHostCreated(
         browser_interface_broker,
     CrossVariantMojoRemote<mojom::blink::DedicatedWorkerHostInterfaceBase>
         dedicated_worker_host,
-    const WebSecurityOrigin& origin) {
+    const WebSecurityOrigin& origin,
+    const DevToolsWorkerToken& devtools_worker_token) {
   TRACE_EVENT("blink.worker", "DedicatedWorker::OnWorkerHostCreated");
   base::UmaHistogramTimes("Worker.TopLevelScript.WorkerHostCreatedTime",
                           base::TimeTicks::Now() - start_time_);
@@ -411,6 +419,7 @@ void DedicatedWorker::OnWorkerHostCreated(
   browser_interface_broker_ = std::move(browser_interface_broker);
   pending_dedicated_worker_host_ = std::move(dedicated_worker_host);
   origin_ = blink::SecurityOrigin::CreateFromUrlOrigin(url::Origin(origin));
+  devtools_worker_token_ = devtools_worker_token;
 }
 
 void DedicatedWorker::OnScriptLoadStartFailed() {
@@ -528,6 +537,9 @@ void DedicatedWorker::ContinueStartInternal(
   }
   CHECK(worker_main_script_load_params);
   CHECK(worker_main_script_load_params->response_head);
+  // The browser process sends the DevTools token in OnWorkerHostCreated(),
+  // before it sends OnScriptLoadStarted().
+  CHECK(devtools_worker_token_);
   const GURL final_response_url = DetermineFinalResponseUrl(
       GURL(script_url), *worker_main_script_load_params);
   std::unique_ptr<GlobalScopeCreationParams> creation_params =
@@ -538,7 +550,8 @@ void DedicatedWorker::ContinueStartInternal(
   context_proxy_->StartWorkerGlobalScope(
       std::move(creation_params), std::move(worker_main_script_load_params),
       options_, script_url, *outside_fetch_client_settings_object_,
-      v8_stack_trace_id_, token_, std::move(pending_dedicated_worker_host_),
+      v8_stack_trace_id_, *devtools_worker_token_,
+      std::move(pending_dedicated_worker_host_),
       std::move(back_forward_cache_controller_host),
       std::move(policy_container));
 }

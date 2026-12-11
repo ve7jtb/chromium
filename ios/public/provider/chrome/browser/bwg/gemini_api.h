@@ -241,6 +241,10 @@ void ConfirmNavigationToOrigin(AuthenticationService* auth_service,
 // Resets the Gemini instance by clearing its state.
 void ResetGemini();
 
+// Stops any active Gemini response for `conversation_id`, or unconditionally
+// when `conversation_id` is nil or empty.
+void StopGeminiResponse(NSString* conversation_id);
+
 // Updates the page attachment state of the floaty if it's invoked.
 void UpdatePageAttachmentState(
     GeminiPageContextAttachmentState gemini_attachment_state);
@@ -330,6 +334,10 @@ void SetShouldShowSuggestionChips(bool should_show);
 // Sets whether the input plate should be shown on the floaty. This is a no-op
 // until a floaty view has been created in this session.
 void SetShouldShowInputPlate(bool should_show);
+
+// Sets whether the built-in header should be shown on the floaty. Defaults to
+// true; this is a no-op until a floaty view has been created in this session.
+void SetShouldShowHeader(bool should_show);
 
 // Sets whether query submission should be blocked while page context is
 // loading.

@@ -37,14 +37,18 @@
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/glic/glic_selection_observer.h"
 #include "chrome/browser/glic/glic_warming_checks.h"
+#include "chrome/browser/glic/host/context/glic_page_context_fetcher.h"
+#include "chrome/browser/glic/host/context/glic_sharing_utils.h"
 #include "chrome/browser/glic/host/context/glic_tab_data.h"
 #include "chrome/browser/glic/host/glic.mojom.h"
 #include "chrome/browser/glic/public/context/glic_sharing_manager.h"
 #include "chrome/browser/glic/public/features.h"
+#include "chrome/browser/glic/public/glic_feature.h"
 #include "chrome/browser/glic/public/glic_invoke_options.h"
 #include "chrome/browser/glic/public/glic_keyed_service.h"
 #include "chrome/browser/glic/public/glic_keyed_service_factory.h"
 #include "chrome/browser/glic/public/glic_passkeys.h"
+#include "chrome/browser/glic/public/glic_provider_spec.h"
 #include "chrome/browser/glic/public/glic_side_panel_coordinator.h"
 #include "chrome/browser/glic/selection/gemini_prompt_endpoint.h"
 #include "chrome/browser/glic/selection/quick_answers_tool.h"
@@ -100,6 +104,14 @@
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/focus/focus_manager.h"
 #include "url/gurl.h"
+
+#if BUILDFLAG(ENTERPRISE_DATA_CONTROLS)
+#include "chrome/browser/enterprise/data_controls/chrome_rules_service.h"
+#endif
+
+#if BUILDFLAG(ENTERPRISE_SCREENSHOT_PROTECTION)
+#include "chrome/browser/enterprise/data_protection/data_protection_navigation_controller.h"
+#endif
 
 // TODO(http://b/485358530): Consider `OverlayBaseController::State` to the
 // mojom file so the << operator is auto generated.
@@ -235,7 +247,8 @@ constexpr base::TimeDelta kSurroundingTextTimeout = base::Seconds(1);
 selection::SelectedRegionPtr CreateRegionFromBounds(gfx::Rect selection_bounds,
                                                     const gfx::Rect& tab_bounds,
                                                     bool apply_padding) {
-  if (selection_bounds.IsEmpty() || tab_bounds.IsEmpty()) {
+  if (selection_bounds.IsEmpty() || tab_bounds.IsEmpty() ||
+      !tab_bounds.Intersects(selection_bounds)) {
     return nullptr;
   }
 
@@ -475,8 +488,14 @@ SelectionOverlayController::SelectedRegionData::operator=(
 SelectionOverlayController::SelectedRegionData::~SelectedRegionData() = default;
 
 SelectionOverlayController::Session::Session(
-    selection::SelectionOverlayPageHandler* handler)
-    : receiver(handler) {}
+    SelectionOverlayController* controller)
+    : receiver(controller)
+#if BUILDFLAG(ENTERPRISE_DATA_CONTROLS)
+      ,
+      data_controls_rules_observation(controller)
+#endif
+{
+}
 
 SelectionOverlayController::Session::~Session() {
   voice_session.reset();
@@ -714,6 +733,47 @@ void SelectionOverlayController::ObservePageContextEligibility() {
           &SelectionOverlayController::OnPageContextEligibilityChanged,
           session_weak_factory_.GetWeakPtr()));
 }
+
+void SelectionOverlayController::ObserveDlpPolicyChanges() {
+#if BUILDFLAG(ENTERPRISE_SCREENSHOT_PROTECTION)
+  if (auto* controller =
+          enterprise_data_protection::DataProtectionNavigationController::From(
+              tab_)) {
+    session_->screenshot_allowed_subscription =
+        controller->RegisterScreenshotAllowedUpdatedCallback(
+            base::BindRepeating(
+                &SelectionOverlayController::OnScreenshotAllowedUpdated,
+                session_weak_factory_.GetWeakPtr()));
+  } else {
+    session_->screenshot_allowed_subscription =
+        base::CallbackListSubscription();
+  }
+#endif
+#if BUILDFLAG(ENTERPRISE_DATA_CONTROLS)
+  session_->data_controls_rules_observation.Reset();
+  if (auto* rules_service =
+          data_controls::ChromeRulesServiceFactory::GetInstance()
+              ->GetForBrowserContext(tab_->GetProfile())) {
+    session_->data_controls_rules_observation.Observe(rules_service);
+  }
+#endif
+}
+
+#if BUILDFLAG(ENTERPRISE_SCREENSHOT_PROTECTION)
+void SelectionOverlayController::OnScreenshotAllowedUpdated(bool allowed) {
+  if (!allowed) {
+    CloseOnDlpBlock();
+  }
+}
+#endif
+
+#if BUILDFLAG(ENTERPRISE_DATA_CONTROLS)
+void SelectionOverlayController::OnRulesUpdated() {
+  if (IsBlockedByDlpPolicy()) {
+    CloseOnDlpBlock();
+  }
+}
+#endif
 
 void SelectionOverlayController::OnSidePanelStateChanged(
     GlicSidePanelCoordinator::State state) {
@@ -1053,7 +1113,10 @@ void SelectionOverlayController::CaptureRegion(
   }
   // When the small chip or overlay prompt box is enabled, pre-select the tab's
   // current text selection.
-  if (base::FeatureList::IsEnabled(features::kGlicSelectionSmallChip) ||
+  Profile* profile =
+      Profile::FromBrowserContext(web_contents->GetBrowserContext());
+  if (GetGlicProviderSpec(profile).SupportsFeature(
+          GlicFeature::kSelectionSmallChip) ||
       base::FeatureList::IsEnabled(features::kGlicSelectionOverlayPromptBox)) {
     if (auto* selection_observer = GlicSelectionObserver::From(tab)) {
       if (std::optional<gfx::Rect> bounds =
@@ -1085,6 +1148,9 @@ void SelectionOverlayController::CaptureRegion(
 }
 
 bool SelectionOverlayController::CanStartSession() {
+  if (!tab_ || !tab_->GetContents()) {
+    return false;
+  }
   content::WebContents* web_contents = tab_->GetContents();
   if (state() != State::kOff) {
     LOG(ERROR) << "Overlay is still showing for " << web_contents->GetURL();
@@ -1122,6 +1188,36 @@ void SelectionOverlayController::CloseLensOverlayIfNeeded() {
       lens_search_controller && !lens_search_controller->IsOff()) {
     lens_search_controller->CloseLensSync(
         lens::LensOverlayDismissalSource::kUnexpectedSidePanelOpen);
+  }
+}
+
+bool SelectionOverlayController::IsBlockedByDlpPolicy() const {
+  return !tab_ || !tab_->GetContents() ||
+         IsScreenshotBlockedByEnterprisePolicy(tab_->GetContents());
+}
+
+void SelectionOverlayController::CloseOnDlpBlock() {
+  // Only panel-owned sessions sync their regions to the panel.
+  if (session_->owner == Session::Owner::kPanel && tab_ && tab_->GetProfile()) {
+    if (GlicKeyedService* service = GlicKeyedService::Get(tab_->GetProfile())) {
+      if (GlicInstance* instance = service->GetInstanceForTab(tab_)) {
+        auto empty_context = glic::mojom::AdditionalContext::New();
+        empty_context->source =
+            glic::mojom::AdditionalContextSource::kRegionSelection;
+        empty_context->tab_id = tab_->GetHandle().raw_value();
+        instance->SendAdditionalContext(std::move(empty_context));
+      }
+    }
+  }
+  if (session_->capture_region_observer.is_bound()) {
+    session_->capture_region_observer->OnUpdate(
+        mojom::CaptureRegionResultPtr(),
+        mojom::CaptureRegionErrorReason::kUnknown);
+    session_->capture_region_observer.reset();
+  }
+  CancelPendingEndpointRequests();
+  if (state() != State::kOff) {
+    Close();
   }
 }
 
@@ -1173,6 +1269,7 @@ void SelectionOverlayController::ShowImpl(mojom::TabContextOptionsPtr options) {
   ObserveDictationAvailability();
   ObserveSidePanelState();
   ObservePageContextEligibility();
+  ObserveDlpPolicyChanges();
   if (GlicSidePanelCoordinator::IsShowing(tab_)) {
     // The panel is already open (e.g. the context menu doesn't check), so it
     // won't open mid-session. Hand the session to it now.
@@ -1208,8 +1305,10 @@ void SelectionOverlayController::ShowWithSelection(
     return;
   }
   session_->entry_point = entry_point;
-  session_->interaction_options = std::move(interaction_options);
   SetRegionFromBounds(selected_frame, selection_bounds);
+  if (GetSelectedRegionCount() > 0 && interaction_options) {
+    session_->interaction_options = std::move(interaction_options);
+  }
   ShowImpl(/*options=*/nullptr);
 }
 
@@ -1411,7 +1510,8 @@ void SelectionOverlayController::StartScreenshotFlow() {
                    base::BindOnce(&SelectionOverlayController::PageContextReady,
                                   session_weak_factory_.GetWeakPtr()),
                    std::move(progress_listener),
-                   /*is_screenshot_annotated=*/true);
+                   /*is_screenshot_annotated=*/true,
+                   UrlChangePolicy::kAllowSameDocument);
 }
 
 void SelectionOverlayController::NotifyOverlayClosing() {}
@@ -1479,6 +1579,14 @@ void SelectionOverlayController::SetScreenshot(const SkBitmap& screenshot,
 // static
 bool SelectionOverlayController::IsTabEligibleForSession(
     tabs::TabInterface& tab) {
+  // TODO(b/593547488): `SelectionToolbarController` only re-reads
+  // this on tab switches, overlay show/hide and page context eligibility
+  // changes, so its button stays enabled if screenshot protection starts
+  // blocking the active tab. Have it observe those policy changes too.
+  if (!tab.GetContents() ||
+      IsScreenshotBlockedByEnterprisePolicy(tab.GetContents())) {
+    return false;
+  }
   auto* actor_service = actor::ActorKeyedService::Get(tab.GetProfile());
   if (actor_service && actor_service->IsActiveOnTab(tab)) {
     return false;
@@ -1565,6 +1673,12 @@ void SelectionOverlayController::DidFinishNavigation(
       navigation_handle->HasCommitted() &&
       !navigation_handle->IsSameDocument()) {
     CancelPendingEndpointRequests();
+  }
+  if (navigation_handle->IsInPrimaryMainFrame() &&
+      navigation_handle->HasCommitted() && state() != State::kOff &&
+      IsBlockedByDlpPolicy()) {
+    CloseOnDlpBlock();
+    return;
   }
   OverlayBaseController::DidFinishNavigation(navigation_handle);
 }

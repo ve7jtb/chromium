@@ -93,6 +93,9 @@ linux_memory_builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.LINUX,
         ),
+        # Also enables the check on try/linux_chromium_asan_rel_ng, which
+        # mirrors this builder.
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         args = {
@@ -293,6 +296,9 @@ linux_memory_builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.LINUX,
         ),
+        # Also enables the check on try/linux_chromium_tsan_rel_ng, which
+        # mirrors this builder.
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -1487,12 +1493,16 @@ ci.builder(
                     shards = 6,
                 ),
             ),
-            "unit_tests": targets.mixin(
-                swarming = targets.swarming(
-                    # ASAN bot is slow: https://crbug.com/1484550#c4
-                    shards = 4,
+            "unit_tests": [
+                targets.mixin(
+                    swarming = targets.swarming(
+                        # ASAN bot is slow: https://crbug.com/1484550#c4
+                        shards = 4,
+                    ),
                 ),
-            ),
+                # Runs out of disk space on e4 bots with limited SSDs
+                "no_ssd",
+            ],
             "updater_tests": targets.mixin(
                 swarming = targets.swarming(
                     shards = 2,

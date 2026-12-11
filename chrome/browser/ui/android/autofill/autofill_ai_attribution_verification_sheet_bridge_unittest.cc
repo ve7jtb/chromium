@@ -6,6 +6,7 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -30,6 +31,10 @@ namespace {
 using Decision = AutofillClient::AutofillAiVerificationDecision;
 using DecisionCallback = AutofillClient::AutofillAiVerificationDecisionCallback;
 using ::testing::InSequence;
+
+constexpr char16_t kSampleTitle[] = u"Passport filled with Gemini";
+constexpr char16_t kSampleSubtitle[] =
+    u"From your Photos. To stop seeing this suggestion, remove it from Chrome.";
 
 std::vector<EntityAttributeUpdateDetails> SampleAttributes() {
   return {EntityAttributeUpdateDetails(
@@ -88,7 +93,8 @@ TEST_F(AutofillAiAttributionVerificationSheetBridgeTest,
   base::MockCallback<DecisionCallback> decision_cb;
   EXPECT_CALL(decision_cb, Run(Decision::kDismiss));
 
-  bridge_->RequestShowContent(SampleAttributes(), decision_cb.Get());
+  bridge_->RequestShowContent(kSampleTitle, kSampleSubtitle, SampleAttributes(),
+                              decision_cb.Get());
 }
 
 TEST_F(AutofillAiAttributionVerificationSheetBridgeTest,
@@ -97,7 +103,8 @@ TEST_F(AutofillAiAttributionVerificationSheetBridgeTest,
   base::MockCallback<DecisionCallback> decision_cb;
   EXPECT_CALL(decision_cb, Run(Decision::kDismiss));
 
-  bridge_->RequestShowContent(SampleAttributes(), decision_cb.Get());
+  bridge_->RequestShowContent(kSampleTitle, kSampleSubtitle, SampleAttributes(),
+                              decision_cb.Get());
 }
 
 TEST_F(AutofillAiAttributionVerificationSheetBridgeTest,
@@ -109,7 +116,8 @@ TEST_F(AutofillAiAttributionVerificationSheetBridgeTest,
   MainFrameDeletionObserver observer(
       contents, base::BindLambdaForTesting([&]() {
         ASSERT_TRUE(contents->IsBeingDestroyed());
-        bridge_->RequestShowContent(SampleAttributes(), decision_cb.Get());
+        bridge_->RequestShowContent(kSampleTitle, kSampleSubtitle,
+                                    SampleAttributes(), decision_cb.Get());
         testing::Mock::VerifyAndClearExpectations(&decision_cb);
         bridge_.reset();
       }));
@@ -124,18 +132,33 @@ TEST_F(AutofillAiAttributionVerificationSheetBridgeTest,
   base::MockCallback<DecisionCallback> decision_cb;
   EXPECT_CALL(decision_cb, Run(Decision::kDismiss));
 
-  bridge_->RequestShowContent(SampleAttributes(), decision_cb.Get());
+  bridge_->RequestShowContent(kSampleTitle, kSampleSubtitle, SampleAttributes(),
+                              decision_cb.Get());
 }
 
-TEST_F(AutofillAiAttributionVerificationSheetBridgeTest,
-       OnDismissedRunsCallbackOnce) {
+class AutofillAiAttributionVerificationSheetBridgeDecisionTest
+    : public AutofillAiAttributionVerificationSheetBridgeTest,
+      public testing::WithParamInterface<Decision> {};
+
+TEST_P(AutofillAiAttributionVerificationSheetBridgeDecisionTest,
+       OnDecisionRunsCallbackOnce) {
+  const Decision decision = GetParam();
   base::MockCallback<DecisionCallback> decision_cb;
-  EXPECT_CALL(decision_cb, Run(Decision::kDismiss)).Times(1);
+  EXPECT_CALL(decision_cb, Run(decision)).Times(1);
 
   test_api(*bridge_).SetDecisionCallback(decision_cb.Get());
-  bridge_->OnDismissed();
-  bridge_->OnDismissed();
+  bridge_->OnDecision(decision);
+  bridge_->OnDecision(decision);
+  bridge_->OnDecision(Decision::kDismiss);
 }
+
+INSTANTIATE_TEST_SUITE_P(
+    AllDecisions,
+    AutofillAiAttributionVerificationSheetBridgeDecisionTest,
+    testing::Values(Decision::kConfirm,
+                    Decision::kHide,
+                    Decision::kUndo,
+                    Decision::kDismiss));
 
 TEST_F(AutofillAiAttributionVerificationSheetBridgeTest,
        RequestShowContentSupersedesPendingCallback) {
@@ -148,7 +171,8 @@ TEST_F(AutofillAiAttributionVerificationSheetBridgeTest,
   }
 
   test_api(*bridge_).SetDecisionCallback(first_cb.Get());
-  bridge_->RequestShowContent(SampleAttributes(), second_cb.Get());
+  bridge_->RequestShowContent(kSampleTitle, kSampleSubtitle, SampleAttributes(),
+                              second_cb.Get());
 }
 
 TEST_F(AutofillAiAttributionVerificationSheetBridgeTest,

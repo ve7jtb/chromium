@@ -31,6 +31,7 @@ import org.chromium.base.supplier.SettableNonNullObservableSupplier;
 import org.chromium.build.annotations.EnsuresNonNullIf;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
+import org.chromium.chrome.browser.omnibox.FulfillmentMode;
 import org.chromium.chrome.browser.omnibox.FuseboxSessionState;
 import org.chromium.chrome.browser.omnibox.LocationBarDataProvider;
 import org.chromium.chrome.browser.omnibox.OmniboxUrlUtils;
@@ -59,10 +60,8 @@ import org.chromium.components.omnibox.AutocompleteInput;
 import org.chromium.components.omnibox.AutocompleteInput.AutocompleteState;
 import org.chromium.components.omnibox.AutocompleteInput.DisplayState;
 import org.chromium.components.omnibox.AutocompleteInput.SiteSearchData;
-import org.chromium.components.omnibox.AutocompleteRequestType;
 import org.chromium.components.omnibox.OmniboxCapabilities;
 import org.chromium.components.omnibox.PageClassificationUtils;
-import org.chromium.components.omnibox.ToolModeUtils;
 import org.chromium.components.permissions.PermissionDialogController;
 import org.chromium.components.search_engines.TemplateUrl;
 import org.chromium.components.search_engines.TemplateUrlService;
@@ -138,8 +137,8 @@ public class StatusMediator
             this::onFuseboxStateChanged;
     private final Callback<@Nullable GURL> mOnPreviewMatchUrlChanged =
             this::onPreviewMatchUrlChanged;
-    private final Callback<@AutocompleteRequestType Integer> mOnAutocompleteRequestTypeChanged =
-            this::onAutocompleteRequestTypeChanged;
+    private final Callback<@FulfillmentMode Integer> mOnFulfillmentModeChanged =
+            this::onFulfillmentModeChanged;
     private final Callback<@DisplayState Integer> mOnDisplayStateChanged =
             this::onDisplayStateChanged;
     private final Callback<@AutocompleteState Integer> mOnAutocompleteStateChanged =
@@ -402,8 +401,10 @@ public class StatusMediator
 
         if (mInputSessionState != null) {
             setSiteSearchDataSupplier(null);
+            mInputSessionState
+                    .getFulfillmentModeSupplier()
+                    .removeObserver(mOnFulfillmentModeChanged);
             AutocompleteInput input = mInputSessionState.getAutocompleteInput();
-            input.getRequestTypeSupplier().removeObserver(mOnAutocompleteRequestTypeChanged);
             input.getPreviewMatchUrlSupplier().removeObserver(mOnPreviewMatchUrlChanged);
             input.getDisplayStateSupplier().removeObserver(mOnDisplayStateChanged);
             input.getAutocompleteStateSupplier().removeObserver(mOnAutocompleteStateChanged);
@@ -414,7 +415,9 @@ public class StatusMediator
         if (mInputSessionState != null) {
             AutocompleteInput input = mInputSessionState.getAutocompleteInput();
             setSiteSearchDataSupplier(input.getSiteSearchDataSupplier());
-            input.getRequestTypeSupplier().addSyncObserver(mOnAutocompleteRequestTypeChanged);
+            mInputSessionState
+                    .getFulfillmentModeSupplier()
+                    .addSyncObserver(mOnFulfillmentModeChanged);
             input.getPreviewMatchUrlSupplier().addSyncObserverAndCall(mOnPreviewMatchUrlChanged);
             input.getDisplayStateSupplier().addSyncObserver(mOnDisplayStateChanged);
             input.getAutocompleteStateSupplier().addSyncObserver(mOnAutocompleteStateChanged);
@@ -584,13 +587,11 @@ public class StatusMediator
     /** Update selection of icon presented on the location bar. */
     @Override
     public void updateLocationBarIcon(@IconTransitionType int transitionType) {
-        @DrawableRes int iconRes = Resources.ID_NULL;
-        @ColorRes int tintRes = Resources.ID_NULL;
         @StringRes int toastRes = Resources.ID_NULL;
         @StringRes int descRes = Resources.ID_NULL;
         @StringRes int doubleTapDescriptionRes = R.string.accessibility_toolbar_view_site_info;
         OnClickListener clickListener = null;
-        Drawable customDrawable = null;
+        StatusIconResource statusIcon = null;
 
         boolean isHubOrTabSearch = isHubOrTabSearch();
         @StatusIconType int iconType = resolveStatusIconType(isHubOrTabSearch);
@@ -599,9 +600,12 @@ public class StatusMediator
                 mPermissionStatusHandler.reset(/* shouldDismissNativePrompt= */ false);
                 updateStatusViewVisibility(isHubOrTabSearch);
                 boolean hasIconOverride = mStatusIconOverrideResId != Resources.ID_NULL;
-                iconRes =
-                        hasIconOverride ? mStatusIconOverrideResId : R.drawable.ic_arrow_back_24dp;
-                tintRes = ThemeUtils.getThemedToolbarIconTintRes(mBrandedColorScheme);
+                statusIcon =
+                        new StatusIconResource(
+                                hasIconOverride
+                                        ? mStatusIconOverrideResId
+                                        : R.drawable.ic_arrow_back_24dp,
+                                ThemeUtils.getThemedToolbarIconTintRes(mBrandedColorScheme));
                 doubleTapDescriptionRes =
                         hasIconOverride
                                 ? Resources.ID_NULL
@@ -611,23 +615,25 @@ public class StatusMediator
             }
             case StatusIconType.PREVIEW_GLOBE -> {
                 mPermissionStatusHandler.reset(/* shouldDismissNativePrompt= */ false);
-                iconRes = R.drawable.ic_globe_24dp;
-                tintRes = mNavigationIconTintRes;
+                statusIcon =
+                        new StatusIconResource(R.drawable.ic_globe_24dp, mNavigationIconTintRes);
             }
             case StatusIconType.PREVIEW_FAVICON -> {
                 mPermissionStatusHandler.reset(/* shouldDismissNativePrompt= */ false);
-                customDrawable = mPreviewMatchFavicon;
+                statusIcon = new StatusIconResource(assumeNonNull(mPreviewMatchFavicon));
             }
             case StatusIconType.AIM_SPARK -> {
                 mPermissionStatusHandler.reset(/* shouldDismissNativePrompt= */ false);
-                tintRes = mNavigationIconTintRes;
-                iconRes = R.drawable.search_spark_black_24dp;
+                statusIcon =
+                        new StatusIconResource(
+                                R.drawable.search_spark_black_24dp, mNavigationIconTintRes);
                 doubleTapDescriptionRes = Resources.ID_NULL;
             }
             case StatusIconType.FUSEBOX_PLUS_BUTTON -> {
                 mPermissionStatusHandler.reset(/* shouldDismissNativePrompt= */ false);
-                tintRes = mNavigationIconTintRes;
-                iconRes = R.drawable.ic_add_round_20dp_with_inset;
+                statusIcon =
+                        new StatusIconResource(
+                                R.drawable.ic_add_round_20dp_with_inset, mNavigationIconTintRes);
                 clickListener = mFuseboxOnPlusButtonClicked;
                 descRes = R.string.accessibility_omnibox_open_context_popup;
                 doubleTapDescriptionRes = Resources.ID_NULL;
@@ -642,11 +648,12 @@ public class StatusMediator
             }
             case StatusIconType.FOCUSED_NAVIGATION -> {
                 mPermissionStatusHandler.reset(/* shouldDismissNativePrompt= */ true);
-                iconRes =
-                        isUrlBarTextSearch()
-                                ? R.drawable.ic_suggestion_magnifier
-                                : R.drawable.ic_globe_24dp;
-                tintRes = mNavigationIconTintRes;
+                statusIcon =
+                        new StatusIconResource(
+                                isUrlBarTextSearch()
+                                        ? R.drawable.ic_suggestion_magnifier
+                                        : R.drawable.ic_globe_24dp,
+                                mNavigationIconTintRes);
             }
             case StatusIconType.CLAPPER_QUIET_PERMISSION -> {
                 mStatusIconTypeSupplier.set(iconType);
@@ -662,8 +669,7 @@ public class StatusMediator
                         mOnStatusViewHiddenForPageInfoRemoval.run();
                     }
                 } else {
-                    iconRes = mSecurityIconRes;
-                    tintRes = mSecurityIconTintRes;
+                    statusIcon = new StatusIconResource(mSecurityIconRes, mSecurityIconTintRes);
                     if (isPageInfoMovedToAppMenu()) {
                         toastRes = Resources.ID_NULL;
                         clickListener = null;
@@ -677,13 +683,6 @@ public class StatusMediator
             default -> {
                 assert false : "Unexpected StatusIconType: " + iconType;
             }
-        }
-
-        StatusIconResource statusIcon = null;
-        if (customDrawable != null) {
-            statusIcon = new StatusIconResource(customDrawable);
-        } else if (iconRes != Resources.ID_NULL) {
-            statusIcon = new StatusIconResource(iconRes, tintRes);
         }
 
         if (statusIcon != null) {
@@ -717,12 +716,9 @@ public class StatusMediator
             return StatusIconType.HUB_OR_TAB_SEARCH;
         }
 
-        @AutocompleteRequestType int requestType = AutocompleteRequestType.SEARCH;
         @DisplayState int displayState = DisplayState.WEBSITE;
         if (isInInputSession()) {
-            AutocompleteInput autocompleteInput = mInputSessionState.getAutocompleteInput();
-            requestType = autocompleteInput.getRequestType();
-            displayState = autocompleteInput.getDisplayState();
+            displayState = mInputSessionState.getAutocompleteInput().getDisplayState();
         }
         boolean shouldShowFavicon =
                 displayState == DisplayState.SUGGESTIONS
@@ -733,9 +729,7 @@ public class StatusMediator
             return StatusIconType.PREVIEW_GLOBE;
         } else if (shouldShowFavicon && mPreviewMatchFavicon != null) {
             return StatusIconType.PREVIEW_FAVICON;
-        } else if (OmniboxCapabilities.isDesktopPlatform()
-                && isInInputSession()
-                && ToolModeUtils.isAimRequest(requestType)) {
+        } else if (OmniboxCapabilities.isDesktopPlatform() && willFulfillInAim()) {
             return StatusIconType.AIM_SPARK;
         }
 
@@ -775,8 +769,14 @@ public class StatusMediator
         updateLocationBarIcon(IconTransitionType.CROSSFADE);
     }
 
-    private void onAutocompleteRequestTypeChanged(@AutocompleteRequestType int type) {
+    private void onFulfillmentModeChanged(@FulfillmentMode int mode) {
         updateLocationBarIcon(IconTransitionType.CROSSFADE);
+    }
+
+    /** Returns whether the active input session will be fulfilled in AI Mode. */
+    private boolean willFulfillInAim() {
+        return isInInputSession()
+                && mInputSessionState.getFulfillmentModeSupplier().get() == FulfillmentMode.AIM;
     }
 
     private void onDisplayStateChanged(@DisplayState int state) {

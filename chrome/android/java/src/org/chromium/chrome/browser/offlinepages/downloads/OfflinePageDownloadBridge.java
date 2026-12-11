@@ -30,6 +30,7 @@ import org.chromium.chrome.browser.app.download.home.DownloadActivity;
 import org.chromium.chrome.browser.browserservices.intents.BrowserServicesIntentDataProvider.CustomTabsUiType;
 import org.chromium.chrome.browser.customtabs.CustomTabIntentDataProvider;
 import org.chromium.chrome.browser.download.DownloadManagerService;
+import org.chromium.chrome.browser.intents.BrowserIntentUtils;
 import org.chromium.chrome.browser.offlinepages.OfflinePageOrigin;
 import org.chromium.chrome.browser.offlinepages.OfflinePageUtils;
 import org.chromium.chrome.browser.profiles.Profile;
@@ -47,26 +48,6 @@ import org.chromium.content_public.browser.LoadUrlParams;
 @JNINamespace("offline_pages::android")
 @NullMarked
 public class OfflinePageDownloadBridge {
-    private static @Nullable OfflinePageDownloadBridge sInstance;
-    private static boolean sIsTesting;
-
-    /**
-     * @return An {@link OfflinePageDownloadBridge} instance singleton. If one is not available this
-     *     will create a new one.
-     */
-    public static OfflinePageDownloadBridge getInstance() {
-        if (sInstance == null) {
-            sInstance = new OfflinePageDownloadBridge();
-        }
-        return sInstance;
-    }
-
-    private OfflinePageDownloadBridge() {
-        if (!sIsTesting) {
-            OfflinePageDownloadBridgeJni.get().init();
-        }
-    }
-
     /**
      * 'Opens' the offline page identified by the given URL and offlineId by navigating to the saved
      * local snapshot. No automatic redirection is happening based on the connection status. If the
@@ -112,11 +93,12 @@ public class OfflinePageDownloadBridge {
         intent.putExtra(
                 Browser.EXTRA_APPLICATION_ID, activity.getApplicationContext().getPackageName());
         intent.putExtra(
-                IntentHandler.EXTRA_TAB_OPEN_TYPE, IntentHandler.TabOpenType.CLOBBER_CURRENT_TAB);
+                BrowserIntentUtils.EXTRA_TAB_OPEN_TYPE,
+                BrowserIntentUtils.TabOpenType.CLOBBER_CURRENT_TAB);
         intent.setPackage(activity.getApplicationContext().getPackageName());
         intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
 
-        IntentHandler.startActivityForTrustedIntent(intent);
+        BrowserIntentUtils.startActivityForTrustedIntent(/* context= */ null, intent);
     }
 
     /**
@@ -159,7 +141,7 @@ public class OfflinePageDownloadBridge {
         intent.putExtra(CustomTabIntentDataProvider.EXTRA_UI_TYPE, CustomTabsUiType.OFFLINE_PAGE);
         // TODO(crbug.com/40731212): Pass isIncognito boolean here after finding a way not to
         // reload the downloaded page for Incognito CCT.
-        intent.putExtra(IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_TAB, false);
+        intent.putExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB, false);
 
         IntentUtils.addTrustedIntentExtras(intent);
         if (!(context instanceof Activity)) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -191,15 +173,6 @@ public class OfflinePageDownloadBridge {
                 .onDownloadStarted();
     }
 
-    /**
-     * Method to ensure that the bridge is created for tests without calling the native portion of
-     * initialization.
-     * @param isTesting flag indicating whether the constructor will initialize native code.
-     */
-    static void setIsTesting(boolean isTesting) {
-        sIsTesting = isTesting;
-    }
-
     private static @Nullable ComponentName getComponentName() {
         if (!ApplicationStatus.hasVisibleActivities()) return null;
 
@@ -213,8 +186,6 @@ public class OfflinePageDownloadBridge {
 
     @NativeMethods
     interface Natives {
-        void init();
-
         void startDownload(Tab tab, @JniType("std::string") String origin, boolean fromAppMenu);
     }
 }

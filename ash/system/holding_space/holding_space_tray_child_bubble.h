@@ -27,6 +27,7 @@ namespace ash {
 class HoldingSpaceItemView;
 class HoldingSpaceItemViewsSection;
 class HoldingSpaceViewDelegate;
+class SystemDecoration;
 
 // Child bubble of the `HoldingSpaceTrayBubble`.
 class ASH_EXPORT HoldingSpaceTrayChildBubble
@@ -66,17 +67,14 @@ class ASH_EXPORT HoldingSpaceTrayChildBubble
       const std::vector<const HoldingSpaceItem*>& items) override;
   void OnHoldingSpaceItemInitialized(const HoldingSpaceItem* item) override;
 
+  const SystemDecoration* highlight_border_for_test() const {
+    return highlight_border_.get();
+  }
+
  protected:
   // Invoked to create the `sections_` for this child bubble.
   virtual std::vector<std::unique_ptr<HoldingSpaceItemViewsSection>>
   CreateSections() = 0;
-
-  // Invoked to create the `placeholder_` for this child bubble to be shown
-  // when all `sections_` are not visible. Note that when a `placeholder_` is
-  // provided, the child bubble will always be visible. When absent, the child
-  // bubble will only be visible when one or more of its `sections_` are
-  // visible.
-  virtual std::unique_ptr<views::View> CreatePlaceholder();
 
   HoldingSpaceViewDelegate* delegate() { return delegate_; }
 
@@ -106,7 +104,8 @@ class ASH_EXPORT HoldingSpaceTrayChildBubble
 
   // Views owned by view hierarchy.
   std::vector<raw_ptr<HoldingSpaceItemViewsSection>> sections_;
-  raw_ptr<views::View> placeholder_ = nullptr;
+
+  std::unique_ptr<SystemDecoration> highlight_border_;
 
   // Whether or not to ignore `ChildVisibilityChanged()` events. This is used
   // when removing all holding space item views from `sections_` to prevent this

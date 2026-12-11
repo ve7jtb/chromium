@@ -86,11 +86,9 @@ source_set("common_sources") {
     "shm_count.h",
     "swap_buffers_complete_params.cc",
     "swap_buffers_complete_params.h",
-    "swap_buffers_flags.h",
     "sync_token.cc",
     "sync_token.h",
     "thread_local.h",
-    "time.h",
   ]
 
   configs += [ ":implementation" ]

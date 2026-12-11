@@ -23,10 +23,8 @@ class FlatLayoutDelegate extends TabListLayoutDelegate {
         super(mediator, modelList);
     }
 
-    @Override
-    boolean isChildTabRepresentedByGroupCard(Tab tab) {
-        return false;
-    }
+    // TODO(crbug.com/562590772): Remove this class once FLAT lists always use TabListDataProvider.
+    // Every method below only runs without a provider, from the TabModel and TabGroup observers.
 
     @Override
     int getInsertionIndexOfTab(Tab tab) {

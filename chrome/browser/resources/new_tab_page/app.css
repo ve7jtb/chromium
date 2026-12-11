@@ -30,6 +30,7 @@
   --ntp-module-layout-width: 360px;
   --ntp-module-border-radius: 16px;
   --ntp-module-item-border-radius: 12px;
+  --ntp-module-padding: 0;
   --ntp-protected-icon-background-color: transparent;
   --ntp-protected-icon-background-color-hovered: rgba(255, 255, 255, 0.1);
   --ntp-scrim-opacity_: 1;
@@ -50,6 +51,7 @@
  * page so they are not tabbable.
  */
 :host([page-content-hidden_]) cr-most-visited,
+:host([page-content-hidden_]) ntp-onboarding-banner,
 :host([page-content-hidden_]) ntp-modules,
 :host([page-content-hidden_]) #backgroundImageAttribution,
 :host([page-content-hidden_]) ntp-customize-buttons,
@@ -62,6 +64,12 @@
 :host([ntp-realbox-next-enabled_]) {
   --cr-searchbox-height: 56px;
   --ntp-scrim-opacity_: 0.5;
+}
+
+:host([widget-platform-enabled]) {
+  --ntp-module-border-radius: 24px;
+  --ntp-module-item-border-radius: 16px;
+  --ntp-module-padding: 16px 16px 10px 16px;
 }
 
 @container rhsWrapper (min-width: 560px) {
@@ -237,6 +245,16 @@ ntp-action-chips,
 :host([focus-mode-enabled_]) ntp-action-chips,
 :host([focus-mode-enabled_]) #mostVisited {
   translate: 0 -12px;
+}
+
+/* Cap at 916px with 24px inline gutters; width: 100% plus margin-inline
+ * would exceed 100% and overflow #rhsContent. */
+#onboardingBanner {
+  width: min(916px, calc(100% - 48px));
+}
+
+#onboardingBanner[shown] {
+  margin-block: 28px 12px;
 }
 
 #modules:not([hidden]) {

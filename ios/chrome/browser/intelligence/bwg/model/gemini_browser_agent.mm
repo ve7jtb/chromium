@@ -31,6 +31,7 @@
 #import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_controller.h"
 #import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_controller_observer.h"
 #import "ios/chrome/browser/fullscreen/ui_bundled/scoped_fullscreen_disabler.h"
+#import "ios/chrome/browser/intelligence/actor/public/enterprise_policy_checker.h"
 #import "ios/chrome/browser/intelligence/bwg/coordinator/gemini_container_mediator.h"
 #import "ios/chrome/browser/intelligence/bwg/metrics/gemini_metrics.h"
 #import "ios/chrome/browser/intelligence/bwg/metrics/gemini_session_metrics_manager.h"
@@ -42,6 +43,8 @@
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_link_opening_handler.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_page_state_change_handler.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_scroll_observer.h"
+#import "ios/chrome/browser/intelligence/bwg/model/gemini_service.h"
+#import "ios/chrome/browser/intelligence/bwg/model/gemini_service_factory.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_session_delegate.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_session_handler.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_shared_tabs_manager.h"
@@ -144,6 +147,20 @@ NotificationCenterBlock ClosureToNotificationCenterBlock(
     base::RepeatingClosure closure) {
   return base::CallbackToBlock(
       base::IgnoreArgs<NSNotification*>(std::move(closure)));
+}
+
+// Returns whether Gemini can act on the web for `profile`, which requires
+// enterprise policy to allow it. Assumes `profile` is non-null.
+bool IsActuationModeEnabled(ProfileIOS* profile) {
+  if (!IsGeminiActorEnabled()) {
+    return false;
+  }
+
+  GeminiService* gemini_service = GeminiServiceFactory::GetForProfile(profile);
+  actor::EnterprisePolicyChecker* policy_checker =
+      gemini_service ? gemini_service->GetActuationPolicyChecker() : nullptr;
+
+  return policy_checker && policy_checker->CanActOnWeb();
 }
 
 // Helper function to show the Settings redirection alert when microphone access
@@ -305,6 +322,12 @@ GeminiBrowserAgent::GeminiBrowserAgent(
   pref_change_registrar_.Add(
       prefs::kIOSGeminiLiveMicrophoneSetting,
       base::BindRepeating(&GeminiBrowserAgent::OnMicrophonePrefChanged,
+                          base::Unretained(this)));
+  // `ConfigureGemini()` reads `GeminiService::GetActuationPolicyChecker()`,
+  // which depends on these policies.
+  pref_change_registrar_.AddMultiple(
+      {prefs::kGeminiActOnWebSettings, prefs::kGeminiActOnWebAllowedForURLs},
+      base::BindRepeating(&GeminiBrowserAgent::ConfigureGemini,
                           base::Unretained(this)));
 
   // Sets up observation of fullscreen state.
@@ -478,6 +501,7 @@ void GeminiBrowserAgent::BrowserDestroyed(Browser* browser) {
   }
 
   shared_tabs_manager_->Shutdown();
+  pref_change_registrar_.RemoveAll();
 
   if (identity_manager_) {
     identity_manager_->RemoveObserver(this);
@@ -495,6 +519,10 @@ GeminiSharedTabsManager* GeminiBrowserAgent::GetSharedTabsManager() {
 
 base::WeakPtr<GeminiBrowserAgent> GeminiBrowserAgent::AsWeakPtr() {
   return weak_factory_.GetWeakPtr();
+}
+
+id<BWGLinkOpeningDelegate> GeminiBrowserAgent::GetLinkOpeningHandler() {
+  return link_opening_handler_;
 }
 
 void GeminiBrowserAgent::AddObserver(Observer* observer) {
@@ -559,6 +587,9 @@ void GeminiBrowserAgent::ConfigureGemini() {
       gemini::IsFeatureAvailable(gemini::Feature::kImageRemix, profile);
   config.geminiLiveEnabled =
       gemini::IsFeatureAvailable(gemini::Feature::kLive, profile);
+  // TODO(crbug.com/591139293): Scope browser actuation per profile, since the
+  // startup configuration is shared by all profiles.
+  config.actuationModeEnabled = IsActuationModeEnabled(profile);
 
   ios::provider::ConfigureWithStartupConfiguration(config);
 }

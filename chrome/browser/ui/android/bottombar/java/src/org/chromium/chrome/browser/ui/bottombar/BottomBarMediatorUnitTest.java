@@ -51,6 +51,7 @@ import org.chromium.chrome.browser.glic.GlicEnablingJni;
 import org.chromium.chrome.browser.glic.GlicKeyedService;
 import org.chromium.chrome.browser.glic.GlicKeyedServiceFactory;
 import org.chromium.chrome.browser.layouts.LayoutStateProvider;
+import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.theme.ThemeColorProvider;
@@ -58,6 +59,8 @@ import org.chromium.chrome.browser.ui.actions.ActionId;
 import org.chromium.chrome.browser.ui.bottombar.BottomBarHostManager.Host;
 import org.chromium.chrome.browser.ui.bottombar.BottomBarMetrics.GlicIneligibilityReason;
 import org.chromium.chrome.browser.ui.theme.BrandedColorScheme;
+import org.chromium.components.prefs.PrefService;
+import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.ui.modelutil.PropertyModel;
 
 /** Unit tests for {@link BottomBarMediator}. */
@@ -79,6 +82,8 @@ public class BottomBarMediatorUnitTest {
     @Mock private BottomBarEducationCoordinator mEducationCoordinator;
     @Mock private BottomBarLongPressMenuHandler mLongPressMenuHandler;
     @Mock private Tab mTab;
+
+    private final PrefService mPrefService = PrefService.createForTesting();
     private SettableNullableObservableSupplier<Tab> mTabSupplier;
 
     @Captor
@@ -109,6 +114,9 @@ public class BottomBarMediatorUnitTest {
         GlicEnablingJni.setInstanceForTesting(mGlicEnablingJniMock);
         when(mGlicEnablingJniMock.isEnabledForProfile(any())).thenReturn(false);
         GlicKeyedServiceFactory.setForTesting(mGlicKeyedService);
+        // Registered default of prefs::kBottomBarGlicButtonEnabled.
+        mPrefService.setBoolean(Pref.BOTTOM_BAR_GLIC_BUTTON_ENABLED, true);
+        UserPrefs.setPrefServiceForTesting(mProfile, mPrefService);
 
         DisplayMetrics displayMetrics = new DisplayMetrics();
         displayMetrics.density = 1.0f;
@@ -180,6 +188,7 @@ public class BottomBarMediatorUnitTest {
 
         Profile newProfile = mock(Profile.class);
         when(newProfile.getOriginalProfile()).thenReturn(newProfile);
+        UserPrefs.setPrefServiceForTesting(newProfile, mPrefService);
         when(mGlicEnablingJniMock.isEnabledForProfile(newProfile)).thenReturn(false);
 
         GlicKeyedService newGlicKeyedService = mock(GlicKeyedService.class);
@@ -214,15 +223,15 @@ public class BottomBarMediatorUnitTest {
                 Integer.valueOf(ActionId.GLIC),
                 BottomBarActionEligibility.getCachedCandidateExtraAction());
 
-        // Disabling via SharedPreferences should hide the button (confirming listener was
-        // registered on candidate promotion).
-        BottomBarConfigUtils.setGlicButtonEnabled(false);
+        // Disabling via prefs should hide the button (confirming listener was registered on
+        // candidate promotion).
+        BottomBarConfigUtils.setGlicButtonEnabled(mProfile, false);
         verify(mButtonManager, times(2)).setButtonVisibility(ActionId.GLIC, false);
     }
 
     @Test
     @EnableFeatures(ChromeFeatureList.ANDROID_BOTTOM_BAR + ":show_glic_setting_toggle/true")
-    public void testOnSharedPreferenceChanged_TogglesGlicVisibility() {
+    public void testOnGlicButtonPrefChanged_TogglesGlicVisibility() {
         when(mGlicEnablingJniMock.isEnabledForProfile(any())).thenReturn(true);
 
         createMediator();
@@ -230,12 +239,12 @@ public class BottomBarMediatorUnitTest {
         assertNotNull(mMediator);
         verify(mButtonManager).setButtonVisibility(ActionId.GLIC, true);
 
-        // Toggle GLIC button OFF via SharedPreferences.
-        BottomBarConfigUtils.setGlicButtonEnabled(false);
+        // Toggle GLIC button OFF via prefs.
+        BottomBarConfigUtils.setGlicButtonEnabled(mProfile, false);
         verify(mButtonManager).setButtonVisibility(ActionId.GLIC, false);
 
-        // Toggle GLIC button ON via SharedPreferences.
-        BottomBarConfigUtils.setGlicButtonEnabled(true);
+        // Toggle GLIC button ON via prefs.
+        BottomBarConfigUtils.setGlicButtonEnabled(mProfile, true);
         verify(mButtonManager, times(2)).setButtonVisibility(ActionId.GLIC, true);
     }
 
@@ -293,6 +302,7 @@ public class BottomBarMediatorUnitTest {
 
         Profile newProfile = mock(Profile.class);
         when(newProfile.getOriginalProfile()).thenReturn(newProfile);
+        UserPrefs.setPrefServiceForTesting(newProfile, mPrefService);
         when(mGlicEnablingJniMock.isEnabledForProfile(newProfile)).thenReturn(false);
 
         var newProfileWatcher =
@@ -346,7 +356,7 @@ public class BottomBarMediatorUnitTest {
     @EnableFeatures(ChromeFeatureList.ANDROID_BOTTOM_BAR + ":show_glic_setting_toggle/true")
     public void testUpdateGlicVisibility_DisabledInSettings_RecordsIneligibilityReason() {
         when(mGlicEnablingJniMock.isEnabledForProfile(any())).thenReturn(true);
-        BottomBarConfigUtils.setGlicButtonEnabled(false);
+        BottomBarConfigUtils.setGlicButtonEnabled(mProfile, false);
 
         var watcher =
                 HistogramWatcher.newSingleRecordWatcher(
@@ -518,13 +528,62 @@ public class BottomBarMediatorUnitTest {
     }
 
     @Test
-    public void testEducation_NotClaimed_NotCalled() {
+    public void testEducation_WouldShowTooltips_OtherStartupPromoShown_NotCalled() {
+        createMediator(true, false);
+        assertNotNull(mMediator);
+        when(mEducationCoordinator.wouldShowTooltips(mProfile)).thenReturn(true);
+        mOmniboxFocusStateSupplier.set(false); // visible
+
+        mMediator.onStartupPromoFlowFinished(true);
+        verify(mEducationCoordinator, never()).maybeShow();
+    }
+
+    @Test
+    public void testEducation_NotClaimed_CallsMaybeShowGlicTooltip() {
         createMediator(true, false);
         assertNotNull(mMediator);
         mOmniboxFocusStateSupplier.set(false); // visible
 
         mMediator.onStartupPromoFlowFinished(false);
         verify(mEducationCoordinator, never()).maybeShow();
+        verify(mEducationCoordinator).maybeShowGlicTooltip();
+    }
+
+    @Test
+    public void testGlicTooltip_OtherStartupPromoShown_SuppressedOnLaterVisibilityChange() {
+        createMediator(true, false);
+        assertNotNull(mMediator);
+        mOmniboxFocusStateSupplier.set(false); // visible
+
+        mMediator.onStartupPromoFlowFinished(true);
+        mMediator.onButtonVisibilityChanged(ActionId.GLIC, true);
+
+        verify(mEducationCoordinator, never()).maybeShowGlicTooltip();
+    }
+
+    @Test
+    public void testGlicTooltip_GlicBecomesVisibleAfterStartup_CallsMaybeShowGlicTooltip() {
+        createMediator(true, false);
+        assertNotNull(mMediator);
+        mOmniboxFocusStateSupplier.set(false); // visible
+        mMediator.onStartupPromoFlowFinished(false);
+        clearInvocations(mEducationCoordinator);
+
+        mMediator.onButtonVisibilityChanged(ActionId.GLIC, true);
+
+        verify(mEducationCoordinator).maybeShowGlicTooltip();
+    }
+
+    @Test
+    public void testGlicTooltip_Incognito_NotCalled() {
+        when(mTab.isOffTheRecord()).thenReturn(true);
+        createMediator(true, false);
+        assertNotNull(mMediator);
+        mOmniboxFocusStateSupplier.set(false); // visible
+
+        mMediator.onStartupPromoFlowFinished(false);
+
+        verify(mEducationCoordinator, never()).maybeShowGlicTooltip();
     }
 
     @Test

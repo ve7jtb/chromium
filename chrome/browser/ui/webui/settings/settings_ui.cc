@@ -62,6 +62,7 @@
 #include "chrome/browser/ui/webui/sanitized_image/sanitized_image_source.h"
 #include "chrome/browser/ui/webui/settings/about_handler.h"
 #include "chrome/browser/ui/webui/settings/accessibility_main_handler.h"
+#include "chrome/browser/ui/webui/settings/agents_settings_handler.h"
 #include "chrome/browser/ui/webui/settings/appearance_handler.h"
 #include "chrome/browser/ui/webui/settings/browser_lifetime_handler.h"
 #include "chrome/browser/ui/webui/settings/device_tab_visibility_handler.h"
@@ -131,7 +132,6 @@
 #include "components/optimization_guide/core/optimization_guide_features.h"
 #include "components/password_manager/core/common/password_manager_features.h"
 #include "components/performance_manager/public/features.h"
-#include "components/permissions/features.h"
 #include "components/personal_context/core/personal_context_eligibility_service.h"
 #include "components/personal_context/core/personal_context_types.h"
 #include "components/pref_registry/pref_registry_syncable.h"
@@ -147,7 +147,6 @@
 #include "components/subscription_eligibility/subscription_eligibility_service.h"
 #include "components/sync/base/features.h"
 #include "components/wallet/core/browser/walletable_permission_utils.h"
-#include "content/public/browser/isolated_web_apps_policy.h"
 #include "content/public/browser/url_data_source.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
@@ -156,7 +155,6 @@
 #include "crypto/crypto_buildflags.h"
 #include "printing/buildflags/buildflags.h"
 #include "services/device/public/cpp/device_features.h"
-#include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/public_buildflags.h"
 #include "ui/base/interaction/element_identifier.h"
 #include "ui/webui/tracked_element/tracked_element_handler_document_singleton.h"
@@ -408,7 +406,7 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
 
   html_source->AddBoolean(
       "enableKeyboardLockPrompt",
-      base::FeatureList::IsEnabled(permissions::features::kKeyboardLockPrompt));
+      settings_utils::IsKeyboardLockContentSettingEnabled());
 
 #if BUILDFLAG(ENABLE_COMPOSE)
   const bool compose_enabled = ComposeEnabling::IsEnabledForProfile(profile);
@@ -503,7 +501,7 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
 
   html_source->AddBoolean(
       "enableCapturedSurfaceControl",
-      base::FeatureList::IsEnabled(blink::features::kCapturedSurfaceControl));
+      settings_utils::IsCapturedSurfaceControlContentSettingEnabled());
 
 #if BUILDFLAG(ENABLE_SMART_CARD)
   html_source->AddBoolean(
@@ -512,8 +510,9 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
 #endif
 
 #if BUILDFLAG(IS_CHROMEOS)
-  html_source->AddBoolean("enableWebPrintingContentSetting",
-                          content::AreIsolatedWebAppsEnabled(profile));
+  html_source->AddBoolean(
+      "enableWebPrintingContentSetting",
+      settings_utils::IsWebPrintingContentSettingEnabled(profile));
 #endif
 
 #if BUILDFLAG(IS_WIN) && BUILDFLAG(GOOGLE_CHROME_BRANDING)
@@ -534,7 +533,7 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
 
   html_source->AddBoolean(
       "enableWebAppInstallation",
-      base::FeatureList::IsEnabled(blink::features::kWebAppInstallation));
+      settings_utils::IsWebAppInstallationContentSettingEnabled());
 
   html_source->AddBoolean("enableLocalNetworkAccessSetting",
                           settings_utils::IsLocalNetworkAccessSettingEnabled());
@@ -677,9 +676,6 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
 
   html_source->AddString("aiSettingsSection", ai_settings_section);
   html_source->AddBoolean("glicDisallowedByAdmin", glic_disallowed_by_admin);
-  html_source->AddBoolean(
-      "showGeicDevicePolicyToggle",
-      glic::GetGlicProviderSpec(profile).CanSwitchBetweenGeminiProviders());
 
   html_source->AddBoolean(
       "showAutofillAiControl",
@@ -691,6 +687,10 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
   bool show_dictation_control =
       dictation_keyed_service &&
       dictation_keyed_service->ShouldShowSettingsPage();
+  html_source->AddBoolean(
+      "showDictationOnDeviceSetting",
+      show_dictation_control &&
+          base::FeatureList::IsEnabled(dictation::kDictationOnDeviceSetting));
 
   std::pair<const std::string_view, bool> optimization_guide_features[] = {
       {"showComposeControl", compose_visible},
@@ -745,6 +745,15 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
   show_ai_features_section = true;
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)
 
+  const bool show_agents_settings =
+      base::FeatureList::IsEnabled(features::kAgents) &&
+      profile->IsRegularProfile();
+  if (show_agents_settings) {
+    AddSettingsPageUIHandler(std::make_unique<AgentsSettingsHandler>(profile));
+  }
+  html_source->AddBoolean("showAgentsSettings", show_agents_settings);
+  show_ai_features_section |= show_agents_settings;
+
   // Within the AI subpage are separate sections for Glic, for GEIC, and for all
   // other AI features. The visibility of these is separately controlled, but
   // we want to show the subpage if any of them are enabled.
@@ -784,6 +793,9 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
   html_source->AddString(
       "webuiRefresh2026",
       features::IsWebuiRefresh2026Enabled() ? "webui-refresh-2026" : "");
+  html_source->AddString(
+      "webuiRefresh2027",
+      features::IsSettingsRefresh2026Enabled() ? "webui-refresh-2027" : "");
 
   html_source->AddBoolean(
       "showUniversalOptOutSettings",

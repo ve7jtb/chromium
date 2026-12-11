@@ -35,6 +35,8 @@
 #include "third_party/blink/renderer/core/clipboard/data_transfer_access_policy.h"
 #include "third_party/blink/renderer/core/clipboard/data_transfer_item.h"
 #include "third_party/blink/renderer/core/clipboard/data_transfer_item_list.h"
+#include "third_party/blink/renderer/core/dom/document.h"
+#include "third_party/blink/renderer/core/dom/node.h"
 #include "third_party/blink/renderer/core/editing/ephemeral_range.h"
 #include "third_party/blink/renderer/core/editing/frame_selection.h"
 #include "third_party/blink/renderer/core/editing/serializers/serialization.h"
@@ -499,8 +501,10 @@ void DataTransfer::setDragImage(Element* image, int x, int y) {
   // `LocalFrame::LayoutZoomFactor` converts from CSS px to physical px by
   // taking into account both device scale factor and page zoom.
   LocalFrame* frame = image->GetDocument().GetFrame();
-  gfx::Point location =
-      gfx::ScaleToRoundedPoint(gfx::Point(x, y), frame->LayoutZoomFactor());
+  // A frameless document has no layout zoom. Still replace any previous image,
+  // matching a detached element of this document.
+  const float zoom = frame ? frame->LayoutZoomFactor() : 1;
+  gfx::Point location = gfx::ScaleToRoundedPoint(gfx::Point(x, y), zoom);
 
   auto* html_image_element = DynamicTo<HTMLImageElement>(image);
   if (html_image_element && !image->isConnected())
@@ -589,6 +593,14 @@ std::unique_ptr<DragImage> DataTransfer::CreateDragImageForFrame(
 // static
 std::unique_ptr<DragImage> DataTransfer::NodeImage(LocalFrame& frame,
                                                    Node& node) {
+  // Drag-image lifecycle update covers only `frame`'s local root. An element
+  // from another page, another local root, or a frameless document is not in
+  // that tree. Painting it would use a stale lifecycle, so use the default
+  // drag image instead.
+  LocalFrame* node_frame = node.GetDocument().GetFrame();
+  if (!node_frame || &node_frame->LocalFrameRoot() != &frame.LocalFrameRoot()) {
+    return nullptr;
+  }
   NodeImageBuilder image_node(frame, node, NodeImagePurpose::kDrag);
   return image_node.CreateImage();
 }

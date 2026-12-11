@@ -65,7 +65,6 @@ class WebContents;
 
 namespace contextual_search {
 class ContextualSearchSessionHandle;
-struct FileInfo;
 enum class ContextUploadErrorType;
 }  // namespace contextual_search
 
@@ -84,8 +83,6 @@ class TabSimpleMenuModel : public ui::SimpleMenuModel {
  private:
   raw_ptr<OmniboxContextMenuController> controller_;
 };
-
-enum class OmniboxPopupState;
 
 // OmniboxContextMenuController creates and manages state for the context menu
 // shown for the omnibox.
@@ -134,12 +131,6 @@ class OmniboxContextMenuController : public ui::SimpleMenuModel::Delegate {
 
   void ExecuteCommand(int command_id, int event_flags) override;
   bool IsCommandIdEnabled(int command_id) const override;
-  bool IsCommandIdEnabledHelper(
-      int command_id,
-      omnibox::ToolKey aim_tool_mode,
-      const std::vector<contextual_search::FileInfo>& file_infos,
-      int max_num_files,
-      OmniboxPopupState popup_state) const;
   bool IsCommandIdVisible(int command_id) const override;
   std::u16string GetTooltipForCommandId(int command_id) const;
   void AddTabContext(const TabInfo& tab_info);
@@ -197,16 +188,6 @@ class OmniboxContextMenuController : public ui::SimpleMenuModel::Delegate {
       VerifyModelPickerCheckmark_FlagOff);
 
   FRIEND_TEST_ALL_PREFIXES(OmniboxContextMenuControllerTest,
-                           IsCommandIdEnabledHelper_InitialState);
-  FRIEND_TEST_ALL_PREFIXES(OmniboxContextMenuControllerTest,
-                           IsCommandIdEnabledHelper_ImageGenMode);
-  FRIEND_TEST_ALL_PREFIXES(OmniboxContextMenuControllerTest,
-                           IsCommandIdEnabledHelper_WithImageFile);
-  FRIEND_TEST_ALL_PREFIXES(OmniboxContextMenuControllerTest,
-                           IsCommandIdEnabledHelper_WithNonImageFile);
-  FRIEND_TEST_ALL_PREFIXES(OmniboxContextMenuControllerTest,
-                           IsCommandIdEnabledHelper_MaxFiles);
-  FRIEND_TEST_ALL_PREFIXES(OmniboxContextMenuControllerTest,
                            GetMaxTabSuggestions_UsesServerLimit);
   FRIEND_TEST_ALL_PREFIXES(OmniboxContextMenuControllerTest,
                            GetIconForInputType_Drive);
@@ -230,11 +211,7 @@ class OmniboxContextMenuController : public ui::SimpleMenuModel::Delegate {
   void InitializeMenuItemInfo();
   // Constructs the context menu UI using the imperative SimpleMenuModel API.
   void BuildMenu();
-  // Adds a IDC_* style command to the menu with a localized string and icon.
-  void AddItemWithStringIdAndIcon(int id,
-                                  int localization_id,
-                                  const ui::ImageModel& icon);
-  // Adds a IDC_* style command to the menu with a string16 and icon.
+  // Adds an item with the given command ID, label, and icon to the menu.
   void AddItemWithIcon(int command_id,
                        const std::u16string& label,
                        const ui::ImageModel& icon);

@@ -1223,9 +1223,9 @@ bool StyleEngine::RebuildCSSConnectedFontFaces(
 }
 
 void StyleEngine::UpdateGenericFontFamilySettings() {
-  // FIXME: we should not update generic font family settings when
-  // document is inactive.
-  DCHECK(GetDocument().IsActive());
+  if (!GetDocument().IsActive()) {
+    return;
+  }
 
   if (!font_selector_) {
     return;
@@ -2660,10 +2660,11 @@ void StyleEngine::ApplyRuleSetInvalidationForTreeScope(
     for (const auto& rule_set : rule_sets) {
       if (rule_set->HasSlottedRules()) {
         invalidate_slotted = true;
-        break;
       }
       if (rule_set->HasPartPseudoRules()) {
         invalidate_part = true;
+      }
+      if (invalidate_slotted && invalidate_part) {
         break;
       }
     }
@@ -4101,23 +4102,8 @@ void StyleEngine::UpdateStyleAndLayoutTreeForSizeContainer(
   // time that occurs during layout to avoid double-counting.
   {
     probe::RecalculateStyle recalculate_style_scope(document_);
-    RecalcStyleForSizeContainer(container, change);
-
-    if (container.NeedsReattachLayoutTree()) {
-      ReattachContainerSubtree(container);
-    } else if (NeedsLayoutTreeRebuild()) {
-      if (layout_tree_rebuild_root_.GetRootNode()->IsDocumentNode()) {
-        // Avoid traversing from outside the container root. We know none of
-        // the elements outside the subtree should be marked dirty in this
-        // pass, but we may have fallen back to the document root.
-        layout_tree_rebuild_root_.Clear();
-        layout_tree_rebuild_root_.Update(nullptr, &container);
-      } else {
-        DCHECK(FlatTreeTraversal::ContainsIncludingPseudoElement(
-            container, *layout_tree_rebuild_root_.GetRootNode()));
-      }
-      RebuildLayoutTree(&container);
-    }
+    RecalcStyleAndRebuildLayoutTree(&container, change,
+                                    /*style_recalc_context=*/nullptr);
   }
 
   if (container == GetDocument().documentElement()) {
@@ -4193,27 +4179,7 @@ bool StyleEngine::UpdateStyleAndLayoutTreeForOutOfFlow(
                                              abs_container_writing_direction);
   }
 
-  if (auto* pseudo_element = DynamicTo<PseudoElement>(element)) {
-    RecalcPositionTryStyleForPseudoElement(*pseudo_element, change,
-                                           style_recalc_context);
-  } else {
-    element.SetChildNeedsStyleRecalc();
-    style_recalc_root_.Update(nullptr, &element);
-    RecalcStyle(change, style_recalc_context);
-  }
-  if (NeedsLayoutTreeRebuild()) {
-    if (layout_tree_rebuild_root_.GetRootNode()->IsDocumentNode()) {
-      // Avoid traversing from outside the OOF root. We know none of the
-      // elements outside the subtree should be marked dirty in this pass, but
-      // we may have fallen back to the document root.
-      layout_tree_rebuild_root_.Clear();
-      layout_tree_rebuild_root_.Update(nullptr, &element);
-    } else {
-      DCHECK(FlatTreeTraversal::ContainsIncludingPseudoElement(
-          element, *layout_tree_rebuild_root_.GetRootNode()));
-    }
-    RebuildLayoutTree(&element);
-  }
+  RecalcStyleAndRebuildLayoutTree(&element, change, &style_recalc_context);
 
   pt_recalc.reset();
   PostInterleavedRecalcUpdate(element);
@@ -4234,7 +4200,7 @@ void StyleEngine::RecalcStyle(StyleRecalcChange change,
                               const StyleRecalcContext& style_recalc_context) {
   DCHECK(GetDocument().documentElement());
   ScriptForbiddenScope forbid_script;
-  SlotAssignmentRecalcForbiddenScope forbid_slot_recalc(GetDocument());
+  SlotAssignmentRecalcForbiddenScope forbid_slot_recalc;
   SkipStyleRecalcScope skip_scope(*this);
   CheckPseudoHasCacheScope check_pseudo_has_cache_scope(
       &GetDocument(), /*within_selector_checking=*/false);
@@ -4265,7 +4231,7 @@ void StyleEngine::RecalcPositionTryStyleForPseudoElement(
     const StyleRecalcChange style_recalc_change,
     const StyleRecalcContext& style_recalc_context) {
   ScriptForbiddenScope forbid_script;
-  SlotAssignmentRecalcForbiddenScope forbid_slot_recalc(GetDocument());
+  SlotAssignmentRecalcForbiddenScope forbid_slot_recalc;
   SkipStyleRecalcScope skip_scope(*this);
   CheckPseudoHasCacheScope check_pseudo_has_cache_scope(
       &GetDocument(), /*within-selector_checking=*/false);
@@ -4278,7 +4244,7 @@ void StyleEngine::RecalcPositionTryStyleForPseudoElement(
 
 void StyleEngine::RecalcStyle() {
   ScriptForbiddenScope forbid_script;
-  SlotAssignmentRecalcForbiddenScope forbid_slot_recalc(GetDocument());
+  SlotAssignmentRecalcForbiddenScope forbid_slot_recalc;
   RecalcStyle(
       {}, StyleRecalcContext::FromAncestors(style_recalc_root_.RootElement()));
 }
@@ -4309,7 +4275,7 @@ void StyleEngine::RebuildLayoutTree(Element* size_container) {
     DCHECK(GetDocument().documentElement());
     DCHECK(!InRebuildLayoutTree());
     ScriptForbiddenScope forbid_script;
-    SlotAssignmentRecalcForbiddenScope forbid_slot_recalc(GetDocument());
+    SlotAssignmentRecalcForbiddenScope forbid_slot_recalc;
     base::AutoReset<bool> rebuild_scope(&in_layout_tree_rebuild_, true);
 
     // We need a root scope here in case we recalc style for ::first-letter
@@ -4352,12 +4318,92 @@ void StyleEngine::ReattachContainerSubtree(Element& container) {
   DCHECK(CountersChanged() || DynamicTo<HTMLFieldSetElement>(container));
 
   ScriptForbiddenScope forbid_script;
-  SlotAssignmentRecalcForbiddenScope forbid_slot_recalc(GetDocument());
+  SlotAssignmentRecalcForbiddenScope forbid_slot_recalc;
   base::AutoReset<bool> rebuild_scope(&in_layout_tree_rebuild_, true);
   container.ReattachLayoutTreeChildren(base::PassKey<StyleEngine>());
   RebuildLayoutTreeForTraversalRootAncestors(&container,
                                              container.GetReattachParent());
   layout_tree_rebuild_root_.Clear();
+}
+
+void StyleEngine::RecalcStyleAndRebuildLayoutTree(
+    Element* interleaving_root,
+    StyleRecalcChange change,
+    const StyleRecalcContext* style_recalc_context) {
+  if (!interleaving_root) {
+    CHECK(!InInterleavedStyleRecalc());
+    CHECK(change.IsEmpty());
+    CHECK(!style_recalc_context);
+  } else if (InContainerQueryStyleRecalc()) {
+    CHECK(!InPositionTryStyleRecalc());
+    CHECK(!style_recalc_context);
+  } else {
+    CHECK(InPositionTryStyleRecalc());
+    CHECK(style_recalc_context);
+  }
+
+  if (!interleaving_root) {
+    if (NeedsStyleRecalc()) {
+      TRACE_EVENT0("blink,blink_style", "Document::recalcStyle");
+      SCOPED_BLINK_UMA_HISTOGRAM_TIMER_HIGHRES("Style.RecalcTime");
+      Element* viewport_defining = GetDocument().ViewportDefiningElement();
+      RecalcStyle();
+      if (viewport_defining != GetDocument().ViewportDefiningElement()) {
+        ViewportDefiningElementDidChange();
+      }
+    }
+    if (NeedsLayoutTreeRebuild()) {
+      TRACE_EVENT0("blink,blink_style", "Document::rebuildLayoutTree");
+      SCOPED_BLINK_UMA_HISTOGRAM_TIMER_HIGHRES("Style.RebuildLayoutTreeTime");
+      RebuildLayoutTree();
+    }
+  } else {
+    if (InContainerQueryStyleRecalc()) {
+      RecalcStyleForSizeContainer(*interleaving_root, change);
+    } else {
+      const EDisplay before_display =
+          interleaving_root->ComputedStyleRef().Display();
+
+      if (auto* pseudo_element = DynamicTo<PseudoElement>(interleaving_root)) {
+        RecalcPositionTryStyleForPseudoElement(*pseudo_element, change,
+                                               *style_recalc_context);
+      } else {
+        interleaving_root->SetChildNeedsStyleRecalc();
+        style_recalc_root_.Update(nullptr, interleaving_root);
+        RecalcStyle(change, *style_recalc_context);
+      }
+
+      // Verify that the computed display didn't change on the interleaving
+      // root.
+      //
+      // In principle, we could do this on any field which isn't supported [1],
+      // but we only check the display property for now. The display property is
+      // particularly fundamental, and if it changes accidentally, we are very
+      // likely to get a (D)CHECK in layout later, further away from the root
+      // cause.
+      //
+      // [1]
+      // https://drafts.csswg.org/css-anchor-position-1/#accepted-position-try-properties
+      CHECK_EQ(before_display, interleaving_root->ComputedStyleRef().Display());
+    }
+
+    if (InContainerQueryStyleRecalc() &&
+        interleaving_root->NeedsReattachLayoutTree()) {
+      ReattachContainerSubtree(*interleaving_root);
+    } else if (NeedsLayoutTreeRebuild()) {
+      if (layout_tree_rebuild_root_.GetRootNode()->IsDocumentNode()) {
+        // Avoid traversing from outside the interleaving root. We know none of
+        // the elements outside the subtree should be marked dirty in this pass,
+        // but we may have fallen back to the document root.
+        layout_tree_rebuild_root_.Clear();
+        layout_tree_rebuild_root_.Update(nullptr, interleaving_root);
+      } else {
+        DCHECK(FlatTreeTraversal::ContainsIncludingPseudoElement(
+            *interleaving_root, *layout_tree_rebuild_root_.GetRootNode()));
+      }
+      RebuildLayoutTree(interleaving_root);
+    }
+  }
 }
 
 void StyleEngine::UpdateStyleAndLayoutTree() {
@@ -4375,20 +4421,9 @@ void StyleEngine::UpdateStyleAndLayoutTree() {
   if (GetDocument().documentElement()) {
     UpdateViewportSize();
     NthIndexCache nth_index_cache(GetDocument());
-    if (NeedsStyleRecalc()) {
-      TRACE_EVENT0("blink,blink_style", "Document::recalcStyle");
-      SCOPED_BLINK_UMA_HISTOGRAM_TIMER_HIGHRES("Style.RecalcTime");
-      Element* viewport_defining = GetDocument().ViewportDefiningElement();
-      RecalcStyle();
-      if (viewport_defining != GetDocument().ViewportDefiningElement()) {
-        ViewportDefiningElementDidChange();
-      }
-    }
-    if (NeedsLayoutTreeRebuild()) {
-      TRACE_EVENT0("blink,blink_style", "Document::rebuildLayoutTree");
-      SCOPED_BLINK_UMA_HISTOGRAM_TIMER_HIGHRES("Style.RebuildLayoutTreeTime");
-      RebuildLayoutTree();
-    }
+    RecalcStyleAndRebuildLayoutTree(/*interleaving_root=*/nullptr,
+                                    StyleRecalcChange(),
+                                    /*style_recalc_context=*/nullptr);
     // Update quotes only if there are any scopes marked dirty.
     if (StyleContainmentScopeTree* tree = GetStyleContainmentScopeTree()) {
       tree->UpdateItems();
@@ -4407,10 +4442,11 @@ void StyleEngine::UpdateStyleAndLayoutTree() {
 
 void StyleEngine::ViewportDefiningElementDidChange() {
   // Guarded by if-test in UpdateStyleAndLayoutTree().
-  DCHECK(GetDocument().documentElement());
+  Element* document_element = GetDocument().documentElement();
+  DCHECK(document_element);
 
   // No need to update a layout object which will be destroyed.
-  if (GetDocument().documentElement()->NeedsReattachLayoutTree()) {
+  if (document_element->NeedsReattachLayoutTree()) {
     return;
   }
   HTMLBodyElement* body = GetDocument().FirstBodyElement();
@@ -4426,7 +4462,15 @@ void StyleEngine::ViewportDefiningElementDidChange() {
       // When that changes, the ::scroll-marker pseudo-elements inside it move
       // between its ::scroll-marker-group and the root's. The body style did
       // not change, so reattach it to detach the markers from their old group.
-      body->SetNeedsReattachLayoutTree();
+      if (document_element->SkippedContainerStyleRecalc()) {
+        document_element->GetContainerQueryData()
+            ->NotifyReattachLayoutTreeWasBlocked();
+      } else if (document_element->ChildStyleRecalcBlockedByDisplayLock()) {
+        body->DetachLayoutTree();
+        body->SetStyleChangeOnInsertion();
+      } else {
+        body->SetNeedsReattachLayoutTree();
+      }
       return;
     }
     // When the overflow style for documentElement changes to or from visible,
@@ -5122,6 +5166,13 @@ void StyleEngine::DetachDisplayLockedFlatTreeMovedNodesIfNeeded() {
     // unlocks an off-screen content-visibility:auto ancestor).
     display_lock_state.UpdateTopLayerElementAncestorLocks();
   }
+  display_lock_state.UpdateFocusInclusiveAncestorLocks();
+  // Moving a node in the flat tree (moveBefore() or slot reassignment) can
+  // change which display locks have a view-transition participant below them,
+  // without any notification from the view transition itself. Recompute the
+  // ancestor flags now, before style recalc, so that a lock's state does not
+  // change mid-recalc (crbug.com/591883275).
+  display_lock_state.NotifyViewTransitionPseudoTreeChanged();
   if (display_lock_state.LockedDisplayLockCount() == 0) {
     return;
   }

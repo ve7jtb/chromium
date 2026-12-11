@@ -20,6 +20,8 @@
 
 #include "third_party/blink/renderer/core/html/html_frame_owner_element.h"
 
+#include <utility>
+
 #include "base/check.h"
 #include "base/feature_list.h"
 #include "base/metrics/field_trial_params.h"
@@ -61,7 +63,6 @@
 #include "third_party/blink/renderer/core/html/loading_attribute.h"
 #include "third_party/blink/renderer/core/html_names.h"
 #include "third_party/blink/renderer/core/layout/layout_embedded_content.h"
-#include "third_party/blink/renderer/core/layout/layout_view.h"
 #include "third_party/blink/renderer/core/loader/document_loader.h"
 #include "third_party/blink/renderer/core/loader/frame_load_request.h"
 #include "third_party/blink/renderer/core/loader/frame_loader.h"
@@ -165,6 +166,20 @@ SubframeLoadingDisabler::DisabledSubtreeRoots() {
   return *nodes;
 }
 
+// static
+bool SubframeLoadingDisabler::IsSubtreeDisabled(const Node& root) {
+  const SubtreeRootSet& disabled_roots = DisabledSubtreeRoots();
+  if (disabled_roots.empty()) {
+    return false;
+  }
+  for (const Node* node = &root; node; node = node->ParentOrShadowHostNode()) {
+    if (disabled_roots.Contains(node)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 HTMLFrameOwnerElement::HTMLFrameOwnerElement(const QualifiedName& tag_name,
                                              Document& document)
     : HTMLElement(tag_name, document),
@@ -188,12 +203,38 @@ LayoutEmbeddedContent* HTMLFrameOwnerElement::GetLayoutEmbeddedContent() const {
   return DynamicTo<LayoutEmbeddedContent>(GetLayoutObject());
 }
 
+HTMLFrameOwnerElement::AllowInUserAgentShadowTreeScope::
+    AllowInUserAgentShadowTreeScope(Document& document)
+    : document_(&document),
+      previous_value_(
+          std::exchange(document.should_allow_frame_owner_in_ua_shadow_tree_,
+                        true)) {}
+
+HTMLFrameOwnerElement::AllowInUserAgentShadowTreeScope::
+    ~AllowInUserAgentShadowTreeScope() {
+  document_->should_allow_frame_owner_in_ua_shadow_tree_ = previous_value_;
+}
+
 Node::InsertionNotificationRequest HTMLFrameOwnerElement::InsertedInto(
     ContainerNode& insertion_point) {
   // Except for when state-preserving atomic moves are enabled, we should never
   // have a content frame at the point where we got inserted into a tree.
-  SECURITY_CHECK(!ContentFrame() ||
-                 GetDocument().StatePreservingAtomicMoveInProgress());
+  SECURITY_CHECK(!ContentFrame() || IsInAtomicMoveSubtree());
+
+  // Prevent frame owners from being inserted into user-agent shadow trees
+  // (including through nested author shadow trees), which can otherwise turn
+  // UA shadow root exposure into UAF or UXSS via subframe detachment.
+  if (RuntimeEnabledFeatures::ForbidFrameOwnerInUserAgentShadowTreeEnabled() &&
+      insertion_point.IsInShadowTree()) {
+    for (const ShadowRoot* shadow_root = insertion_point.ContainingShadowRoot();
+         shadow_root;
+         shadow_root = shadow_root->host().ContainingShadowRoot()) {
+      if (shadow_root->IsUserAgent()) {
+        CHECK(GetDocument().should_allow_frame_owner_in_ua_shadow_tree_);
+        CHECK_EQ(shadow_root, ContainingShadowRoot());
+      }
+    }
+  }
 
   InsertionNotificationRequest result =
       HTMLElement::InsertedInto(insertion_point);
@@ -202,7 +243,7 @@ Node::InsertionNotificationRequest HTMLFrameOwnerElement::InsertedInto(
   // perform some bookkeeping that ordinarily would only be done deeper in the
   // frame setup logic that gets triggered in the *NON* state-preserving atomic
   // move flow.
-  if (GetDocument().StatePreservingAtomicMoveInProgress() && ContentFrame()) {
+  if (IsInAtomicMoveSubtree() && ContentFrame()) {
     // During a state-preserving atomic move, we must specifically inform all of
     // `this`'s new ancestor nodes, starting from `insertion_point`, of the new
     // connected frame they are adopting. We also re-increment `this` to match
@@ -221,20 +262,6 @@ Node::InsertionNotificationRequest HTMLFrameOwnerElement::InsertedInto(
   return result;
 }
 
-void HTMLFrameOwnerElement::DidChangeIsInCanvasSubtree(
-    CanvasSubtreePropagation propagation_behavior) {
-  HTMLElement::DidChangeIsInCanvasSubtree(propagation_behavior);
-  if (Document* inner_document = contentDocument()) {
-    if (Element* root = inner_document->documentElement()) {
-      root->SetIsInCanvasSubtree(IsInCanvasSubtree(), propagation_behavior);
-      if (auto* layout_view = inner_document->GetLayoutView()) {
-        layout_view->SetNeedsPaintPropertyUpdate();
-        layout_view->SetSubtreeShouldDoFullPaintInvalidation();
-      }
-    }
-  }
-}
-
 void HTMLFrameOwnerElement::RemovedFrom(ContainerNode& insertion_point) {
   // See documentation in `InsertedInto()` above. In the state-preserving atomic
   // move case, we don't invoke `ClearContentFrame()`, which would normally do
@@ -245,7 +272,7 @@ void HTMLFrameOwnerElement::RemovedFrom(ContainerNode& insertion_point) {
   // Not doing (1) is a good thing, since we're trying to preserve the frame,
   // but we still have to do (2) manually to maintain bookkeeping consistency
   // among the ancestor nodes.
-  if (GetDocument().StatePreservingAtomicMoveInProgress() && ContentFrame()) {
+  if (IsInAtomicMoveSubtree() && ContentFrame()) {
     // `this` is no longer connected, so we have to decrement our subframe count
     // separately from our old ancestors's subframe count (i.e.,
     // `insertion_point`).
@@ -269,8 +296,8 @@ void HTMLFrameOwnerElement::SetContentFrame(Frame& frame) {
   // During a state-preserving atomic move, we never set up a new underlying
   // `content_frame_`, since it is preserved. Therefore when `SetContentFrame()`
   // is called, we can be sure that we're not in the middle of a
-  // state-preserving atomic move.
-  DCHECK(!GetDocument().StatePreservingAtomicMoveInProgress());
+  // state-preserving atomic move of this element.
+  DCHECK(!IsInAtomicMoveSubtree());
 
   // There should be no lazy load in progress since before SetContentFrame,
   // |this| frame element should have been disconnected.
@@ -300,7 +327,7 @@ void HTMLFrameOwnerElement::SetContentFrame(Frame& frame) {
 
 void HTMLFrameOwnerElement::ClearContentFrame() {
   // See similar documentation in `SetContentFrame()` above.
-  DCHECK(!GetDocument().StatePreservingAtomicMoveInProgress());
+  DCHECK(!IsInAtomicMoveSubtree());
 
   if (!content_frame_)
     return;
@@ -840,9 +867,13 @@ void HTMLFrameOwnerElement::UpdateThrottlingStatusAfterMove() {
     return;
   }
   if (FrameView* content_view = ContentFrame()->View()) {
+    LocalFrameView* parent_view = GetDocument().View();
+    bool display_locked =
+        (parent_view && parent_view->IsDisplayLockThrottled()) ||
+        IsDisplayLocked();
     content_view->UpdateRenderThrottlingStatus(
         content_view->IsHiddenForThrottling(),
-        content_view->IsSubtreeThrottled(), IsDisplayLocked(),
+        content_view->IsSubtreeThrottled(), display_locked,
         /*recurse=*/true);
   }
 }

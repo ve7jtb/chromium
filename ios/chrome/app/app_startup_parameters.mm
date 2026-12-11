@@ -18,15 +18,9 @@
 
 namespace {
 
-// Returns a `AppSwitcherParamsRequestStatus` based on the source `app_ID`, the
-// `AppSwitcherParamsRequestStatus` and if the mode is forced or not.
-AppSwitcherParamsRequestStatus AppSwitcherParamsAvailability(
-    NSString* app_id,
-    ApplicationModeForTabOpening mode,
-    bool application_mode_forced) {
-  bool is_incognito_forced = application_mode_forced &&
-                             mode == ApplicationModeForTabOpening::INCOGNITO;
-  return ShouldFetchAppSwitcherParams(app_id, is_incognito_forced)
+// Returns an `AppSwitcherParamsRequestStatus` for `app_id`.
+AppSwitcherParamsRequestStatus AppSwitcherParamsAvailability(NSString* app_id) {
+  return ShouldFetchAppSwitcherParams(app_id, /*is_incognito_forced=*/false)
              ? AppSwitcherParamsRequestStatus::kUnavailable
              : AppSwitcherParamsRequestStatus::kAvailable;
 }
@@ -42,10 +36,6 @@ AppSwitcherParamsRequestStatus AppSwitcherParamsAvailability(
 
   // The mode in which the tab must be opened. Defaults to UNDETERMINED.
   ApplicationModeForTabOpening _applicationMode;
-
-  // Whether the application mode is forced or not (for example incognito mode
-  // or regular mode were forced based on the profile prefs).
-  BOOL _forceApplicationMode;
 
   // An array of blocks to execute once the `applicationMode` is available.
   NSMutableArray<AppSwitcherParamsRequestBlock>* _pendingBlocks;
@@ -76,8 +66,7 @@ AppSwitcherParamsRequestStatus AppSwitcherParamsAvailability(
 
 - (instancetype)initWithExternalURL:(const GURL&)externalURL
                         completeURL:(const GURL&)completeURL
-                    applicationMode:(ApplicationModeForTabOpening)mode
-               forceApplicationMode:(BOOL)forceApplicationMode {
+                    applicationMode:(ApplicationModeForTabOpening)mode {
   CHECK(!IsEnableNewStartupFlowEnabled());
   self = [super init];
   if (self) {
@@ -86,7 +75,6 @@ AppSwitcherParamsRequestStatus AppSwitcherParamsAvailability(
     _applicationMode = mode;
     _appSwitcherParamsRequestStatus =
         AppSwitcherParamsRequestStatus::kAvailable;
-    _forceApplicationMode = forceApplicationMode;
   }
   return self;
 }
@@ -94,8 +82,7 @@ AppSwitcherParamsRequestStatus AppSwitcherParamsAvailability(
 - (instancetype)initWithExternalURL:(const GURL&)externalURL
                         completeURL:(const GURL&)completeURL
                         sourceAppID:(NSString*)sourceAppID
-                    applicationMode:(ApplicationModeForTabOpening)mode
-               forceApplicationMode:(BOOL)forceApplicationMode {
+                    applicationMode:(ApplicationModeForTabOpening)mode {
   CHECK(!IsEnableNewStartupFlowEnabled());
   self = [super init];
   if (self) {
@@ -104,25 +91,21 @@ AppSwitcherParamsRequestStatus AppSwitcherParamsAvailability(
     _sourceAppID = [sourceAppID copy];
     _applicationMode = mode;
     _appSwitcherParamsRequestStatus =
-        AppSwitcherParamsAvailability(sourceAppID, mode, forceApplicationMode);
-    _forceApplicationMode = forceApplicationMode;
+        AppSwitcherParamsAvailability(sourceAppID);
   }
   return self;
 }
 
 - (instancetype)initWithURLs:(const std::vector<GURL>&)URLs
-             applicationMode:(ApplicationModeForTabOpening)mode
-        forceApplicationMode:(BOOL)forceApplicationMode {
+             applicationMode:(ApplicationModeForTabOpening)mode {
   if (URLs.empty()) {
     self = [self initWithExternalURL:GURL(kChromeUINewTabURL)
                          completeURL:GURL(kChromeUINewTabURL)
-                     applicationMode:mode
-                forceApplicationMode:forceApplicationMode];
+                     applicationMode:mode];
   } else {
     self = [self initWithExternalURL:URLs.front()
                          completeURL:URLs.front()
-                     applicationMode:mode
-                forceApplicationMode:forceApplicationMode];
+                     applicationMode:mode];
   }
 
   if (self) {
@@ -287,11 +270,9 @@ AppSwitcherParamsRequestStatus AppSwitcherParamsAvailability(
     self.postOpeningAction = START_GEMINI_AI_SUMMARIZATION;
     self.appSwitcherHashedUserID = params.hashed_user_id;
   }
-  // A mode forced by policy takes precedence over the fetched one. The forced
-  // state is read now because it may have been updated during the fetch.
-  bool shouldApplyMode =
-      params.can_change_application_mode && !_forceApplicationMode;
-  if (shouldApplyMode) {
+  // Keep the mode requested by the App Switcher when the caller is allowlisted.
+  // Enterprise incognito policy is resolved later in SceneController.
+  if (params.can_change_application_mode) {
     _applicationMode =
         ApplicationModeForAppSwitcherParams(params, _applicationMode);
   }
@@ -301,25 +282,24 @@ AppSwitcherParamsRequestStatus AppSwitcherParamsAvailability(
   }
   _pendingBlocks = nil;
 
-  if (shouldApplyMode) {
+  if (params.can_change_application_mode) {
     RecordAppModeFetchingMetrics(params);
   }
 }
 
-- (void)setApplicationMode:(ApplicationModeForTabOpening)applicationMode
-      forceApplicationMode:(BOOL)forceApplicationMode {
-  if (forceApplicationMode) {
-    if (applicationMode == ApplicationModeForTabOpening::INCOGNITO) {
-      self.unexpectedMode =
-          _applicationMode == ApplicationModeForTabOpening::NORMAL;
-
-    } else if (applicationMode == ApplicationModeForTabOpening::NORMAL) {
-      self.unexpectedMode =
-          _applicationMode == ApplicationModeForTabOpening::INCOGNITO;
-    }
-  }
+- (void)setApplicationMode:(ApplicationModeForTabOpening)applicationMode {
   _applicationMode = applicationMode;
-  _forceApplicationMode = forceApplicationMode;
+}
+
+- (void)updateUnexpectedModeForIncognitoForced:(BOOL)incognitoForced
+                             incognitoDisabled:(BOOL)incognitoDisabled {
+  if (incognitoForced) {
+    self.unexpectedMode =
+        _applicationMode == ApplicationModeForTabOpening::NORMAL;
+  } else if (incognitoDisabled) {
+    self.unexpectedMode =
+        _applicationMode == ApplicationModeForTabOpening::INCOGNITO;
+  }
 }
 
 @end

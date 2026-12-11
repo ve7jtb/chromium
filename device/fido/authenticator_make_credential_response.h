@@ -95,9 +95,9 @@ class COMPONENT_EXPORT(DEVICE_FIDO) AuthenticatorMakeCredentialResponse {
   // The values have already been decrypted.
   std::optional<std::vector<uint8_t>> prf_results;
 
-  // `cmtg_key` is present if the client requested a CMTG key and the
-  // authenticator supported it.
-  std::optional<CmtgKeyResponse> cmtg_key;
+  // `cmtg_keys` is present if the client requested CMTG keys and the
+  // authenticator supported them.
+  std::optional<std::vector<CmtgKeyResponse>> cmtg_keys;
 
   // `mtc_debug` is present if the client requested MTC diagnostic data and the
   // authenticator included it in authenticatorData.extensions.

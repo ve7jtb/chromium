@@ -3,6 +3,10 @@
 // found in the LICENSE file.
 
 #include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
@@ -10,16 +14,21 @@
 #include "base/location.h"
 #include "base/memory/raw_ptr.h"
 #include "base/path_service.h"
+#include "base/run_loop.h"
+#include "base/scoped_observation.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/metrics/histogram_tester.h"
+#include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/threading/thread_restrictions.h"
+#include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/content_settings/cookie_settings_factory.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/extensions/api/content_settings/content_settings_api.h"
 #include "chrome/browser/extensions/extension_apitest.h"
+#include "chrome/browser/extensions/extension_util.h"
 #include "chrome/browser/permissions/permission_manager_factory.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
@@ -32,24 +41,41 @@
 #include "components/content_settings/core/common/content_settings.h"
 #include "components/permissions/permission_manager.h"
 #include "components/prefs/pref_service.h"
+#include "content/public/browser/console_message.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_process_host.h"
+#include "content/public/browser/service_worker_context.h"
+#include "content/public/browser/service_worker_context_observer.h"
 #include "content/public/common/content_switches.h"
 #include "content/public/common/webplugininfo.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/test_utils.h"
+#include "extensions/browser/background_script_executor.h"
 #include "extensions/browser/extension_host.h"
 #include "extensions/browser/extension_registrar.h"
 #include "extensions/browser/extension_registry.h"
+#include "extensions/browser/extension_util.h"
 #include "extensions/browser/process_manager.h"
+#include "extensions/browser/service_worker/service_worker_test_utils.h"
+#include "extensions/browser/service_worker/worker_id.h"
 #include "extensions/browser/test_extension_registry_observer.h"
 #include "extensions/common/extension_features.h"
+#include "extensions/common/extension_id.h"
+#include "extensions/test/extension_test_message_listener.h"
+#include "extensions/test/result_catcher.h"
 #include "extensions/test/test_extension_dir.h"
 #include "net/base/schemeful_site.h"
 #include "net/dns/mock_host_resolver.h"
+#include "third_party/blink/public/mojom/devtools/console_message.mojom-shared.h"
 
 #if !BUILDFLAG(IS_ANDROID)
 #include "components/keep_alive_registry/keep_alive_types.h"
 #include "components/keep_alive_registry/scoped_keep_alive.h"
+#endif
+
+#if BUILDFLAG(IS_ANDROID)
+#include "base/task/thread_pool/thread_pool_instance.h"
 #endif
 
 #if BUILDFLAG(ENABLE_PLUGINS)
@@ -411,6 +437,199 @@ IN_PROC_BROWSER_TEST_F(ExtensionContentSettingsApiTest,
       << message_;
 }
 
+namespace {
+
+// Test fixture with helpers for tests that check how an extension's incognito
+// session-only content settings rules behave.
+class ExtensionContentSettingsIncognitoApiTest
+    : public ExtensionContentSettingsApiTest {
+ public:
+  ExtensionContentSettingsIncognitoApiTest() = default;
+  ~ExtensionContentSettingsIncognitoApiTest() override = default;
+  ExtensionContentSettingsIncognitoApiTest(
+      const ExtensionContentSettingsIncognitoApiTest&) = delete;
+  ExtensionContentSettingsIncognitoApiTest& operator=(
+      const ExtensionContentSettingsIncognitoApiTest&) = delete;
+
+  void TearDown() override {
+    ExtensionContentSettingsApiTest::TearDown();
+    FlushThreadPoolOnAndroid();
+  }
+
+ protected:
+  // Loads a minimal extension with the `contentSettings` permission enabled
+  // in incognito.
+  const Extension* LoadIncognitoContentSettingsExtension() {
+    static constexpr char kManifest[] =
+        R"({
+             "name": "Incognito Content Settings",
+             "version": "0.1",
+             "manifest_version": 3,
+             "permissions": ["contentSettings"],
+             "background": {"service_worker": "background.js"}
+           })";
+    test_extension_dir_.WriteManifest(kManifest);
+    test_extension_dir_.WriteFile(FILE_PATH_LITERAL("background.js"),
+                                  "// Intentionally blank.");
+    return LoadExtension(test_extension_dir_.UnpackedPath(),
+                         {.allow_in_incognito = true});
+  }
+
+  // Sets a camera allow rule with `scope` for `primary_pattern` from
+  // `extension_id`'s background service worker.
+  void SetCameraAllowSetting(const ExtensionId& extension_id,
+                             std::string_view primary_pattern,
+                             std::string_view scope) {
+    std::string script = content::JsReplace(
+        R"(chrome.contentSettings.camera.set({
+             primaryPattern: $1,
+             setting: 'allow',
+             scope: $2
+           }, () => {
+             chrome.test.sendScriptResult(
+                 chrome.runtime.lastError ? chrome.runtime.lastError.message
+                                          : 'ok');
+           });)",
+        primary_pattern, scope);
+    base::Value result;
+    {
+      SCOPED_TRACE("Waiting for extension to set camera rule");
+      result = BackgroundScriptExecutor::ExecuteScript(
+          profile(), extension_id, script,
+          BackgroundScriptExecutor::ResultCapture::kSendScriptResult);
+    }
+    ASSERT_EQ("ok", result);
+  }
+
+  // Updates whether `extension_id` is allowed in incognito and waits for the
+  // resulting extension reload to complete.
+  void SetIsIncognitoEnabledAndWait(const ExtensionId& extension_id,
+                                    bool enabled) {
+    ASSERT_NE(enabled, util::IsIncognitoEnabled(extension_id, profile()));
+    TestExtensionRegistryObserver observer(ExtensionRegistry::Get(profile()),
+                                           extension_id);
+    util::SetIsIncognitoEnabled(extension_id, profile(), enabled);
+    {
+      SCOPED_TRACE("Waiting for extension reload after incognito toggle");
+      ASSERT_TRUE(observer.WaitForExtensionLoaded());
+    }
+    ASSERT_EQ(enabled, util::IsIncognitoEnabled(extension_id, profile()));
+  }
+
+  // Returns the camera `ContentSetting` for `url` in `target_profile`.
+  ContentSetting GetCameraSetting(Profile* target_profile,
+                                  const GURL& url) const {
+    return HostContentSettingsMapFactory::GetForProfile(target_profile)
+        ->GetContentSetting(url, url, ContentSettingsType::MEDIASTREAM_CAMERA);
+  }
+
+  // On Android, the thread pool keeps running after the test body ends. A
+  // background task can then check a feature while a base test class destroys
+  // its `base::test::ScopedFeatureList`, which crashes in
+  // `base::internal::LockImpl::~LockImpl()`. Waiting for queued thread pool
+  // tasks to finish prevents this. Other platforms shut down the thread pool
+  // before `content::BrowserTestBase::SetUp()` returns.
+  // TODO(crbug.com/593476426): Remove once `ExtensionBrowserTest` (or
+  // `content::BrowserTestBase`) handles this for every test.
+  void FlushThreadPoolOnAndroid() {
+#if BUILDFLAG(IS_ANDROID)
+    SCOPED_TRACE("Waiting for queued thread pool tasks to finish");
+    base::ThreadPoolInstance::Get()->FlushForTesting();
+#endif  // BUILDFLAG(IS_ANDROID)
+  }
+
+ private:
+  TestExtensionDir test_extension_dir_;
+};
+
+// Tests whether an extension's incognito session-only camera setting still
+// applies in incognito after the user disallows the extension in incognito.
+IN_PROC_BROWSER_TEST_F(
+    ExtensionContentSettingsIncognitoApiTest,
+    IncognitoSessionOnlyCameraSettingAfterIncognitoDisabled) {
+  // Load an extension allowed in incognito and open an incognito session.
+  const Extension* extension = LoadIncognitoContentSettingsExtension();
+  ASSERT_TRUE(extension);
+  const ExtensionId extension_id = extension->id();
+  content::WebContents* otr_contents =
+      PlatformOpenURLOffTheRecord(profile(), GURL("about:blank"));
+  ASSERT_TRUE(otr_contents);
+  Profile* otr_profile =
+      profile()->GetPrimaryOTRProfile(/*create_if_needed=*/false);
+  ASSERT_TRUE(otr_profile);
+
+  // Have the extension set a session-only camera allow rule and confirm it
+  // applies in incognito.
+  ASSERT_NO_FATAL_FAILURE(
+      SetCameraAllowSetting(extension_id, "https://incognito-profile.example/*",
+                            "incognito_session_only"));
+  ASSERT_EQ(CONTENT_SETTING_ALLOW,
+            GetCameraSetting(otr_profile,
+                             GURL("https://incognito-profile.example/")));
+
+  // Disallow the extension in incognito and wait for it to reload.
+  ASSERT_NO_FATAL_FAILURE(
+      SetIsIncognitoEnabledAndWait(extension_id, /*enabled=*/false));
+
+  // Currently `ContentSettingsStore` does not gate incognito reads on the
+  // extension's incognito-enabled state, so the rule still applies.
+  EXPECT_EQ(CONTENT_SETTING_ALLOW,
+            GetCameraSetting(otr_profile,
+                             GURL("https://incognito-profile.example/")));
+}
+
+// Tests whether an extension's incognito session-only camera setting still
+// applies in a new incognito session after the previous one ends.
+IN_PROC_BROWSER_TEST_F(
+    ExtensionContentSettingsIncognitoApiTest,
+    IncognitoSessionOnlyCameraSettingAfterIncognitoSessionEnds) {
+  // Load an extension allowed in incognito and open an incognito session.
+  const Extension* extension = LoadIncognitoContentSettingsExtension();
+  ASSERT_TRUE(extension);
+  const ExtensionId extension_id = extension->id();
+  content::WebContents* otr_contents =
+      PlatformOpenURLOffTheRecord(profile(), GURL("about:blank"));
+  ASSERT_TRUE(otr_contents);
+  Profile* otr_profile =
+      profile()->GetPrimaryOTRProfile(/*create_if_needed=*/false);
+  ASSERT_TRUE(otr_profile);
+
+  // Have the extension set a session-only incognito rule and confirm it
+  // applies.
+  ASSERT_NO_FATAL_FAILURE(SetCameraAllowSetting(
+      extension_id, "https://first-incognito-session.example/*",
+      "incognito_session_only"));
+  ASSERT_EQ(CONTENT_SETTING_ALLOW,
+            GetCameraSetting(otr_profile,
+                             GURL("https://first-incognito-session.example/")));
+
+  // Close the incognito tab to end the incognito session and wait for the
+  // primary off-the-record profile to be destroyed.
+  otr_profile = nullptr;
+  CloseTabForWebContents(otr_contents);
+  otr_contents = nullptr;
+  {
+    SCOPED_TRACE("Waiting for incognito profile destruction");
+    ASSERT_TRUE(base::test::RunUntil(
+        [&] { return !profile()->HasPrimaryOTRProfile(); }));
+  }
+
+  // Open a new incognito session while the extension remains allowed in
+  // incognito.
+  otr_contents = PlatformOpenURLOffTheRecord(profile(), GURL("about:blank"));
+  ASSERT_TRUE(otr_contents);
+  otr_profile = profile()->GetPrimaryOTRProfile(/*create_if_needed=*/false);
+  ASSERT_TRUE(otr_profile);
+
+  // Currently session-only rules in `ContentSettingsStore` are not cleared
+  // when the incognito profile is destroyed, so the rule still applies.
+  EXPECT_EQ(CONTENT_SETTING_ALLOW,
+            GetCameraSetting(otr_profile,
+                             GURL("https://first-incognito-session.example/")));
+}
+
+}  // namespace
+
 IN_PROC_BROWSER_TEST_F(ExtensionContentSettingsApiTest,
                        EmbeddedSettingsMetric) {
   base::HistogramTester histogram_tester;
@@ -458,6 +677,122 @@ IN_PROC_BROWSER_TEST_F(ExtensionContentSettingsApiTest, ConsoleErrorTest) {
   EXPECT_EQ(1u, console_observer.messages().size());
 }
 #endif  // BUILDFLAG(ENABLE_PLUGINS)
+
+// Ensures that calling a deprecated content setting (`plugins`) from an MV3
+// service worker does not access the main-thread `ScriptContextSet` (protected
+// by `CHECK`s) while an extension page is loaded in the same renderer process.
+// The call returns the fixed `block` value that deprecated `plugins` settings
+// always report and logs the deprecation warning on the worker, which proves
+// the worker performed the lookup. Regression test for crbug.com/587321936.
+IN_PROC_BROWSER_TEST_F(ExtensionContentSettingsApiTest,
+                       DeprecatedSettingInServiceWorker) {
+  // TODO(crbug.com/595301857): Deduplicate with `ConsoleMessageObserver` in
+  // `chrome/browser/extensions/service_worker_apitest.cc` (e.g., move to
+  // `service_worker_test_utils`).
+  class ServiceWorkerConsoleObserver
+      : public content::ServiceWorkerContextObserver {
+   public:
+    ServiceWorkerConsoleObserver(content::BrowserContext* browser_context,
+                                 std::u16string expected_message)
+        : expected_message_(std::move(expected_message)) {
+      scoped_observation_.Observe(
+          service_worker_test_utils::GetServiceWorkerContext(browser_context));
+    }
+
+    ServiceWorkerConsoleObserver(const ServiceWorkerConsoleObserver&) = delete;
+    ServiceWorkerConsoleObserver& operator=(
+        const ServiceWorkerConsoleObserver&) = delete;
+    ~ServiceWorkerConsoleObserver() override = default;
+
+    void Wait() { run_loop_.Run(); }
+
+    blink::mojom::ConsoleMessageLevel message_level() const {
+      return message_level_;
+    }
+
+   private:
+    void OnReportConsoleMessage(
+        int64_t version_id,
+        const GURL& scope,
+        const content::ConsoleMessage& message) override {
+      if (message.message != expected_message_) {
+        return;
+      }
+      message_level_ = message.message_level;
+      scoped_observation_.Reset();
+      run_loop_.Quit();
+    }
+
+    std::u16string expected_message_;
+    blink::mojom::ConsoleMessageLevel message_level_ =
+        blink::mojom::ConsoleMessageLevel::kInfo;
+    base::RunLoop run_loop_;
+    base::ScopedObservation<content::ServiceWorkerContext,
+                            content::ServiceWorkerContextObserver>
+        scoped_observation_{this};
+  };
+
+  static constexpr char kManifest[] =
+      R"({
+           "name": "MV3 Deprecated ContentSetting",
+           "version": "0.1",
+           "manifest_version": 3,
+           "permissions": ["contentSettings"],
+           "background": {"service_worker": "background.js"}
+         })";
+  static constexpr char kBackgroundJs[] =
+      R"(
+         chrome.test.sendMessage('ready', () => {
+           chrome.contentSettings.plugins.get(
+               {primaryUrl: 'https://example.com/'},
+               (details) => {
+                 chrome.test.assertNoLastError();
+                 chrome.test.assertEq({setting: 'block'}, details);
+                 chrome.test.notifyPass();
+               });
+         });
+       )";
+
+  TestExtensionDir test_dir;
+  test_dir.WriteManifest(kManifest);
+  test_dir.WriteFile(FILE_PATH_LITERAL("background.js"), kBackgroundJs);
+  test_dir.WriteFile(
+      FILE_PATH_LITERAL("page.html"),
+      "<!doctype html><html><body><script src=\"page.js\"></script>"
+      "</body></html>");
+  test_dir.WriteFile(FILE_PATH_LITERAL("page.js"), "window.loaded = true;");
+
+  ServiceWorkerConsoleObserver console_observer(
+      profile(), u"contentSettings.plugins is deprecated.");
+  ExtensionTestMessageListener ready_listener("ready",
+                                              ReplyBehavior::kWillReply);
+  ResultCatcher catcher;
+
+  const Extension* extension = LoadExtension(test_dir.UnpackedPath());
+  ASSERT_TRUE(extension);
+  ASSERT_TRUE(ready_listener.WaitUntilSatisfied());
+
+  // Load an extension page with script so the main thread's `ScriptContextSet`
+  // is populated in the same renderer process as the active service worker.
+  content::WebContents* web_contents = GetActiveWebContents();
+  ASSERT_TRUE(
+      NavigateToURL(web_contents, extension->GetResourceURL("page.html")));
+  ASSERT_EQ(true, content::EvalJs(web_contents, "window.loaded"));
+
+  std::vector<WorkerId> service_workers =
+      ProcessManager::Get(profile())->GetServiceWorkersForExtension(
+          extension->id());
+  ASSERT_EQ(1u, service_workers.size());
+  ASSERT_EQ(
+      content::RenderProcessHost::FromID(service_workers[0].render_process_id),
+      web_contents->GetPrimaryMainFrame()->GetProcess());
+
+  ready_listener.Reply("go");
+  EXPECT_TRUE(catcher.GetNextResult()) << catcher.message();
+  console_observer.Wait();
+  EXPECT_EQ(blink::mojom::ConsoleMessageLevel::kWarning,
+            console_observer.message_level());
+}
 
 class ImageContentSettingApiTest : public ExtensionApiTest {
  public:

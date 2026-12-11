@@ -19,6 +19,7 @@
 #include "base/metrics/histogram_functions.h"
 #include "base/scoped_observation.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/test/gtest_util.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
 #include "build/build_config.h"
@@ -99,16 +100,18 @@ class TestBubbleDialogDelegateView : public BubbleDialogDelegateView {
 
   using BubbleDialogDelegateView::SetAnchorView;
 
+  // Creates a plain BubbleDialogDelegateView with the anchor-only constructor.
+  static std::unique_ptr<BubbleDialogDelegateView> CreateWithAnchorOnly(
+      View* anchor_view) {
+    return std::make_unique<BubbleDialogDelegateView>(CreatePassKey(),
+                                                      anchor_view);
+  }
+
   // BubbleDialogDelegateView overrides:
   View* GetInitiallyFocusedView() override { return view_; }
   gfx::Size CalculatePreferredSize(
       const SizeBounds& /*available_size*/) const override {
     return kContentSize;
-  }
-  void AddedToWidget() override {
-    if (title_view_) {
-      GetBubbleFrameView()->SetTitleView(std::move(title_view_));
-    }
   }
 
   std::u16string GetWindowTitle() const override {
@@ -123,12 +126,6 @@ class TestBubbleDialogDelegateView : public BubbleDialogDelegateView {
     return should_show_close_button_;
   }
 
-  template <typename T>
-  T* set_title_view(std::unique_ptr<T> title_view) {
-    T* const ret = title_view.get();
-    title_view_ = std::move(title_view);
-    return ret;
-  }
   void show_close_button() {
     should_show_close_button_ = true;
     // It is necessary to keep visibility state synced.
@@ -156,7 +153,6 @@ class TestBubbleDialogDelegateView : public BubbleDialogDelegateView {
 
  private:
   raw_ptr<View> view_ = new View;
-  std::unique_ptr<View> title_view_;
   bool should_show_close_button_ = false;
   bool should_show_window_title_ = true;
 };
@@ -270,7 +266,68 @@ class BubbleUmaLoggerTest : public ViewsTestBase {
   base::test::ScopedFeatureList feature_list_;
 };
 
+class SwallowsWindowClosingBubbleDelegate
+    : public TestBubbleDialogDelegateView {
+  METADATA_HEADER(SwallowsWindowClosingBubbleDelegate,
+                  TestBubbleDialogDelegateView)
+
+ public:
+  explicit SwallowsWindowClosingBubbleDelegate(View* anchor_view)
+      : TestBubbleDialogDelegateView(anchor_view) {}
+
+  void WindowClosing() override {}
+};
+
+BEGIN_METADATA(SwallowsWindowClosingBubbleDelegate)
+END_METADATA
+
 }  // namespace
+
+TEST_F(BubbleDialogDelegateViewTest, AnchorOnlyConstructorDefaults) {
+  std::unique_ptr<Widget> anchor_widget = CreateTestWidget(
+      Widget::InitParams::CLIENT_OWNS_WIDGET, Widget::InitParams::TYPE_WINDOW);
+  std::unique_ptr<BubbleDialogDelegateView> bubble =
+      TestBubbleDialogDelegateView::CreateWithAnchorOnly(
+          anchor_widget->GetContentsView());
+  EXPECT_EQ(anchor_widget->GetContentsView(), bubble->GetAnchorView());
+  EXPECT_EQ(BubbleBorder::TOP_LEFT, bubble->arrow());
+  EXPECT_EQ(BubbleBorder::DIALOG_SHADOW, bubble->shadow_config().shadow_type);
+  EXPECT_FALSE(bubble->is_autosized());
+}
+
+TEST_F(BubbleDialogDelegateViewTest,
+       BubbleDialogDelegateAnchorOnlyConstructorDefaults) {
+  std::unique_ptr<Widget> anchor_widget = CreateTestWidget(
+      Widget::InitParams::CLIENT_OWNS_WIDGET, Widget::InitParams::TYPE_WINDOW);
+  BubbleDialogDelegate delegate(anchor_widget->GetContentsView());
+  EXPECT_EQ(anchor_widget->GetContentsView(), delegate.GetAnchorView());
+  EXPECT_EQ(BubbleBorder::TOP_LEFT, delegate.arrow());
+  EXPECT_EQ(BubbleBorder::DIALOG_SHADOW, delegate.shadow_config().shadow_type);
+  EXPECT_FALSE(delegate.is_autosized());
+
+  // An unanchored delegate can be default-constructed.
+  BubbleDialogDelegate unanchored_delegate;
+  EXPECT_EQ(nullptr, unanchored_delegate.GetAnchorView());
+  EXPECT_EQ(BubbleBorder::TOP_LEFT, unanchored_delegate.arrow());
+}
+
+TEST_F(BubbleDialogDelegateViewTest, SetAutosize) {
+  std::unique_ptr<Widget> anchor_widget = CreateTestWidget(
+      Widget::InitParams::CLIENT_OWNS_WIDGET, Widget::InitParams::TYPE_WINDOW);
+  TestBubbleDialogDelegateView* bubble_delegate =
+      new TestBubbleDialogDelegateView(anchor_widget->GetContentsView());
+  // TestBubbleDialogDelegateView is created with autosize enabled.
+  EXPECT_TRUE(bubble_delegate->is_autosized());
+  bubble_delegate->SetAutosize(false);
+  EXPECT_FALSE(bubble_delegate->is_autosized());
+
+  Widget* const bubble_widget =
+      BubbleDialogDelegateView::CreateBubble(bubble_delegate);
+  EXPECT_FALSE(bubble_delegate->is_autosized());
+  // Autosize can't be changed once the widget exists.
+  EXPECT_CHECK_DEATH(bubble_delegate->SetAutosize(true));
+  bubble_widget->CloseNow();
+}
 
 TEST_F(BubbleDialogDelegateViewTest, CreateDelegate) {
   std::unique_ptr<Widget> anchor_widget = CreateTestWidget(
@@ -790,7 +847,7 @@ TEST_F(BubbleDialogDelegateViewTest, CustomTitle) {
   TestBubbleDialogDelegateView* bubble_delegate =
       new TestBubbleDialogDelegateView(anchor_widget->GetContentsView());
   constexpr int kTitleHeight = 20;
-  View* title_view = bubble_delegate->set_title_view(
+  View* title_view = bubble_delegate->SetTitleView(
       std::make_unique<StaticSizedView>(gfx::Size(10, kTitleHeight)));
   Widget* bubble_widget =
       BubbleDialogDelegateView::CreateBubble(bubble_delegate);
@@ -871,7 +928,7 @@ TEST_F(BubbleDialogDelegateViewTest, StyledLabelTitle) {
   TestBubbleDialogDelegateView* bubble_delegate =
       new TestBubbleDialogDelegateView(anchor_widget->GetContentsView());
   StyledLabel* title_view =
-      bubble_delegate->set_title_view(std::make_unique<StyledLabel>());
+      bubble_delegate->SetTitleView(std::make_unique<StyledLabel>());
   title_view->SetText(u"123");
 
   Widget* bubble_widget =
@@ -2286,6 +2343,83 @@ TEST_F(BubbleDialogDelegateViewTest, BubbleMetrics) {
   histogram.ExpectTotalCount("Bubble.All.TimeVisible", 1);
 }
 
+TEST_F(BubbleDialogDelegateViewTest, CloseHandlesAnchorAndMetricsOnceOnClose) {
+  base::HistogramTester histogram;
+  std::unique_ptr<Widget> anchor_widget = CreateTestWidget(
+      Widget::InitParams::CLIENT_OWNS_WIDGET, Widget::InitParams::TYPE_WINDOW);
+  View* anchor_view = anchor_widget->GetContentsView();
+  auto bubble_delegate_unique =
+      std::make_unique<TestBubbleDialogDelegateView>(anchor_view);
+  TestBubbleDialogDelegateView* bubble_delegate = bubble_delegate_unique.get();
+  Widget* bubble_widget =
+      BubbleDialogDelegateView::CreateBubble(std::move(bubble_delegate_unique));
+  bubble_widget->Show();
+
+  EXPECT_EQ(BubbleDialogDelegate::GetAnchoredDialog(BubbleAnchor(anchor_view)),
+            bubble_delegate);
+
+  test::WidgetDestroyedWaiter destroyed_waiter(bubble_widget);
+  bubble_widget->Close();
+
+  EXPECT_EQ(BubbleDialogDelegate::GetAnchoredDialog(BubbleAnchor(anchor_view)),
+            nullptr);
+  histogram.ExpectTotalCount("Bubble.All.CloseReason", 1);
+  histogram.ExpectTotalCount("Bubble.All.TimeVisible", 1);
+
+  destroyed_waiter.Wait();
+
+  histogram.ExpectTotalCount("Bubble.All.CloseReason", 1);
+  histogram.ExpectTotalCount("Bubble.All.TimeVisible", 1);
+}
+
+TEST_F(BubbleDialogDelegateViewTest, CloseNowHandlesAnchorAndMetricsOnce) {
+  base::HistogramTester histogram;
+  std::unique_ptr<Widget> anchor_widget = CreateTestWidget(
+      Widget::InitParams::CLIENT_OWNS_WIDGET, Widget::InitParams::TYPE_WINDOW);
+  View* anchor_view = anchor_widget->GetContentsView();
+  auto bubble_delegate_unique =
+      std::make_unique<TestBubbleDialogDelegateView>(anchor_view);
+  TestBubbleDialogDelegateView* bubble_delegate = bubble_delegate_unique.get();
+  Widget* bubble_widget =
+      BubbleDialogDelegateView::CreateBubble(std::move(bubble_delegate_unique));
+  bubble_widget->Show();
+
+  EXPECT_EQ(BubbleDialogDelegate::GetAnchoredDialog(BubbleAnchor(anchor_view)),
+            bubble_delegate);
+
+  bubble_widget->CloseNow();
+
+  EXPECT_EQ(BubbleDialogDelegate::GetAnchoredDialog(BubbleAnchor(anchor_view)),
+            nullptr);
+  histogram.ExpectTotalCount("Bubble.All.CloseReason", 1);
+  histogram.ExpectTotalCount("Bubble.All.TimeVisible", 1);
+}
+
+TEST_F(BubbleDialogDelegateViewTest,
+       CloseNowBackstopRunsWhenSubclassSwallowsWindowClosing) {
+  base::HistogramTester histogram;
+  std::unique_ptr<Widget> anchor_widget = CreateTestWidget(
+      Widget::InitParams::CLIENT_OWNS_WIDGET, Widget::InitParams::TYPE_WINDOW);
+  View* anchor_view = anchor_widget->GetContentsView();
+  auto bubble_delegate_unique =
+      std::make_unique<SwallowsWindowClosingBubbleDelegate>(anchor_view);
+  SwallowsWindowClosingBubbleDelegate* bubble_delegate =
+      bubble_delegate_unique.get();
+  Widget* bubble_widget =
+      BubbleDialogDelegateView::CreateBubble(std::move(bubble_delegate_unique));
+  bubble_widget->Show();
+
+  EXPECT_EQ(BubbleDialogDelegate::GetAnchoredDialog(BubbleAnchor(anchor_view)),
+            bubble_delegate);
+
+  bubble_widget->CloseNow();
+
+  EXPECT_EQ(BubbleDialogDelegate::GetAnchoredDialog(BubbleAnchor(anchor_view)),
+            nullptr);
+  histogram.ExpectTotalCount("Bubble.All.CloseReason", 1);
+  histogram.ExpectTotalCount("Bubble.All.TimeVisible", 1);
+}
+
 class TestBubbleUmaLogger : public BubbleDialogDelegate::BubbleUmaLogger {};
 
 TEST_F(BubbleUmaLoggerTest, LogMetricFromView) {
@@ -2577,6 +2711,34 @@ TEST_F(BubbleDialogDelegateViewTest, CreateScopedBubbleAcceptsDelegateView) {
   bubble->CloseWithReason(Widget::ClosedReason::kEscKeyPressed);
   EXPECT_FALSE(bubble);
   EXPECT_FALSE(tracker.view());
+}
+
+TEST_F(BubbleDialogDelegateViewTest, FrameSlotViewsSetBeforeAndAfterCreation) {
+  std::unique_ptr<Widget> anchor_widget = CreateTestWidget(
+      Widget::InitParams::CLIENT_OWNS_WIDGET, Widget::InitParams::TYPE_WINDOW);
+  auto delegate = std::make_unique<BubbleDialogDelegate>(
+      BubbleAnchor(anchor_widget->GetContentsView()),
+      BubbleBorder::Arrow::TOP_LEFT);
+  delegate->SetContentsView(std::make_unique<View>());
+
+  View* title = delegate->SetTitleView(std::make_unique<View>());
+  View* header = delegate->SetHeaderView(std::make_unique<View>());
+  View* footnote = delegate->SetFootnoteView(std::make_unique<View>());
+
+  std::unique_ptr<Widget> bubble_widget =
+      BubbleDialogDelegate::CreateBubble(delegate.get());
+  BubbleFrameView* frame = delegate->GetBubbleFrameView();
+  ASSERT_NE(frame, nullptr);
+  EXPECT_EQ(frame->title(), title);
+  EXPECT_EQ(frame->GetHeaderViewForTesting(), header);
+  EXPECT_EQ(frame->GetFootnoteView(), footnote);
+
+  View* updated_title = delegate->SetTitleView(std::make_unique<View>());
+  EXPECT_EQ(frame->title(), updated_title);
+  delegate->SetHeaderView(nullptr);
+  EXPECT_EQ(frame->GetHeaderViewForTesting(), nullptr);
+  delegate->SetFootnoteView(nullptr);
+  EXPECT_EQ(frame->GetFootnoteView(), nullptr);
 }
 
 }  // namespace views

@@ -18,6 +18,7 @@
 #include "base/test/scoped_command_line.h"
 #include "base/test/scoped_feature_list.h"
 #include "components/services/storage/privileged/cpp/bucket_client_info.h"
+#include "content/browser/devtools/render_frame_devtools_agent_host.h"
 #include "content/browser/renderer_host/render_frame_host_impl.h"
 #include "content/browser/security/cpsp/child_process_security_policy_impl.h"
 #include "content/browser/site_instance_impl.h"
@@ -28,6 +29,7 @@
 #include "content/common/content_navigation_policy.h"
 #include "content/common/features.h"
 #include "content/public/browser/back_forward_cache.h"
+#include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/common/content_features.h"
 #include "content/public/common/content_switches.h"
@@ -38,7 +40,9 @@
 #include "content/test/test_render_view_host.h"
 #include "content/test/test_web_contents.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
+#include "mojo/public/cpp/bindings/generic_pending_receiver.h"
 #include "mojo/public/cpp/bindings/remote.h"
+#include "mojo/public/cpp/system/message_pipe.h"
 #include "mojo/public/cpp/test_support/test_utils.h"
 #include "net/base/isolation_info.h"
 #include "net/storage_access_api/status.h"
@@ -49,12 +53,14 @@
 #include "services/network/public/mojom/parsed_headers.mojom.h"
 #include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
+#include "testing/gmock/include/gmock/gmock.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/storage_key/storage_key.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
 #include "third_party/blink/public/common/tokens/tokens_mojom_traits.h"
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
 #include "third_party/blink/public/mojom/blob/blob_url_store.mojom.h"
+#include "third_party/blink/public/mojom/browser_interface_broker.mojom.h"
 #include "third_party/blink/public/mojom/loader/fetch_client_settings_object.mojom.h"
 #include "third_party/blink/public/mojom/service_worker/controller_service_worker.mojom.h"
 #include "third_party/blink/public/mojom/service_worker/service_worker_container.mojom.h"
@@ -105,7 +111,9 @@ class MockDedicatedWorker
       network::mojom::ClientSecurityStatePtr creator_client_security_state =
           network::mojom::ClientSecurityState::New(),
       std::optional<GURL> script_url_override = std::nullopt,
-      const network::ParsedPermissionsPolicy& allow_parameter = {}) {
+      const network::ParsedPermissionsPolicy& allow_parameter = {},
+      const blink::DedicatedWorkerToken& token =
+          blink::DedicatedWorkerToken()) {
     // The COEP reporter is replaced by a placeholder connection. Reports are
     // ignored.
     auto* ancestor_rfh =
@@ -138,8 +146,7 @@ class MockDedicatedWorker
     }
 
     factory_->CreateWorkerHostAndStartScriptLoad(
-        blink::DedicatedWorkerToken(), script_url,
-        network::mojom::CredentialsMode::kSameOrigin,
+        token, script_url, network::mojom::CredentialsMode::kSameOrigin,
         std::move(fetch_client_settings_object), std::move(blob_url_token),
         receiver_.BindNewPipeAndPassRemote(), allow_parameter);
   }
@@ -214,9 +221,17 @@ class MockDedicatedWorker
       mojo::PendingRemote<blink::mojom::BrowserInterfaceBroker>
           browser_interface_broker,
       mojo::PendingRemote<blink::mojom::DedicatedWorkerHost> host,
-      const url::Origin&) override {
+      const url::Origin&,
+      const blink::DevToolsWorkerToken& devtools_worker_token) override {
     browser_interface_broker_.Bind(std::move(browser_interface_broker));
     remote_host_.Bind(std::move(host));
+    devtools_worker_token_ = devtools_worker_token;
+  }
+
+  // The DevTools token that the browser sent in OnWorkerHostCreated().
+  const std::optional<blink::DevToolsWorkerToken>& devtools_worker_token()
+      const {
+    return devtools_worker_token_;
   }
 
   void OnScriptLoadStarted(
@@ -266,6 +281,7 @@ class MockDedicatedWorker
       policy_container_host_;
   std::optional<url::Origin> updated_origin_;
   bool script_load_failed_ = false;
+  std::optional<blink::DevToolsWorkerToken> devtools_worker_token_;
 };
 
 class DedicatedWorkerServiceImplTest : public RenderViewHostImplTestHarness {
@@ -472,6 +488,21 @@ DedicatedWorkerServiceImplTest::CreateWorkerAndHost(
   EXPECT_TRUE(result.host);
   result.worker->FlushForTesting();
   return result;
+}
+
+// The browser sends the DevTools token of the worker in OnWorkerHostCreated().
+// That token is the ID of the DevTools agent host of the worker.
+TEST_F(DedicatedWorkerServiceImplTest, DevToolsTokenSentToWorker) {
+  WorkerAndHost worker_and_host = CreateWorkerAndHost();
+  const blink::DevToolsWorkerToken devtools_token =
+      worker_and_host.host->GetDevToolsToken();
+  EXPECT_FALSE(devtools_token.value().is_empty());
+  EXPECT_EQ(devtools_token, worker_and_host.worker->devtools_worker_token());
+
+  scoped_refptr<DevToolsAgentHost> agent_host =
+      DevToolsAgentHost::GetForId(devtools_token.ToString());
+  ASSERT_TRUE(agent_host);
+  EXPECT_EQ(DevToolsAgentHost::kTypeDedicatedWorker, agent_host->GetType());
 }
 
 TEST_F(DedicatedWorkerServiceImplTest, DedicatedWorkerServiceObserver) {
@@ -1934,6 +1965,119 @@ void CreateWorkerWithPermissionsPolicy(
 
 }  // namespace
 
+// The renderer chooses the DedicatedWorkerToken. The browser makes a different
+// token that identifies the worker to DevTools, and that token is the ID of the
+// DevTools agent host of the worker. A DedicatedWorkerToken that is equal to
+// the ID of a frame agent host must have no effect on the map of agent hosts.
+TEST_F(DedicatedWorkerServiceImplTest, WorkerTokenIsNotDevToolsId) {
+  TestDedicatedWorkerServiceObserver observer;
+  base::ScopedObservation<DedicatedWorkerService,
+                          DedicatedWorkerService::Observer>
+      scoped_observation(&observer);
+  scoped_observation.Observe(GetDedicatedWorkerService());
+
+  const GURL kUrl("https://example.com/");
+  const url::Origin kOrigin = url::Origin::Create(kUrl);
+  std::unique_ptr<TestWebContents> web_contents = CreateWebContents(kUrl);
+  TestRenderFrameHost* render_frame_host = web_contents->GetPrimaryMainFrame();
+  const base::UnguessableToken frame_token =
+      render_frame_host->GetDevToolsFrameToken();
+
+  // Create a worker whose token is equal to the DevTools token of the frame,
+  // before the frame has an agent host.
+  const blink::DedicatedWorkerToken worker_token(frame_token);
+  mojo::test::BadMessageObserver bad_message_observer;
+  auto worker = std::make_unique<MockDedicatedWorker>(
+      render_frame_host->GetProcess()->GetID(),
+      render_frame_host->GetGlobalId(),
+      DedicatedWorkerCreator(render_frame_host->GetGlobalId()), kOrigin,
+      network::mojom::ClientSecurityState::New(),
+      /*script_url_override=*/std::nullopt,
+      /*allow_parameter=*/network::ParsedPermissionsPolicy(), worker_token);
+  observer.RunUntilWorkerEvent();
+  worker->FlushForTesting();
+  EXPECT_FALSE(bad_message_observer.got_bad_message());
+
+  DedicatedWorkerHost* host =
+      GetDedicatedWorkerServiceImpl()->GetDedicatedWorkerHostFromToken(
+          worker_token);
+  ASSERT_TRUE(host);
+  // The ID of the agent host of the worker is the DevTools token that the
+  // browser made.
+  scoped_refptr<DevToolsAgentHost> worker_agent_host =
+      DevToolsAgentHost::GetForId(host->GetDevToolsToken().ToString());
+  ASSERT_TRUE(worker_agent_host);
+  EXPECT_EQ(DevToolsAgentHost::kTypeDedicatedWorker,
+            worker_agent_host->GetType());
+
+  // The browser made the DevTools token and sent it to the worker.
+  EXPECT_NE(frame_token, host->GetDevToolsToken().value());
+  EXPECT_EQ(host->GetDevToolsToken(), worker->devtools_worker_token());
+  EXPECT_FALSE(DevToolsAgentHost::GetForId(frame_token.ToString()));
+
+  // The frame gets its agent host with its own ID.
+  scoped_refptr<DevToolsAgentHost> frame_agent_host =
+      RenderFrameDevToolsAgentHost::GetOrCreateFor(
+          render_frame_host->frame_tree_node());
+  EXPECT_EQ(frame_token.ToString(), frame_agent_host->GetId());
+  EXPECT_EQ(frame_agent_host,
+            DevToolsAgentHost::GetForId(frame_token.ToString()));
+  EXPECT_EQ(worker_agent_host,
+            DevToolsAgentHost::GetForId(worker_agent_host->GetId()));
+}
+
+// The parent ID of the agent host of a nested worker is the ID of the agent
+// host of the parent worker. It is not the DedicatedWorkerToken of the parent
+// worker, which the renderer chooses.
+TEST_F(DedicatedWorkerServiceImplTest, NestedWorkerDevToolsParentId) {
+  TestDedicatedWorkerServiceObserver observer;
+  base::ScopedObservation<DedicatedWorkerService,
+                          DedicatedWorkerService::Observer>
+      scoped_observation(&observer);
+  scoped_observation.Observe(GetDedicatedWorkerService());
+
+  const GURL kUrl("https://example.com/");
+  const url::Origin kOrigin = url::Origin::Create(kUrl);
+  std::unique_ptr<TestWebContents> web_contents = CreateWebContents(kUrl);
+  TestRenderFrameHost* render_frame_host = web_contents->GetPrimaryMainFrame();
+
+  auto worker1 = std::make_unique<MockDedicatedWorker>(
+      render_frame_host->GetProcess()->GetID(),
+      render_frame_host->GetGlobalId(), kOrigin);
+  observer.RunUntilWorkerEvent();
+  ASSERT_EQ(observer.dedicated_worker_infos().size(), 1u);
+  const blink::DedicatedWorkerToken token1 =
+      observer.dedicated_worker_infos().begin()->first;
+  DedicatedWorkerHost* host1 =
+      GetDedicatedWorkerServiceImpl()->GetDedicatedWorkerHostFromToken(token1);
+  ASSERT_TRUE(host1);
+  DidStartScriptLoad(host1, GURL("https://example.com/worker1.js"), nullptr);
+
+  mojo::Remote<blink::mojom::DedicatedWorkerHostFactory> factory2;
+  host1->CreateNestedDedicatedWorker(factory2.BindNewPipeAndPassReceiver());
+  auto worker2 =
+      std::make_unique<MockDedicatedWorker>(std::move(factory2), kOrigin);
+  observer.RunUntilWorkerEvent();
+  ASSERT_EQ(observer.dedicated_worker_infos().size(), 2u);
+  const blink::DedicatedWorkerToken token2 =
+      std::ranges::find_if(
+          observer.dedicated_worker_infos(),
+          [&](const auto& pair) { return pair.first != token1; })
+          ->first;
+  DedicatedWorkerHost* host2 =
+      GetDedicatedWorkerServiceImpl()->GetDedicatedWorkerHostFromToken(token2);
+  ASSERT_TRUE(host2);
+
+  scoped_refptr<DevToolsAgentHost> agent_host1 =
+      DevToolsAgentHost::GetForId(host1->GetDevToolsToken().ToString());
+  scoped_refptr<DevToolsAgentHost> agent_host2 =
+      DevToolsAgentHost::GetForId(host2->GetDevToolsToken().ToString());
+  ASSERT_TRUE(agent_host1);
+  ASSERT_TRUE(agent_host2);
+  EXPECT_EQ(agent_host1->GetId(), agent_host2->GetParentId());
+  EXPECT_NE(token1.value().ToString(), agent_host2->GetParentId());
+}
+
 TEST_F(DedicatedWorkerServiceImplTest,
        InvalidPermissionsPolicyTriggersBadMessage) {
   base::test::ScopedFeatureList feature_list(
@@ -2411,6 +2555,76 @@ TEST_F(DedicatedWorkerServiceImplTest,
   EXPECT_FALSE(worker2->script_load_failed());
   EXPECT_TRUE(worker2->main_script_load_params());
   EXPECT_EQ(kNullBlobUrl, host2->GetFinalResponseURL());
+}
+
+TEST_F(DedicatedWorkerServiceImplTest,
+       BrowserInterfaceBrokerBoundWhenPermissionsPolicyHeaderSet) {
+  base::test::ScopedFeatureList feature_list(
+      blink::features::kPermissionsPolicyForDedicatedWorkers);
+
+  TestDedicatedWorkerServiceObserver observer;
+  base::ScopedObservation<DedicatedWorkerService,
+                          DedicatedWorkerService::Observer>
+      scoped_observation(&observer);
+  scoped_observation.Observe(GetDedicatedWorkerService());
+
+  const GURL kUrl("https://example.com/");
+  const url::Origin kOrigin = url::Origin::Create(kUrl);
+  std::unique_ptr<TestWebContents> web_contents = CreateWebContents(kUrl);
+  TestRenderFrameHost* render_frame_host = web_contents->GetPrimaryMainFrame();
+
+  auto worker = std::make_unique<MockDedicatedWorker>(
+      render_frame_host->GetProcess()->GetID(),
+      render_frame_host->GetGlobalId(), kOrigin);
+  observer.RunUntilWorkerEvent();
+  ASSERT_EQ(observer.dedicated_worker_infos().size(), 1u);
+
+  const blink::DedicatedWorkerToken token =
+      observer.dedicated_worker_infos().begin()->first;
+  DedicatedWorkerHost* host =
+      GetDedicatedWorkerServiceImpl()->GetDedicatedWorkerHostFromToken(token);
+  ASSERT_TRUE(host);
+
+  DidStartScriptLoad(host, GURL("https://example.com/worker.js"),
+                     /*response_head=*/nullptr);
+  worker->FlushForTesting();
+  ASSERT_TRUE(worker->remote_host().is_bound());
+  ASSERT_TRUE(worker->browser_interface_broker().is_bound());
+
+  class MockBrowserInterfaceBroker
+      : public blink::mojom::BrowserInterfaceBroker {
+   public:
+    MOCK_METHOD(void, GetInterface, (mojo::GenericPendingReceiver), (override));
+  };
+
+  testing::StrictMock<MockBrowserInterfaceBroker> mock_broker;
+  mojo::test::ScopedSwapImplForTesting<blink::mojom::BrowserInterfaceBroker>
+      swapped_broker(host->browser_interface_broker_receiver_for_testing(),
+                     &mock_broker);
+
+  // Send a GetInterface() call before SetPermissionsPolicyHeader(). Because
+  // `broker_receiver_` is not bound yet, it must not be dispatched yet.
+  EXPECT_FALSE(
+      host->browser_interface_broker_receiver_for_testing().is_bound());
+  EXPECT_CALL(mock_broker, GetInterface(testing::_)).Times(0);
+  mojo::MessagePipe pipe;
+  worker->browser_interface_broker()->GetInterface(
+      mojo::GenericPendingReceiver("test.Interface", std::move(pipe.handle0)));
+  worker->remote_host().FlushForTesting();
+  testing::Mock::VerifyAndClearExpectations(&mock_broker);
+
+  // Now send SetPermissionsPolicyHeader(). This initializes
+  // `permissions_policy_` and binds `broker_receiver_`, dispatching the
+  // queued GetInterface() call with the policy already in place.
+  EXPECT_CALL(mock_broker, GetInterface(testing::_)).WillOnce([&] {
+    EXPECT_NE(nullptr, host->GetPermissionsPolicy());
+    EXPECT_TRUE(
+        host->IsFeatureEnabled(network::mojom::PermissionsPolicyFeature::kUsb));
+  });
+  worker->remote_host()->SetPermissionsPolicyHeader({});
+  worker->remote_host().FlushForTesting();
+  EXPECT_TRUE(host->browser_interface_broker_receiver_for_testing().is_bound());
+  worker->browser_interface_broker().FlushForTesting();
 }
 
 }  // namespace content

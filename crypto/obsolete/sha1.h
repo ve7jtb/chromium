@@ -49,6 +49,12 @@ namespace ash::message_center_utils {
 std::string Sha1ForGroupParentNotificationId(std::string_view data);
 }  // namespace ash::message_center_utils
 
+namespace ash::parent_access {
+std::array<uint8_t, crypto::obsolete::kSha1Size> HmacSha1ForParentAccessCode(
+    base::span<const uint8_t> key,
+    base::span<const uint8_t> data);
+}  // namespace ash::parent_access
+
 namespace ash::quick_start {
 std::string GetHashedAuthToken(std::string_view authentication_token);
 }  // namespace ash::quick_start
@@ -111,6 +117,11 @@ namespace kcer::internal {
 std::vector<uint8_t> Sha1ForPkcs11Id(base::span<const uint8_t> data);
 }  // namespace kcer::internal
 
+namespace lookalikes {
+std::array<uint8_t, crypto::obsolete::kSha1Size> Sha1ForHeuristicCohort(
+    std::string_view hostname);
+}  // namespace lookalikes
+
 namespace media {
 std::array<uint8_t, crypto::obsolete::kSha1Size> Sha1ForCodecName(
     std::string_view codec_name);
@@ -138,9 +149,19 @@ namespace request_header_integrity {
 std::string Sha1AsBase64ForRequestHeaderIntegrity(std::string_view data);
 }  // namespace request_header_integrity
 
+namespace rlz_lib {
+std::array<uint8_t, crypto::obsolete::kSha1Size> Sha1ForMachineId(
+    base::span<const uint8_t> data);
+}  // namespace rlz_lib
+
 namespace safe_browsing {
 std::string Sha1ForExtensionJSCallStacks(std::string_view data);
 }  // namespace safe_browsing
+
+namespace sandbox::policy {
+std::array<uint8_t, crypto::obsolete::kSha1Size> Sha1ForAppContainerProfileName(
+    std::string_view appcontainer_id);
+}  // namespace sandbox::policy
 
 namespace signin {
 std::string Sha1AsBase64ForAccountInvestigator(std::string_view data);
@@ -230,6 +251,10 @@ class CRYPTO_EXPORT Sha1 {
   friend std::string
   ash::message_center_utils::Sha1ForGroupParentNotificationId(
       std::string_view data);
+  friend std::array<uint8_t, crypto::obsolete::kSha1Size>
+  ash::parent_access::HmacSha1ForParentAccessCode(
+      base::span<const uint8_t> key,
+      base::span<const uint8_t> data);
   friend std::string ash::quick_start::GetHashedAuthToken(
       std::string_view authentication_token);
   friend uint64_t autofill::StrToHash64Bit(std::string_view str);
@@ -252,6 +277,8 @@ class CRYPTO_EXPORT Sha1 {
   friend std::string image_fetcher::HashUrlToKeyForImageCache(
       std::string_view input);
   friend std::array<uint8_t, crypto::obsolete::kSha1Size>
+  lookalikes::Sha1ForHeuristicCohort(std::string_view hostname);
+  friend std::array<uint8_t, crypto::obsolete::kSha1Size>
   media::Sha1ForCodecName(std::string_view codec_name);
   friend std::string net::ComputeSecWebSocketAccept(std::string_view key);
   friend std::array<uint8_t, crypto::obsolete::kSha1Size> net::Sha1ForWinTrust(
@@ -259,8 +286,13 @@ class CRYPTO_EXPORT Sha1 {
   friend std::string
   request_header_integrity::Sha1AsBase64ForRequestHeaderIntegrity(
       std::string_view data);
+  friend std::array<uint8_t, crypto::obsolete::kSha1Size>
+  rlz_lib::Sha1ForMachineId(base::span<const uint8_t> data);
   friend std::string safe_browsing::Sha1ForExtensionJSCallStacks(
       std::string_view data);
+  friend std::array<uint8_t, crypto::obsolete::kSha1Size>
+  sandbox::policy::Sha1ForAppContainerProfileName(
+      std::string_view appcontainer_id);
   friend std::string signin::Sha1AsBase64ForAccountInvestigator(
       std::string_view data);
   friend std::string syncer::InferGuidForLegacyBookmark(

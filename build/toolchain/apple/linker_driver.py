@@ -78,7 +78,8 @@ LINKER_DRIVER_COMPILER_ARG_PREFIX = '-Wcrl,driver,'
 #    Sets the path to the strip to run with -Wcrl,strip, in which case
 #    `xcrun` is not used to invoke it.
 # -Wcrl,object_path_lto
-#    Creates temporary directory for LTO object files.
+#    Creates a deterministic temporary directory (`<output>.lto_objects`) for
+#    LTO object files and removes it when linking finishes.
 #
 # -Wcrl,otoolpath,<otool path>
 #    Sets the path to the otool for solink process.
@@ -87,6 +88,15 @@ LINKER_DRIVER_COMPILER_ARG_PREFIX = '-Wcrl,driver,'
 #
 # -Wcrl,tocname,<tocname>
 #    Output TOC for solink.
+#
+# -Wcrl,codesignpath,<codesign_path>
+#    Sets the path to codesign to run with -Wcrl,entitlements, in which case
+#    `xcrun` is not used to invoke it.
+#
+# -Wcrl,entitlements,<entitlements_path>
+#    After linking and stripping, ad-hoc codesigns the linker output with the
+#    given entitlements plist on macOS hosts so LC_CODE_SIGNATURE carries both
+#    XML and DER entitlement blobs.
 
 
 class LinkerDriver(object):
@@ -109,6 +119,7 @@ class LinkerDriver(object):
             ('installnametoolpath,', self.set_install_name_tool_path),
             ('dsymutilpath,', self.set_dsymutil_path),
             ('strippath,', self.set_strip_path),
+            ('codesignpath,', self.set_codesign_path),
             ('otoolpath,', self.set_otool_path),
             ('nmpath,', self.set_nm_path),
         ]
@@ -122,6 +133,7 @@ class LinkerDriver(object):
             ('dsym,', self.run_dsymutil),
             ('unstripped,', self.run_save_unstripped),
             ('strip,', self.run_strip),
+            ('entitlements,', self.run_codesign_entitlements),
             ('tocname,', self.output_toc),
         ]
 
@@ -132,6 +144,8 @@ class LinkerDriver(object):
         self._install_name_tool_cmd = ['xcrun', 'install_name_tool']
         self._dsymutil_cmd = ['xcrun', 'dsymutil']
         self._strip_cmd = ['xcrun', 'strip']
+        self._codesign_cmd = ['xcrun', 'codesign']
+        self._custom_codesign_cmd = False
 
         # The linker output file, lazily computed in self._get_linker_output().
         self._linker_output = None
@@ -218,10 +232,14 @@ class LinkerDriver(object):
         except:
             # If a linker driver action failed, remove all the outputs to make
             # the build step atomic.
-            map(_remove_path, linker_driver_outputs)
+            for output in linker_driver_outputs:
+                _remove_path(output)
 
             # Re-report the original failure.
             raise
+        finally:
+            if self._object_path_lto:
+                _remove_path(self._object_path_lto)
 
     def _get_linker_output(self):
         """Returns the value of the output argument to the linker."""
@@ -291,19 +309,28 @@ class LinkerDriver(object):
     def prepare_object_path_lto(self, arg):
         """Linker driver pre-action for -Wcrl,object_path_lto.
 
-        Prepare object_path_lto path in temp directory.
+        Prepares a deterministic temporary directory for intermediate LTO
+        object files so the linker embeds a deterministic `N_OSO` path and
+        produces a reproducible `LC_UUID`.
         """
         if self._no_dsym_arch is not None:
             return
         # TODO(lgrey): Remove if/when we start running `dsymutil`
         # through the clang driver. See https://crbug.com/1324104
-        # The temporary directory for intermediate LTO object files. If it
-        # exists, it will clean itself up on script exit.
-        self._object_path_lto = tempfile.TemporaryDirectory(dir=os.getcwd())
+        # Derive the directory name from the linker output path rather than
+        # `tempfile.TemporaryDirectory()` so parallel links do not collide
+        # while keeping the `-object_path_lto` path deterministic.
+        object_path_lto = os.path.relpath(
+            self._get_linker_output() + '.lto_objects'
+        )
+        # Normally this directory is cleaned up in `run()`'s `finally` block;
+        # remove any leftover directory here in case a previous invocation
+        # crashed before reaching it.
+        _remove_path(object_path_lto)
+        os.makedirs(object_path_lto)
+        self._object_path_lto = object_path_lto
         self._compiler_driver_args.append(
-            '-Wl,-object_path_lto,{}'.format(
-                os.path.relpath(self._object_path_lto.name)
-            )
+            f'-Wl,-object_path_lto,{self._object_path_lto}'
         )
 
     def set_install_name_tool_path(self, install_name_tool_path):
@@ -458,6 +485,53 @@ class LinkerDriver(object):
             strip_path: string, The path to the strip binary to run
         """
         self._strip_cmd = [strip_path]
+
+    def set_codesign_path(self, codesign_path):
+        """Linker driver pre-action for -Wcrl,codesignpath,<codesign_path>.
+
+        Sets the invocation command for codesign, which allows the caller to
+        specify an alternate codesign tool. This pre-action is always processed
+        before run_codesign_entitlements.
+
+        Args:
+            codesign_path: string, The path to the codesign binary to run.
+        """
+        if not codesign_path:
+            raise ValueError('Unspecified codesign path')
+        self._codesign_cmd = [codesign_path]
+        self._custom_codesign_cmd = True
+
+    def run_codesign_entitlements(self, entitlements_path):
+        """Linker driver action for -Wcrl,entitlements,<entitlements_path>.
+
+        Ad-hoc codesigns the linker output with the specified entitlements plist
+        after linking and stripping.
+
+        Args:
+            entitlements_path: string, Path to the entitlements plist file.
+
+        Returns:
+            list of string, Build step outputs.
+        """
+        if not entitlements_path:
+            raise ValueError('Unspecified entitlements file')
+        if sys.platform != 'darwin' and not self._custom_codesign_cmd:
+            sys.stderr.write(
+                'Note: skipping ad-hoc codesign with entitlements on %s.\n'
+                % sys.platform
+            )
+            return []
+        command = list(self._codesign_cmd) + [
+            '--force',
+            '--sign',
+            '-',
+            '--timestamp=none',
+            '--entitlements',
+            entitlements_path,
+            self._get_linker_output(),
+        ]
+        subprocess.check_call(command)
+        return []
 
     def set_otool_path(self, otool_path):
         """Linker driver pre-action for -Wcrl,otoolpath,<otool_path>.

@@ -13,6 +13,7 @@
 #include "base/functional/bind.h"
 #include "base/process/kill.h"
 #include "base/test/bind.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_future.h"
 #include "base/time/time.h"
@@ -31,6 +32,9 @@
 
 namespace ttc {
 namespace {
+
+// Histogram name for the fate of each speech-triggered snapshot capture.
+constexpr char kDisposition[] = "Ttc.GetPointer.Speech.SnapshotDisposition";
 
 actor::PointerSnapshot MakeSnapshot(std::string word, gfx::PointF point) {
   actor::PointerSnapshot snapshot;
@@ -93,6 +97,10 @@ class PointerSnapshotCacheTest : public ChromeRenderViewHostTestHarness {
   void OnCapture(content::WebContents* contents,
                  actor::PointerSnapshotTarget target,
                  actor::PointerSnapshotCapturer::SnapshotCallback callback) {
+    if (fail_captures_at_once_) {
+      std::move(callback).Run(std::nullopt);
+      return;
+    }
     captures_.push_back({.word = std::move(target.word),
                          .point = target.point,
                          .callback = std::move(callback)});
@@ -116,6 +124,9 @@ class PointerSnapshotCacheTest : public ChromeRenderViewHostTestHarness {
   PointerTracker tracker_;
   std::unique_ptr<PointerSnapshotCache> cache_;
   bool auto_allow_page_checks_ = true;
+  // Whether a capture fails before OnCapture() returns, as the capturer's does
+  // for a tab that has crashed.
+  bool fail_captures_at_once_ = false;
   std::vector<base::OnceCallback<void(std::optional<PageRestrictionReason>)>>
       page_checks_;
   std::vector<PendingCapture> captures_;
@@ -165,6 +176,98 @@ TEST_F(PointerSnapshotCacheTest, SkipsWhenPointerUnavailableOrPageRestricted) {
   std::move(page_checks_[0]).Run(PageRestrictionReason::kSafetyPolicy);
   EXPECT_TRUE(captures_.empty());
   EXPECT_EQ(cache_->pending_count_for_testing(), 0u);
+}
+
+TEST_F(PointerSnapshotCacheTest, ReportsWhereEachCaptureStarts) {
+  std::vector<gfx::PointF> started;
+  cache_->SetCaptureStartedCallback(base::BindLambdaForTesting(
+      [&started](const gfx::PointF& point) { started.push_back(point); }));
+  const base::TimeTicks t0 = base::TimeTicks::Now();
+
+  // A word without a pointer position gets no capture.
+  cache_->OnWordDetected(/*slot_id=*/1, "this", t0);
+  EXPECT_TRUE(started.empty());
+
+  // A capture starts when the page is found to be allowed, not before.
+  tracker_.RecordSample(t0, gfx::PointF(50, 60));
+  auto_allow_page_checks_ = false;
+  cache_->OnWordDetected(/*slot_id=*/2, "this", t0);
+  ASSERT_EQ(page_checks_.size(), 1u);
+  EXPECT_TRUE(started.empty());
+  std::move(page_checks_[0]).Run(std::nullopt);
+  EXPECT_EQ(captures_.size(), 1u);
+  EXPECT_EQ(started, std::vector<gfx::PointF>{gfx::PointF(50, 60)});
+
+  // So does the capture for the next word, where the pointer was then.
+  task_environment()->FastForwardBy(base::Seconds(1));
+  const base::TimeTicks t1 = base::TimeTicks::Now();
+  tracker_.RecordSample(t1, gfx::PointF(400, 320));
+  cache_->OnWordDetected(/*slot_id=*/3, "that", t1);
+  ASSERT_EQ(page_checks_.size(), 2u);
+  std::move(page_checks_[1]).Run(std::nullopt);
+  EXPECT_EQ(captures_.size(), 2u);
+  EXPECT_EQ(started, (std::vector<gfx::PointF>{gfx::PointF(50, 60),
+                                               gfx::PointF(400, 320)}));
+}
+
+TEST_F(PointerSnapshotCacheTest, DoesNotReportAWordThatGetsNoCapture) {
+  std::vector<gfx::PointF> started;
+  cache_->SetCaptureStartedCallback(base::BindLambdaForTesting(
+      [&started](const gfx::PointF& point) { started.push_back(point); }));
+  const base::TimeTicks t0 = base::TimeTicks::Now();
+  tracker_.RecordSample(t0, gfx::PointF(50, 60));
+  auto_allow_page_checks_ = false;
+
+  // A page that may not be captured.
+  cache_->OnWordDetected(/*slot_id=*/1, "this", t0);
+  ASSERT_EQ(page_checks_.size(), 1u);
+  std::move(page_checks_[0]).Run(PageRestrictionReason::kSafetyPolicy);
+
+  // A word that is retracted before the page is checked.
+  cache_->OnWordDetected(/*slot_id=*/2, "that", t0);
+  ASSERT_EQ(page_checks_.size(), 2u);
+  cache_->OnWordRetracted(/*slot_id=*/2);
+  std::move(page_checks_[1]).Run(std::nullopt);
+  EXPECT_TRUE(captures_.empty());
+
+  // A capture that fails at once.
+  fail_captures_at_once_ = true;
+  cache_->OnWordDetected(/*slot_id=*/3, "here", t0);
+  ASSERT_EQ(page_checks_.size(), 3u);
+  std::move(page_checks_[2]).Run(std::nullopt);
+
+  EXPECT_TRUE(started.empty());
+  EXPECT_EQ(cache_->pending_count_for_testing(), 0u);
+}
+
+TEST_F(PointerSnapshotCacheTest, CanBeDestroyedWhenACaptureFailsAtOnce) {
+  bool started = false;
+  cache_->SetCaptureStartedCallback(base::BindLambdaForTesting(
+      [&started](const gfx::PointF& point) { started = true; }));
+  const base::TimeTicks t0 = base::TimeTicks::Now();
+  tracker_.RecordSample(t0, gfx::PointF(50, 60));
+  auto_allow_page_checks_ = false;
+  cache_->OnWordDetected(/*slot_id=*/1, "this", t0);
+  ASSERT_EQ(page_checks_.size(), 1u);
+
+  // A caller waits for the word's capture, and destroys the cache when it is
+  // answered.
+  bool answered = false;
+  cache_->TakeSnapshots(base::BindLambdaForTesting(
+      [this, &answered](std::vector<actor::PointerSnapshot> snapshots) {
+        EXPECT_TRUE(snapshots.empty());
+        answered = true;
+        cache_.reset();
+      }));
+  EXPECT_FALSE(answered);
+
+  // The capture fails inside the call that starts it, which answers the
+  // caller.
+  fail_captures_at_once_ = true;
+  std::move(page_checks_[0]).Run(std::nullopt);
+  EXPECT_TRUE(answered);
+  EXPECT_FALSE(cache_);
+  EXPECT_FALSE(started);
 }
 
 TEST_F(PointerSnapshotCacheTest, RetractionDropsPendingAndCompleted) {
@@ -588,6 +691,139 @@ TEST_F(PointerSnapshotCacheTest, NavigationDuringPageCheckSkipsCapture) {
   std::move(page_checks_[0]).Run(std::nullopt);
   EXPECT_TRUE(captures_.empty());
   EXPECT_EQ(cache_->pending_count_for_testing(), 0u);
+}
+
+TEST_F(PointerSnapshotCacheTest, RecordsLatencyAndTakeWait) {
+  using Disposition = PointerSnapshotCache::SnapshotDisposition;
+  base::HistogramTester histograms;
+
+  // Empty cache does not record TakeWaitedForCapture.
+  EXPECT_TRUE(TakeSnapshotsSync().empty());
+  histograms.ExpectTotalCount("Ttc.GetPointer.Speech.TakeWaitedForCapture", 0);
+
+  // Ready snapshot records latency, kSent, and TakeWaitedForCapture=false.
+  const base::TimeTicks t0 = base::TimeTicks::Now();
+  tracker_.RecordSample(t0, gfx::PointF(100, 120));
+  cache_->OnWordDetected(/*slot_id=*/1, "this", t0);
+  task_environment()->FastForwardBy(base::Milliseconds(250));
+  CompleteCapture(0);
+  EXPECT_EQ(TakeSnapshotsSync().size(), 1u);
+  histograms.ExpectUniqueTimeSample(
+      "Ttc.GetPointer.Speech.WordToCaptureLatency", base::Milliseconds(250), 1);
+  histograms.ExpectBucketCount("Ttc.GetPointer.Speech.TakeWaitedForCapture",
+                               false, 1);
+  histograms.ExpectUniqueSample(kDisposition, Disposition::kSent, 1);
+
+  // Waiting for an in-flight capture records TakeWaitedForCapture=true once
+  // even when a second caller overlaps.
+  cache_->OnWordDetected(/*slot_id=*/2, "that", t0);
+  base::test::TestFuture<std::vector<actor::PointerSnapshot>> first_take;
+  base::test::TestFuture<std::vector<actor::PointerSnapshot>> second_take;
+  cache_->TakeSnapshots(first_take.GetCallback());
+  cache_->TakeSnapshots(second_take.GetCallback());
+  histograms.ExpectBucketCount("Ttc.GetPointer.Speech.TakeWaitedForCapture",
+                               true, 1);
+  CompleteCapture(1);
+  EXPECT_EQ(first_take.Take().size(), 1u);
+  EXPECT_TRUE(second_take.Take().empty());
+  histograms.ExpectUniqueSample(kDisposition, Disposition::kSent, 2);
+}
+
+TEST_F(PointerSnapshotCacheTest, RecordsDroppedSnapshotDispositions) {
+  using Disposition = PointerSnapshotCache::SnapshotDisposition;
+  base::HistogramTester histograms;
+  ResetCache(PointerSnapshotCache::Config{.max_snapshots = 1});
+  const base::TimeTicks t0 = base::TimeTicks::Now();
+  tracker_.RecordSample(t0, gfx::PointF(50, 60));
+
+  cache_->OnWordDetected(/*slot_id=*/1, "this", t0);
+  cache_->OnWordRetracted(/*slot_id=*/1);
+  histograms.ExpectBucketCount(kDisposition, Disposition::kRetracted, 1);
+
+  cache_->OnWordDetected(/*slot_id=*/2, "that", t0);
+  std::move(captures_.back().callback).Run(std::nullopt);
+  histograms.ExpectBucketCount(kDisposition, Disposition::kCaptureFailed, 1);
+
+  // Synchronous capture failure inside capture_callback_.Run() records once.
+  fail_captures_at_once_ = true;
+  cache_->OnWordDetected(/*slot_id=*/3, "here", t0);
+  fail_captures_at_once_ = false;
+  histograms.ExpectBucketCount(kDisposition, Disposition::kCaptureFailed, 2);
+
+  // Newer completed snapshot evicts the older one (cap=1).
+  cache_->OnWordDetected(/*slot_id=*/4, "this", t0);
+  CompleteCapture(captures_.size() - 1);
+  cache_->OnWordDetected(/*slot_id=*/5, "that", t0);
+  CompleteCapture(captures_.size() - 1);
+  histograms.ExpectBucketCount(kDisposition, Disposition::kEvicted, 1);
+
+  task_environment()->FastForwardBy(base::Seconds(21));
+  histograms.ExpectBucketCount(kDisposition, Disposition::kExpired, 1);
+}
+
+TEST_F(PointerSnapshotCacheTest, RecordsLifecycleSnapshotDispositions) {
+  using Disposition = PointerSnapshotCache::SnapshotDisposition;
+  base::HistogramTester histograms;
+  const base::TimeTicks t0 = base::TimeTicks::Now();
+  tracker_.RecordSample(t0, gfx::PointF(60, 70));
+
+  cache_->OnWordDetected(/*slot_id=*/1, "here", t0);
+  CompleteCapture(captures_.size() - 1);
+  cache_->OnTurnEnded();
+  histograms.ExpectBucketCount(kDisposition, Disposition::kTurnEnded, 1);
+
+  cache_->OnWordDetected(/*slot_id=*/2, "there", t0);
+  CompleteCapture(captures_.size() - 1);
+  NavigateAndCommit(GURL("https://example.com/page2"));
+  histograms.ExpectBucketCount(kDisposition, Disposition::kPageOrTabChanged, 1);
+
+  cache_->OnWordDetected(/*slot_id=*/3, "this", t0);
+  CompleteCapture(captures_.size() - 1);
+  cache_->SetWebContents(nullptr);
+  histograms.ExpectBucketCount(kDisposition, Disposition::kPageOrTabChanged, 2);
+  cache_->SetWebContents(web_contents());
+
+  cache_->OnWordDetected(/*slot_id=*/4, "that", t0);
+  base::test::TestFuture<std::vector<actor::PointerSnapshot>> timed_out_take;
+  cache_->TakeSnapshots(timed_out_take.GetCallback());
+  task_environment()->FastForwardBy(base::Seconds(4));
+  EXPECT_TRUE(timed_out_take.Take().empty());
+  histograms.ExpectBucketCount(kDisposition, Disposition::kTakeTimedOut, 1);
+
+  const base::TimeTicks t1 = base::TimeTicks::Now();
+  tracker_.RecordSample(t1, gfx::PointF(70, 80));
+  cache_->OnWordDetected(/*slot_id=*/5, "these", t1);
+  CompleteCapture(captures_.size() - 1);
+  cache_->Clear();
+  histograms.ExpectBucketCount(kDisposition, Disposition::kSessionEnded, 1);
+
+  cache_->OnWordDetected(/*slot_id=*/6, "those", t1);
+  CompleteCapture(captures_.size() - 1);
+  cache_.reset();
+  histograms.ExpectBucketCount(kDisposition, Disposition::kSessionEnded, 2);
+}
+
+TEST_F(PointerSnapshotCacheTest, SkipsDispositionsBeforeCaptureStarts) {
+  using Disposition = PointerSnapshotCache::SnapshotDisposition;
+  base::HistogramTester histograms;
+  ResetCache(PointerSnapshotCache::Config{.max_snapshots = 1});
+  auto_allow_page_checks_ = false;
+  const base::TimeTicks t0 = base::TimeTicks::Now();
+  tracker_.RecordSample(t0, gfx::PointF(50, 60));
+
+  // Page-restricted word never starts capture -> no disposition.
+  cache_->OnWordDetected(/*slot_id=*/1, "this", t0);
+  std::move(page_checks_.back()).Run(PageRestrictionReason::kSafetyPolicy);
+  histograms.ExpectTotalCount(kDisposition, 0);
+
+  // Pending entry evicted before page check -> no disposition; evicted after
+  // capture starts -> kEvicted.
+  cache_->OnWordDetected(/*slot_id=*/2, "that", t0);
+  cache_->OnWordDetected(/*slot_id=*/3, "here", t0);
+  histograms.ExpectTotalCount(kDisposition, 0);
+  std::move(page_checks_.back()).Run(std::nullopt);
+  cache_->OnWordDetected(/*slot_id=*/4, "there", t0);
+  histograms.ExpectUniqueSample(kDisposition, Disposition::kEvicted, 1);
 }
 
 }  // namespace

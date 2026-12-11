@@ -14,9 +14,11 @@ build_webui("build") {
     "icons/fre/keyboard.svg",
     "icons/fre/lens.svg",
     "images/mac_menu_bar.png",
+    "images/mac_menu_bar_loupe.png",
     "images/mac_menu_bar_small.png",
     "images/windows_taskbar_collapsed.png",
     "images/windows_taskbar_expanded.png",
+    "images/windows_taskbar_expanded_loupe.png",
   ]
   ts_files = [
     "composebox.html.ts",
@@ -27,6 +29,7 @@ build_webui("build") {
     "fre_chin.ts",
     "fre_modal.html.ts",
     "fre_modal.ts",
+    "fre_shortcut_shared.ts",
     "omnibox.html.ts",
     "omnibox.ts",
     "omnibox_everywhere.ts",
@@ -41,6 +44,7 @@ build_webui("build") {
     "app.css",
     "fre_chin.css",
     "fre_modal.css",
+    "fre_shortcut_shared.css",
     "omnibox.css",
     "profile_icon.css",
     "searchbox_shared_style.css",

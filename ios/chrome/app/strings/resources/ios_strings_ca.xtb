@@ -77,7 +77,6 @@
 <translation id="1217294226280635614">Vista dividida</translation>
 <translation id="1218730690561976633">Commuta la verificació d'usuari d'Emplenament automàtic millorat</translation>
 <translation id="1219674500290482172">No es pot connectar a Internet.</translation>
-<translation id="1223498995510244364">Resumeix</translation>
 <translation id="1227113644794103810">Pestanyes inactives</translation>
 <translation id="1231733316453485619">Vols activar la sincronització?</translation>
 <translation id="1238794841176717085">Comparteix aquesta pàgina</translation>
@@ -183,7 +182,6 @@
 <translation id="1513858653616922153">Suprimeix la contrasenya</translation>
 <translation id="1517166097004694782">Amaga l'opció Continua navegant des d'aquesta pestanya</translation>
 <translation id="1520027731907768768">Rep alertes de baixada de preu de productes que segueixes.</translation>
-<translation id="1521366073263497277">Ves a la quadrícula de pestanyes</translation>
 <translation id="1523567067736644845">Desbloqueja per mostrar la contrasenya</translation>
 <translation id="1524563461097350801">No, gràcies</translation>
 <translation id="1531038290222364269">Mostra les pestanyes</translation>
@@ -202,6 +200,7 @@
 <translation id="1558391695376153246">Tanca pestanyes d'incògnit</translation>
 <translation id="1560153516220021659">Botó replegat de la barra d'eines secundària</translation>
 <translation id="1562601408588733317">Gestiona la cerca i l'emplenament d'informació amb Gemini</translation>
+<translation id="156345786953026804">El contingut i els URL de les pàgines que Gemini utilitzi durant una tasca es compartiran amb Google.</translation>
 <translation id="1565371473877914088">Pestanya d'incògnit nova</translation>
 <translation id="1567960978791353852">Mostra el mode de lectura</translation>
 <translation id="1571780780926010134">Pestanyes d'incògnit</translation>
@@ -420,7 +419,6 @@
 <translation id="222798989929574238">Has utilitzat més de 20 fotos per fer la cerca</translation>
 <translation id="2230173723195178503">La pàgina web s'ha carregat</translation>
 <translation id="2236949375853147973">La meva activitat</translation>
-<translation id="2237869114829007407">Obtén una visió general i informació clau de qualsevol pàgina o tema</translation>
 <translation id="2240256190924001613">Perfil de configuració disponible</translation>
 <translation id="2245007488813216650">S'està traduint…</translation>
 <translation id="2246445006133863463">Et permet xatejar amb Gemini amb la veu</translation>
@@ -441,7 +439,6 @@
 <translation id="2273327106802955778">Més opcions del menú</translation>
 <translation id="2274179746480077483">Emplena automàticament la informació d'aplicacions com ara Gmail i Fotos. Amb la tecnologia d'Intel·ligència personal.</translation>
 <translation id="2287614783861766820">{count,plural, =1{Aquesta adreça se suprimirà del dispositiu.}other{Aquestes adreces se suprimiran del dispositiu.}}</translation>
-<translation id="2295236662082735391">Mantén premuda una imatge al web per editar-la amb Gemini</translation>
 <translation id="2297989278479054870">Quan tanquis la sessió, les adreces d'interès, les contrasenyes i altres elements del teu Compte de Google se suprimiran d'aquest dispositiu.</translation>
 <translation id="2299218006564889602">Les contrasenyes s'encripten al dispositiu abans de desar-les al gestor de contrasenyes de Google.</translation>
 <translation id="2306265833370324042">Mostra els detalls de <ph name="SEARCH_ENGINE_NAME" /></translation>
@@ -772,7 +769,6 @@
 <translation id="3378214228000661758">Crea una clau d'accés per a</translation>
 <translation id="3380352560400387991">Aquest lloc web està provant d'obrir una aplicació. Aquesta acció farà que surtis del mode d'incògnit.</translation>
 <translation id="3391765987934722383">No et perdis cap baixada de preu</translation>
-<translation id="3392923070107623576">Organitza't creant grups de pestanyes</translation>
 <translation id="3404232721752787413">Desa a Google Fotos</translation>
 <translation id="3406506285180498376">Comparteix la pàgina…</translation>
 <translation id="340669334496430859">Darrera modificació</translation>
@@ -787,7 +783,6 @@
 <translation id="3441673211568148613">Mantén la navegació privada</translation>
 <translation id="3445288400492335833"><ph name="MINUTES" /> min</translation>
 <translation id="344589138074534176">Més informació sobre Google Lens</translation>
-<translation id="3449029510150690417">Crea un grup de pestanyes nou i posa-li un nom i un color</translation>
 <translation id="345348365500626747">S'ha trobat l'adreça</translation>
 <translation id="3453878468834191501">La pestanya actual es comparteix amb Gemini quan inicies un xat nou. <ph name="BEGIN_LINK" />Més informació sobre la IA i la privadesa<ph name="END_LINK" /></translation>
 <translation id="3459644598174926977">Utilitza Live amb Gemini per fer preguntes sobre una pàgina, fer una pluja d'idees en veu alta i parlar de viva veu.</translation>
@@ -847,6 +842,7 @@
 <translation id="3610866916973186448">Sí, suprimeix</translation>
 <translation id="3616161326314492065">Fes fotos i comparteix-les amb Gemini per crear imatges i fer-ne un remix.</translation>
 <translation id="3622175633937495219">Historial de cerques (n'hem trobat <ph name="COUNT" />)</translation>
+<translation id="3622367523017909177">Gemini necessita la teva ajuda amb aquest pas</translation>
 <translation id="3625008969091706597">Pots fer lliscar la vora per anar enrere.</translation>
 <translation id="362709345066740529">Personalitza les targetes, el feed i més aquí</translation>
 <translation id="3630104167004786843">No vull rebre notificacions</translation>
@@ -950,7 +946,6 @@
 <translation id="395377504920307820">Utilitza sense cap compte</translation>
 <translation id="3955740319737378355">Fet</translation>
 <translation id="3955822496205734389">Tens contrasenyes poc segures.</translation>
-<translation id="3957016963627617921">Fes més coses amb Gemini a Chrome</translation>
 <translation id="3957737662589242353"><ph name="NAME" />, <ph name="EMAIL" />, subscripció a Google.</translation>
 <translation id="3958312024468322930">Arrossega-la a la base que hi ha a la part inferior de la pantalla d'inici</translation>
 <translation id="3962326069546168954">Desa</translation>
@@ -1005,7 +1000,6 @@
 <translation id="4154753961803534698">Cerca amb la càmera</translation>
 <translation id="4158491215857439601">Gestor de contrasenyes</translation>
 <translation id="4159430626587776301">Consulta les ressenyes dels productes que has consultat recentment</translation>
-<translation id="4161488339191275792">Crea grups de pestanyes per organitzar les pestanyes obertes</translation>
 <translation id="4163699139741158298">{count,plural, =1{L'adreça d'interès s'ha desat a {title} i només en aquest dispositiu.}other{S'han desat {count} adreces d'interès a {title} i només en aquest dispositiu.}}</translation>
 <translation id="4164514562270305824">Suprimeix les baixades automàticament</translation>
 <translation id="4165986682804962316">Configuració del lloc web</translation>
@@ -1016,6 +1010,7 @@
 <translation id="417273154673973994">{count,plural, =1{S'ha tancat i desat 1 grup de pestanyes}other{S'han tancat i desat {count} grups de pestanyes}}</translation>
 <translation id="4180726336228139707">Només en aquest dispositiu</translation>
 <translation id="4181841719683918333">Idiomes</translation>
+<translation id="4182186201916145900">Si tanques aquesta pestanya, la tasca finalitzarà. Per mantenir la tasca activa mentre visites altres llocs web, obre una altra pestanya.</translation>
 <translation id="4183350924949589798">Més seguretat?</translation>
 <translation id="4184063163998877398">{count,plural, =1{{count} contrasenya poc segura}other{{count} contrasenyes poc segures}}</translation>
 <translation id="4196758674971560031">Els grups de pestanyes que has creat es desen a la secció de grups de pestanyes i s'actualitzen en tots els teus dispositius.</translation>
@@ -1558,7 +1553,6 @@ Handoff també ha d'estar activat a la secció General de Configuració, i els v
 <translation id="5859715514067755465">Endavant</translation>
 <translation id="5860491529813859533">Activa</translation>
 <translation id="5868644772996939262">Emplena automàticament les contrasenyes i les claus d'accés</translation>
-<translation id="5873179562631407582">Mantén premuda qualsevol pestanya oberta</translation>
 <translation id="5887400589839399685">S'ha desat la targeta</translation>
 <translation id="5888889603768021126">S'ha iniciat la sessió amb</translation>
 <translation id="5889333064153755823">Suprimeix les dades de navegació</translation>
@@ -1614,7 +1608,6 @@ Handoff també ha d'estar activat a la secció General de Configuració, i els v
 <translation id="6052269326659653305">Canvia de perfil</translation>
 <translation id="605721222689873409">AA</translation>
 <translation id="6059830886158432458">Controla les teves històries i la teva activitat aquí</translation>
-<translation id="6063802271331271857">Fes un remix d'una imatge</translation>
 <translation id="6066301408025741299">Toca per cancel·lar.</translation>
 <translation id="6074656473835429958">Rep notificacions</translation>
 <translation id="607620096698446287"><ph name="FILENAME" /> (<ph name="FILESIZE" />) no s'ha pogut penjar</translation>
@@ -1630,7 +1623,6 @@ Handoff també ha d'estar activat a la secció General de Configuració, i els v
 <translation id="6099466082815574659">Aquest iPad està configurat per a un nen o nena</translation>
 <translation id="6100617279104942061">Has iniciat la sessió com a <ph name="USER_EMAIL" />. Obre la configuració.</translation>
 <translation id="6100676328067737810">Les teves dades es desaran al teu Compte de Google, <ph name="USER_EMAIL" /></translation>
-<translation id="610083648014322104">Obtén respostes rellevants basades en el contingut de la pàgina en què et trobes</translation>
 <translation id="6103540626693881831">Encriptació al dispositiu</translation>
 <translation id="611361228753138223">Llocs web que has visitat darrerament en aquest dispositiu</translation>
 <translation id="611705554202268369">Mantén-la premuda per afegir-la a un grup de pestanyes</translation>
@@ -1660,7 +1652,6 @@ Handoff també ha d'estar activat a la secció General de Configuració, i els v
 <translation id="6187302354554850004">Última sincronització: <ph name="LAST_USED_TIME" /></translation>
 <translation id="6188737759358894319">Creat el dia <ph name="DATE" /></translation>
 <translation id="6189413832092199491">No llegits</translation>
-<translation id="6192388920090306326">Viatge a Tòquio</translation>
 <translation id="6193448654517602979">Selecciona pestanyes</translation>
 <translation id="6196207969502475924">Cerca per veu</translation>
 <translation id="6198252989419008588">Canvia el PIN</translation>
@@ -1881,7 +1872,6 @@ Handoff també ha d'estar activat a la secció General de Configuració, i els v
 <translation id="6782311720357312958">Pregunta a Google</translation>
 <translation id="6782531425936234573">Exporta les dades</translation>
 <translation id="6789665473250283877">Suprimeix <ph name="TOOL_NAME" /></translation>
-<translation id="6791425686608802741">Toca Afegeix una pestanya al grup nou</translation>
 <translation id="6794476726485507147">Tria la data i l'hora en què vols rebre una notificació de recordatori per tornar a visitar aquesta pàgina</translation>
 <translation id="6797543908718012274">Activa el mode de lectura</translation>
 <translation id="6806550742467879742">Eines de pàgina</translation>
@@ -1949,7 +1939,6 @@ Per continuar des de l'ordinador, canvia a <ph name="OTHER_EMAIL" />. Obtindràs
 <translation id="6979737339423435258">Des de sempre</translation>
 <translation id="6980507581230208647">Tema rosa</translation>
 <translation id="6983306615164277634">També pots mantenir premuda la barra d'adreces per canviar la posició.</translation>
-<translation id="6989636517316575338">Pregunta sobre qualsevol pàgina</translation>
 <translation id="6990519590575500580">FaceTime</translation>
 <translation id="6998236305642926573">Totes les tasques</translation>
 <translation id="7004032350256606903">La teva organització requereix que naveguis de manera privada.
@@ -2068,6 +2057,7 @@ Pots reiniciar Level Up en qualsevol moment.</translation>
 <translation id="741204030948306876">Sí, endavant</translation>
 <translation id="7419565702166471774">Utilitza sempre connexions segures</translation>
 <translation id="7423098979219808738">Pregunta abans</translation>
+<translation id="7424722281312397605">Finalitza aquesta tasca</translation>
 <translation id="7425053386765766120">Afegeix una forma de pagament…</translation>
 <translation id="7425346204213733349">Els canvis que es facin a les adreces d'interès, l'historial, les contrasenyes i altres opcions de configuració es deixaran de sincronitzar amb el Compte de Google. No obstant això, les dades actuals hi continuaran emmagatzemades.</translation>
 <translation id="742664698522525515">Vols conservar el grup?</translation>
@@ -2120,7 +2110,6 @@ Pots reiniciar Level Up en qualsevol moment.</translation>
 <translation id="754655535278952384">Comprovada <ph name="TIME" /></translation>
 <translation id="7554645225856321710">Tanca-ho tot</translation>
 <translation id="7557508262441527045">S'ha tancat la sessió</translation>
-<translation id="7561196759112975576">Sempre</translation>
 <translation id="7561982940498449837">Tanca el menú</translation>
 <translation id="7562347727679121642">Afegeix una imatge a la cerca</translation>
 <translation id="7566349809380613217">Obre <ph name="GROUP_TITLE" />, grup compartit de <ph name="NUMBER_OF_TABS" />, <ph name="CREATION_TEXT" /></translation>
@@ -2207,7 +2196,6 @@ Pots reiniciar Level Up en qualsevol moment.</translation>
 <translation id="7812377703891978671">Pots accedir a tot l'historial de navegació seleccionant <ph name="HISTORY_BUTTON_ACCESSIBILITY_LABEL" />.</translation>
 <translation id="78146569776629510">Baixades</translation>
 <translation id="7815852444315004084">Amaga per ara</translation>
-<translation id="7825973332242257878">Grups de pestanyes</translation>
 <translation id="7828344837949522075">Mostra el suggeriment</translation>
 <translation id="7839994177130598711">Ara, els membres de la família poden fer servir el teu nom d'usuari i la teva contrasenya quan utilitzin el gestor de contrasenyes de Google per iniciar la sessió a <ph name="BEGIN_BOLD" /><ph name="WEBSITE" /><ph name="END_BOLD" />.</translation>
 <translation id="7841180087127694526">Cerca el text copiat</translation>
@@ -2641,7 +2629,6 @@ Pots reiniciar Level Up en qualsevol moment.</translation>
 <translation id="9090979472668095374">Enuncia les respostes</translation>
 <translation id="9094033019050270033">Actualitza la contrasenya</translation>
 <translation id="9098541895599151034">Vols suprimir <ph name="NUMBER_OF_ACCOUNTS" /> contrasenyes?</translation>
-<translation id="909874878420399003">Enviament automàtic</translation>
 <translation id="9099233023029360602">Pregunta cada vegada quin compte s'utilitza</translation>
 <translation id="9099821309562615674">Assegura't que el text que vols traduir es vegi bé i estigui enquadrat.</translation>
 <translation id="9100610230175265781">S'ha d'introduir una frase de contrasenya </translation>
@@ -2660,7 +2647,6 @@ Pots reiniciar Level Up en qualsevol moment.</translation>
 <translation id="9144230693397287797">Rep notificacions dels recordatoris que estableixis i de les pestanyes d'altres dispositius</translation>
 <translation id="914781932147356857">Marca-ho tot com a…</translation>
 <translation id="9148126808321036104">Torna a iniciar la sessió</translation>
-<translation id="914964947703922647">Revisa la tasca</translation>
 <translation id="9149866541089851383">Edita...</translation>
 <translation id="9152637745605628097">Tria entre temes i colors, o penja una imatge</translation>
 <translation id="9153159728062222866">Omet la funció Copia i enganxa</translation>
@@ -2711,6 +2697,7 @@ Pots reiniciar Level Up en qualsevol moment.</translation>
 <translation id="973788791897303708">Aquest grup de pestanyes és ple</translation>
 <translation id="981498610235328462">La teva organització només et permet iniciar la sessió amb determinats comptes. Els comptes no admesos s'amaguen.</translation>
 <translation id="984275831282074731">Formes de pagament</translation>
+<translation id="98469283110283864">Vols tancar la pestanya i finalitzar la tasca?</translation>
 <translation id="985379595344853742">Tanca totes les pestanyes d'incògnit</translation>
 <translation id="988141524645182168">Altres dispositius</translation>
 <translation id="994184244350700431">A Google Wallet per a <ph name="USER_EMAIL" /></translation>

@@ -54,6 +54,7 @@ TestWaylandServerThread::TestWaylandServerThread(const ServerConfig& config)
       client_destroy_listener_(this),
       config_(config),
       compositor_(config.compositor_version),
+      xdg_shell_(config.xdg_shell_version),
       controller_(FROM_HERE) {
   DETACH_FROM_THREAD(thread_checker_);
 }
@@ -161,6 +162,9 @@ bool TestWaylandServerThread::Start() {
   if (!xdg_exporter_v2_.Initialize(display_.get())) {
     return false;
   }
+  if (!xdg_wm_dialog_v1_.Initialize(display_.get())) {
+    return false;
+  }
   if (!xdg_toplevel_icon_manager_v1_.Initialize(display_.get())) {
     return false;
   }
@@ -194,6 +198,12 @@ bool TestWaylandServerThread::Start() {
   }
   if (config_.supports_gtk_shell && !gtk_shell1_.Initialize(display_.get())) {
     return false;
+  }
+  if (config_.supports_pointer_lock) {
+    if (!zwp_pointer_constraints_.Initialize(display_.get()) ||
+        !zwp_relative_pointer_manager_.Initialize(display_.get())) {
+      return false;
+    }
   }
 
   client_ = wl_client_create(display_.get(), server_fd.release());

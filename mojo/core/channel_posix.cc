@@ -12,6 +12,7 @@
 #include <atomic>
 #include <memory>
 #include <tuple>
+#include <utility>
 
 #include "base/check.h"
 #include "base/compiler_specific.h"
@@ -90,11 +91,9 @@ class MessageView {
     }
   }
 
-  std::vector<PlatformHandleInTransit> TakeHandles() {
-    return std::move(handles_);
-  }
+  std::vector<PlatformHandle> TakeHandles() { return std::move(handles_); }
 
-  void SetHandles(std::vector<PlatformHandleInTransit> handles) {
+  void SetHandles(std::vector<PlatformHandle> handles) {
     handles_ = std::move(handles);
   }
 
@@ -111,7 +110,7 @@ class MessageView {
  private:
   Channel::MessagePtr message_;
   size_t offset_;
-  std::vector<PlatformHandleInTransit> handles_;
+  std::vector<PlatformHandle> handles_;
   size_t num_handles_sent_ = 0;
 
   base::TimeTicks start_time_;
@@ -119,10 +118,12 @@ class MessageView {
 
 ChannelPosix::ChannelPosix(
     Delegate* delegate,
-    ConnectionParams connection_params,
+    PlatformChannelEndpoint endpoint,
     scoped_refptr<base::SingleThreadTaskRunner> io_task_runner)
-    : Channel(delegate), self_(this), io_task_runner_(io_task_runner) {
-  socket_ = connection_params.TakeEndpoint().TakePlatformHandle().TakeFD();
+    : Channel(delegate),
+      self_(this),
+      io_task_runner_(std::move(io_task_runner)) {
+  socket_ = endpoint.TakePlatformHandle().TakeFD();
   CHECK(socket_.is_valid());
 }
 
@@ -346,7 +347,7 @@ bool ChannelPosix::WriteNoLock(MessageView message_view) {
   // message this queues is |message_view| itself.
   DCHECK(outgoing_messages_.empty());
   size_t bytes_written = 0;
-  std::vector<PlatformHandleInTransit> handles = message_view.TakeHandles();
+  std::vector<PlatformHandle> handles = message_view.TakeHandles();
   size_t num_handles = handles.size();
   size_t handles_written = message_view.num_handles_sent();
   do {
@@ -380,7 +381,7 @@ bool ChannelPosix::WriteNoLock(MessageView message_view) {
       iovec iov = {const_cast<void*>(message_view.data()), bytes_to_send};
       std::vector<base::ScopedFD> fds(num_handles_to_send);
       for (size_t i = 0; i < num_handles_to_send; ++i) {
-        fds[i] = handles[i + handles_written].TakeHandle().TakeFD();
+        fds[i] = handles[i + handles_written].TakeFD();
       }
       result = SendmsgWithHandles(socket_.get(), &iov, 1, fds);
       if (result >= 0) {
@@ -391,8 +392,7 @@ bool ChannelPosix::WriteNoLock(MessageView message_view) {
         // Message transmission failed, so pull the FDs back into |handles|
         // so they can be held by the Message again.
         for (size_t i = 0; i < fds.size(); ++i) {
-          handles[i + handles_written] =
-              PlatformHandleInTransit(PlatformHandle(std::move(fds[i])));
+          handles[i + handles_written] = PlatformHandle(std::move(fds[i]));
         }
       }
     } else {
@@ -491,11 +491,11 @@ scoped_refptr<Channel> Channel::Create(
     PlatformChannelEndpoint endpoint,
     scoped_refptr<base::SingleThreadTaskRunner> io_task_runner) {
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID)
-  return new ChannelLinux(delegate, ConnectionParams(std::move(endpoint)),
-                          io_task_runner);
+  return new ChannelLinux(delegate, std::move(endpoint),
+                          std::move(io_task_runner));
 #else
-  return new ChannelPosix(delegate, ConnectionParams(std::move(endpoint)),
-                          io_task_runner);
+  return new ChannelPosix(delegate, std::move(endpoint),
+                          std::move(io_task_runner));
 #endif
 }
 

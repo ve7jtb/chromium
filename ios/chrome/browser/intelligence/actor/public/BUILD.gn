@@ -29,6 +29,7 @@ source_set("actor_task_ui_protocols") {
     "actor_task_lifecycle_observer.h",
     "actor_task_updates_observer.h",
   ]
+  public_deps = [ "//base" ]
   deps = [
     ":actor_types",
     "//components/optimization_guide/proto:optimization_guide_proto",
@@ -40,4 +41,23 @@ source_set("actor_task_ui_protocols") {
 source_set("actor_task_controller") {
   sources = [ "actor_task_controller.h" ]
   deps = [ ":actor_types" ]
+}
+
+source_set("actor_task_options") {
+  sources = [
+    "actor_task_options.h",
+    "actor_task_options.mm",
+  ]
+  public_deps = [
+    "//base",
+    "//components/actor/core",
+  ]
+}
+
+source_set("enterprise_policy_checker") {
+  sources = [
+    "enterprise_policy_checker.h",
+    "enterprise_policy_checker.mm",
+  ]
+  public_deps = [ "//base" ]
 }

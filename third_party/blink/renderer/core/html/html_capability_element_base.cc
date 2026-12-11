@@ -335,7 +335,7 @@ void HTMLCapabilityElementBase::MaybeRegisterCacheClient() {
 }
 
 void HTMLCapabilityElementBase::AttachLayoutTree(AttachContext& context) {
-  Element::AttachLayoutTree(context);
+  HTMLElement::AttachLayoutTree(context);
   if (fallback_mode_) {
     return;
   }
@@ -364,12 +364,12 @@ void HTMLCapabilityElementBase::AttachLayoutTree(AttachContext& context) {
   }
 }
 
-void HTMLCapabilityElementBase::DetachLayoutTree(bool performing_reattach) {
-  Element::DetachLayoutTree(performing_reattach);
+void HTMLCapabilityElementBase::DetachLayoutTree(DetachReason reason) {
+  HTMLElement::DetachLayoutTree(reason);
   if (auto* view = GetDocument().View()) {
     view->UnregisterFromLifecycleNotifications(this);
   }
-  if (!performing_reattach && intersection_observer_) {
+  if (reason == DetachReason::kRemove && intersection_observer_) {
     intersection_observer_->disconnect();
     intersection_observer_ = nullptr;
   }
@@ -442,7 +442,7 @@ bool HTMLCapabilityElementBase::CanGeneratePseudoElement(PseudoId id) const {
     case PseudoId::kPseudoIdInterestButton:
       return false;
     default:
-      return Element::CanGeneratePseudoElement(id);
+      return HTMLElement::CanGeneratePseudoElement(id);
   }
 }
 
@@ -775,7 +775,7 @@ void HTMLCapabilityElementBase::DidAddUserAgentShadowRoot(ShadowRoot& root) {
 }
 
 void HTMLCapabilityElementBase::AdjustStyle(ComputedStyleBuilder& builder) {
-  Element::AdjustStyle(builder);
+  HTMLElement::AdjustStyle(builder);
 
   // As the permission element's type is invalid the permission element starts
   // behaving as an HTMLUnknownElement.
@@ -1032,6 +1032,12 @@ void HTMLCapabilityElementBase::DidRecalcStyle(const StyleRecalcChange change) {
   RefreshCachedIntersectionWithViewport();
 }
 
+bool HTMLCapabilityElementBase::HasBlockingPendingRequest() const {
+  return pending_request_created_ &&
+         base::TimeTicks::Now() - *pending_request_created_ <
+             kDefaultDisableTimeout;
+}
+
 void HTMLCapabilityElementBase::HandleActivation(Event& event,
                                                  base::OnceClosure on_success) {
   event.SetDefaultHandled();
@@ -1042,15 +1048,28 @@ void HTMLCapabilityElementBase::HandleActivation(Event& event,
     // eventually call |OnEmbeddedPermissionsDecided|, block multiple
     // permission requests when one is in progress, instead of temporairly
     // disallowing them.
-    if (pending_request_created_ &&
-        base::TimeTicks::Now() - *pending_request_created_ <
-            kDefaultDisableTimeout) {
+    if (HasBlockingPendingRequest()) {
       AuditsIssue::ReportPermissionElementIssue(
           GetExecutionContext(), GetDomNodeId(),
           protocol::Audits::PermissionElementIssueTypeEnum::RequestInProgress,
           GetType(), /*is_warning=*/false);
       RecordPermissionElementUserInteractionAccepted(TagQName(), false);
       OnActivationFailed("A permission request is already in progress.");
+      return;
+    }
+
+    // Flush style, layout, and pre-paint synchronously before checking
+    // `IsRendered()` and `IsClickingEnabled()` so DOM, style, or layout
+    // mutations performed by an earlier `click` event listener trigger
+    // `DidFinishLayout()` / `RefreshCachedIntersectionWithViewport()` first.
+    if (LocalFrameView* view = GetDocument().View()) {
+      view->UpdateAllLifecyclePhasesExceptPaint(DocumentUpdateReason::kInput);
+    }
+    const bool can_activate =
+        GetDocument().GetFrame() &&
+        (IsRendered() ||
+         RuntimeEnabledFeatures::BypassPepcSecurityForTestingEnabled());
+    if (!can_activate) {
       return;
     }
 
@@ -1158,8 +1177,6 @@ void HTMLCapabilityElementBase::RequestPageEmbededPermissions() {
   CHECK_LE(permission_descriptors_.size(), 2U);
   pending_request_created_ = base::TimeTicks::Now();
 
-  // `CreateEmbeddedPermissionRequestDescriptor()` forces a synchronous layout
-  // update, which may detach the frame or make the element unrendered.
   auto descriptor = CreateEmbeddedPermissionRequestDescriptor();
   if (!GetDocument().GetFrame() || !IsRendered()) {
     return;
@@ -1272,6 +1289,27 @@ bool HTMLCapabilityElementBase::IsClickingEnabled() {
     RecordPermissionElementUserInteractionDeniedReason(
         TagQName(), UserInteractionDeniedReason::kInvalidType);
     return false;
+  }
+
+  ExecutionContext* execution_context = GetExecutionContext();
+  if (!execution_context) {
+    return false;
+  }
+
+  for (const PermissionDescriptorPtr& descriptor : permission_descriptors_) {
+    if (!execution_context->IsFeatureEnabled(
+            PermissionNameToPermissionsPolicyFeature(descriptor->name))) {
+      AuditsIssue::ReportPermissionElementIssue(
+          execution_context, GetDomNodeId(),
+          protocol::Audits::PermissionElementIssueTypeEnum::
+              PermissionsPolicyBlocked,
+          GetType(), /*is_warning=*/false,
+          PermissionNameToString(descriptor->name));
+      RecordPermissionElementUserInteractionDeniedReason(
+          TagQName(),
+          UserInteractionDeniedReason::kFailedOrHasNotBeenRegistered);
+      return false;
+    }
   }
 
   // Do not check click-disabling reasons if the PEPC validation feature is

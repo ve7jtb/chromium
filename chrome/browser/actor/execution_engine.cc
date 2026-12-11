@@ -41,6 +41,7 @@
 #include "base/types/expected.h"
 #include "base/types/optional_ref.h"
 #include "base/types/pass_key.h"
+#include "build/build_config.h"
 #include "chrome/browser/actor/action_tracker_for_metrics.h"
 #include "chrome/browser/actor/actor_critical_action_logger.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
@@ -122,6 +123,11 @@
 #include "ui/event_dispatcher.h"
 #include "url/gurl.h"
 #include "url/origin.h"
+
+#if BUILDFLAG(IS_ANDROID)
+#include "base/android/jni_android.h"
+#include "chrome/browser/actor/android/jni_headers/ActorUtils_jni.h"
+#endif
 
 #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
 #include "components/safe_browsing/core/common/safe_browsing_prefs.h"
@@ -619,44 +625,6 @@ class BaseDispatcher : public ExecutionEngineDispatcher {
   bool last_request_was_followup_ = false;
   std::vector<ToolResultWithLatencyInfo> results_;
 };
-
-// When operating on an opaque site, we choose to use the precursor's origin
-// when judging whether a user confirmation should be triggered or not. We are
-// effectively using `url::Origin::Create(rfh.GetLastCommittedUrl())` in lieu of
-// `rfh.GetLastCommittedOrigin()` for this "security" purpose, contrary to the
-// guidance here (docs/security/origin-vs-url.md).
-//
-// This is an intentional decision since it relates to user confirmations and it
-// would be confusing to ask the user to distinguish between opaque domains.
-url::Origin OriginOrPrecursorIfOpaque(const url::Origin& origin) {
-  if (!origin.opaque()) {
-    return origin;
-  }
-
-  return url::Origin::Create(
-      origin.GetTupleOrPrecursorTupleIfOpaque().GetURL());
-}
-
-// Returns `url_to_commit` if its origin/precursor already matches
-// `origin_to_commit`'s tuple or precursor (preserving path/query for URL-level
-// policy checks), or if `origin_to_commit` has no tuple/precursor (e.g.
-// browser-initiated about:blank).  Otherwise (e.g. renderer-initiated
-// about:blank or about:srcdoc that inherited a tuple/precursor origin), returns
-// the precursor/tuple origin's GURL so gating evaluates the true security
-// principal rather than "about:blank".
-GURL GetEffectiveUrlForGating(const GURL& url_to_commit,
-                              const url::Origin& origin_to_commit) {
-  const url::Origin effective_origin =
-      OriginOrPrecursorIfOpaque(origin_to_commit);
-  if (effective_origin.opaque()) {
-    return url_to_commit;
-  }
-  if (OriginOrPrecursorIfOpaque(url::Origin::Create(url_to_commit)) ==
-      effective_origin) {
-    return url_to_commit;
-  }
-  return effective_origin.GetURL();
-}
 
 ExecutionEngine::GatingDecision MapGatingDecisionToEngineDecision(
     const origin_gating::GatingDecision& decision) {
@@ -2391,6 +2359,15 @@ void ExecutionEngine::RemoveActorSurface(
 base::WeakPtr<actor_login::ActionSequenceDelegate>
 ExecutionEngine::GetActionSequenceDelegate() {
   return GetActSequenceWeakPtr();
+}
+
+bool ExecutionEngine::SupportsOffscreenTabCreation() const {
+#if BUILDFLAG(IS_ANDROID)
+  return Java_ActorUtils_isBackgroundActuationEnabled(
+      base::android::AttachCurrentThread());
+#else
+  return false;
+#endif
 }
 
 void ExecutionEngine::OnActionTargetFrameResolved(

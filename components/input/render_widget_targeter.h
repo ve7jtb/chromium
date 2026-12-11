@@ -111,9 +111,11 @@ class RenderWidgetTargeter final {
                              const blink::WebInputEvent& event,
                              const ui::LatencyInfo& latency);
 
-  // Finds the appropriate target inside |root_view| for |point|, and passes the
+  // Finds the appropriate target inside `root_view` for `point`, and passes the
   // target along with the transformed coordinates of the point with respect to
-  // the target's coordinates.
+  // the target's coordinates. Candidates requiring renderer hit-test
+  // verification (`kHitTestAsk`) are always verified asynchronously, even while
+  // middle-click autoscroll is in progress.
   void FindTargetAndCallback(RenderWidgetHostViewInput* root_view,
                              const gfx::PointF& point,
                              RenderWidgetHostAtPointCallback callback);
@@ -132,11 +134,31 @@ class RenderWidgetTargeter final {
     return request_in_flight_.has_value();
   }
 
+  // Updates middle-click autoscroll state for `view`. `view` may be null
+  // (returns `AutoscrollStatus::kFailed` when starting, or is ignored when
+  // ending). When starting while async middle-click targeting is pending,
+  // returns `AutoscrollStatus::kDeferred` and retains `view` in
+  // `pending_autoscroll_view_` until async hit-testing completes, autoscroll
+  // ends for `view`, or `ViewWillBeDestroyed()` is called; a different view
+  // cannot overwrite an already-pending slot.
   AutoscrollStatus SetIsAutoScrollInProgress(RenderWidgetHostViewInput* view,
                                              bool is_autoscroll_in_progress);
 
   std::optional<gfx::PointF> GetMiddleClickTargetLocation(
       RenderWidgetHostViewInput* view) const;
+
+  // Ends any active or pending middle-click autoscroll and clears the cached
+  // middle-click target across the tab.
+  void StopAutoscroll();
+
+  // Ends any active or pending middle-click autoscroll belonging to `view` and
+  // clears its cached middle-click target. No-op when `view` is null.
+  void StopAutoscrollForView(RenderWidgetHostViewInput* view);
+
+  // Returns true if `event` is a synthetic zero-delta wheel-end event that only
+  // finishes an earlier wheel scroll sequence.
+  COMPONENT_EXPORT(INPUT)
+  static bool IsWheelScrollEndEvent(const blink::WebInputEvent& event);
 
   bool is_auto_scroll_in_progress() const { return is_autoscroll_in_progress_; }
 
@@ -235,10 +257,14 @@ class RenderWidgetTargeter final {
 
   // |target_location|, if set, is the location in |target|'s coordinate space.
   // Dispatches |request| if its root view is still valid, and drains any queued
-  // requests in |requests_|.
-  void FoundTarget(RenderWidgetHostViewInput* target,
-                   const std::optional<gfx::PointF>& target_location,
-                   TargetingRequest* request);
+  // requests in |requests_|. `ended_autoscroll_view` is the view whose
+  // autoscroll was ended by |request|. Its widget is told after |request| is
+  // dispatched.
+  void FoundTarget(
+      RenderWidgetHostViewInput* target,
+      const std::optional<gfx::PointF>& target_location,
+      TargetingRequest* request,
+      base::WeakPtr<RenderWidgetHostViewInput> ended_autoscroll_view = nullptr);
 
   // Callback when the hit testing timer fires, to resume event processing
   // without further waiting for a response to the last targeting request.
@@ -259,9 +285,15 @@ class RenderWidgetTargeter final {
       RenderWidgetHostViewInput* target,
       TargetingRequest* request) const;
 
-  // Ends the autoscroll that is in progress and tells the delegate, so that
-  // the widget that started the autoscroll ends it as well.
-  void EndAutoscroll();
+  // Tells the delegate to cancel the autoscroll of `ended_autoscroll_view`, if
+  // it is still alive. Called once the event that ended the autoscroll has been
+  // dispatched.
+  void CancelEndedAutoscroll(
+      base::WeakPtr<RenderWidgetHostViewInput> ended_autoscroll_view);
+
+  // Shared implementation for `StopAutoscroll()` (`scoped_view == nullptr`) and
+  // `StopAutoscrollForView()` (non-null `scoped_view`).
+  void StopAutoscrollImpl(RenderWidgetHostViewInput* scoped_view);
 
   base::TimeDelta async_hit_test_timeout_delay() {
     return async_hit_test_timeout_delay_;

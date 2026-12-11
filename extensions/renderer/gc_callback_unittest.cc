@@ -30,7 +30,7 @@ void SetToTrue(bool* value) {
   *value = true;
 }
 
-enum CallbackType { NATIVE, NATIVE_WITH_NO_FALLBACK, JS, JS_WITH_NO_FALLBACK };
+enum CallbackType { NATIVE, JS };
 
 class GCCallbackTest : public testing::TestWithParam<CallbackType> {
  public:
@@ -65,38 +65,34 @@ class GCCallbackTest : public testing::TestWithParam<CallbackType> {
   // Returns a (self-owning) GCCallback for a soon-to-be-collected object.
   // The GCCallback will delete itself, or memory tests will complain.
   GCCallback* GetGCCallback(ScriptContext* script_context,
-                            bool* callback_invoked,
-                            bool* fallback_invoked) {
+                            base::RepeatingClosure callback) {
     // Nest another HandleScope so that |object| and |unreachable_function|'s
     // handles will be garbage collected.
     v8::Isolate* isolate = script_context->isolate();
     v8::HandleScope handle_scope(isolate);
     v8::Local<v8::Object> object = v8::Object::New(isolate);
-    base::OnceClosure fallback;
-    if (has_fallback())
-      fallback = base::BindOnce(SetToTrue, fallback_invoked);
-    if (GetParam() == JS) {
+    if (is_js_callback()) {
       v8::Local<v8::FunctionTemplate> unreachable_function =
-          gin::CreateFunctionTemplate(
-              isolate, base::BindRepeating(SetToTrue, callback_invoked));
+          gin::CreateFunctionTemplate(isolate, std::move(callback));
       v8::Local<v8::Context> v8_context = isolate->GetCurrentContext();
       return new GCCallback(
           script_context, object,
-          unreachable_function->GetFunction(v8_context).ToLocalChecked(),
-          std::move(fallback));
+          unreachable_function->GetFunction(v8_context).ToLocalChecked());
     }
-    return new GCCallback(script_context, object,
-                          base::BindOnce(SetToTrue, callback_invoked),
-                          std::move(fallback));
+    return new GCCallback(script_context, object, std::move(callback));
   }
 
-  bool has_fallback() const {
+  GCCallback* GetGCCallback(ScriptContext* script_context,
+                            bool* callback_invoked) {
+    return GetGCCallback(script_context,
+                         base::BindRepeating(SetToTrue, callback_invoked));
+  }
+
+  bool is_js_callback() const {
     switch (GetParam()) {
       case JS:
-      case NATIVE:
         return true;
-      case JS_WITH_NO_FALLBACK:
-      case NATIVE_WITH_NO_FALLBACK:
+      case NATIVE:
         return false;
     }
     NOTREACHED();
@@ -141,22 +137,17 @@ TEST_P(GCCallbackTest, GCBeforeContextInvalidated) {
   ScriptContext* script_context = RegisterScriptContext();
 
   bool callback_invoked = false;
-  bool fallback_invoked = false;
-  GetGCCallback(script_context, &callback_invoked, &fallback_invoked);
+  GetGCCallback(script_context, &callback_invoked);
 
-  // Trigger a GC. Only the callback should be invoked.
+  // Trigger a GC. The callback should be invoked.
   RequestGarbageCollection();
   base::RunLoop().RunUntilIdle();
 
   EXPECT_TRUE(callback_invoked);
-  EXPECT_FALSE(fallback_invoked);
 
-  // Invalidate the context. The fallback should not be invoked because the
-  // callback was already invoked.
+  // Invalidate the context after the callback has already run.
   script_context_set().Remove(script_context);
   base::RunLoop().RunUntilIdle();
-
-  EXPECT_FALSE(fallback_invoked);
 }
 
 TEST_P(GCCallbackTest, ContextInvalidatedBeforeGC) {
@@ -167,19 +158,16 @@ TEST_P(GCCallbackTest, ContextInvalidatedBeforeGC) {
   ScriptContext* script_context = RegisterScriptContext();
 
   bool callback_invoked = false;
-  bool fallback_invoked = false;
-  GetGCCallback(script_context, &callback_invoked, &fallback_invoked);
+  GetGCCallback(script_context, &callback_invoked);
 
-  // Invalidate the context. Only the fallback should be invoked.
+  // Invalidate the context. The callback should not be invoked.
   script_context_set().Remove(script_context);
   base::RunLoop().RunUntilIdle();
 
   EXPECT_FALSE(callback_invoked);
-  // The fallback should have been invoked, if it wasn't null.
-  EXPECT_EQ(has_fallback(), fallback_invoked);
 
-  // Trigger a GC. The callback should not be invoked because the fallback was
-  // already invoked.
+  // Trigger a GC. The callback should still not be invoked because the
+  // `GCCallback` deleted itself when the context was invalidated.
   RequestGarbageCollection();
   base::RunLoop().RunUntilIdle();
 
@@ -198,29 +186,49 @@ TEST_P(GCCallbackTest,
   ScriptContext* script_context = RegisterScriptContext();
 
   bool callback_invoked = false;
-  bool fallback_invoked = false;
 
-  GetGCCallback(script_context, &callback_invoked, &fallback_invoked);
+  GetGCCallback(script_context, &callback_invoked);
 
   RequestGarbageCollection();                   // Object GC'd; callback queued.
   script_context_set().Remove(script_context);  // Script context invalidated.
   base::RunLoop().RunUntilIdle();
 
   EXPECT_FALSE(callback_invoked);
-  // The fallback should have been invoked, if it wasn't null.
-  EXPECT_EQ(has_fallback(), fallback_invoked);
+}
+
+// Regression test for crbug.com/593541690: verifies that synchronously
+// invalidating the `ScriptContext` during a `GCCallback` invocation does not
+// double-free the `GCCallback`.
+TEST_P(GCCallbackTest, ContextInvalidatedDuringCallback) {
+  v8::Isolate* isolate = Isolate();
+  v8::HandleScope handle_scope(isolate);
+  v8::Context::Scope context_scope(v8_context());
+
+  ScriptContext* script_context = RegisterScriptContext();
+
+  bool callback_invoked = false;
+  base::RunLoop run_loop;
+  GetGCCallback(
+      script_context,
+      base::BindRepeating(
+          [](bool* callback_invoked, ScriptContextSet* context_set,
+             ScriptContext* context, base::RunLoop* run_loop) {
+            SetToTrue(callback_invoked);
+            context_set->Remove(context);
+            run_loop->QuitWhenIdle();
+          },
+          &callback_invoked, &script_context_set(), script_context, &run_loop));
+
+  RequestGarbageCollection();
+  run_loop.Run();
+
+  EXPECT_TRUE(callback_invoked);
 }
 
 INSTANTIATE_TEST_SUITE_P(NativeCallback,
                          GCCallbackTest,
                          ::testing::Values(NATIVE));
 INSTANTIATE_TEST_SUITE_P(JSCallback, GCCallbackTest, ::testing::Values(JS));
-INSTANTIATE_TEST_SUITE_P(NativeCallbackWithNoFallback,
-                         GCCallbackTest,
-                         ::testing::Values(NATIVE_WITH_NO_FALLBACK));
-INSTANTIATE_TEST_SUITE_P(JSCallbackWithNoFallback,
-                         GCCallbackTest,
-                         ::testing::Values(JS_WITH_NO_FALLBACK));
 
 }  // namespace
 }  // namespace extensions

@@ -25,6 +25,8 @@
 #include "gpu/command_buffer/service/shader_manager.h"
 #include "gpu/command_buffer/service/shared_image/shared_image_factory.h"
 #include "gpu/command_buffer/service/texture_manager.h"
+#include "gpu/config/gpu_feature_info.h"
+#include "gpu/config/gpu_feature_type.h"
 #include "gpu/config/gpu_preferences.h"
 #include "ui/gl/gl_bindings.h"
 #include "ui/gl/gl_version_info.h"
@@ -39,6 +41,13 @@ void GetIntegerv(GLenum pname, uint32_t* var) {
   GLint value = 0;
   glGetIntegerv(pname, &value);
   *var = value;
+}
+
+// WebGL is refused when it is blocklisted for the GPU or explicitly disabled,
+// for example by `features::kBlockWebGL`.
+bool IsWebGLStatusBlocked(GpuFeatureStatus status) {
+  return status == kGpuFeatureStatusBlocklisted ||
+         status == kGpuFeatureStatusDisabled;
 }
 
 }  // namespace anonymous
@@ -122,7 +131,7 @@ ContextGroup::ContextGroup(
 
   use_passthrough_cmd_decoder_ = gpu_preferences_.use_passthrough_cmd_decoder;
 }
-gpu::ContextResult ContextGroup::Initialize(DecoderContext* decoder,
+gpu::ContextResult ContextGroup::Initialize(GLES2Decoder* decoder,
                                             ContextType context_type) {
   return InitializeWithCompleteFramebufferForWorkarounds(decoder, context_type,
                                                          0);
@@ -130,22 +139,25 @@ gpu::ContextResult ContextGroup::Initialize(DecoderContext* decoder,
 
 gpu::ContextResult
 ContextGroup::InitializeWithCompleteFramebufferForWorkarounds(
-    DecoderContext* decoder,
+    GLES2Decoder* decoder,
     ContextType context_type,
     uint32_t complete_fbo_for_workarounds) {
   switch (context_type) {
     case CONTEXT_TYPE_WEBGL1:
-      if (kGpuFeatureStatusBlocklisted ==
-          gpu_feature_info_.status_values[GPU_FEATURE_TYPE_ACCELERATED_WEBGL]) {
-        LOG(ERROR) << "ContextResult::kFatalFailure: WebGL1 blocklisted";
+      if (IsWebGLStatusBlocked(
+              gpu_feature_info_
+                  .status_values[GPU_FEATURE_TYPE_ACCELERATED_WEBGL])) {
+        LOG(ERROR)
+            << "ContextResult::kFatalFailure: WebGL1 blocklisted or disabled";
         return gpu::ContextResult::kFatalFailure;
       }
       break;
     case CONTEXT_TYPE_WEBGL2:
-      if (kGpuFeatureStatusBlocklisted ==
-          gpu_feature_info_
-              .status_values[GPU_FEATURE_TYPE_ACCELERATED_WEBGL2]) {
-        LOG(ERROR) << "ContextResult::kFatalFailure: WebGL2 blocklisted";
+      if (IsWebGLStatusBlocked(
+              gpu_feature_info_
+                  .status_values[GPU_FEATURE_TYPE_ACCELERATED_WEBGL2])) {
+        LOG(ERROR)
+            << "ContextResult::kFatalFailure: WebGL2 blocklisted or disabled";
         return gpu::ContextResult::kFatalFailure;
       }
       break;
@@ -527,7 +539,7 @@ ContextGroup::InitializeWithCompleteFramebufferForWorkarounds(
 
 namespace {
 
-bool IsNull(const base::WeakPtr<DecoderContext>& decoder) {
+bool IsNull(const base::WeakPtr<GLES2Decoder>& decoder) {
   return !decoder;
 }
 
@@ -556,8 +568,8 @@ void ContextGroup::ReportProgress() {
     progress_reporter_->ReportProgress();
 }
 
-void ContextGroup::Destroy(DecoderContext* decoder, bool have_context) {
-  std::erase_if(decoders_, WeakPtrEquals<DecoderContext>(decoder));
+void ContextGroup::Destroy(GLES2Decoder* decoder, bool have_context) {
+  std::erase_if(decoders_, WeakPtrEquals<GLES2Decoder>(decoder));
 
   // If we still have contexts do nothing.
   if (HaveContexts()) {

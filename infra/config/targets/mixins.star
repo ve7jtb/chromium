@@ -1358,20 +1358,6 @@ targets.mixin(
     ),
 )
 
-# Restricts Windows GPU Gemma 4 AI WPT tasks to Windows 10 and Windows 11 x86-64
-# NVIDIA discrete GPUs to prevent D3D12 vision compilation crashes on AMD
-# integrated graphics (see https://crbug.com/547946848).
-targets.mixin(
-    name = "win_gpu_gemma4_ai_wpt_dimensions",
-    swarming = targets.swarming(
-        dimensions = {
-            "cpu": "x86-64",
-            "gpu": "10de",
-            "os": "Windows",
-        },
-    ),
-)
-
 # Expands Windows AMD non-WPT optimization_guide suites across discrete high
 # performance cards (RX 5500 XT on Win10 and RX 9070 XT on Win11) while
 # excluding lower performance integrated AMD APUs (1002:1638 and 1002:164e).
@@ -2045,6 +2031,8 @@ targets.mixin(
         "--gerrit-issue=${patch_issue}",
         "--gerrit-patchset=${patch_set}",
         "--buildbucket-id=${buildbucket_build_id}",
+        "--code-review-system=${patch_host}",
+        "--continuous-integration-system=${ci_system}",
     ],
 )
 
@@ -2235,7 +2223,7 @@ targets.mixin(
             targets.cipd_package(
                 package = "chromium/android_webview/tools/cts_archive",
                 location = "android_webview/tools/cts_archive/cipd",
-                revision = "oW6-jyOPGwPJeLlaldYwrxZoYqzXpjO1OZUdyF3Qq7sC",
+                revision = "khUWcsrVsyx_JBwD11LksKGd48OuadqqUSxcsC7UiWkC",
             ),
         ],
     ),
@@ -2515,12 +2503,12 @@ targets.mixin(
     name = "xcode_27_beta",
     args = [
         "--xcode-build-version",
-        "27c5035i",
+        "27c47",
     ],
     swarming = targets.swarming(
         named_caches = [
             swarming.cache(
-                name = "xcode_ios_27c5035i",
+                name = "xcode_ios_27c47",
                 path = "Xcode.app",
             ),
         ],

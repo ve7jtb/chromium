@@ -4,17 +4,25 @@
 
 #include "content/browser/declarative_performance_observer/declarative_performance_observer.h"
 
+#include <cstddef>
+#include <limits>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/containers/flat_set.h"
+#include "base/feature_list.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/json/json_writer.h"
 #include "base/run_loop.h"
 #include "base/strings/strcat.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/test/values_test_util.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "content/browser/declarative_performance_observer/declarative_performance_observer_coordinator.h"
@@ -25,6 +33,7 @@
 #include "content/browser/web_contents/web_contents_impl.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/content_browser_client.h"
+#include "content/public/browser/navigation_handle_timing.h"
 #include "content/public/browser/navigation_throttle_registry.h"
 #include "content/public/browser/storage_partition_config.h"
 #include "content/public/common/content_client.h"
@@ -45,13 +54,22 @@
 #include "mojo/public/cpp/test_support/test_utils.h"
 #include "net/base/net_errors.h"
 #include "services/network/public/cpp/features.h"
+#include "services/network/public/mojom/declarative_performance_observer.mojom.h"
+#include "services/network/public/mojom/service_worker_router_info.mojom-shared.h"
 #include "services/network/test/test_network_context.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/features.h"
+#include "third_party/blink/public/common/features_generated.h"
 #include "third_party/blink/public/common/origin_trials/scoped_test_origin_trial_policy.h"
+#include "third_party/blink/public/mojom/confidence_level.mojom-shared.h"
 #include "third_party/blink/public/mojom/timing/declarative_performance_observer.mojom.h"
+#include "third_party/blink/public/mojom/timing/performance_entry.mojom.h"
+#include "third_party/blink/public/mojom/timing/performance_navigation_timing.mojom.h"
+#include "third_party/blink/public/mojom/timing/performance_resource_timing.mojom.h"
+#include "third_party/blink/public/mojom/timing/resource_timing.mojom.h"
 #include "third_party/blink/public/mojom/use_counter/metrics/web_feature.mojom.h"
+#include "url/gurl.h"
 
 namespace content {
 namespace {
@@ -191,6 +209,75 @@ class DeclarativePerformanceObserverTest : public RenderViewHostTestHarness {
     }
   }
 
+  const base::DictValue* FirstReportEntry() const {
+    if (network_context_.reports().size() != 1u) {
+      return nullptr;
+    }
+    const base::ListValue* entries =
+        network_context_.reports()[0].body.FindList("entries");
+    if (!entries || entries->empty()) {
+      return nullptr;
+    }
+    return (*entries)[0].GetIfDict();
+  }
+
+  void CreateNavigationObserver(
+      const GURL& url,
+      std::vector<network::mojom::PerformanceEntryType> entry_types =
+          {network::mojom::PerformanceEntryType::kNavigation},
+      base::TimeTicks nav_start = base::TimeTicks()) {
+    if (DeclarativePerformanceObserver::GetForCurrentDocument(main_rfh())) {
+      DeclarativePerformanceObserver::DeleteForCurrentDocument(main_rfh());
+    }
+    auto policy = network::mojom::DeclarativePerformanceObserverPolicy::New();
+    policy->reporting_endpoint = "telemetry";
+    policy->entry_types = std::move(entry_types);
+    MockNavigationHandle handle(url, main_rfh());
+    handle.set_has_committed(true);
+    ON_CALL(handle, GetDeclarativePerformanceObserverPolicy())
+        .WillByDefault(testing::Return(policy.get()));
+    if (!nav_start.is_null()) {
+      ON_CALL(handle, NavigationStart())
+          .WillByDefault(testing::Return(nav_start));
+    }
+    NavigationHandleTiming timing;
+    ON_CALL(handle, GetNavigationHandleTiming())
+        .WillByDefault(testing::ReturnRef(timing));
+    CreateObserver(&handle);
+  }
+
+  mojo::Remote<blink::mojom::DeclarativePerformanceObserverHost>
+  BindObserverRemote() {
+    mojo::Remote<blink::mojom::DeclarativePerformanceObserverHost> remote;
+    DeclarativePerformanceObserver::Bind(main_rfh(),
+                                         remote.BindNewPipeAndPassReceiver());
+    return remote;
+  }
+
+  static void SendNavigationEntry(
+      mojo::Remote<blink::mojom::DeclarativePerformanceObserverHost>& remote,
+      blink::mojom::PerformanceNavigationTimingDataPtr nav,
+      bool flush = true) {
+    std::vector<blink::mojom::DeclarativePerformanceEntryPtr> entries;
+    entries.push_back(blink::mojom::DeclarativePerformanceEntry::NewNavigation(
+        std::move(nav)));
+    remote->DidObservePerformanceEntries(std::move(entries));
+    if (flush) {
+      remote.FlushForTesting();
+    }
+  }
+
+  void ExpectInvalidNavigationBadMessage(
+      blink::mojom::PerformanceNavigationTimingDataPtr bad_data) {
+    CreateNavigationObserver(GURL("https://example.com/index.html"));
+    mojo::Remote<blink::mojom::DeclarativePerformanceObserverHost> remote =
+        BindObserverRemote();
+    mojo::test::BadMessageObserver bad_message_observer;
+    SendNavigationEntry(remote, std::move(bad_data), /*flush=*/false);
+    EXPECT_EQ(bad_message_observer.WaitForBadMessage(),
+              "DeclarativePerformanceObserver received an invalid navigation "
+              "entry.");
+  }
   content::TestStoragePartition storage_partition_;
   TestNetworkContext network_context_;
 
@@ -904,8 +991,8 @@ TEST_F(DeclarativePerformanceObserverTest, RecordsPrerenderActivation) {
   const base::Value& nav_val = (*report_entries)[0];
   const base::DictValue* nav_entry = nav_val.GetIfDict();
   ASSERT_TRUE(nav_entry);
-  EXPECT_EQ(*(nav_entry->FindString("entryType")), "navigation");
-  EXPECT_EQ(*(nav_entry->FindString("deliveryType")), "navigational-prefetch");
+  EXPECT_EQ(nav_entry->FindStr("entryType"), "navigation");
+  EXPECT_EQ(nav_entry->FindStr("deliveryType"), "");
   EXPECT_EQ(*(nav_entry->FindDouble("activationStart")), 123.0);
 }
 
@@ -2278,6 +2365,809 @@ TEST_F(DeclarativePerformanceObserverTest,
             "visibility-state");
   EXPECT_EQ(*(*entries)[1].GetDict().FindString("name"), "visible");
   EXPECT_EQ(*(*entries)[2].GetDict().FindString("entryType"), "session-end");
+}
+
+// Verifies that all four browser-synthesized `navigation` entry paths emit the
+// same serialized key set as `SerializeNavigationTimingData()`.
+TEST_F(DeclarativePerformanceObserverTest,
+       AllBrowserNavigationPathsEmitIdenticalStableKeySet) {
+  auto extract_keys = [](const base::DictValue& dict) {
+    std::set<std::string> keys;
+    for (const auto [key, _] : dict) {
+      keys.insert(key);
+    }
+    return keys;
+  };
+
+  auto baseline = blink::mojom::PerformanceNavigationTimingData::New();
+  baseline->entry = blink::mojom::PerformanceEntryData::New();
+  baseline->resource = blink::mojom::PerformanceResourceTimingData::New();
+  if (base::FeatureList::IsEnabled(
+          blink::features::kServiceWorkerStaticRouterTimingInfo)) {
+    baseline->resource->worker_router_timing =
+        blink::mojom::ServiceWorkerRouterTimingData::New();
+  }
+  const std::set<std::string> expected_keys = extract_keys(
+      DeclarativePerformanceObserver::SerializeNavigationTimingData(*baseline));
+  ASSERT_EQ(expected_keys.size(), 50u);
+
+  const GURL kPageURL("https://example.com/index.html");
+  const url::Origin kOrigin = url::Origin::Create(kPageURL);
+  auto policy = network::mojom::DeclarativePerformanceObserverPolicy::New();
+  policy->reporting_endpoint = "telemetry";
+  policy->entry_types.push_back(
+      network::mojom::PerformanceEntryType::kNavigation);
+
+  // 1. Committed fallback and 2. BackForwardCache restore.
+  const base::TimeTicks nav_start = base::TimeTicks::Now();
+  NavigationHandleTiming timing;
+  testing::NiceMock<MockNavigationHandle> commit_handle(kPageURL, main_rfh());
+  commit_handle.set_has_committed(true);
+  ON_CALL(commit_handle, NavigationStart())
+      .WillByDefault(testing::Return(nav_start));
+  ON_CALL(commit_handle, GetNavigationHandleTiming())
+      .WillByDefault(testing::ReturnRef(timing));
+  ON_CALL(commit_handle, GetDeclarativePerformanceObserverPolicy())
+      .WillByDefault(testing::Return(policy.get()));
+
+  CreateObserver(&commit_handle);
+  auto* observer =
+      DeclarativePerformanceObserver::GetForCurrentDocument(main_rfh());
+  ASSERT_TRUE(observer);
+  observer->OnEnterBFCache();
+  const base::DictValue* committed_entry = FirstReportEntry();
+  ASSERT_TRUE(committed_entry);
+  EXPECT_EQ(extract_keys(*committed_entry), expected_keys);
+
+  network_context_.ClearReports();
+  testing::NiceMock<MockNavigationHandle> restore_handle(kPageURL, main_rfh());
+  restore_handle.set_has_committed(true);
+  restore_handle.set_is_served_from_bfcache(true);
+  observer->OnDidFinishNavigation(&restore_handle);
+  DeclarativePerformanceObserver::DeleteForCurrentDocument(main_rfh());
+  const base::DictValue* bfcache_entry = FirstReportEntry();
+  ASSERT_TRUE(bfcache_entry);
+  EXPECT_EQ(extract_keys(*bfcache_entry), expected_keys);
+
+  // 3. Aborted post-header navigation.
+  network_context_.ClearReports();
+  DeclarativePerformanceObserver::FlushAbortedPostHeaderNavigation(
+      &commit_handle, kOrigin, &storage_partition_, std::nullopt);
+  const base::DictValue* aborted_entry = FirstReportEntry();
+  ASSERT_TRUE(aborted_entry);
+  EXPECT_EQ(extract_keys(*aborted_entry), expected_keys);
+
+  // 4. Pre-header early failure stored in
+  // `DeclarativePerformanceObserverStore`.
+  auto* partition =
+      static_cast<StoragePartitionImpl*>(main_rfh()->GetStoragePartition());
+  ASSERT_TRUE(partition);
+  DeclarativePerformanceObserverStore* store =
+      partition->GetDeclarativePerformanceObserverStore();
+  ASSERT_TRUE(store);
+  store->SetEarlyFailurePolicy(kOrigin, true);
+  DeclarativePerformanceObserver::RecordEarlyNavigationFailure(&commit_handle,
+                                                               partition);
+  FlushStore(store, kOrigin);
+
+  base::ListValue early_reports;
+  base::RunLoop take_loop;
+  store->TakeEarlyFailureReports(
+      kOrigin, base::BindOnce(
+                   [](base::ListValue* out, base::OnceClosure quit,
+                      base::ListValue res) {
+                     *out = std::move(res);
+                     std::move(quit).Run();
+                   },
+                   &early_reports, take_loop.QuitClosure()));
+  take_loop.Run();
+  ASSERT_EQ(early_reports.size(), 1u);
+  const base::DictValue* early_entry = early_reports[0].GetIfDict();
+  ASSERT_TRUE(early_entry);
+  EXPECT_EQ(extract_keys(*early_entry), expected_keys);
+  EXPECT_THAT(early_entry->FindDouble("duration"),
+              testing::Optional(testing::Ge(0.0)));
+}
+
+// Standalone `TEST()` avoids thread-pool races with `ScopedFeatureList`.
+TEST(DeclarativePerformanceObserverSerializationTest,
+     CoversOptionalFieldsNestedObjectsAndEnums) {
+  auto make_base_data = []() {
+    auto data = blink::mojom::PerformanceNavigationTimingData::New();
+    data->entry = blink::mojom::PerformanceEntryData::New();
+    data->entry->name = "https://example.com/";
+    data->resource = blink::mojom::PerformanceResourceTimingData::New();
+    data->resource->initiator_type = "navigation";
+    data->resource->render_blocking_status =
+        blink::mojom::RenderBlockingStatusType::kNonBlocking;
+    data->resource->worker_router_timing =
+        blink::mojom::ServiceWorkerRouterTimingData::New();
+    return data;
+  };
+
+  // Sub-scenario 1: All optional/nested fields populated (51 keys including
+  // `initiatorUrl`, non-finite `serverTiming.duration` -> null, and engaged
+  // empty `notRestoredReasons.url` -> `""`).
+  {
+    base::test::ScopedFeatureList enable_router_source_fields;
+    enable_router_source_fields.InitAndEnableFeature(
+        blink::features::kServiceWorkerStaticRouterTimingRouterSourceFields);
+
+    auto data = make_base_data();
+    data->entry->duration = 500.0;
+    data->entry->navigation_id = 3000000000ULL;
+
+    auto& resource = *data->resource;
+    resource.delivery_type = "cache";
+    resource.next_hop_protocol = "h3";
+    resource.render_blocking_status =
+        blink::mojom::RenderBlockingStatusType::kBlocking;
+    resource.content_type = "text/html";
+    resource.content_encoding = "br";
+    resource.worker_start = 1.0;
+    resource.worker_router_timing->router_evaluation_start = 2.0;
+    resource.worker_router_timing->cache_lookup_start = 3.0;
+    resource.worker_router_timing->matched_source_type =
+        network::mojom::ServiceWorkerRouterSourceType::kCache;
+    resource.worker_router_timing->final_source_type =
+        network::mojom::ServiceWorkerRouterSourceType::kNetwork;
+    resource.initiator_url = GURL("https://user:pass@init.test/#secret");
+    resource.redirect_start = 4.0;
+    resource.redirect_end = 5.0;
+    resource.fetch_start = 6.0;
+    resource.domain_lookup_start = 7.0;
+    resource.domain_lookup_end = 8.0;
+    resource.connect_start = 9.0;
+    resource.secure_connection_start = 10.0;
+    resource.connect_end = 11.0;
+    resource.request_start = 12.0;
+    resource.response_start = 13.0;
+    resource.first_interim_response_start = 14.0;
+    resource.final_response_headers_start = 15.0;
+    resource.response_end = 16.0;
+    resource.transfer_size = 1000u;
+    resource.encoded_body_size = 800u;
+    resource.decoded_body_size = 1600u;
+    resource.response_status = 200u;
+    resource.server_timing.push_back(
+        blink::mojom::ServerTimingInfo::New("db", 12.5, "primary"));
+    resource.server_timing.push_back(blink::mojom::ServerTimingInfo::New(
+        "pos-inf", std::numeric_limits<double>::infinity(), ""));
+    resource.server_timing.push_back(blink::mojom::ServerTimingInfo::New(
+        "neg-inf", -std::numeric_limits<double>::infinity(), ""));
+    resource.server_timing.push_back(blink::mojom::ServerTimingInfo::New(
+        "nan", std::numeric_limits<double>::quiet_NaN(), "bad"));
+
+    data->unload_event_start = 17.0;
+    data->unload_event_end = 18.0;
+    data->dom_interactive = 19.0;
+    data->dom_content_loaded_event_start = 20.0;
+    data->dom_content_loaded_event_end = 21.0;
+    data->dom_complete = 22.0;
+    data->load_event_start = 23.0;
+    data->load_event_end = 24.0;
+    data->type = blink::mojom::NavigationTimingType::kPrerender;
+    data->redirect_count = 2u;
+    data->activation_start = 25.0;
+    data->critical_ch_restart = 26.0;
+
+    auto child_null_url = blink::mojom::NotRestoredReasonsData::New();
+    child_null_url->src = "https://cross.test/frame";
+    child_null_url->id = "child-id";
+    child_null_url->name = "child-name";
+
+    auto child_empty_url = blink::mojom::NotRestoredReasonsData::New();
+    child_empty_url->url = GURL();
+
+    auto not_restored_reasons_root =
+        blink::mojom::NotRestoredReasonsData::New();
+    not_restored_reasons_root->url =
+        GURL("https://user:pass@example.com/#frag");
+    not_restored_reasons_root->reasons.emplace();
+    not_restored_reasons_root->reasons->push_back(
+        blink::mojom::NotRestoredReasonDetailsData::New("websocket"));
+    not_restored_reasons_root->children.emplace();
+    not_restored_reasons_root->children->push_back(std::move(child_null_url));
+    not_restored_reasons_root->children->push_back(std::move(child_empty_url));
+    data->not_restored_reasons = std::move(not_restored_reasons_root);
+
+    data->confidence = blink::mojom::PerformanceTimingConfidenceData::New(
+        0.25, blink::mojom::ConfidenceLevel::kHigh);
+
+    base::DictValue dict =
+        DeclarativePerformanceObserver::SerializeNavigationTimingData(*data);
+    EXPECT_THAT(dict, base::test::IsJson(R"json({
+      "name": "https://example.com/",
+      "entryType": "navigation",
+      "startTime": 0.0,
+      "duration": 500.0,
+      "navigationId": 3000000000.0,
+      "initiatorType": "navigation",
+      "deliveryType": "cache",
+      "nextHopProtocol": "h3",
+      "renderBlockingStatus": "blocking",
+      "contentType": "text/html",
+      "contentEncoding": "br",
+      "workerStart": 1.0,
+      "workerRouterEvaluationStart": 2.0,
+      "workerCacheLookupStart": 3.0,
+      "workerMatchedRouterSource": "cache",
+      "workerFinalRouterSource": "network",
+      "workerMatchedSourceType": "cache",
+      "workerFinalSourceType": "network",
+      "initiatorUrl": "https://init.test/",
+      "redirectStart": 4.0,
+      "redirectEnd": 5.0,
+      "fetchStart": 6.0,
+      "domainLookupStart": 7.0,
+      "domainLookupEnd": 8.0,
+      "connectStart": 9.0,
+      "secureConnectionStart": 10.0,
+      "connectEnd": 11.0,
+      "requestStart": 12.0,
+      "responseStart": 13.0,
+      "firstInterimResponseStart": 14.0,
+      "finalResponseHeadersStart": 15.0,
+      "responseEnd": 16.0,
+      "transferSize": 1000.0,
+      "encodedBodySize": 800.0,
+      "decodedBodySize": 1600.0,
+      "responseStatus": 200,
+      "serverTiming": [
+        {"name": "db", "duration": 12.5, "description": "primary"},
+        {"name": "pos-inf", "duration": null, "description": ""},
+        {"name": "neg-inf", "duration": null, "description": ""},
+        {"name": "nan", "duration": null, "description": "bad"}
+      ],
+      "unloadEventStart": 17.0,
+      "unloadEventEnd": 18.0,
+      "domInteractive": 19.0,
+      "domContentLoadedEventStart": 20.0,
+      "domContentLoadedEventEnd": 21.0,
+      "domComplete": 22.0,
+      "loadEventStart": 23.0,
+      "loadEventEnd": 24.0,
+      "type": "prerender",
+      "redirectCount": 2,
+      "activationStart": 25.0,
+      "criticalCHRestart": 26.0,
+      "notRestoredReasons": {
+        "src": null,
+        "id": null,
+        "name": null,
+        "url": "https://example.com/",
+        "reasons": [{"reason": "websocket"}],
+        "children": [
+          {
+            "src": "https://cross.test/frame",
+            "id": "child-id",
+            "name": "child-name",
+            "url": null,
+            "reasons": null,
+            "children": null
+          },
+          {
+            "src": null,
+            "id": null,
+            "name": null,
+            "url": "",
+            "reasons": null,
+            "children": null
+          }
+        ]
+      },
+      "confidence": {
+        "randomizedTriggerRate": 0.25,
+        "value": "high"
+      }
+    })json"));
+  }
+
+  // Sub-scenario 2: Router-source killswitch disabled, optional fields absent,
+  // race source enums, and engaged empty `initiatorUrl` -> `""`.
+  {
+    base::test::ScopedFeatureList disable_router_source_fields;
+    disable_router_source_fields.InitAndDisableFeature(
+        blink::features::kServiceWorkerStaticRouterTimingRouterSourceFields);
+    auto data = make_base_data();
+    data->resource->worker_router_timing->matched_source_type =
+        network::mojom::ServiceWorkerRouterSourceType::kFetchEvent;
+    data->confidence = blink::mojom::PerformanceTimingConfidenceData::New(
+        0.5, blink::mojom::ConfidenceLevel::kLow);
+
+    base::DictValue dict =
+        DeclarativePerformanceObserver::SerializeNavigationTimingData(*data);
+    EXPECT_EQ(dict.size(), 48u);
+    EXPECT_EQ(dict.Find("workerMatchedRouterSource"), nullptr);
+    EXPECT_EQ(dict.Find("workerFinalRouterSource"), nullptr);
+    EXPECT_EQ(dict.FindStr("workerMatchedSourceType"), "fetch-event");
+    EXPECT_EQ(dict.FindStr("workerFinalSourceType"), "");
+    EXPECT_EQ(dict.Find("initiatorUrl"), nullptr);
+    EXPECT_THAT(dict, base::test::DictionaryHasValue("notRestoredReasons",
+                                                     base::Value()));
+    const base::DictValue* confidence = dict.FindDict("confidence");
+    ASSERT_TRUE(confidence);
+    EXPECT_EQ(confidence->FindStr("value"), "low");
+
+    data->resource->worker_router_timing->matched_source_type = network::mojom::
+        ServiceWorkerRouterSourceType::kRaceNetworkAndFetchEvent;
+    data->resource->worker_router_timing->final_source_type =
+        network::mojom::ServiceWorkerRouterSourceType::kRaceNetworkAndCache;
+    base::DictValue race_dict =
+        DeclarativePerformanceObserver::SerializeNavigationTimingData(*data);
+    EXPECT_EQ(race_dict.FindStr("workerMatchedSourceType"),
+              "race-network-and-fetch-handler");
+    EXPECT_EQ(race_dict.FindStr("workerFinalSourceType"),
+              "race-network-and-cache");
+
+    // Engaged empty/invalid `GURL()` must serialize as `""` (not omitted).
+    data->resource->initiator_url = GURL();
+    base::DictValue empty_url_dict =
+        DeclarativePerformanceObserver::SerializeNavigationTimingData(*data);
+    EXPECT_EQ(empty_url_dict.FindStr("initiatorUrl"), "");
+  }
+
+  // Sub-scenario 3: Null `worker_router_timing` omits all 6 static router
+  // fields even when the router-source feature is enabled (44 keys without
+  // `initiatorUrl`), null `confidence` serializes as JSON `null`, and
+  // remaining `RenderBlockingStatusType` / `NavigationTimingType` enums map to
+  // their `toJSON()` strings.
+  {
+    base::test::ScopedFeatureList enable_router_source_fields;
+    enable_router_source_fields.InitAndEnableFeature(
+        blink::features::kServiceWorkerStaticRouterTimingRouterSourceFields);
+    auto data = make_base_data();
+    data->resource->worker_router_timing.reset();
+    base::DictValue no_router_dict =
+        DeclarativePerformanceObserver::SerializeNavigationTimingData(*data);
+    EXPECT_EQ(no_router_dict.size(), 44u);
+    EXPECT_EQ(no_router_dict.Find("workerRouterEvaluationStart"), nullptr);
+    EXPECT_EQ(no_router_dict.Find("workerCacheLookupStart"), nullptr);
+    EXPECT_EQ(no_router_dict.Find("workerMatchedRouterSource"), nullptr);
+    EXPECT_EQ(no_router_dict.Find("workerFinalRouterSource"), nullptr);
+    EXPECT_EQ(no_router_dict.Find("workerMatchedSourceType"), nullptr);
+    EXPECT_EQ(no_router_dict.Find("workerFinalSourceType"), nullptr);
+    EXPECT_EQ(no_router_dict.FindStr("renderBlockingStatus"), "non-blocking");
+    EXPECT_THAT(no_router_dict,
+                base::test::DictionaryHasValue("confidence", base::Value()));
+
+    const struct {
+      blink::mojom::NavigationTimingType type;
+      const char* expected;
+    } kTypeCases[] = {
+        {blink::mojom::NavigationTimingType::kNavigate, "navigate"},
+        {blink::mojom::NavigationTimingType::kReload, "reload"},
+        {blink::mojom::NavigationTimingType::kBackForward, "back_forward"},
+    };
+    for (const auto& c : kTypeCases) {
+      data->type = c.type;
+      base::DictValue type_dict =
+          DeclarativePerformanceObserver::SerializeNavigationTimingData(*data);
+      EXPECT_EQ(type_dict.FindStr("type"), c.expected);
+    }
+  }
+}
+
+blink::mojom::PerformanceNavigationTimingDataPtr MakeValidRendererNavData(
+    std::string name = "https://example.com/index.html",
+    blink::mojom::NavigationTimingType type =
+        blink::mojom::NavigationTimingType::kNavigate) {
+  return blink::mojom::PerformanceNavigationTimingData::New(
+      blink::mojom::PerformanceEntryData::New(std::move(name), 0.0, 100.0, 1u),
+      blink::mojom::PerformanceResourceTimingData::New(
+          "navigation", "", "h2",
+          blink::mojom::RenderBlockingStatusType::kNonBlocking, "text/html", "",
+          0.0, /*worker_router_timing=*/nullptr, /*initiator_url=*/std::nullopt,
+          0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 0.0, 8.0, 9.0, 500u,
+          400u, 800u, 200u, std::vector<blink::mojom::ServerTimingInfoPtr>()),
+      0.0, 0.0, 20.0, 25.0, 30.0, 35.0, 40.0, 45.0, type, 0u, 0.0, 0.0,
+      /*not_restored_reasons=*/nullptr, /*confidence=*/nullptr);
+}
+
+TEST_F(DeclarativePerformanceObserverTest,
+       RendererNavigationEntryReplacesFallbackSanitizesNameAndPreservesType) {
+  const GURL kCommittedURL("https://user:pass@example.com/prerender.html#sec");
+  const GURL kExpectedSanitizedURL("https://example.com/prerender.html");
+  const base::TimeTicks nav_start = base::TimeTicks::Now();
+
+  CreateNavigationObserver(kCommittedURL,
+                           {network::mojom::PerformanceEntryType::kNavigation,
+                            network::mojom::PerformanceEntryType::kMark},
+                           nav_start);
+  auto remote = BindObserverRemote();
+
+  auto nav =
+      MakeValidRendererNavData("https://spoofed.example/ignored",
+                               blink::mojom::NavigationTimingType::kReload);
+  nav->activation_start = 29.0;
+  // `Server-Timing` `dur` may validly be +/-Infinity or negative from HTTP
+  // headers, so non-finite values serialize to JSON `null` without
+  // ReportBadMessage while finite negatives are preserved.
+  nav->resource->server_timing.push_back(blink::mojom::ServerTimingInfo::New(
+      "overflow", std::numeric_limits<double>::infinity(), ""));
+  nav->resource->server_timing.push_back(
+      blink::mojom::ServerTimingInfo::New("neg", -1.5, ""));
+  nav->confidence = blink::mojom::PerformanceTimingConfidenceData::New(
+      0.25, blink::mojom::ConfidenceLevel::kHigh);
+
+  std::vector<blink::mojom::DeclarativePerformanceEntryPtr> batch;
+  batch.push_back(blink::mojom::DeclarativePerformanceEntry::NewMark(
+      blink::mojom::DeclarativePerformanceMark::New(
+          "mark_a", base::Milliseconds(1), std::nullopt)));
+  batch.push_back(
+      blink::mojom::DeclarativePerformanceEntry::NewNavigation(std::move(nav)));
+  remote->DidObservePerformanceEntries(std::move(batch));
+  remote.FlushForTesting();
+
+  // Prerender activation must not clobber the renderer snapshot's
+  // `activationStart`.
+  MockNavigationHandle activation_handle(kCommittedURL, main_rfh());
+  activation_handle.set_has_committed(true);
+  activation_handle.set_is_prerendered_page_activation(true);
+  ON_CALL(activation_handle, NavigationStart())
+      .WillByDefault(testing::Return(nav_start + base::Milliseconds(123)));
+  auto* observer =
+      DeclarativePerformanceObserver::GetForCurrentDocument(main_rfh());
+  ASSERT_TRUE(observer);
+  observer->OnPrerenderActivation(&activation_handle);
+
+  DeclarativePerformanceObserver::DeleteForCurrentDocument(main_rfh());
+
+  ASSERT_EQ(network_context_.reports().size(), 1u);
+  const base::ListValue* entries =
+      network_context_.reports()[0].body.FindList("entries");
+  ASSERT_TRUE(entries);
+  ASSERT_EQ(entries->size(), 3u);
+
+  const base::DictValue* nav_entry = (*entries)[0].GetIfDict();
+  ASSERT_TRUE(nav_entry);
+  EXPECT_EQ(nav_entry->FindStr("name"), kExpectedSanitizedURL.spec());
+  EXPECT_EQ(nav_entry->FindStr("entryType"), "navigation");
+  EXPECT_EQ(nav_entry->FindStr("type"), "reload");
+  EXPECT_THAT(nav_entry->FindDouble("fetchStart"),
+              testing::Optional(testing::DoubleEq(1.0)));
+  EXPECT_THAT(nav_entry->FindDouble("activationStart"),
+              testing::Optional(testing::DoubleEq(29.0)));
+  EXPECT_THAT(nav_entry->FindDouble("domComplete"),
+              testing::Optional(testing::DoubleEq(35.0)));
+  const base::DictValue* confidence = nav_entry->FindDict("confidence");
+  ASSERT_TRUE(confidence);
+  EXPECT_THAT(confidence->FindDouble("randomizedTriggerRate"),
+              testing::Optional(testing::DoubleEq(0.25)));
+  const base::ListValue* st = nav_entry->FindList("serverTiming");
+  ASSERT_TRUE(st);
+  ASSERT_EQ(st->size(), 2u);
+  const base::DictValue* overflow_timing = (*st)[0].GetIfDict();
+  ASSERT_TRUE(overflow_timing);
+  EXPECT_THAT(*overflow_timing,
+              base::test::DictionaryHasValue("duration", base::Value()));
+  const base::DictValue* neg_timing = (*st)[1].GetIfDict();
+  ASSERT_TRUE(neg_timing);
+  EXPECT_THAT(neg_timing->FindDouble("duration"),
+              testing::Optional(testing::DoubleEq(-1.5)));
+  const base::DictValue* mark_entry = (*entries)[1].GetIfDict();
+  ASSERT_TRUE(mark_entry);
+  EXPECT_EQ(mark_entry->FindStr("name"), "mark_a");
+  const base::DictValue* session_end_entry = (*entries)[2].GetIfDict();
+  ASSERT_TRUE(session_end_entry);
+  EXPECT_EQ(session_end_entry->FindStr("entryType"), "session-end");
+}
+
+TEST_F(DeclarativePerformanceObserverTest,
+       RejectsInvalidUtf8InRendererNavigationEntry) {
+  constexpr const char* kInvalidUtf8 = "\xFF\xFE";
+  auto expect_bad_with = [&](auto mutate) {
+    auto data = MakeValidRendererNavData();
+    mutate(*data);
+    ExpectInvalidNavigationBadMessage(std::move(data));
+  };
+
+  expect_bad_with([&](auto& d) { d.entry->name = kInvalidUtf8; });
+  expect_bad_with([&](auto& d) { d.resource->initiator_type = kInvalidUtf8; });
+  expect_bad_with([&](auto& d) { d.resource->delivery_type = kInvalidUtf8; });
+  expect_bad_with(
+      [&](auto& d) { d.resource->next_hop_protocol = kInvalidUtf8; });
+  expect_bad_with([&](auto& d) { d.resource->content_type = kInvalidUtf8; });
+  expect_bad_with(
+      [&](auto& d) { d.resource->content_encoding = kInvalidUtf8; });
+  expect_bad_with([&](auto& d) {
+    d.resource->server_timing.push_back(
+        blink::mojom::ServerTimingInfo::New(kInvalidUtf8, 1.0, "ok"));
+  });
+  expect_bad_with([&](auto& d) {
+    d.resource->server_timing.push_back(
+        blink::mojom::ServerTimingInfo::New("ok", 1.0, kInvalidUtf8));
+  });
+  expect_bad_with([&](auto& d) {
+    d.not_restored_reasons = blink::mojom::NotRestoredReasonsData::New(
+        kInvalidUtf8, std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+        std::nullopt);
+  });
+  expect_bad_with([&](auto& d) {
+    d.not_restored_reasons = blink::mojom::NotRestoredReasonsData::New(
+        std::nullopt, kInvalidUtf8, std::nullopt, std::nullopt, std::nullopt,
+        std::nullopt);
+  });
+  expect_bad_with([&](auto& d) {
+    d.not_restored_reasons = blink::mojom::NotRestoredReasonsData::New(
+        std::nullopt, std::nullopt, kInvalidUtf8, std::nullopt, std::nullopt,
+        std::nullopt);
+  });
+  expect_bad_with([&](auto& d) {
+    std::vector<blink::mojom::NotRestoredReasonDetailsDataPtr> reasons;
+    reasons.push_back(
+        blink::mojom::NotRestoredReasonDetailsData::New(kInvalidUtf8));
+    d.not_restored_reasons = blink::mojom::NotRestoredReasonsData::New(
+        std::nullopt, std::nullopt, std::nullopt, GURL("https://example.com/"),
+        std::move(reasons),
+        std::vector<blink::mojom::NotRestoredReasonsDataPtr>());
+  });
+  expect_bad_with([&](auto& d) {
+    std::vector<blink::mojom::NotRestoredReasonsDataPtr> children;
+    children.push_back(blink::mojom::NotRestoredReasonsData::New(
+        kInvalidUtf8, std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+        std::nullopt));
+    d.not_restored_reasons = blink::mojom::NotRestoredReasonsData::New(
+        std::nullopt, std::nullopt, std::nullopt, GURL("https://example.com/"),
+        std::vector<blink::mojom::NotRestoredReasonDetailsDataPtr>(),
+        std::move(children));
+  });
+}
+
+TEST_F(DeclarativePerformanceObserverTest,
+       RejectsInvalidRendererNavigationTimestamps) {
+  for (double bad : {std::numeric_limits<double>::quiet_NaN(),
+                     std::numeric_limits<double>::infinity(), -0.1}) {
+    auto data = MakeValidRendererNavData();
+    data->dom_interactive = bad;
+    ExpectInvalidNavigationBadMessage(std::move(data));
+  }
+  {
+    auto data = MakeValidRendererNavData();
+    data->resource->response_start = std::numeric_limits<double>::infinity();
+    ExpectInvalidNavigationBadMessage(std::move(data));
+  }
+  for (double bad : {std::numeric_limits<double>::quiet_NaN(),
+                     std::numeric_limits<double>::infinity(), -0.1}) {
+    auto eval_data = MakeValidRendererNavData();
+    eval_data->resource->worker_router_timing =
+        blink::mojom::ServiceWorkerRouterTimingData::New(
+            /*router_evaluation_start=*/bad, /*cache_lookup_start=*/0.0,
+            /*matched_source_type=*/std::nullopt,
+            /*final_source_type=*/std::nullopt);
+    ExpectInvalidNavigationBadMessage(std::move(eval_data));
+
+    auto cache_data = MakeValidRendererNavData();
+    cache_data->resource->worker_router_timing =
+        blink::mojom::ServiceWorkerRouterTimingData::New(
+            /*router_evaluation_start=*/0.0, /*cache_lookup_start=*/bad,
+            /*matched_source_type=*/std::nullopt,
+            /*final_source_type=*/std::nullopt);
+    ExpectInvalidNavigationBadMessage(std::move(cache_data));
+  }
+}
+
+TEST_F(DeclarativePerformanceObserverTest,
+       RejectsInvalidRendererConfidenceTriggerRate) {
+  for (double bad_rate :
+       {std::numeric_limits<double>::infinity(), -0.01, 1.01}) {
+    auto data = MakeValidRendererNavData();
+    data->confidence = blink::mojom::PerformanceTimingConfidenceData::New(
+        bad_rate, blink::mojom::ConfidenceLevel::kLow);
+    ExpectInvalidNavigationBadMessage(std::move(data));
+  }
+}
+
+TEST_F(DeclarativePerformanceObserverTest,
+       ValidatesNotRestoredReasonsDepthLimit) {
+  auto make_nrr_chain = [](size_t depth) {
+    auto node = blink::mojom::NotRestoredReasonsData::New();
+    for (size_t i = 0; i < depth; ++i) {
+      std::vector<blink::mojom::NotRestoredReasonsDataPtr> children;
+      children.push_back(std::move(node));
+      node = blink::mojom::NotRestoredReasonsData::New(
+          std::nullopt, std::nullopt, std::nullopt,
+          GURL("https://example.com/frame"),
+          std::vector<blink::mojom::NotRestoredReasonDetailsDataPtr>(),
+          std::move(children));
+    }
+    return node;
+  };
+
+  // Depth equal to `kMaxNotRestoredReasonsDepth` is accepted.
+  {
+    CreateNavigationObserver(GURL("https://example.com/index.html"));
+    auto remote = BindObserverRemote();
+    auto data = MakeValidRendererNavData();
+    data->not_restored_reasons =
+        make_nrr_chain(blink::mojom::kMaxNotRestoredReasonsDepth);
+    SendNavigationEntry(remote, std::move(data));
+    auto* observer =
+        DeclarativePerformanceObserver::GetForCurrentDocument(main_rfh());
+    ASSERT_TRUE(observer);
+    ASSERT_TRUE(observer->GetNavigationEntryForTesting());
+    EXPECT_TRUE(observer->GetNavigationEntryForTesting()->FindDict(
+        "notRestoredReasons"));
+  }
+
+  // Depth exceeding `kMaxNotRestoredReasonsDepth` triggers ReportBadMessage.
+  {
+    auto data = MakeValidRendererNavData();
+    data->not_restored_reasons =
+        make_nrr_chain(blink::mojom::kMaxNotRestoredReasonsDepth + 1);
+    ExpectInvalidNavigationBadMessage(std::move(data));
+  }
+}
+
+TEST_F(DeclarativePerformanceObserverTest,
+       RejectsInvalidNotRestoredReasonsMasking) {
+  // Cross-origin masked node (`url` null) with non-null `reasons`.
+  {
+    auto data = MakeValidRendererNavData();
+    std::vector<blink::mojom::NotRestoredReasonDetailsDataPtr> reasons;
+    reasons.push_back(blink::mojom::NotRestoredReasonDetailsData::New("ws"));
+    data->not_restored_reasons = blink::mojom::NotRestoredReasonsData::New(
+        std::nullopt, std::nullopt, std::nullopt, /*url=*/std::nullopt,
+        std::move(reasons), /*children=*/std::nullopt);
+    ExpectInvalidNavigationBadMessage(std::move(data));
+  }
+
+  // Cross-origin masked node (`url` null) with non-null `children`.
+  {
+    auto data = MakeValidRendererNavData();
+    std::vector<blink::mojom::NotRestoredReasonsDataPtr> children;
+    children.push_back(blink::mojom::NotRestoredReasonsData::New());
+    data->not_restored_reasons = blink::mojom::NotRestoredReasonsData::New(
+        std::nullopt, std::nullopt, std::nullopt, /*url=*/std::nullopt,
+        /*reasons=*/std::nullopt, std::move(children));
+    ExpectInvalidNavigationBadMessage(std::move(data));
+  }
+
+  // Same-origin node (`url` non-null) with null `reasons`.
+  {
+    auto data = MakeValidRendererNavData();
+    data->not_restored_reasons = blink::mojom::NotRestoredReasonsData::New(
+        std::nullopt, std::nullopt, std::nullopt, GURL("https://example.com/"),
+        /*reasons=*/std::nullopt,
+        std::vector<blink::mojom::NotRestoredReasonsDataPtr>());
+    ExpectInvalidNavigationBadMessage(std::move(data));
+  }
+
+  // Same-origin node (`url` non-null) with null `children`.
+  {
+    auto data = MakeValidRendererNavData();
+    data->not_restored_reasons = blink::mojom::NotRestoredReasonsData::New(
+        std::nullopt, std::nullopt, std::nullopt, GURL("https://example.com/"),
+        std::vector<blink::mojom::NotRestoredReasonDetailsDataPtr>(),
+        /*children=*/std::nullopt);
+    ExpectInvalidNavigationBadMessage(std::move(data));
+  }
+}
+
+TEST_F(DeclarativePerformanceObserverTest,
+       IgnoresRendererNavigationEntryWhenNavigationTypeDisabled) {
+  CreateNavigationObserver(GURL("https://example.com/index.html"),
+                           {network::mojom::PerformanceEntryType::kMark});
+  auto remote = BindObserverRemote();
+  SendNavigationEntry(remote, MakeValidRendererNavData());
+  auto* observer =
+      DeclarativePerformanceObserver::GetForCurrentDocument(main_rfh());
+  ASSERT_TRUE(observer);
+  EXPECT_EQ(observer->GetNavigationEntryForTesting(), nullptr);
+}
+
+TEST_F(DeclarativePerformanceObserverTest,
+       IgnoresRendererNavigationEntryAfterBFCacheRestore) {
+  const GURL kPageURL("https://example.com/index.html");
+  CreateNavigationObserver(kPageURL);
+  auto* observer =
+      DeclarativePerformanceObserver::GetForCurrentDocument(main_rfh());
+  ASSERT_TRUE(observer);
+  observer->OnEnterBFCache();
+  network_context_.ClearReports();
+
+  MockNavigationHandle restore_handle(kPageURL, main_rfh());
+  restore_handle.set_has_committed(true);
+  restore_handle.set_is_served_from_bfcache(true);
+  observer->OnDidFinishNavigation(&restore_handle);
+
+  auto remote = BindObserverRemote();
+  SendNavigationEntry(remote, MakeValidRendererNavData());
+  DeclarativePerformanceObserver::DeleteForCurrentDocument(main_rfh());
+
+  const base::DictValue* nav_entry = FirstReportEntry();
+  ASSERT_TRUE(nav_entry);
+  EXPECT_EQ(nav_entry->FindStr("type"), "back_forward");
+  EXPECT_THAT(nav_entry->FindDouble("domComplete"),
+              testing::Optional(testing::DoubleEq(0.0)));
+}
+
+TEST_F(DeclarativePerformanceObserverTest,
+       DropsOversizedRendererNavigationEntryPreservingFallback) {
+  CreateNavigationObserver(GURL("https://example.com/index.html"));
+  {
+    auto remote = BindObserverRemote();
+    auto oversized = MakeValidRendererNavData();
+    oversized->dom_complete = 999.0;
+    oversized->resource->server_timing.push_back(
+        blink::mojom::ServerTimingInfo::New("huge", 1.0,
+                                            std::string(700 * 1024, 'x')));
+    SendNavigationEntry(remote, std::move(oversized));
+  }
+  DeclarativePerformanceObserver::DeleteForCurrentDocument(main_rfh());
+  const base::DictValue* nav_entry = FirstReportEntry();
+  ASSERT_TRUE(nav_entry);
+  EXPECT_THAT(nav_entry->FindDouble("domComplete"),
+              testing::Optional(testing::DoubleEq(0.0)));
+}
+
+TEST_F(DeclarativePerformanceObserverTest,
+       EnforcesDocumentBufferLimitOnWideNotRestoredReasonsTree) {
+  CreateNavigationObserver(GURL("https://example.com/index.html"));
+  auto nrr_remote = BindObserverRemote();
+  auto* observer =
+      DeclarativePerformanceObserver::GetForCurrentDocument(main_rfh());
+  ASSERT_TRUE(observer);
+
+  // A wide tree (>1024 nodes) within `kMaxDocumentBufferBytes` is accepted
+  // without triggering ReportBadMessage.
+  {
+    auto valid_wide = MakeValidRendererNavData();
+    valid_wide->dom_complete = 77.0;
+    std::vector<blink::mojom::NotRestoredReasonsDataPtr> children;
+    children.reserve(1025);
+    for (int i = 0; i < 1025; ++i) {
+      children.push_back(blink::mojom::NotRestoredReasonsData::New());
+    }
+    valid_wide->not_restored_reasons =
+        blink::mojom::NotRestoredReasonsData::New(
+            std::nullopt, std::nullopt, std::nullopt,
+            GURL("https://example.com/"),
+            std::vector<blink::mojom::NotRestoredReasonDetailsDataPtr>(),
+            std::move(children));
+    SendNavigationEntry(nrr_remote, std::move(valid_wide));
+    EXPECT_TRUE(nrr_remote.is_connected());
+    ASSERT_TRUE(observer->GetNavigationEntryForTesting());
+    EXPECT_THAT(
+        observer->GetNavigationEntryForTesting()->FindDouble("domComplete"),
+        testing::Optional(testing::DoubleEq(77.0)));
+  }
+
+  // A tree exceeding `kMaxDocumentBufferBytes` is dropped silently while
+  // preserving the previously stored snapshot.
+  {
+    auto oversized_nrr = MakeValidRendererNavData();
+    oversized_nrr->dom_complete = 888.0;
+    std::vector<blink::mojom::NotRestoredReasonsDataPtr> children;
+    children.reserve(100);
+    for (int i = 0; i < 100; ++i) {
+      children.push_back(blink::mojom::NotRestoredReasonsData::New(
+          std::string(8 * 1024, 's'), std::nullopt, std::nullopt, std::nullopt,
+          std::nullopt, std::nullopt));
+    }
+    oversized_nrr->not_restored_reasons =
+        blink::mojom::NotRestoredReasonsData::New(
+            std::nullopt, std::nullopt, std::nullopt,
+            GURL("https://example.com/"),
+            std::vector<blink::mojom::NotRestoredReasonDetailsDataPtr>(),
+            std::move(children));
+    SendNavigationEntry(nrr_remote, std::move(oversized_nrr));
+    EXPECT_TRUE(nrr_remote.is_connected());
+    ASSERT_TRUE(observer->GetNavigationEntryForTesting());
+    EXPECT_THAT(
+        observer->GetNavigationEntryForTesting()->FindDouble("domComplete"),
+        testing::Optional(testing::DoubleEq(77.0)));
+  }
+}
+
+TEST_F(DeclarativePerformanceObserverTest,
+       DropsOversizedInitialBrowserNavigationFallback) {
+  CreateNavigationObserver(
+      GURL("https://example.com/" + std::string(700 * 1024, 'a')));
+  auto* huge_observer =
+      DeclarativePerformanceObserver::GetForCurrentDocument(main_rfh());
+  ASSERT_TRUE(huge_observer);
+  EXPECT_EQ(huge_observer->GetNavigationEntryForTesting(), nullptr);
 }
 
 }  // namespace

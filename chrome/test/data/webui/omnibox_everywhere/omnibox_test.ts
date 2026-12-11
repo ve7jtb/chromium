@@ -7,7 +7,7 @@ import 'chrome://omnibox-everywhere.top-chrome/omnibox_everywhere.js';
 import {FreChinMode} from 'chrome://omnibox-everywhere.top-chrome/fre_chin.js';
 import type {FreChinElement} from 'chrome://omnibox-everywhere.top-chrome/fre_chin.js';
 import {browserProxyFactory as omniboxEverywhereProxyFactory, ComposeboxProxyImpl, OmniboxEverywherePageHandlerRemote, SearchboxBrowserProxy} from 'chrome://omnibox-everywhere.top-chrome/omnibox_everywhere.js';
-import type {OmniboxEverywhereAppElement, OmniboxEverywhereComposeboxElement, OmniboxEverywhereOmniboxElement, OmniboxEverywherePageRemote, OmniboxEverywhereProfileIconElement} from 'chrome://omnibox-everywhere.top-chrome/omnibox_everywhere.js';
+import type {OmniboxEverywhereAppElement, OmniboxEverywhereComposeboxElement, OmniboxEverywhereOmniboxElement, OmniboxEverywherePageRemote, OmniboxEverywhereProfileIconElement, OtherEligibleProfileInfo} from 'chrome://omnibox-everywhere.top-chrome/omnibox_everywhere.js';
 import {ComposeboxFile} from 'chrome://resources/cr_components/composebox/common.js';
 import type {ComposeboxState} from 'chrome://resources/cr_components/composebox/common.js';
 import {PageHandlerRemote} from 'chrome://resources/cr_components/composebox/composebox.mojom-webui.js';
@@ -21,6 +21,7 @@ import {browserProxyFactory, MostVisitedPageHandlerRemote} from 'chrome://resour
 import type {SearchAnimatedGlowElement} from 'chrome://resources/cr_components/search/animated_glow.js';
 import {AudioProcessorService} from 'chrome://resources/cr_components/search/audio_processor.service.js';
 import {GlowAnimationState} from 'chrome://resources/cr_components/search/constants.js';
+import type {SearchboxIconElement} from 'chrome://resources/cr_components/searchbox/searchbox_icon.js';
 import type {CrActionMenuElement} from 'chrome://resources/cr_elements/cr_action_menu/cr_action_menu.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import {getDeepActiveElement} from 'chrome://resources/js/util.js';
@@ -111,6 +112,8 @@ suite('OmniboxEverywhereOmniboxTest', () => {
     SearchboxBrowserProxy.setInstance(testProxy);
     testEverywhereHandler =
         TestMock.fromClass(OmniboxEverywherePageHandlerRemote);
+    testEverywhereHandler.setResultFor(
+        'getOtherEligibleProfilesForSwitch', Promise.resolve({profiles: []}));
     omniboxEverywhereProxyFactory.setInstance(
         omniboxEverywhereProxyFactory.createForTest(testEverywhereHandler)
             .instance);
@@ -988,8 +991,7 @@ suite('OmniboxEverywhereOmniboxTest', () => {
     // Verify #screenshotMenu resolves dark-mode-compatible color tokens.
     omnibox.style.setProperty(
         '--color-new-tab-page-background', 'rgb(60, 60, 60)');
-    omnibox.style.setProperty(
-        '--color-sys-on-surface', 'rgb(227, 227, 227)');
+    omnibox.style.setProperty('--color-sys-on-surface', 'rgb(227, 227, 227)');
     const menuStyle = getComputedStyle(menu);
     assertEquals(
         'rgb(60, 60, 60)',
@@ -1029,9 +1031,8 @@ suite('OmniboxEverywhereOmniboxTest', () => {
     // Reopen and verify Entire Screen, Window, and Region capture actions.
     lensButton.click();
     await microtasksFinished();
-    const fullscreenBtn =
-        omnibox.shadowRoot.querySelector<HTMLButtonElement>(
-            '#screenshotFullscreen')!;
+    const fullscreenBtn = omnibox.shadowRoot.querySelector<HTMLButtonElement>(
+        '#screenshotFullscreen')!;
     assertTrue(!!fullscreenBtn);
     assertFalse(fullscreenBtn.disabled);
     fullscreenBtn.click();
@@ -1055,8 +1056,7 @@ suite('OmniboxEverywhereOmniboxTest', () => {
         '#screenshotRegion')!;
     regionBtn.click();
     await microtasksFinished();
-    assertEquals(
-        1, testProxy.handler.getCallCount('captureRegionScreenshot'));
+    assertEquals(1, testProxy.handler.getCallCount('captureRegionScreenshot'));
 
     // Verify items become disabled when InputType.kLensImage is disabled.
     testProxy.page.onInputStateChanged({
@@ -1167,6 +1167,69 @@ suite('OmniboxEverywhereOmniboxTest', () => {
         // Once the help bubble is closed, virtual focus applies the focus ring.
         assertNotEquals(
             'none', window.getComputedStyle(lensContainer).boxShadow);
+      });
+
+  test(
+      'lens help bubble unregisters when lens button hides and re-registers ' +
+          'when restored',
+      async () => {
+        const bubbleParams = {
+          id: {
+            nativeIdentifier: 'kOmniboxEverywhereLensButtonElementId',
+            secondaryIdentifier: '0',
+          },
+          closeButtonAltText: 'Close',
+          position: HelpBubbleArrowPosition.BOTTOM_CENTER,
+          bodyText: 'Lens Help',
+          bodyIconName: null,
+          bodyIconAltText: '',
+          buttons: [],
+          focusOnShowHint: null,
+          titleText: null,
+          progress: null,
+          timeout: null,
+        };
+
+        assertTrue(
+            omnibox.canShowHelpBubble('kOmniboxEverywhereLensButtonElementId'));
+        omnibox.showHelpBubble(bubbleParams);
+        await microtasksFinished();
+        assertTrue(omnibox.isLensHelpBubbleShowing);
+
+        // Switching to a non-Google DSE / disabling fusebox removes
+        // `#lensSearchButton`. Hide any active bubble and unregister the
+        // detached anchor so subsequent promo triggers don't attach into
+        // detached DOM.
+        testProxy.page.updateAimPopupEligibility(false);
+        await microtasksFinished();
+
+        assertEquals(
+            null, omnibox.shadowRoot.querySelector('#lensSearchButton'));
+        assertFalse(omnibox.isLensHelpBubbleShowing);
+        assertFalse(
+            omnibox.canShowHelpBubble('kOmniboxEverywhereLensButtonElementId'));
+
+        // Restoring eligibility re-inserts `#lensSearchButton` and re-registers
+        // the live button so showing the help bubble succeeds.
+        testProxy.page.updateAimPopupEligibility(true);
+        await microtasksFinished();
+
+        const restoredLensButton =
+            omnibox.shadowRoot.querySelector<HTMLElement>('#lensSearchButton');
+        assertTrue(!!restoredLensButton);
+        assertTrue(
+            omnibox.canShowHelpBubble('kOmniboxEverywhereLensButtonElementId'));
+        omnibox.showHelpBubble(bubbleParams);
+        await microtasksFinished();
+        assertTrue(omnibox.isLensHelpBubbleShowing);
+        assertEquals(
+            restoredLensButton,
+            omnibox
+                .getHelpBubbleForTesting(
+                    'kOmniboxEverywhereLensButtonElementId')
+                ?.getAnchorElement());
+
+        omnibox.hideHelpBubble('kOmniboxEverywhereLensButtonElementId');
       });
 
   test(
@@ -2020,53 +2083,30 @@ suite('OmniboxEverywhereOmniboxTest', () => {
       });
 
   test('switches searchboxIcon between light and dark mode', async () => {
-    const originalMatchMedia = window.matchMedia;
-    const fakeMediaQuery = Object.assign(new EventTarget(), {
-      matches: false,
-      media: '(prefers-color-scheme: dark)',
-      onchange: null,
-      addListener: () => {},
-      removeListener: () => {},
-    }) as unknown as MediaQueryList &
-        {matches: boolean};
-    window.matchMedia = (query: string) =>
-        query === '(prefers-color-scheme: dark)' ?
-        fakeMediaQuery :
-        originalMatchMedia.call(window, query);
-
-    try {
-      const themedOmnibox =
-          document.createElement('omnibox-everywhere-omnibox');
-      document.body.appendChild(themedOmnibox);
-      themedOmnibox.searchEngineInfo = {
-        placeholderText: 'Search Google or type a URL',
-        iconPath:
-            '//resources/cr_components/searchbox/icons/google_g_gradient.svg',
-        darkModeIconPath:
-            '//resources/cr_components/searchbox/icons/google_g_cr23.svg',
-      };
-      await microtasksFinished();
-
-      assertEquals(
+    omnibox.searchEngineInfo = {
+      placeholderText: 'Search Google or type a URL',
+      iconPath:
           '//resources/cr_components/searchbox/icons/google_g_gradient.svg',
-          themedOmnibox.$.input.searchboxIcon);
-
-      fakeMediaQuery.matches = true;
-      fakeMediaQuery.dispatchEvent(new Event('change'));
-      await microtasksFinished();
-      assertEquals(
+      darkModeIconPath:
           '//resources/cr_components/searchbox/icons/google_g_cr23.svg',
-          themedOmnibox.$.input.searchboxIcon);
+    };
+    await microtasksFinished();
 
-      fakeMediaQuery.matches = false;
-      fakeMediaQuery.dispatchEvent(new Event('change'));
-      await microtasksFinished();
-      assertEquals(
-          '//resources/cr_components/searchbox/icons/google_g_gradient.svg',
-          themedOmnibox.$.input.searchboxIcon);
-    } finally {
-      window.matchMedia = originalMatchMedia;
-    }
+    assertEquals(
+        '//resources/cr_components/searchbox/icons/google_g_gradient.svg',
+        omnibox.$.input.searchboxIcon);
+
+    omnibox.isDarkMode = true;
+    await microtasksFinished();
+    assertEquals(
+        '//resources/cr_components/searchbox/icons/google_g_cr23.svg',
+        omnibox.$.input.searchboxIcon);
+
+    omnibox.isDarkMode = false;
+    await microtasksFinished();
+    assertEquals(
+        '//resources/cr_components/searchbox/icons/google_g_gradient.svg',
+        omnibox.$.input.searchboxIcon);
   });
 
   suite('OverflowMenu', () => {
@@ -2257,6 +2297,8 @@ suite('OmniboxEverywhereComposeboxTest', () => {
     SearchboxBrowserProxy.setInstance(testProxy);
     testEverywhereHandler =
         TestMock.fromClass(OmniboxEverywherePageHandlerRemote);
+    testEverywhereHandler.setResultFor(
+        'getOtherEligibleProfilesForSwitch', Promise.resolve({profiles: []}));
     omniboxEverywhereProxyFactory.setInstance(
         omniboxEverywhereProxyFactory.createForTest(testEverywhereHandler)
             .instance);
@@ -2534,14 +2576,19 @@ suite('OmniboxEverywhereComposeboxTest', () => {
     assertEquals(1, composebox.attachedContext.size);
   });
 
-  test('computeShowDropdown returns true when context menu is open', () => {
-    composebox.isContextMenuOpen = true;
-    assertTrue(composebox.computeShowDropdown());
+  test(
+      'computeShowDropdown stays false when external menus are open without ' +
+          'matches',
+      () => {
+        composebox.isContextMenuOpen = true;
+        assertFalse(composebox.computeShowDropdown());
 
-    composebox.isContextMenuOpen = false;
-    composebox.showDropdown = false;
-    assertFalse(composebox.computeShowDropdown());
-  });
+        composebox.isContextMenuOpen = false;
+        composebox.isScreenshotMenuOpen = true;
+        assertFalse(composebox.computeShowDropdown());
+
+        composebox.isScreenshotMenuOpen = false;
+      });
 
   test('cancel button title reflects input and file state', async () => {
     const cancelIcon =
@@ -2672,8 +2719,8 @@ suite('OmniboxEverywhereComposeboxTest', () => {
     composebox.omniboxEverywhereUnboundedEnabled = true;
     await microtasksFinished();
 
-    const lensButton = composebox.shadowRoot.querySelector<HTMLElement>(
-        '#lensSearchButton')!;
+    const lensButton =
+        composebox.shadowRoot.querySelector<HTMLElement>('#lensSearchButton')!;
     assertTrue(!!lensButton);
     assertFalse(composebox.isScreenshotMenuOpen);
 
@@ -2732,9 +2779,8 @@ suite('OmniboxEverywhereComposeboxTest', () => {
 
     lensButton.click();
     await microtasksFinished();
-    const windowBtn =
-        composebox.shadowRoot.querySelector<HTMLButtonElement>(
-            '#screenshotWindow')!;
+    const windowBtn = composebox.shadowRoot.querySelector<HTMLButtonElement>(
+        '#screenshotWindow')!;
     windowBtn.click();
     await microtasksFinished();
     assertEquals(2, testProxy.handler.getCallCount('startScreenshare'));
@@ -2742,13 +2788,11 @@ suite('OmniboxEverywhereComposeboxTest', () => {
 
     lensButton.click();
     await microtasksFinished();
-    const regionBtn =
-        composebox.shadowRoot.querySelector<HTMLButtonElement>(
-            '#screenshotRegion')!;
+    const regionBtn = composebox.shadowRoot.querySelector<HTMLButtonElement>(
+        '#screenshotRegion')!;
     regionBtn.click();
     await microtasksFinished();
-    assertEquals(
-        1, testProxy.handler.getCallCount('captureRegionScreenshot'));
+    assertEquals(1, testProxy.handler.getCallCount('captureRegionScreenshot'));
   }
 
   // <if expr="is_macosx or is_win">
@@ -3022,6 +3066,50 @@ suite('OmniboxEverywhereComposeboxTest', () => {
     assertEquals(
         'rgb(10, 20, 30)', getComputedStyle(innerButton).backgroundColor);
   });
+
+  test(
+      'opening Views context menu does not expand composebox dropdown',
+      async () => {
+        composebox.inputState = {
+          allowedModels: [],
+          allowedTools: [],
+          allowedInputTypes: [InputType.kLensImage],
+          activeModel: ModelMode.kUnspecified,
+          activeTool: ToolMode.kUnspecified,
+          disabledModels: [],
+          disabledTools: [],
+          disabledInputTypes: [],
+          inputTypeConfigs: [],
+          toolConfigs: [],
+          modelConfigs: [],
+          toolsSectionConfig: null,
+          modelSectionConfig: null,
+          hintText: '',
+          maxInputsByType: {},
+          maxTotalInputs: 0,
+          isCanvasQuerySubmitted: false,
+          willFulfillInAim: false,
+        };
+        const file = ComposeboxFile.createFromFile(
+            'test-token', {name: 'file.png', type: 'image/png'});
+        composebox.onFileContextAdded(file);
+        await microtasksFinished();
+        assertFalse(composebox.showDropdown);
+
+        const entrypoint = composebox.shadowRoot.querySelector<HTMLElement>(
+            '#contextEntrypoint');
+        assertTrue(!!entrypoint);
+        entrypoint.dispatchEvent(
+            new CustomEvent('context-menu-entrypoint-click', {
+              detail: {anchorRect: {x: 10, y: 20, width: 32, height: 32}},
+              bubbles: true,
+              composed: true,
+            }));
+        await microtasksFinished();
+
+        assertTrue(composebox.isContextMenuOpen);
+        assertFalse(composebox.showDropdown);
+      });
 });
 
 declare global {
@@ -3093,6 +3181,8 @@ suite('OmniboxEverywhereAppTest', () => {
     SearchboxBrowserProxy.setInstance(testProxy);
     testEverywhereHandler =
         TestMock.fromClass(OmniboxEverywherePageHandlerRemote);
+    testEverywhereHandler.setResultFor(
+        'getOtherEligibleProfilesForSwitch', Promise.resolve({profiles: []}));
     const {instance, remote} =
         omniboxEverywhereProxyFactory.createForTest(testEverywhereHandler);
     omniboxEverywhereProxyFactory.setInstance(instance);
@@ -3213,8 +3303,9 @@ suite('OmniboxEverywhereAppTest', () => {
     const dialog =
         app.shadowRoot.querySelector<HTMLDialogElement>('#voiceSearchDialog');
     assertTrue(!!dialog);
-    const gIcon = app.shadowRoot.querySelector('#voiceSearchGIcon');
-    assertTrue(!!gIcon);
+    const voiceIcon =
+        app.shadowRoot.querySelector<SearchboxIconElement>('#voiceSearchIcon');
+    assertTrue(!!voiceIcon);
     const voiceSearch =
         app.shadowRoot.querySelector<ComposeboxVoiceSearchElement>(
             '#voiceSearch');
@@ -3232,6 +3323,133 @@ suite('OmniboxEverywhereAppTest', () => {
     assertEquals('4', app.style.getPropertyValue('--transcript-lines'));
     assertEquals(232, dialog.offsetHeight);
   });
+
+  test(
+      'voice search overlay icon follows search engine info and dark mode',
+      async () => {
+        const originalMatchMedia = window.matchMedia;
+        const mediaQuery = Object.assign(new EventTarget(), {
+          matches: false,
+          media: '(prefers-color-scheme: dark)',
+          onchange: null,
+          addListener: () => {},
+          removeListener: () => {},
+        }) as unknown as MediaQueryList &
+            {matches: boolean};
+        window.matchMedia = (query: string) =>
+            query === '(prefers-color-scheme: dark)' ?
+            mediaQuery :
+            originalMatchMedia.call(window, query);
+        try {
+          document.body.innerHTML = window.trustedTypes!.emptyHTML;
+          const themedApp = document.createElement('omnibox-everywhere-app');
+          document.body.appendChild(themedApp);
+          await microtasksFinished();
+
+          const searchbox =
+              themedApp.shadowRoot.querySelector('omnibox-everywhere-omnibox')!;
+          searchbox.fire('open-voice-search');
+          await microtasksFinished();
+
+          const icon = themedApp.shadowRoot.querySelector<SearchboxIconElement>(
+              '#voiceSearchIcon')!;
+          assertTrue(!!icon);
+          assertTrue(icon.inSearchbox);
+          assertEquals(
+              '//resources/cr_components/searchbox/icons/google_g_gradient.svg',
+              icon.defaultIcon);
+          assertEquals(
+              '//resources/cr_components/searchbox/icons/google_g_gradient.svg',
+              searchbox.$.input.searchboxIcon);
+
+          mediaQuery.matches = true;
+          mediaQuery.dispatchEvent(new Event('change'));
+          await microtasksFinished();
+          assertEquals(
+              '//resources/cr_components/searchbox/icons/google_g_cr23.svg',
+              icon.defaultIcon);
+          assertEquals(
+              '//resources/cr_components/searchbox/icons/google_g_cr23.svg',
+              searchbox.$.input.searchboxIcon);
+
+          mediaQuery.matches = false;
+          mediaQuery.dispatchEvent(new Event('change'));
+          await microtasksFinished();
+          assertEquals(
+              '//resources/cr_components/searchbox/icons/google_g_gradient.svg',
+              icon.defaultIcon);
+          assertEquals(
+              '//resources/cr_components/searchbox/icons/google_g_gradient.svg',
+              searchbox.$.input.searchboxIcon);
+
+          const nonGoogleIcon =
+              'chrome://favicon2/?iconUrl=https%3A%2F%2Fexample.com';
+          testProxy.page.setSearchEngineInfo({
+            placeholderText: 'Search Example or type a URL',
+            iconPath: nonGoogleIcon,
+            darkModeIconPath: nonGoogleIcon,
+          });
+          await testProxy.page.$.flushForTesting();
+          await microtasksFinished();
+          assertEquals(nonGoogleIcon, icon.defaultIcon);
+
+          // Removing the DSE while dictating in searchbox mode closes the
+          // overlay since spoken queries have no default search engine.
+          const firstDialog =
+              themedApp.shadowRoot.querySelector<HTMLDialogElement>(
+                  '#voiceSearchDialog')!;
+          testProxy.page.setSearchEngineInfo(null);
+          await testProxy.page.$.flushForTesting();
+          await microtasksFinished();
+          assertFalse(
+              !!themedApp.shadowRoot.querySelector('#voiceSearchDialog'));
+
+          // In composebox mode, voice search submits to AI Mode, so clearing
+          // the DSE keeps the overlay open and falls back to the search loupe.
+          testProxy.page.setSearchEngineInfo({
+            placeholderText: 'Search Example or type a URL',
+            iconPath: nonGoogleIcon,
+            darkModeIconPath: nonGoogleIcon,
+          });
+          await testProxy.page.$.flushForTesting();
+          await microtasksFinished();
+          searchbox.fire(
+              'open-composebox', {text: '', files: [], mode: 0, model: 0});
+          await microtasksFinished();
+          themedApp.shadowRoot.querySelector('omnibox-everywhere-composebox')!
+              .fire('open-voice-search');
+          await microtasksFinished();
+          // A stale queued `close` event from the previously detached dialog
+          // must not close the newly opened overlay.
+          firstDialog.dispatchEvent(new Event('close'));
+          await microtasksFinished();
+          const composeboxIcon =
+              themedApp.shadowRoot.querySelector<SearchboxIconElement>(
+                  '#voiceSearchIcon')!;
+          assertTrue(!!composeboxIcon);
+          assertEquals(nonGoogleIcon, composeboxIcon.defaultIcon);
+
+          testProxy.page.setSearchEngineInfo(null);
+          await testProxy.page.$.flushForTesting();
+          await microtasksFinished();
+          assertTrue(
+              !!themedApp.shadowRoot.querySelector('#voiceSearchDialog'));
+          assertEquals(
+              '//resources/cr_components/searchbox/icons/search_cr23.svg',
+              composeboxIcon.defaultIcon);
+
+          // Closing composebox (e.g. when AI Mode becomes ineligible) also
+          // closes the voice search overlay so an AI Mode dictation does not
+          // carry over into searchbox mode.
+          testProxy.page.updateAimPopupEligibility(false);
+          await testProxy.page.$.flushForTesting();
+          await microtasksFinished();
+          assertFalse(
+              !!themedApp.shadowRoot.querySelector('#voiceSearchDialog'));
+        } finally {
+          window.matchMedia = originalMatchMedia;
+        }
+      });
 
   test(
       'clicking voice search button opens voice search dialog overlay and handles permission prompt',
@@ -4035,6 +4253,7 @@ suite('OmniboxEverywhereAppTest', () => {
         testProxy.page.setFreState({
           stage: FreStage.kNone,
           currentHotkeyTokens: [],
+          isGoogleDse: true,
         });
         await microtasksFinished();
 
@@ -4839,6 +5058,7 @@ suite('OmniboxEverywhereAppTest', () => {
         testProxy.page.setFreState({
           stage: FreStage.kIntroModal,
           currentHotkeyTokens: [],
+          isGoogleDse: true,
         });
         await microtasksFinished();
 
@@ -5090,6 +5310,7 @@ suite('OmniboxEverywhereAppTest', () => {
         testProxy.page.setFreState({
           stage: FreStage.kShortcutSetupChin,
           currentHotkeyTokens: ['Alt', 'Space'],
+          isGoogleDse: true,
         });
         await microtasksFinished();
 
@@ -5115,6 +5336,7 @@ suite('OmniboxEverywhereAppTest', () => {
         testProxy.page.setFreState({
           stage: FreStage.kShortcutReminderChin,
           currentHotkeyTokens: ['Alt', 'Space'],
+          isGoogleDse: true,
         });
         await microtasksFinished();
 
@@ -5167,6 +5389,7 @@ suite('OmniboxEverywhereAppTest', () => {
         testProxy.page.setFreState({
           stage: FreStage.kIntroModal,
           currentHotkeyTokens: [],
+          isGoogleDse: true,
         });
         await microtasksFinished();
 
@@ -5195,6 +5418,7 @@ suite('OmniboxEverywhereAppTest', () => {
         testProxy.page.setFreState({
           stage: FreStage.kShortcutSetupChin,
           currentHotkeyTokens: [],
+          isGoogleDse: true,
         });
         await microtasksFinished();
         assertTrue(!!app.shadowRoot.querySelector('#freShortcutSetupChin'));
@@ -5209,6 +5433,7 @@ suite('OmniboxEverywhereAppTest', () => {
         testProxy.page.setFreState({
           stage: FreStage.kShortcutReminderChin,
           currentHotkeyTokens: ['Alt', 'Space'],
+          isGoogleDse: true,
         });
         await microtasksFinished();
         assertEquals(2, testProxy.handler.getCallCount('recordFreImpression'));
@@ -5255,6 +5480,7 @@ suite('OmniboxEverywhereAppTest', () => {
         testProxy.page.setFreState({
           stage: FreStage.kNone,
           currentHotkeyTokens: [],
+          isGoogleDse: true,
         });
         await microtasksFinished();
         assertEquals(4, testProxy.handler.getCallCount('recordFreImpression'));
@@ -5405,6 +5631,7 @@ suite('OmniboxEverywhereAppTest', () => {
         testProxy.page.setFreState({
           stage: FreStage.kIntroModal,
           currentHotkeyTokens: [],
+          isGoogleDse: true,
         });
         await testProxy.page.$.flushForTesting();
         await microtasksFinished();
@@ -5435,6 +5662,7 @@ suite('OmniboxEverywhereAppTest', () => {
           testProxy.page.setFreState({
             stage: FreStage.kShortcutSetupChin,
             currentHotkeyTokens: ['Alt', 'Space'],
+            isGoogleDse: true,
           });
           await microtasksFinished();
 
@@ -5596,6 +5824,7 @@ suite('OmniboxEverywhereAppTest', () => {
         testProxy.page.setFreState({
           stage: FreStage.kShortcutSetupChin,
           currentHotkeyTokens: [],
+          isGoogleDse: true,
         });
         await testProxy.page.$.flushForTesting();
         await microtasksFinished();
@@ -5620,6 +5849,7 @@ suite('OmniboxEverywhereAppTest', () => {
         testProxy.page.setFreState({
           stage: FreStage.kShortcutReminderChin,
           currentHotkeyTokens: ['Alt', 'Space'],
+          isGoogleDse: true,
         });
         await testProxy.page.$.flushForTesting();
         await microtasksFinished();
@@ -5725,6 +5955,7 @@ suite('OmniboxEverywhereAppTest', () => {
         testProxy.page.setFreState({
           stage: FreStage.kIntroModal,
           currentHotkeyTokens: [],
+          isGoogleDse: true,
         });
         await testProxy.page.$.flushForTesting();
         await microtasksFinished();
@@ -5747,11 +5978,89 @@ suite('OmniboxEverywhereAppTest', () => {
         assertDeepEquals(
             [FreStage.kIntroModal], testProxy.handler.getArgs('dismissFre'));
       });
+
+  test(
+      'updateAimPopupEligibility toggles FRE modal Lens row live', async () => {
+        testProxy.page.setFreState({
+          stage: FreStage.kIntroModal,
+          currentHotkeyTokens: [],
+          isGoogleDse: true,
+        });
+        await testProxy.page.$.flushForTesting();
+        await microtasksFinished();
+
+        const freModal = app.shadowRoot.querySelector('fre-modal');
+        assertTrue(!!freModal);
+        assertEquals(
+            2, freModal.shadowRoot.querySelectorAll('.list-item').length);
+
+        testProxy.page.updateAimPopupEligibility(false);
+        await testProxy.page.$.flushForTesting();
+        await microtasksFinished();
+        assertEquals(
+            1, freModal.shadowRoot.querySelectorAll('.list-item').length);
+
+        testProxy.page.updateAimPopupEligibility(true);
+        await testProxy.page.$.flushForTesting();
+        await microtasksFinished();
+        assertEquals(
+            2, freModal.shadowRoot.querySelectorAll('.list-item').length);
+      });
+
+  test(
+      'passes non-Google DSE FRE state and wires modal shortcut events',
+      async () => {
+        testProxy.handler.resetResolver('recordFreImpression');
+        testProxy.page.setFreState({
+          stage: FreStage.kIntroModal,
+          currentHotkeyTokens: ['Alt', 'Space'],
+          isGoogleDse: false,
+        });
+        await testProxy.page.$.flushForTesting();
+        await microtasksFinished();
+        assertEquals(1, testProxy.handler.getCallCount('recordFreImpression'));
+
+        const freModal = app.shadowRoot.querySelector('fre-modal')!;
+        assertTrue(!!freModal);
+        assertFalse(freModal.isGoogleDse);
+        assertDeepEquals(['Alt', 'Space'], freModal.hotkeyTokens);
+
+        const dropdownTrigger =
+            freModal.shadowRoot?.querySelector<HTMLButtonElement>(
+                '.dropdown-trigger')!;
+        assertTrue(!!dropdownTrigger);
+        dropdownTrigger.click();
+        await testProxy.handler.whenCalled('showHotkeyDropdown');
+
+        const settingsLink =
+            freModal.shadowRoot?.querySelector<HTMLAnchorElement>(
+                '.settings-link')!;
+        assertTrue(!!settingsLink);
+        settingsLink.click();
+        await testProxy.handler.whenCalled('openHotkeySettings');
+
+        // Switching to Google DSE updates Stage 1 live and records a new
+        // impression for the reset Google Stage 1.
+        testProxy.page.setFreState({
+          stage: FreStage.kIntroModal,
+          currentHotkeyTokens: ['Alt', 'Space'],
+          isGoogleDse: true,
+        });
+        await testProxy.page.$.flushForTesting();
+        await microtasksFinished();
+        assertTrue(freModal.isGoogleDse);
+        assertEquals(
+            null, freModal.shadowRoot?.querySelector('.dropdown-trigger'));
+        assertEquals(2, testProxy.handler.getCallCount('recordFreImpression'));
+      });
 });
 
 suite('OmniboxEverywhereProfileIconTest', () => {
   let profileIcon: OmniboxEverywhereProfileIconElement;
   let testProxy: TestSearchboxBrowserProxy;
+  let testEverywhereHandler: TestMock<OmniboxEverywherePageHandlerRemote>&
+      OmniboxEverywherePageHandlerRemote;
+  let testEverywherePage: OmniboxEverywherePageRemote;
   let addedUnboundedStubs = false;
 
   setup(() => {
@@ -5772,19 +6081,32 @@ suite('OmniboxEverywhereProfileIconTest', () => {
     }
   });
 
-  async function createProfileIcon(profilePickerEnabled: boolean) {
+  async function createProfileIcon(profilePickerEnabled: boolean, options: {
+    isEnterpriseProfile?: boolean,
+    otherProfiles?: OtherEligibleProfileInfo[],
+  } = {}) {
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
     loadTimeData.overrideValues({
       profileAvatarUrl: 'chrome://theme/IDR_PROFILE_AVATAR_26',
       profileName: 'Test Profile',
       profileEmail: 'test@example.com',
       profileTooltipHeader: 'Chrome profile',
-      switchProfileLabel: 'Switch Profile',
+      profileManagedLabel: 'This profile is managed',
+      otherChromeProfilesLabel: 'Other Chrome profiles',
       omniboxEverywhereProfilePickerEnabled: profilePickerEnabled,
-      isEnterpriseProfile: false,
+      isEnterpriseProfile: options.isEnterpriseProfile ?? false,
     });
     testProxy = new TestSearchboxBrowserProxy();
     SearchboxBrowserProxy.setInstance(testProxy);
+    testEverywhereHandler =
+        TestMock.fromClass(OmniboxEverywherePageHandlerRemote);
+    testEverywhereHandler.setResultFor(
+        'getOtherEligibleProfilesForSwitch',
+        Promise.resolve({profiles: options.otherProfiles ?? []}));
+    const {instance, remote} =
+        omniboxEverywhereProxyFactory.createForTest(testEverywhereHandler);
+    omniboxEverywhereProxyFactory.setInstance(instance);
+    testEverywherePage = remote;
     profileIcon = document.createElement('omnibox-everywhere-profile-icon');
     document.body.appendChild(profileIcon);
     await microtasksFinished();
@@ -5808,6 +6130,10 @@ suite('OmniboxEverywhereProfileIconTest', () => {
         container.click();
         await microtasksFinished();
         assertFalse(profileIcon.$.profileMenu.open);
+        assertEquals(
+            0,
+            testEverywhereHandler.getCallCount(
+                'getOtherEligibleProfilesForSwitch'));
       });
 
   test('profile icon is clickable when profile picker is enabled', async () => {
@@ -5851,7 +6177,8 @@ suite('OmniboxEverywhereProfileIconTest', () => {
   });
 
   test(
-      'opens profile menu in unbounded mode and switches profile', async () => {
+      'opens profile menu in unbounded mode with only current profile card when no other profiles exist',
+      async () => {
         await createProfileIcon(true);
         const container = profileIcon.$.profileContainer;
 
@@ -5861,17 +6188,129 @@ suite('OmniboxEverywhereProfileIconTest', () => {
         assertTrue(profileIcon.$.profileMenu.open);
         assertTrue(
             profileIcon.$.profileMenu.getDialog().hasAttribute('unbounded'));
+        assertTrue(
+            !!profileIcon.shadowRoot.querySelector('.profile-card-header'));
+        assertFalse(
+            !!profileIcon.shadowRoot.querySelector('.other-profiles-list'));
+        assertFalse(!!profileIcon.shadowRoot.querySelector(
+            '.profile-card-switch-button'));
+      });
 
-        const switchButton =
-            profileIcon.shadowRoot.querySelector<HTMLButtonElement>(
-                '.profile-card-switch-button');
-        assertTrue(!!switchButton);
+  test(
+      'renders managed banner, flush anchor, and switches to other profile',
+      async () => {
+        const otherId = '00000000000000000000000000000001';
+        await createProfileIcon(true, {
+          isEnterpriseProfile: true,
+          otherProfiles: [{
+            id: otherId,
+            name: 'Charlie',
+            avatarUrl: 'chrome://theme/IDR_PROFILE_AVATAR_27',
+          }],
+        });
 
-        switchButton.click();
+        let showAtNoOffset = false;
+        const origShowAt =
+            profileIcon.$.profileMenu.showAt.bind(profileIcon.$.profileMenu);
+        profileIcon.$.profileMenu.showAt = (target, config) => {
+          showAtNoOffset = !!config?.noOffset;
+          origShowAt(target, config);
+        };
+
+        profileIcon.$.profileContainer.click();
+        await microtasksFinished();
+
+        assertTrue(showAtNoOffset);
+        assertEquals(
+            '0px',
+            window.getComputedStyle(profileIcon.$.profileMenu.getDialog())
+                .marginTop);
+
+        const banner = profileIcon.shadowRoot.querySelector<HTMLElement>(
+            '.profile-managed-banner');
+        assertTrue(!!banner);
+        assertTrue(banner.textContent.includes('This profile is managed'));
+        const header = profileIcon.shadowRoot.querySelector<HTMLElement>(
+            '.profile-card-header')!;
+        const bannerStyle = window.getComputedStyle(banner);
+        const headerStyle = window.getComputedStyle(header);
+        assertEquals(headerStyle.backgroundColor, bannerStyle.backgroundColor);
+        assertEquals('12px', bannerStyle.borderTopLeftRadius);
+        assertEquals('0px', bannerStyle.borderBottomLeftRadius);
+        assertEquals('0px', headerStyle.borderTopLeftRadius);
+        assertEquals('12px', headerStyle.borderBottomLeftRadius);
+
+        const otherHeader = profileIcon.shadowRoot.querySelector<HTMLElement>(
+            '.other-profiles-header');
+        assertTrue(!!otherHeader);
+        assertTrue(otherHeader.textContent.includes('Other Chrome profiles'));
+
+        const items =
+            profileIcon.shadowRoot.querySelectorAll<HTMLButtonElement>(
+                '.other-profile-item');
+        assertEquals(1, items.length);
+        assertEquals('menuitem', items[0]!.getAttribute('role'));
+        assertEquals('Charlie', items[0]!.getAttribute('title'));
+        assertTrue(items[0]!.textContent.includes('Charlie'));
+
+        items[0]!.click();
         await microtasksFinished();
 
         assertFalse(profileIcon.$.profileMenu.open);
-        assertEquals(1, testProxy.handler.getCallCount('openProfilePicker'));
+        assertDeepEquals(
+            [otherId], testEverywhereHandler.getArgs('switchToProfile'));
+      });
+
+  test(
+      'updateOtherEligibleProfilesForSwitch updates profile list live',
+      async () => {
+        await createProfileIcon(true);
+        assertEquals(
+            0,
+            profileIcon.shadowRoot.querySelectorAll('.other-profile-item')
+                .length);
+
+        testEverywherePage.updateOtherEligibleProfilesForSwitch([{
+          id: '00000000000000000000000000000002',
+          name: 'Personal',
+          avatarUrl: 'chrome://theme/IDR_PROFILE_AVATAR_28',
+        }]);
+        await microtasksFinished();
+
+        const items =
+            profileIcon.shadowRoot.querySelectorAll<HTMLButtonElement>(
+                '.other-profile-item');
+        assertEquals(1, items.length);
+        assertTrue(items[0]!.textContent.includes('Personal'));
+      });
+
+  test(
+      'focusing overflowing profile items scrolls list into view', async () => {
+        await createProfileIcon(true);
+        testEverywherePage.updateOtherEligibleProfilesForSwitch(Array.from(
+            {length: 10}, (_, i) => ({
+                            id: `0000000000000000000000000000000${i}`,
+                            name: `Profile ${i + 1}`,
+                            avatarUrl: 'chrome://theme/IDR_PROFILE_AVATAR_28',
+                          })));
+        await microtasksFinished();
+
+        profileIcon.$.profileContainer.click();
+        await microtasksFinished();
+
+        const list = profileIcon.shadowRoot.querySelector<HTMLElement>(
+            '.other-profiles-list')!;
+        const items =
+            profileIcon.shadowRoot.querySelectorAll<HTMLButtonElement>(
+                '.other-profile-item');
+        assertTrue(list.scrollHeight > list.clientHeight);
+        assertEquals(0, list.scrollTop);
+
+        items[9]!.focus({preventScroll: true});
+        assertTrue(list.scrollTop > 0);
+
+        items[0]!.focus({preventScroll: true});
+        assertEquals(0, list.scrollTop);
       });
 
   test('clicking profile icon again closes open profile menu', async () => {
@@ -5886,6 +6325,18 @@ suite('OmniboxEverywhereProfileIconTest', () => {
     await microtasksFinished();
     assertFalse(profileIcon.$.profileMenu.open);
   });
+
+  test(
+      'falls back to profile picker when setUnbounded returns false',
+      async () => {
+        await createProfileIcon(true);
+        profileIcon.$.profileMenu.setUnbounded = () => Promise.resolve(false);
+
+        profileIcon.$.profileContainer.click();
+        await testProxy.handler.whenCalled('openProfilePicker');
+        assertEquals(1, testProxy.handler.getCallCount('openProfilePicker'));
+        assertFalse(profileIcon.$.profileMenu.open);
+      });
 
   test('closes profile menu when document becomes hidden', async () => {
     await createProfileIcon(true);
@@ -5918,6 +6369,29 @@ suite('OmniboxEverywhereProfileIconTest', () => {
         await microtasksFinished();
 
         assertFalse(profileIcon.$.profileMenu.open);
+      });
+
+  test(
+      'closes open profile menu on disconnect without hideUnbounded',
+      async () => {
+        await createProfileIcon(true);
+        const menu = profileIcon.$.profileMenu;
+        let closeArg: boolean|undefined;
+        const origClose = menu.close.bind(menu);
+        menu.close = (unboundedAlreadyDismissed?: boolean) => {
+          closeArg = unboundedAlreadyDismissed;
+          origClose(unboundedAlreadyDismissed);
+        };
+
+        profileIcon.$.profileContainer.click();
+        await microtasksFinished();
+        assertTrue(menu.open);
+        assertTrue(profileIcon.isMenuOpen);
+
+        profileIcon.remove();
+        assertEquals(true, closeArg);
+        assertFalse(menu.open);
+        assertFalse(profileIcon.isMenuOpen);
       });
 
   test(
@@ -6018,6 +6492,8 @@ suite('OmniboxEverywhereContextMenuTest', () => {
     SearchboxBrowserProxy.setInstance(testProxy);
     testEverywhereHandler =
         TestMock.fromClass(OmniboxEverywherePageHandlerRemote);
+    testEverywhereHandler.setResultFor(
+        'getOtherEligibleProfilesForSwitch', Promise.resolve({profiles: []}));
     const {instance, remote} =
         omniboxEverywhereProxyFactory.createForTest(testEverywhereHandler);
     omniboxEverywhereProxyFactory.setInstance(instance);
@@ -6422,8 +6898,7 @@ suite('OmniboxEverywhereContextMenuTest', () => {
     }
   });
 
-  // TODO(crbug.com/588125780): Re-enable once crrev.com/c/8857464 lands.
-  test.skip(
+  test(
       'resolves dark mode tokens across omnibox, most visited, and composebox',
       async () => {
         const rootStyle = document.documentElement.style;
@@ -7547,9 +8022,8 @@ suite('OmniboxEverywhereContextMenuTest', () => {
               '#context')!;
       assertTrue(!!entrypointMenu);
       await entrypointMenu.updateComplete;
-      const entrypointButtonHost =
-          entrypointMenu.shadowRoot.querySelector(
-              'cr-composebox-contextual-entrypoint-button')!;
+      const entrypointButtonHost = entrypointMenu.shadowRoot.querySelector(
+          'cr-composebox-contextual-entrypoint-button')!;
       assertTrue(!!entrypointButtonHost);
       await entrypointButtonHost.updateComplete;
       const entrypointButton =

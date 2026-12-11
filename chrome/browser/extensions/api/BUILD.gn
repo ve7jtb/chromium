@@ -4,6 +4,7 @@
 
 import("//chrome/common/extensions/api/api_sources.gni")
 import("//chrome/common/features.gni")
+import("//components/bidi_mapper/buildflags.gni")
 import("//extensions/buildflags/buildflags.gni")
 import("//pdf/features.gni")
 import("//tools/json_schema_compiler/json_schema_api.gni")
@@ -29,6 +30,7 @@ group("api_implementations") {
   # TODO(https://crbug.com/356905053): Add more APIs here.
   public_deps = [
     "//chrome/browser/extensions/api/activity_log_private",
+    "//chrome/browser/extensions/api/agent",
     "//chrome/browser/extensions/api/browsing_data",
     "//chrome/browser/extensions/api/commands",
     "//chrome/browser/extensions/api/content_settings",
@@ -83,6 +85,10 @@ group("api_implementations") {
       "//chrome/browser/extensions/api/settings_private:impl",
       "//chrome/browser/extensions/api/webrtc_desktop_capture_private",
     ]
+
+    if (enable_bidi_mapper) {
+      public_deps += [ "//chrome/browser/extensions/api/driver" ]
+    }
 
     if (enable_pdf) {
       public_deps += [ "//chrome/browser/extensions/api/pdf_viewer_private" ]
@@ -167,6 +173,7 @@ function_registration("api_registration") {
     "experimental_ai_data/experimental_ai_data_api.h",
     "extension_action/extension_action_api.h",
     "glic_private/glic_private_api.h",
+    "glic_private/glic_private_tab_sharing_api.h",
     "module/module.h",
     "tabs/tabs_api.h",
     "tabs/windows_api.h",
@@ -226,6 +233,7 @@ source_set("keyed_service_factories") {
     "//chrome/browser/contextual_tasks",
     "//chrome/browser/extensions",
     "//chrome/common:buildflags",
+    "//components/bidi_mapper:buildflags",
     "//components/safe_browsing:buildflags",
     "//extensions/buildflags",
     "//pdf:buildflags",

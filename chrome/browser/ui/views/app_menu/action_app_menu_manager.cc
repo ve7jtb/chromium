@@ -38,7 +38,9 @@
 #include "chrome/browser/ui/safety_hub/menu_notification_service_factory.h"
 #include "chrome/browser/ui/safety_hub/safety_hub_util.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "ui/base/accelerators/menu_label_accelerator_util.h"
 #include "ui/base/class_property.h"
+#include "ui/base/l10n/localized_strings.h"
 #include "ui/base/models/menu_separator_types.h"
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/global_features.h"
@@ -92,7 +94,6 @@
 #include "chrome/browser/user_education/user_education_service_factory.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/pref_names.h"
-#include "chrome/grit/branded_strings.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/autofill/core/common/autofill_payments_features.h"
 #include "components/bookmarks/browser/bookmark_model.h"
@@ -568,10 +569,12 @@ void ActionAppMenuManager::AddNotificationActions(actions::ActionItem* root) {
               return true;
             };
 
-        if (maybe_add_notification(
-                kActionUpgradeDialog,
-                {.minor_text =
-                     AppMenuModel::GetUpgradeDialogSubstringText()})) {
+        actions::ActionItem* upgrade_action =
+            actions::ActionManager::Get().FindAction(kActionUpgradeDialog,
+                                                     scope);
+        CHECK(upgrade_action);
+        if (upgrade_action->GetVisible()) {
+          bool show_scheduled_restart = false;
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
           actions::ActionItem* scheduled_restart_action =
               actions::ActionManager::Get().FindAction(
@@ -590,14 +593,40 @@ void ActionAppMenuManager::AddNotificationActions(actions::ActionItem* root) {
                   srm->IsUpgradeAvailableForScheduling());
             }
           }
-          if (scheduled_restart_action->GetVisible()) {
-            section.AddAction(
-                kActionScheduledRestartDialog,
-                {.display_type = DisplayType::kNotification,
-                 .item_height = AppMenuActionItem::ItemHeight::kMedium,
-                 .element_id = AppMenuModel::kScheduledRestartMenuItem});
-          }
+          show_scheduled_restart = scheduled_restart_action->GetVisible();
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+
+          if (show_scheduled_restart) {
+            section.AddSubmenu(
+                kActionUpgradeSubmenu,
+                [](AppMenuBuilder& sub) {
+                  sub.AddAction(
+                      kActionUpgradeDialog,
+                      {.text_override = l10n_util::GetStringUTF16(
+                           IDS_RELAUNCH_RECOMMENDED_RESTART_NOW),
+                       .icon_override = ui::ImageModel::FromVectorIcon(
+                           features::IsRoundedIconsEnabled()
+                               ? kRocketLaunchIcon
+                               : kBrowserToolsUpdateChromeRefreshOldIcon,
+                           ui::kColorMenuIcon)});
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+                  sub.AddAction(
+                      kActionScheduledRestartDialog,
+                      {.text_override = l10n_util::GetStringUTF16(
+                           IDS_SCHEDULED_RESTART_SUBMENU_ITEM),
+                       .element_id = AppMenuModel::kScheduledRestartMenuItem});
+#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+                },
+                {.display_type = DisplayType::kNotification,
+                 .text_override = std::u16string(upgrade_action->GetText()),
+                 .icon_override = upgrade_action->GetImage(),
+                 .item_height = AppMenuActionItem::ItemHeight::kMedium});
+            has_notification = true;
+          } else {
+            maybe_add_notification(
+                kActionUpgradeDialog,
+                {.minor_text = AppMenuModel::GetUpgradeDialogSubstringText()});
+          }
         }
 
         // At most one non-upgrade notification item (Safety Hub, Global
@@ -710,8 +739,6 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
                  kColorAppMenuYourChromeBackground,
                  kColorAppMenuYourChromeForeground)
       .AddSection(DisplayType::kSection, [this](AppMenuBuilder& section) {
-        section.AddHeader(IDS_APP_MENU_YOUR_CHROME_HEADER);
-
         Profile* profile = browser_window_interface_->GetProfile();
 
 #if !BUILDFLAG(IS_CHROMEOS)
@@ -817,8 +844,13 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
               base::BindRepeating(&BookmarksDynamicMenu::BuildBookmarksActions,
                                   bookmarks_menu_->GetWeakPtr()),
               [this](AppMenuBuilder& sub_builder) {
-                sub_builder.AddAction(kActionBookmarkThisTab)
-                    .AddAction(kActionBookmarkAllTabs)
+                sub_builder
+                    .AddAction(kActionBookmarkThisTab,
+                               {.text_override = l10n_util::GetStringUTF16(
+                                    IDS_BOOKMARK_THIS_TAB)})
+                    .AddAction(kActionBookmarkAllTabs,
+                               {.text_override = l10n_util::GetStringUTF16(
+                                    IDS_BOOKMARK_ALL_TABS)})
                     .AddDivider();
 
                 Profile* profile = browser_window_interface_->GetProfile();
@@ -950,7 +982,9 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
 
         section.AddAction(
             kActionClearBrowsingData,
-            {.element_id = AppMenuModel::kClearBrowsingDataMenuItem});
+            {.text_override =
+                 l10n_util::GetStringUTF16(IDS_CLEAR_BROWSING_DATA),
+             .element_id = AppMenuModel::kClearBrowsingDataMenuItem});
       });
 }
 
@@ -971,9 +1005,10 @@ void ActionAppMenuManager::AddToolsAndActionsActions(
                       .AddAction(kActionFullscreen);
                 },
                 {.display_type = DisplayType::kCustom,
-                 .item_height = AppMenuActionItem::ItemHeight::kExpanded})
+                 .item_height = AppMenuActionItem::ItemHeight::kExtraLarge})
             .AddDivider(ui::MenuSeparatorType::SPACING_SEPARATOR)
-            .AddAction(kActionPrint);
+            .AddAction(kActionPrint,
+                       {.text_override = l10n_util::GetStringUTF16(IDS_PRINT)});
 
         Profile* profile = browser_window_interface_->GetProfile();
 
@@ -1030,7 +1065,8 @@ void ActionAppMenuManager::AddToolsAndActionsActions(
                     .AddDivider()
                     .AddAction(actions::kActionCut,
                                {.element_id = AppMenuModel::kCutMenuItem})
-                    .AddAction(actions::kActionCopy)
+                    .AddAction(actions::kActionCopy,
+                               {.element_id = AppMenuModel::kCopyMenuItem})
                     .AddAction(actions::kActionPaste,
                                {.element_id = AppMenuModel::kPasteMenuItem});
               },
@@ -1049,12 +1085,16 @@ void ActionAppMenuManager::AddToolsAndActionsActions(
               if (media_router::MediaRouterEnabled(profile)) {
                 sub.AddHeader(IDS_SAVE_AND_SHARE_MENU_CAST,
                               AppMenuModel::kCastTitleItem)
-                    .AddAction(kActionRouteMedia)
+                    .AddAction(kActionRouteMedia,
+                               {.text_override = l10n_util::GetStringUTF16(
+                                    IDS_MEDIA_ROUTER_MENU_ITEM_TITLE)})
                     .AddDivider();
               }
 
               sub.AddHeader(IDS_SAVE_AND_SHARE_MENU_SAVE)
-                  .AddAction(kActionSavePage)
+                  .AddAction(kActionSavePage,
+                             {.text_override =
+                                  l10n_util::GetStringUTF16(IDS_SAVE_PAGE)})
                   .AddDivider();
 
               if (std::u16string install_item = web_app::GetInstallPWALabel(
@@ -1079,35 +1119,30 @@ void ActionAppMenuManager::AddToolsAndActionsActions(
               }
 
               sub.AddAction(kActionCreateShortcut,
-                            {.element_id = AppMenuModel::kCreateShortcutItem});
+                            {.text_override = l10n_util::GetStringUTF16(
+                                 IDS_ADD_TO_OS_LAUNCH_SURFACE),
+                             .element_id = AppMenuModel::kCreateShortcutItem});
 
-              if (!sharing_hub::SharingIsDisabledByPolicy(profile) ||
-                  sharing_hub::DesktopScreenshotsFeatureEnabled(profile)) {
+              if (!sharing_hub::SharingIsDisabledByPolicy(profile)) {
                 sub.AddDivider();
                 sub.AddHeader(IDS_SAVE_AND_SHARE_MENU_SHARE);
-                if (!sharing_hub::SharingIsDisabledByPolicy(profile)) {
-                  sub.AddAction(kActionCopyUrl);
+                sub.AddAction(kActionCopyUrl);
 
-                  if (send_tab_to_self_menu_->ShouldShowSubmenu()) {
-                    sub.AddDynamicSubmenu(
-                        kActionSendTabToSelf,
-                        base::BindRepeating(
-                            &SendTabToSelfDynamicMenu::
-                                BuildSendTabToSelfActions,
-                            send_tab_to_self_menu_->GetWeakPtr()),
-                        /*build_submenu=*/std::nullopt,
-                        {.new_badge_feature =
-                             &send_tab_to_self::
-                                 kSendTabToSelfEnhancedDesktopUIv2});
-                  } else {
-                    sub.AddAction(kActionSendTabToSelf);
-                  }
+                if (send_tab_to_self_menu_->ShouldShowSubmenu()) {
+                  sub.AddDynamicSubmenu(
+                      kActionSendTabToSelf,
+                      base::BindRepeating(
+                          &SendTabToSelfDynamicMenu::BuildSendTabToSelfActions,
+                          send_tab_to_self_menu_->GetWeakPtr()),
+                      /*build_submenu=*/std::nullopt,
+                      {.new_badge_feature =
+                           &send_tab_to_self::
+                               kSendTabToSelfEnhancedDesktopUIv2});
+                } else {
+                  sub.AddAction(kActionSendTabToSelf);
+                }
 
-                  sub.AddAction(kActionQrCodeGenerator);
-                }
-                if (sharing_hub::DesktopScreenshotsFeatureEnabled(profile)) {
-                  sub.AddAction(kActionSharingHubScreenshot);
-                }
+                sub.AddAction(kActionQrCodeGenerator);
               }
             },
             {.text_override =
@@ -1140,7 +1175,8 @@ void ActionAppMenuManager::AddToolsAndActionsActions(
                     .AddDivider()
                     .AddAction(actions::kActionCut,
                                {.element_id = AppMenuModel::kCutMenuItem})
-                    .AddAction(actions::kActionCopy)
+                    .AddAction(actions::kActionCopy,
+                               {.element_id = AppMenuModel::kCopyMenuItem})
                     .AddAction(actions::kActionPaste,
                                {.element_id = AppMenuModel::kPasteMenuItem})
                     .AddDivider()
@@ -1160,7 +1196,9 @@ void ActionAppMenuManager::AddToolsAndActionsActions(
                                        : kTabSearchTabStripOldIcon)});
               }
 
-              sub.AddAction(kActionNameWindow);
+              sub.AddAction(kActionNameWindow,
+                            {.text_override =
+                                 l10n_util::GetStringUTF16(IDS_NAME_WINDOW)});
 
               if (auto* controller =
                       tabs::VerticalTabStripStateController::From(
@@ -1270,12 +1308,16 @@ void ActionAppMenuManager::AddFooterActions(actions::ActionItem* root) {
 
               Profile* profile = browser_window_interface->GetProfile();
               if (chrome::CanShowFeedback(profile)) {
-                sub.AddAction(kActionFeedback);
+                sub.AddAction(
+                    kActionFeedback,
+                    {.text_override = l10n_util::GetStringUTF16(IDS_FEEDBACK)});
 
                 if (feedback::ReportUnsafeSiteDialog::IsEnabled(*profile)) {
                   sub.AddAction(
                       kActionReportUnsafeSite,
-                      {.element_id = HelpMenuModel::kReportUnsafeSiteMenuItem});
+                      {.text_override =
+                           l10n_util::GetStringUTF16(IDS_REPORT_UNSAFE_SITE),
+                       .element_id = HelpMenuModel::kReportUnsafeSiteMenuItem});
                 }
               }
             },
@@ -1475,9 +1517,10 @@ void ActionAppMenuManager::AddWebAppActions(actions::ActionItem* root) {
                       .AddAction(kActionFullscreen);
                 },
                 {.display_type = DisplayType::kCustom,
-                 .item_height = AppMenuActionItem::ItemHeight::kExpanded})
+                 .item_height = AppMenuActionItem::ItemHeight::kExtraLarge})
             .AddDivider(ui::MenuSeparatorType::SPACING_SEPARATOR)
-            .AddAction(kActionPrint)
+            .AddAction(kActionPrint,
+                       {.text_override = l10n_util::GetStringUTF16(IDS_PRINT)})
             .AddSubmenu(
                 kActionFindAndEditSubmenu,
                 [](AppMenuBuilder& sub) {
@@ -1499,8 +1542,13 @@ void ActionAppMenuManager::AddWebAppActions(actions::ActionItem* root) {
 
 #if !BUILDFLAG(IS_CHROMEOS)
   if (app_browser_controller->IsInstalled()) {
-    builder.AddSection(DisplayType::kFooter, [](AppMenuBuilder& section) {
-      section.AddAction(kActionUninstallWebApp);
+    builder.AddSection(DisplayType::kFooter, [&app_browser_controller](
+                                                 AppMenuBuilder& section) {
+      section.AddAction(kActionUninstallWebApp,
+                        {.text_override = l10n_util::GetStringFUTF16(
+                             IDS_UNINSTALL_FROM_OS_LAUNCH_SURFACE,
+                             ui::EscapeMenuLabelAmpersands(
+                                 app_browser_controller->GetAppShortName()))});
     });
   }
 #endif  // !BUILDFLAG(IS_CHROMEOS)

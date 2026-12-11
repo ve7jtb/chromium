@@ -107,8 +107,7 @@ class VisibilityComparator {
   explicit VisibilityComparator(BookmarkClient* client) : client_(client) {}
 
   // Returns true if `n1` precedes `n2`.
-  bool operator()(const std::unique_ptr<BookmarkNode>& n1,
-                  const std::unique_ptr<BookmarkNode>& n2) {
+  bool operator()(const BookmarkNode* n1, const BookmarkNode* n2) const {
     DCHECK(n1->is_permanent_node());
     DCHECK(n2->is_permanent_node());
     bool n1_visible = BookmarkPermanentNode::IsTypeVisibleWhenEmpty(
@@ -129,8 +128,7 @@ class SortComparator {
   explicit SortComparator(icu::Collator* collator) : collator_(collator) {}
 
   // Returns true if `n1` precedes `n2`.
-  bool operator()(const std::unique_ptr<BookmarkNode>& n1,
-                  const std::unique_ptr<BookmarkNode>& n2) {
+  bool operator()(const BookmarkNode* n1, const BookmarkNode* n2) const {
     if (n1->type() == n2->type()) {
       // Types are the same, compare the names.
       if (!collator_) {
@@ -525,26 +523,25 @@ void BookmarkModel::RemoveAllUserBookmarks(const base::Location& location) {
   // its immediate children. For removing all non permanent nodes just remove
   // all children of non-root permanent nodes.
   {
-    for (const auto& permanent_node : root_->children()) {
-      if (client_->IsNodeManaged(permanent_node.get())) {
+    for (const BookmarkNode* permanent_node : root_->children()) {
+      if (client_->IsNodeManaged(permanent_node)) {
         continue;
       }
 
       const NodeTypeForUuidLookup type_for_uuid_lookup =
-          DetermineTypeForUuidLookupForExistingNode(permanent_node.get());
+          DetermineTypeForUuidLookupForExistingNode(permanent_node);
 
       for (int j = static_cast<int>(permanent_node->children().size() - 1);
            j >= 0; --j) {
-        std::unique_ptr<BookmarkNode> node =
-            url_index_->RemoveChildAt(permanent_node.get(), j, &removed_urls);
+        std::unique_ptr<BookmarkNode> node = url_index_->RemoveChildAt(
+            AsMutable(permanent_node), j, &removed_urls);
         RemoveNodeFromIndicesRecursive(node.get(), type_for_uuid_lookup);
-        removed_node_data_list.push_back(
-            {permanent_node.get(), j, std::move(node)});
+        removed_node_data_list.push_back({permanent_node, j, std::move(node)});
       }
 
       // Note that scheduling redundant saves is a no-op so it's done here
       // inside the loop for simplicity.
-      ScheduleSaveForNode(permanent_node.get());
+      ScheduleSaveForNode(permanent_node);
     }
   }
 
@@ -561,6 +558,12 @@ void BookmarkModel::RemoveAllUserBookmarks(const base::Location& location) {
                                            std::move(removed_node_data.node));
   }
   EndGroupedChanges();
+
+  // Emptying permanent folders may hide them (e.g. folders hidden when empty on
+  // this form factor or, on desktop, local folders once account folders exist).
+  // Refresh after removal and undo grouping notifications so observers see the
+  // emptied tree first.
+  RefreshPermanentFolderVisibility(/*notify_observers=*/true);
 }
 
 void BookmarkModel::Move(const BookmarkNode* node,
@@ -696,8 +699,8 @@ void BookmarkModel::ClearLastUsedTimeInRangeRecursive(
     UpdateLastUsedTimeImpl(node, Time());
   }
 
-  for (size_t i = 0; i < node->children().size(); ++i) {
-    ClearLastUsedTimeInRangeRecursive(node->children()[i].get(), delete_begin,
+  for (const BookmarkNode* child : node->children()) {
+    ClearLastUsedTimeInRangeRecursive(AsMutable(child), delete_begin,
                                       delete_end);
   }
 }
@@ -1149,7 +1152,7 @@ void BookmarkModel::ReorderChildren(
 
   bool reordering_needed = false;
   for (size_t i = 0; i < ordered_nodes.size(); ++i) {
-    if (ordered_nodes[i] != parent->children()[i].get()) {
+    if (ordered_nodes[i] != parent->children()[i]) {
       reordering_needed = true;
       break;
     }
@@ -1174,7 +1177,7 @@ void BookmarkModel::ReorderChildren(
   std::vector<size_t> new_order(ordered_nodes.size());
   for (size_t old_index = 0; old_index < parent->children().size();
        ++old_index) {
-    const BookmarkNode* node = parent->children()[old_index].get();
+    const BookmarkNode* node = parent->children()[old_index];
     size_t new_index = order[node];
     new_order[old_index] = new_index;
   }
@@ -1286,7 +1289,7 @@ void BookmarkModel::NotifyNodeAddedForAllDescendants(const BookmarkNode* node,
     for (BookmarkModelObserver& observer : observers_) {
       observer.BookmarkNodeAdded(node, i, added_by_user);
     }
-    NotifyNodeAddedForAllDescendants(node->children()[i].get(), added_by_user);
+    NotifyNodeAddedForAllDescendants(node->children()[i], added_by_user);
   }
 }
 
@@ -1419,8 +1422,13 @@ BookmarkNode* BookmarkModel::AddNode(
   }
 
   // This operation may have changed the visibility of permanent folders other
-  // than `parent` (if `node` is the first local bookmark).
-  RefreshPermanentFolderVisibility(/*notify_observers=*/true);
+  // than `parent` (if `node` is the first local bookmark). Callers adding
+  // permanent folders directly under `root_` (i.e.
+  // `CreateAccountPermanentFolders()`) must call
+  // `RefreshPermanentFolderVisibility()` after adding all of them.
+  if (!is_root_node(parent)) {
+    RefreshPermanentFolderVisibility(/*notify_observers=*/true);
+  }
 
   return node_ptr;
 }
@@ -1442,8 +1450,8 @@ void BookmarkModel::AddNodeToIndicesRecursive(
     titled_url_index_->AddPath(node);
   }
 
-  for (const auto& child : node->children()) {
-    AddNodeToIndicesRecursive(child.get(), type_for_uuid_lookup);
+  for (const BookmarkNode* child : node->children()) {
+    AddNodeToIndicesRecursive(child, type_for_uuid_lookup);
   }
 }
 
@@ -1459,7 +1467,7 @@ void BookmarkModel::RemoveChildAt(
   DCHECK(parent);
   DCHECK(IsValidIndex(parent, index, false));
 
-  const BookmarkNode* node = parent->children()[index].get();
+  const BookmarkNode* node = parent->children()[index];
 
   const NodeTypeForUuidLookup type_for_uuid_lookup =
       DetermineTypeForUuidLookupForExistingNode(node);
@@ -1567,7 +1575,7 @@ void BookmarkModel::RemoveNodeFromIndicesRecursive(
 
   // Recurse through children.
   for (size_t i = node->children().size(); i > 0; --i) {
-    RemoveNodeFromIndicesRecursive(node->children()[i - 1].get(),
+    RemoveNodeFromIndicesRecursive(AsMutable(node->children()[i - 1]),
                                    type_for_uuid_lookup);
   }
 }
@@ -1592,8 +1600,8 @@ void BookmarkModel::UpdateUuidIndexUponNodeMoveRecursive(
   }
 
   // Recursively do the same for all descendants.
-  for (const auto& child : node->children()) {
-    UpdateUuidIndexUponNodeMoveRecursive(child.get(), old_type_for_uuid_lookup,
+  for (const BookmarkNode* child : node->children()) {
+    UpdateUuidIndexUponNodeMoveRecursive(child, old_type_for_uuid_lookup,
                                          new_type_for_uuid_lookup);
   }
 }
@@ -1674,22 +1682,11 @@ void BookmarkModel::CreateAccountPermanentFolders() {
   CHECK(!account_other_node_);
   CHECK(!account_mobile_node_);
 
-  // Creating account permanent folders may cause local permanent folders to
-  // become invisible. Start by triggering the visibility change
-  // notifications, otherwise they will be triggered by AddNode() below in an
-  // interleaved order.
-  for (const auto& local_permanent_folder : root_->children()) {
-    const bool new_visibility = DetermineIfNodeShouldBeVisible(
-        *local_permanent_folder, /*account_folders_exist=*/true,
-        HasLocalOrSyncableBookmarks(this));
-    UpdateNodeVisibilityIfNeeded(*local_permanent_folder, new_visibility,
-                                 /*notify_observers=*/true);
-  }
-
   // Set the nodes' `date_added` to the same time so that there is no inherent
   // hierarchy in terms of their added time between them. This is relevant for
   // deciding which folder should be the default parent for new nodes.
   const base::Time current_timestamp = base::Time::Now();
+  const bool has_local_bookmarks = HasLocalOrSyncableBookmarks(this);
   {
     std::unique_ptr<BookmarkPermanentNode> account_bookmark_bar_node =
         BookmarkPermanentNode::CreateBookmarkBar(next_node_id_++,
@@ -1698,7 +1695,7 @@ void BookmarkModel::CreateAccountPermanentFolders() {
     account_bookmark_bar_node_->set_date_added(current_timestamp);
     account_bookmark_bar_node_->set_visibility(DetermineIfNodeShouldBeVisible(
         *account_bookmark_bar_node, /*account_folders_exist=*/true,
-        HasLocalOrSyncableBookmarks(this)));
+        has_local_bookmarks));
     AddNode(root_, root_->children().size(),
             std::move(account_bookmark_bar_node),
             /*added_by_user=*/false, NodeTypeForUuidLookup::kAccountNodes);
@@ -1711,7 +1708,7 @@ void BookmarkModel::CreateAccountPermanentFolders() {
     account_other_node_->set_date_added(current_timestamp);
     account_other_node_->set_visibility(DetermineIfNodeShouldBeVisible(
         *account_other_node,
-        /*account_folders_exist=*/true, HasLocalOrSyncableBookmarks(this)));
+        /*account_folders_exist=*/true, has_local_bookmarks));
     AddNode(root_, root_->children().size(), std::move(account_other_node),
             /*added_by_user=*/false, NodeTypeForUuidLookup::kAccountNodes);
   }
@@ -1723,10 +1720,20 @@ void BookmarkModel::CreateAccountPermanentFolders() {
     account_mobile_node_->set_date_added(current_timestamp);
     account_mobile_node_->set_visibility(DetermineIfNodeShouldBeVisible(
         *account_mobile_node,
-        /*account_folders_exist=*/true, HasLocalOrSyncableBookmarks(this)));
+        /*account_folders_exist=*/true, has_local_bookmarks));
     AddNode(root_, root_->children().size(), std::move(account_mobile_node),
             /*added_by_user=*/false, NodeTypeForUuidLookup::kAccountNodes);
   }
+
+  // Hide empty local permanent folders only after the replacement account
+  // permanent folders have been added, mirroring
+  // `RemoveAccountPermanentFoldersImpl()` so observers never see zero visible
+  // permanent folders.
+  // TODO(crbug.com/478831695): Revisit whether `BaseBookmarkModelObserver`
+  // should override `BookmarkPermanentNodeVisibilityChanged()` (or update its
+  // comment), since visibility changes now occur after the preceding
+  // `BookmarkNodeAdded()` notifications.
+  RefreshPermanentFolderVisibility(/*notify_observers=*/true);
 }
 
 void BookmarkModel::RemoveAccountPermanentFolders() {
@@ -1794,11 +1801,11 @@ metrics::StorageStateForUma BookmarkModel::GetStorageStateForUma(
 }
 
 void BookmarkModel::RefreshPermanentFolderVisibility(bool notify_observers) {
-  for (const auto& permanent_folder : root_->children()) {
+  for (const BookmarkNode* permanent_folder : root_->children()) {
     const bool new_visibility = DetermineIfNodeShouldBeVisible(
         *permanent_folder, account_bookmark_bar_node() != nullptr,
         HasLocalOrSyncableBookmarks(this));
-    UpdateNodeVisibilityIfNeeded(*permanent_folder, new_visibility,
+    UpdateNodeVisibilityIfNeeded(*AsMutable(permanent_folder), new_visibility,
                                  notify_observers);
   }
 }

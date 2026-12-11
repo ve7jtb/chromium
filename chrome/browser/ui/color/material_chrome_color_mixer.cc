@@ -73,7 +73,7 @@ void ApplyAlwaysAppliedMaterialChromeColors(ui::ColorMixer& mixer) {
 
   // Bookmark Manager page colors.
   mixer[kColorBookmarkManagerItemBackgroundSelected] = {
-      ui::kColorSysBaseContainer};
+      ui::kColorSysStateHoverOnSubtle};
   mixer[kColorBookmarkManagerItemOutline] = {ui::kColorSysPrimary};
   mixer[kColorBookmarkManagerItemText] = {ui::kColorSysOnSurfaceSubtle};
   mixer[kColorBookmarkManagerItemTitle] = {ui::kColorSysOnSurface};
@@ -410,6 +410,8 @@ void ApplyMaterialChromeColorOverrides(ui::ColorMixer& mixer,
   mixer[kColorActorUiScrimMiddle] = {ui::kColorSysActorUiGradientMiddle};
   mixer[kColorActorUiScrimEnd] = {ui::kColorSysActorUiGradientEnd};
   mixer[kColorActorUiMagicCursor] = {ui::kColorSysActorUiBorder};
+  mixer[kColorActorUiChipBackground] = {ui::kColorSysPrimary};
+  mixer[kColorActorUiChipForeground] = {ui::kColorSysOnPrimary};
   mixer[kColorAppMenuHighlightDefault] = {ui::kColorSysTonalContainer};
   mixer[kColorAppMenuHighlightSeverityLow] = {kColorAppMenuHighlightDefault};
   mixer[kColorAppMenuHighlightSeverityMedium] = {kColorAppMenuHighlightDefault};

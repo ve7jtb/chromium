@@ -396,11 +396,6 @@ void HTMLSelectElement::SetSuggestedOption(HTMLOptionElement* option) {
   if (option && option->OwnerSelectElement() != this) {
     return;
   }
-  if (IsCanvasOrInCanvasSubtree()) {
-    // Hide suggested values when under canvas, to prevent leaking this
-    // information to javascript.
-    option = nullptr;
-  }
   if (suggested_option_ == option) {
     return;
   }
@@ -409,6 +404,9 @@ void HTMLSelectElement::SetSuggestedOption(HTMLOptionElement* option) {
                           : WebAutofillState::kNotFilled);
 
   select_type_->DidSetSuggestedOption(option);
+  SetNeedsStyleRecalc(
+      kLocalStyleChange,
+      StyleChangeReasonForTracing::Create(style_change_reason::kControlValue));
 }
 
 bool HTMLSelectElement::IsPresentationAttribute(
@@ -933,27 +931,6 @@ int HTMLSelectElement::SelectedListIndex() const {
     ++index;
   }
   return -1;
-}
-
-void HTMLSelectElement::DidChangeIsInCanvasSubtree(
-    CanvasSubtreePropagation propagation_behavior) {
-  HTMLFormControlElementWithState::DidChangeIsInCanvasSubtree(
-      propagation_behavior);
-  if (IsInCanvasSubtree() && suggested_option_) {
-    // Hide suggested values when under canvas, to prevent leaking this
-    // information to javascript. SetSuggestedOption() updates the user-agent
-    // shadow tree, which is not allowed during slot assignment recalc, so it
-    // runs later in the document lifecycle, before paint.
-    ScheduleClearSuggestedValueForCanvas();
-  }
-}
-
-bool HTMLSelectElement::ClearSuggestedValueForCanvas() {
-  if (!suggested_option_) {
-    return false;
-  }
-  SetSuggestedOption(nullptr);
-  return true;
 }
 
 void HTMLSelectElement::OptionSelectionStateChanged(HTMLOptionElement* option,
@@ -1571,10 +1548,13 @@ void HTMLSelectElement::ChildrenChanged(const ChildrenChange& change) {
     if (IsA<HTMLButtonElement>(change.sibling_changed)) {
       button_changed = true;
     } else if (auto* option =
-                   DynamicTo<HTMLOptionElement>(change.sibling_changed)) {
+                   DynamicTo<HTMLOptionElement>(change.sibling_changed);
+               option && !GetDocument().IsNodeBeingAtomicallyMoved(*option)) {
       // OptionRemoved is normally called in HTMLOptionElement::RemovedFrom,
       // but as a direct child we call OptionRemoved here in order to avoid
-      // https://issues.chromium.org/issues/444330901
+      // https://issues.chromium.org/issues/444330901. For atomic moves,
+      // HTMLOptionElement::RemovedFrom already called OptionRemoved() before
+      // re-insertion.
       OptionRemoved(*option, option);
     }
   } else if (change.type == ChildrenChangeType::kAllChildrenRemoved) {
@@ -1912,8 +1892,8 @@ void HTMLSelectElement::AttachLayoutTree(AttachContext& context) {
   }
 }
 
-void HTMLSelectElement::DetachLayoutTree(bool performing_reattach) {
-  HTMLFormControlElementWithState::DetachLayoutTree(performing_reattach);
+void HTMLSelectElement::DetachLayoutTree(DetachReason reason) {
+  HTMLFormControlElementWithState::DetachLayoutTree(reason);
   select_type_->DidDetachLayoutTree();
 }
 
@@ -1935,7 +1915,8 @@ void HTMLSelectElement::CloneNonAttributePropertiesFrom(const Element& source,
                                                         NodeCloningData& data) {
   const auto& source_element = static_cast<const HTMLSelectElement&>(source);
   interacted_state_ = source_element.interacted_state_;
-  HTMLFormControlElement::CloneNonAttributePropertiesFrom(source, data);
+  HTMLFormControlElementWithState::CloneNonAttributePropertiesFrom(source,
+                                                                   data);
 }
 
 void HTMLSelectElement::ChangeRendering() {
@@ -2005,7 +1986,8 @@ void HTMLSelectElement::showPicker(ExceptionState& exception_state) {
 
 bool HTMLSelectElement::IsValidBuiltinCommand(HTMLElement& invoker,
                                               CommandEventType command) {
-  bool parent_is_valid = HTMLElement::IsValidBuiltinCommand(invoker, command);
+  bool parent_is_valid =
+      HTMLFormControlElementWithState::IsValidBuiltinCommand(invoker, command);
   if (!RuntimeEnabledFeatures::HTMLCommandActionsV2Enabled()) {
     return parent_is_valid;
   }
@@ -2017,7 +1999,8 @@ bool HTMLSelectElement::HandleCommandInternal(HTMLElement& invoker,
                                               UIEvent* activate_event) {
   CHECK(IsValidBuiltinCommand(invoker, command));
 
-  if (HTMLElement::HandleCommandInternal(invoker, command, activate_event)) {
+  if (HTMLFormControlElementWithState::HandleCommandInternal(invoker, command,
+                                                             activate_event)) {
     return true;
   }
 

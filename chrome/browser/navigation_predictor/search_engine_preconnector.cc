@@ -164,7 +164,7 @@ BASE_FEATURE_ENUM_PARAM(RebindReceiverEvent,
                         features::RebindReceiverEvent::kEverytime,
                         &kRebindReceiverEventOptions);
 
-BASE_FEATURE(kAdjustPreconnectRetryInterval, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kAdjustPreconnectRetryInterval, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE_PARAM(base::TimeDelta,
                    kPreconnectBackoffBaseTime,
                    &kAdjustPreconnectRetryInterval,
@@ -174,17 +174,17 @@ BASE_FEATURE_PARAM(double,
                    kPreconnectBackoffMultiplier,
                    &kAdjustPreconnectRetryInterval,
                    "kPreconnectBackoffMultiplier",
-                   2.0);
+                   1.2);
 BASE_FEATURE_PARAM(base::TimeDelta,
                    kPreconnectNetworkChangeInterval,
                    &kAdjustPreconnectRetryInterval,
                    "kPreconnectNetworkChangeInterval",
-                   base::Milliseconds(kPreconnectRetryDelayMs));
+                   base::Milliseconds(0));
 BASE_FEATURE_PARAM(base::TimeDelta,
                    kPreconnectInitialRetryInterval,
                    &kAdjustPreconnectRetryInterval,
                    "kPreconnectInitialRetryInterval",
-                   base::Milliseconds(kPreconnectRetryDelayMs));
+                   base::Milliseconds(0));
 
 BASE_FEATURE(kResetConnectionFailureOnSessionUsed,
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -267,17 +267,22 @@ bool SearchEnginePreconnector::MaybeCreateDeviceBoundSessionPrewarmer(
     return true;
   }
 
+  // Prewarming requires DBSC to be available.
+  auto session_manager_provider = base::BindRepeating(
+      [](content::BrowserContext* browser_context) {
+        return browser_context->GetDefaultStoragePartition()
+            ->GetDeviceBoundSessionManager();
+      },
+      browser_context_);
+  if (!session_manager_provider.Run()) {
+    return false;
+  }
+
   // TODO(crbug.com/544602735): Implement the
   // DeviceBoundSessionPrewarmer as a KeyedService.
   device_bound_session_prewarmer_ =
       std::make_unique<DeviceBoundSessionPrewarmer>(
-          prewarm_url,
-          base::BindRepeating(
-              [](content::BrowserContext* browser_context) {
-                return browser_context->GetDefaultStoragePartition()
-                    ->GetDeviceBoundSessionManager();
-              },
-              browser_context_),
+          prewarm_url, std::move(session_manager_provider),
           content::GetNetworkConnectionTracker());
   device_bound_session_prewarmer_->Start(is_startup);
   return true;

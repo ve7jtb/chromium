@@ -463,4 +463,27 @@ TEST(LaunchpadTypesMojomTraitsTest, RejectsInvalidLastGenerationTime) {
   }
 }
 
+TEST(LaunchpadTypesMojomTraitsTest, DeadlineLabelRoundTrip) {
+  // Empty deadline_label.
+  {
+    launchpad::LaunchpadTask input = MakeValidTask();
+    launchpad::LaunchpadTask output;
+    ASSERT_TRUE(
+        mojo::test::SerializeAndDeserialize<launchpad::mojom::LaunchpadTask>(
+            input, output));
+    EXPECT_EQ("", output.deadline_label);
+  }
+
+  // Set deadline_label.
+  {
+    launchpad::LaunchpadTask input = MakeValidTask();
+    input.deadline_label = "Due today";
+    launchpad::LaunchpadTask output;
+    ASSERT_TRUE(
+        mojo::test::SerializeAndDeserialize<launchpad::mojom::LaunchpadTask>(
+            input, output));
+    EXPECT_EQ("Due today", output.deadline_label);
+  }
+}
+
 }  // namespace

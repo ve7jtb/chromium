@@ -53,6 +53,7 @@ import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.magic_stack.ModuleDelegate.ModuleType;
 import org.chromium.chrome.browser.ntp.NewTabPageUtils.PaddingStyle;
+import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.browser.segmentation_platform.client_util.HomeModulesRankingHelper;
@@ -63,8 +64,11 @@ import org.chromium.components.browser_ui.widget.displaystyle.HorizontalDisplayS
 import org.chromium.components.browser_ui.widget.displaystyle.UiConfig;
 import org.chromium.components.browser_ui.widget.displaystyle.UiConfig.DisplayStyle;
 import org.chromium.components.browser_ui.widget.displaystyle.VerticalDisplayStyle;
+import org.chromium.components.prefs.PrefChangeRegistrar;
+import org.chromium.components.prefs.PrefService;
 import org.chromium.components.segmentation_platform.ClassificationResult;
 import org.chromium.components.segmentation_platform.prediction_status.PredictionStatus;
+import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.modelutil.MVCListAdapter.ModelList;
 import org.chromium.ui.test.util.MockitoHelper;
@@ -114,6 +118,8 @@ public class HomeModulesCoordinatorUnitTest {
     @Mock private ModelList mModel;
     @Mock private ModuleProvider mModuleProvider;
     @Mock private HomeModulesRankingHelper.Natives mHomeModulesRankingHelperJniMock;
+    @Mock private PrefService mPrefService;
+    @Mock private PrefChangeRegistrar mPrefChangeRegistrar;
 
     @Captor private ArgumentCaptor<DisplayStyleObserver> mDisplayStyleObserver;
     @Captor private ArgumentCaptor<Callback<ClassificationResult>> mClassificationResultCaptor;
@@ -149,6 +155,8 @@ public class HomeModulesCoordinatorUnitTest {
 
         ProfileManager.setLastUsedProfileForTesting(mProfile);
         HomeModulesRankingHelperJni.setInstanceForTesting(mHomeModulesRankingHelperJniMock);
+        UserPrefs.setPrefServiceForTesting(mProfile, mPrefService);
+        when(mPrefService.createPrefChangeRegistrar()).thenReturn(mPrefChangeRegistrar);
 
         FeatureOverrides.newBuilder()
                 .enable(ChromeFeatureList.SEGMENTATION_PLATFORM_EPHEMERAL_CARD_RANKER)
@@ -213,6 +221,29 @@ public class HomeModulesCoordinatorUnitTest {
     }
 
     @Test
+    public void testOnCardsPolicyChanged() {
+        mCoordinator = createCoordinator();
+        mCoordinator.setMediatorForTesting(mMediator);
+        verify(mPrefChangeRegistrar).addObserver(eq(Pref.NTP_MODULES_VISIBLE), any());
+
+        // Verifies that the modules aren't hidden when the policy enables the cards.
+        when(mPrefService.isManagedPreference(Pref.NTP_MODULES_VISIBLE)).thenReturn(true);
+        when(mPrefService.getBoolean(Pref.NTP_MODULES_VISIBLE)).thenReturn(true);
+        mCoordinator.onCardsPolicyChanged();
+        verify(mMediator, never()).hide();
+
+        // Verifies that the modules are hidden when the policy disables the cards, while the
+        // magic stack keeps its adapter so that it can be shown again.
+        when(mPrefService.getBoolean(Pref.NTP_MODULES_VISIBLE)).thenReturn(false);
+        mCoordinator.onCardsPolicyChanged();
+        verify(mMediator).hide();
+        assertNotNull(mRecyclerView.getAdapter());
+
+        mCoordinator.destroy();
+        verify(mPrefChangeRegistrar).destroy();
+    }
+
+    @Test
     @Config(qualifiers = "sw600dp")
     public void testDestroy() {
         assertTrue(DeviceFormFactor.isNonMultiDisplayContextOnTablet(mActivity));
@@ -258,6 +289,36 @@ public class HomeModulesCoordinatorUnitTest {
 
         mCoordinator.destroy();
         verify(mHomeModulesConfigManager).removeListener(mHomeModulesStateListener.capture());
+    }
+
+    @Test
+    public void testIgnoreUserPrefChangesWhenCardsEnabledByPolicy() {
+        testIgnoreUserPrefChangesWhenCardsManagedByPolicyImpl(/* areCardsEnabledByPolicy= */ true);
+    }
+
+    @Test
+    public void testIgnoreUserPrefChangesWhenCardsDisabledByPolicy() {
+        testIgnoreUserPrefChangesWhenCardsManagedByPolicyImpl(/* areCardsEnabledByPolicy= */ false);
+    }
+
+    private void testIgnoreUserPrefChangesWhenCardsManagedByPolicyImpl(
+            boolean areCardsEnabledByPolicy) {
+        when(mModuleDelegateHost.isHomeSurface()).thenReturn(true);
+        mCoordinator = createCoordinator();
+        verify(mHomeModulesConfigManager).addListener(mHomeModulesStateListener.capture());
+        Set<Integer> expectedModuleSet = Set.of(ModuleType.PRICE_CHANGE, ModuleType.SINGLE_TAB);
+        assertEquals(expectedModuleSet, mCoordinator.getFilteredEnabledModuleSetForTesting());
+
+        when(mPrefService.isManagedPreference(Pref.NTP_MODULES_VISIBLE)).thenReturn(true);
+        when(mPrefService.getBoolean(Pref.NTP_MODULES_VISIBLE)).thenReturn(areCardsEnabledByPolicy);
+        mHomeModulesStateListener.getValue().onModuleConfigChanged(ModuleType.PRICE_CHANGE, false);
+        assertEquals(expectedModuleSet, mCoordinator.getFilteredEnabledModuleSetForTesting());
+
+        // Turning all cards off or on shouldn't override the policy.
+        int policyVisibility = areCardsEnabledByPolicy ? View.VISIBLE : View.GONE;
+        mRecyclerView.setVisibility(policyVisibility);
+        mHomeModulesStateListener.getValue().allCardsConfigChanged(!areCardsEnabledByPolicy);
+        assertEquals(policyVisibility, mRecyclerView.getVisibility());
     }
 
     @Test

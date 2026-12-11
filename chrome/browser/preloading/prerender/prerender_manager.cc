@@ -27,6 +27,7 @@
 #include "chrome/browser/preloading/prerender/prerender_utils.h"
 #include "chrome/browser/preloading/prerender/search_preload_progress_service.h"
 #include "chrome/browser/preloading/prerender/search_preload_progress_service_factory.h"
+#include "chrome/browser/preloading/search_preload/search_preload_pipeline_manager.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
 #include "components/omnibox/browser/autocomplete_match.h"
@@ -36,6 +37,7 @@
 #include "components/page_load_metrics/google/browser/search_prewarm_outcome.h"
 #include "components/search_engines/template_url_service.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/browser_context.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/navigation_controller.h"
@@ -328,7 +330,8 @@ base::WeakPtr<content::PrerenderHandle>
 PrerenderManager::StartPrerenderDirectUrlInput(
     const GURL& prerendering_url,
     content::PreloadingAttempt& preloading_attempt) {
-  if (!base::FeatureList::IsEnabled(features::kOmniboxDuiPrerendering)) {
+  if (!base::FeatureList::IsEnabled(features::kOmniboxDuiPrerendering) ||
+      web_contents()->GetBrowserContext()->IsOffTheRecord()) {
     preloading_attempt.SetEligibility(
         content::PreloadingEligibility::kPreloadingDisabled);
     return nullptr;
@@ -622,9 +625,17 @@ PrerenderManager::PrewarmDecision PrerenderManager::ShouldPrewarm(
   if (!base::FeatureList::IsEnabled(features::kPrewarm)) {
     return PrewarmDecision::kDisabled;
   }
-  if (IsPrewarmValid() || HasSearchResultPagePrerendered()) {
+
+  const auto* search_preload_pipeline_manager =
+      SearchPreloadPipelineManager::FromWebContents(web_contents());
+  const bool has_dse_preload2_prerender =
+      search_preload_pipeline_manager &&
+      search_preload_pipeline_manager->HasValidPrerender();
+  if (IsPrewarmValid() || HasSearchResultPagePrerendered() ||
+      has_dse_preload2_prerender) {
     return PrewarmDecision::kAlreadyExists;
   }
+
   if (base::FeatureList::IsEnabled(features::kPrewarmDisableOnStartup) &&
       !AfterStartupTaskUtils::IsBrowserStartupComplete()) {
     return PrewarmDecision::kDisabledOnStartup;

@@ -319,7 +319,7 @@ class CC_EXPORT SchedulerStateMachine {
   // the notification received updated the state for the current pending tree,
   // if any.
   bool NotifyReadyToActivate();
-  bool IsReadyToActivate();
+  bool IsReadyToActivate() const;
 
   // Indicates the active tree's visible tiles are ready to be drawn.
   void NotifyReadyToDraw();
@@ -396,6 +396,11 @@ class CC_EXPORT SchedulerStateMachine {
     waiting_for_scroll_event_ = waiting_for_scroll_event;
   }
 
+  // Indicates if we should post a deadline for drawing, and if we should delay
+  // sending BeginMainFrame. This is true when we are expecting a scroll event
+  // to arrive, are prioritizing smoothness, and have begun frame production.
+  bool ShouldWaitForScrollEvent() const;
+
   void SetRequestHighFramerate(bool flag);
 
   int consecutive_no_damage_main_frames() const {
@@ -404,9 +409,6 @@ class CC_EXPORT SchedulerStateMachine {
 
   void SetViewTransitionSnapshotCapturing(bool capturing) {
     view_transition_snapshot_state_.SetCapturing(capturing);
-  }
-  ViewTransitionSnapshotState& view_transition_snapshot_state() {
-    return view_transition_snapshot_state_;
   }
   const ViewTransitionSnapshotState& view_transition_snapshot_state() const {
     return view_transition_snapshot_state_;
@@ -422,11 +424,6 @@ class CC_EXPORT SchedulerStateMachine {
   bool BeginFrameRequiredForAction() const;
   bool BeginFrameNeededForVideo() const;
   bool ProactiveBeginFrameWanted() const;
-
-  // Indicates if we should post a deadline for drawing, and if we should delay
-  // sending BeginMainFrame. This is true when we are expecting a scroll event
-  // to arrive, are prioritizing smoothness, and have begun frame production.
-  bool ShouldWaitForScrollEvent() const;
 
   // Indicates if we should post the deadline to draw immediately. This is true
   // when we aren't expecting a commit or activation, or we're prioritizing

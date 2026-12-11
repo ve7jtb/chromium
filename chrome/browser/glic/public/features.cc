@@ -47,6 +47,7 @@ const base::FeatureParam<bool> kGlicSelectionSmallChipOnTop{
     &kGlicSelectionSmallChip, "on_top", true};
 
 BASE_FEATURE(kGlicSuggestionContextMenu, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kSmartSelectionInlineCue, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kGlicSmartSelectionToolbarButton,
              // Enabled on all platforms including BUILDFLAG(IS_ANDROID);
              // cpp_feature_parser requires a literal FeatureState constant.
@@ -97,6 +98,9 @@ const base::flat_set<int32_t>& GetGlicTieredRolloutV2EligibleTiers() {
 }
 
 BASE_FEATURE(kGlicActorPolicyControlExemption,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kExperimentalTriggeringPolicyControlExemption,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 namespace {
@@ -181,6 +185,8 @@ BASE_FEATURE(kGlicContextualCuesHandleEdu, base::FEATURE_DISABLED_BY_DEFAULT);
 // across platforms).
 BASE_FEATURE(kGlicContextualCuesHandleShopping,
              base::FEATURE_ENABLED_BY_DEFAULT);
+BASE_FEATURE(kGlicContextualCuesHandleTravel,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kGlicContextualCueV2ActiveUserBackoff,
              base::FEATURE_ENABLED_BY_DEFAULT);
@@ -193,10 +199,9 @@ BASE_FEATURE(kGlicOptInImpressionMetrics, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Killswitch that controls whether the WebContents visibility state is
 // set to hidden when the Glic panel is warming.
-// TODO(crbug.com/513620671) Investigate enabling on Windows.
 // TODO(crbug.com/516381993) Investigate enabling on ChromeOS.
 BASE_FEATURE(kGlicContentsInitiallyHidden,
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_CHROMEOS)
+#if BUILDFLAG(IS_CHROMEOS)
              base::FEATURE_DISABLED_BY_DEFAULT
 #else
              base::FEATURE_ENABLED_BY_DEFAULT
@@ -269,6 +274,8 @@ BASE_FEATURE(kGeicResetAssistantSelectionOnPolicyRemoval,
 #endif
 );
 
+BASE_FEATURE(kGeicSidePanelAssistantChoice, base::FEATURE_DISABLED_BY_DEFAULT);
+
 BASE_FEATURE(kGeicAnchorEntryPointForOnboardedUsers,
 #if BUILDFLAG(IS_ANDROID)
              base::FEATURE_DISABLED_BY_DEFAULT
@@ -282,6 +289,8 @@ const base::FeatureParam<std::string> kGeicGuestURL{&kGeic, "geic-guest-url",
 
 const base::FeatureParam<std::string> kGeicSelectableStages{
     &kGeic, "geic-selectable-stages", ""};
+
+BASE_FEATURE(kGeicAllowAssistantSwitch, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Default-enabled platforms: all (gates FRE completion whenever GEiC is
 // active).
@@ -312,8 +321,6 @@ BASE_FEATURE(kGlicWebPasteEligibilityCheck, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kGlicCrossProfileTransfer, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kGlicTabGroups, base::FEATURE_DISABLED_BY_DEFAULT);
-BASE_FEATURE(kGlicSparkSettingsAccessibleLabels,
-             base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kGlicStructuredYieldMetadata, base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -340,7 +347,10 @@ BASE_FEATURE(kGlicAndroidTablet, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kGlicCameraSetting, base::FEATURE_DISABLED_BY_DEFAULT);
 
-BASE_FEATURE(kGlicVoice, base::FEATURE_DISABLED_BY_DEFAULT);
+// Default-enabled platforms: all (only read on Android, where
+// GlicGlobalEnabling::IsGlicVoiceEnabled() keeps voice off on desktop, TV,
+// automotive, and XR form factors at runtime).
+BASE_FEATURE(kGlicVoice, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kGlicWebActuationDisclosureCountryVariant,
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -443,6 +453,11 @@ const base::FeatureParam<base::TimeDelta>
         base::Seconds(10)};
 
 BASE_FEATURE(kGlicAskGeminiWayfinding, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE_PARAM(bool,
+                   kGlicAskGeminiWayfindingShowUi,
+                   &kGlicAskGeminiWayfinding,
+                   "show_ui",
+                   true);
 
 BASE_FEATURE(kGlicExperimentalTriggeringKeepInstanceOnUnbind,
              // Enabled on all platforms including BUILDFLAG(IS_ANDROID);
@@ -473,4 +488,7 @@ BASE_FEATURE(kGlicApiBundleResource, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kGlicCic, base::FEATURE_DISABLED_BY_DEFAULT);
 const base::FeatureParam<std::string> kGlicCicUrl{
     &kGlicCic, "url", "https://glic-cic.apps.corp.google.com/"};
+
+BASE_FEATURE(kGlicReportScriptToolRejections,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 }  // namespace features

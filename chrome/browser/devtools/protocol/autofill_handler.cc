@@ -14,13 +14,12 @@
 #include "base/memory/scoped_refptr.h"
 #include "base/strings/utf_string_conversions.h"
 #include "chrome/browser/devtools/protocol/autofill.h"
+#include "chrome/browser/devtools/protocol/autofill_profile_builder.h"
 #include "components/autofill/content/browser/content_autofill_client.h"
 #include "components/autofill/content/browser/content_autofill_driver.h"
 #include "components/autofill/content/browser/content_autofill_driver_factory.h"
-#include "components/autofill/core/browser/data_model/addresses/autofill_i18n_api.h"
 #include "components/autofill/core/browser/data_model/addresses/autofill_profile.h"
 #include "components/autofill/core/browser/data_model/payments/credit_card.h"
-#include "components/autofill/core/browser/field_type_util.h"
 #include "components/autofill/core/browser/field_types.h"
 #include "components/autofill/core/browser/filling/addresses/field_filling_address_util.h"
 #include "components/autofill/core/browser/filling/filling_product.h"
@@ -28,7 +27,6 @@
 #include "components/autofill/core/browser/foundations/autofill_manager.h"
 #include "components/autofill/core/browser/foundations/browser_autofill_manager.h"
 #include "components/autofill/core/browser/foundations/scoped_autofill_managers_observation.h"
-#include "components/autofill/core/browser/manual_testing_import.h"
 #include "components/autofill/core/browser/ui/addresses/autofill_address_util.h"
 #include "components/autofill/core/common/autofill_features.h"
 #include "components/autofill/core/common/form_field_data.h"
@@ -258,31 +256,15 @@ void AutofillHandler::ContinueTrigger(
         /*blocked_fields=*/{});
   }
   if (address) {
-    std::string country_code =
-        autofill::i18n_model_definition::kLegacyHierarchyCountryCodeString;
+    AutofillProfileBuilder profile_builder;
     for (const auto& field : *address->GetFields()) {
-      if (field->GetName() == "ADDRESS_HOME_COUNTRY") {
-        country_code = field->GetValue();
-        break;
-      }
-    }
-    autofill::AddressCountryCode address_country_code(country_code);
-    autofill::AutofillProfile tmp_autofill_profile(address_country_code);
-    for (const auto& field : *address->GetFields()) {
-      std::string field_name = field->GetName();
-      std::string field_value = field->GetValue();
-
-      // Map field names to FieldType and set them.
-      autofill::FieldType field_type =
-          autofill::TypeNameToFieldType(field_name);
-      if (!IsAddressType(field_type)) {
-        callback->sendFailure(
-            Response::InvalidRequest("Unsupported field type: " + field_name));
+      if (!profile_builder.AddField(field->GetName(), field->GetValue())) {
+        callback->sendFailure(Response::InvalidRequest(
+            "Unsupported field type: " + field->GetName()));
         return;
       }
-      tmp_autofill_profile.SetRawInfo(field_type,
-                                      base::UTF8ToUTF16(field_value));
     }
+    autofill::AutofillProfile tmp_autofill_profile = profile_builder.Build();
     autofill_manager->FillOrPreviewForm(
         autofill::mojom::ActionPersistence::kFill, *form_id, global_field_id,
         autofill::FillingProduct::kAddress, &tmp_autofill_profile,
@@ -312,36 +294,31 @@ void AutofillHandler::SetAddresses(
     return;
   }
 
+  const base::i18n::LanguageTag locale =
+      base::i18n::GetKnownLanguageTag("en-US");
   std::vector<autofill::AutofillProfile> test_address_for_countries;
-  base::ListValue profiles;
-
   for (const auto& address : *addresses) {
-    base::DictValue address_fields;
+    AutofillProfileBuilder profile_builder;
     for (const auto& field : *address->GetFields()) {
-      address_fields.Set(field->GetName(), field->GetValue());
-    }
-    profiles.Append(std::move(address_fields));
-  }
-
-  std::optional<std::vector<autofill::AutofillProfile>> autofill_profiles =
-      autofill::AutofillProfilesFromJSON(&profiles);
-  if (autofill_profiles) {
-    const base::i18n::LanguageTag locale =
-        base::i18n::GetKnownLanguageTag("en-US");
-    for (autofill::AutofillProfile& profile : *autofill_profiles) {
-      const std::u16string test_address_country =
-          profile.GetInfo(autofill::FieldType::ADDRESS_HOME_COUNTRY, locale);
-      // The current test address for Germany is based on the old model. If the
-      // new model is enabled we should not offer it in the list of
-      // available addresses.
-      // TODO(b/40270486): Offer a test address version for when the new model
-      // is enabled.
-      if (test_address_country == u"Germany") {
-        continue;
+      if (!profile_builder.AddField(field->GetName(), field->GetValue())) {
+        std::move(callback)->sendFailure(
+            Response::InvalidParams("Invalid address fields"));
+        return;
       }
-      profile.set_is_devtools_testing_profile(true);
-      test_address_for_countries.push_back(profile);
     }
+    autofill::AutofillProfile profile = profile_builder.Build();
+    const std::u16string test_address_country =
+        profile.GetInfo(autofill::FieldType::ADDRESS_HOME_COUNTRY, locale);
+    // The current test address for Germany is based on the old model. If the
+    // new model is enabled we should not offer it in the list of
+    // available addresses.
+    // TODO(b/40270486): Offer a test address version for when the new model
+    // is enabled.
+    if (test_address_country == u"Germany") {
+      continue;
+    }
+    profile.set_is_devtools_testing_profile(true);
+    test_address_for_countries.push_back(profile);
   }
 
   autofill::ContentAutofillDriver* autofill_driver = GetAutofillDriver();

@@ -3458,6 +3458,45 @@
       "features": [
         "disable_direct_composition_video_overlays"
       ]
+    },
+    {
+      "id": 517,
+      "cr_bugs": [587969381],
+      "description": "Disable MSAA for GPU tile rasterization on Mali-G720 in Ganesh, where repeatedly rasterizing MSAA tiles with large display lists can trigger RESOURCE_EVICTION_TIMEOUT in the driver.",
+      "os": {
+        "type": "android"
+      },
+      "gl_vendor": ".*ARM.*",
+      "gl_renderer": ".*Mali-G720.*",
+      "features": [
+        "disable_ganesh_msaa"
+      ]
+    },
+    {
+      "id": 518,
+      "cr_bugs": [40275246],
+      "description": "D3D12 HEVC hardware encoding produces corrupted L1T3 bitstream on NVidia GPUs.",
+      "os": {
+        "type": "win"
+      },
+      "vendor_id": "0x10de",
+      "multi_gpu_category": "active",
+      "features": [
+        "disable_d3d12_hevc_l1t3_encoding"
+      ]
+    },
+    {
+      "id": 519,
+      "cr_bugs": [40275246],
+      "description": "D3D12 H.264 hardware encoding mis-predicts the last T2 of each L1T3 group on Intel GPUs.",
+      "os": {
+        "type": "win"
+      },
+      "vendor_id": "0x8086",
+      "multi_gpu_category": "active",
+      "features": [
+        "disable_d3d12_h264_l1t3_encoding"
+      ]
     }
   ]
 }

@@ -9,11 +9,13 @@
 #include <vector>
 
 #include "base/command_line.h"
+#include "base/feature_list.h"
 #include "base/strings/string_split.h"
 #include "base/strings/stringprintf.h"
 #include "chrome/browser/new_tab_page/modules/modules_constants.h"
 #include "chrome/browser/new_tab_page/modules/modules_switches.h"
 #include "chrome/browser/new_tab_page/new_tab_page_util.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/history_clusters/core/features.h"
@@ -24,8 +26,53 @@
 
 namespace ntp {
 
+namespace {
+
+std::vector<ModuleIdDetail> MakeWidgetIdDetails(bool is_managed_profile,
+                                                Profile* profile) {
+  std::vector<ModuleIdDetail> details;
+
+  if (ntp_features::kNtpWidgetPlatformCalendarParam.Get()) {
+    details.emplace_back(ntp_modules::kGoogleCalendarModuleId,
+                         IDS_NTP_MODULES_GOOGLE_CALENDAR_TITLE);
+  }
+
+  if (IsDriveWidgetEnabled()) {
+    details.emplace_back(ntp_modules::kDriveModuleId,
+                         IDS_NTP_MODULES_DRIVE_NAME);
+  }
+
+  if (ntp_features::kNtpWidgetPlatformTabResumptionParam.Get()) {
+    details.emplace_back(ntp_modules::kMostRelevantTabResumptionModuleId,
+                         IDS_NTP_MODULES_MOST_RELEVANT_TAB_RESUMPTION_TITLE);
+  }
+
+  if (IsLaunchpadWidgetEnabled(is_managed_profile, profile)) {
+    details.emplace_back(ntp_modules::kLaunchpadModuleId,
+                         IDS_NTP_MODULES_LAUNCHPAD_TITLE);
+  }
+
+  if (ntp_features::kNtpRecentlyClosedWidgetParam.Get()) {
+    details.emplace_back(ntp_modules::kRecentlyClosedModuleId,
+                         IDS_NTP_WIDGET_RECENTLY_CLOSED_TITLE);
+  }
+
+  if (ntp_features::kNtpWidgetPlatformChromeShortcutsParam.Get()) {
+    details.emplace_back(ntp_modules::kChromeShortcutsModuleId,
+                         IDS_NTP_MODULES_CHROME_SHORTCUTS_TITLE);
+  }
+
+  return details;
+}
+
+}  // namespace
+
 const std::vector<ModuleIdDetail> MakeModuleIdDetails(bool is_managed_profile,
                                                       Profile* profile) {
+  if (IsWidgetPlatformEnabled(profile ? profile->GetPrefs() : nullptr)) {
+    return MakeWidgetIdDetails(is_managed_profile, profile);
+  }
+
   std::vector<ModuleIdDetail> details;
 
   if (IsGoogleCalendarModuleEnabled(is_managed_profile, profile)) {
@@ -60,7 +107,6 @@ const std::vector<ModuleIdDetail> MakeModuleIdDetails(bool is_managed_profile,
                          IDS_NTP_MODULES_MOST_RELEVANT_TAB_RESUMPTION_TITLE);
   }
 
-
 #if !defined(OFFICIAL_BUILD)
   if (base::FeatureList::IsEnabled(ntp_features::kNtpDummyModules)) {
     details.emplace_back(ntp_modules::kDummyModuleId,
@@ -71,11 +117,6 @@ const std::vector<ModuleIdDetail> MakeModuleIdDetails(bool is_managed_profile,
   if (base::FeatureList::IsEnabled(ntp_features::kNtpTabGroupsModule)) {
     details.emplace_back(ntp_modules::kTabGroupsModuleId,
                          IDS_NTP_MODULES_TAB_GROUPS_TITLE);
-  }
-
-  if (IsLaunchpadWidgetEnabled(is_managed_profile, profile)) {
-    details.emplace_back(ntp_modules::kLaunchpadModuleId,
-                         IDS_NTP_MODULES_LAUNCHPAD_TITLE);
   }
 
   return details;

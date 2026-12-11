@@ -6,7 +6,6 @@
 #define REMOTING_HOST_BASE_PROCESS_UTIL_H_
 
 #include "base/files/file_path.h"
-#include "base/process/process.h"
 #include "base/process/process_handle.h"
 #include "build/build_config.h"
 
@@ -20,9 +19,6 @@ namespace remoting {
 // original path will still be returned even if the binary has been deleted from
 // the storage.
 base::FilePath GetProcessImagePath(base::ProcessId pid);
-
-// Same as above but using an existing process handle.
-base::FilePath GetProcessImagePath(const base::Process& process);
 
 #if BUILDFLAG(IS_WIN)
 // Returns the process ID of the named-pipe server connected to the specified

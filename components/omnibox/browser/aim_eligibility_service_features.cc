@@ -29,6 +29,9 @@ BASE_FEATURE(kAimServerEligibilitySendFullVersionListEnabled,
 BASE_FEATURE(kAimServerEligibilitySendSearchCapabilitiesHeaderEnabled,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
+BASE_FEATURE(kAimServerEligibilitySaveCookiesEnabled,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 BASE_FEATURE(kAimServerEligibilityCustomRetryPolicyEnabled,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -49,8 +52,6 @@ const base::FeatureParam<bool> kRequestOnCookieJarChanges{
 const base::FeatureParam<bool> kRequestOnPrimaryAccountChanges{
     &kAimServerRequestOnIdentityChangeEnabled,
     "request_on_primary_account_changes", true};
-
-BASE_FEATURE(kAimUsePecApi, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kAimUseSearchboxConfigIconIds, base::FEATURE_ENABLED_BY_DEFAULT);
 

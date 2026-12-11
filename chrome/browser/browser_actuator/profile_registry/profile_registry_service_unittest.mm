@@ -24,13 +24,16 @@
 #include "base/memory/weak_ptr.h"
 #include "base/run_loop.h"
 #include "base/strings/strcat.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
 #include "base/version_info/channel.h"
 #include "chrome/browser/browser_actuator/local_actuation/local_actuation_names.h"
 #include "chrome/browser/browser_actuator/local_actuation/local_actuation_service_name.h"
 #include "chrome/browser/browser_actuator/profile_registry/profile_registry_keychain_store_mac.h"
+#include "chrome/browser/browser_actuator/profile_registry/profile_registry_metrics.h"
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_init_params.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -38,12 +41,14 @@
 #include "chrome/browser/signin/identity_test_environment_profile_adaptor.h"
 #include "chrome/browser/sync/device_info_sync_service_factory.h"
 #include "chrome/common/chrome_paths_internal.h"
+#include "chrome/common/pref_names.h"
 #include "chrome/test/base/testing_browser_process.h"
 #include "chrome/test/base/testing_profile.h"
 #include "chrome/test/base/testing_profile_manager.h"
 #include "components/browser_actuator/public/profile_registry/profile_registry_entry_serializer.h"
 #include "components/browser_actuator/public/profile_registry/proto/chrome_profile_registry_entry.pb.h"
 #include "components/keyed_service/core/keyed_service.h"
+#include "components/prefs/pref_service.h"
 #include "components/signin/public/base/consent_level.h"
 #include "components/signin/public/identity_manager/account_info.h"
 #include "components/signin/public/identity_manager/identity_test_environment.h"
@@ -67,7 +72,6 @@ namespace browser_actuator {
 namespace {
 
 constexpr char kTestEmail[] = "user@example.com";
-constexpr char kSecondEmail[] = "second@example.com";
 constexpr char kClientId1[] = "client-id-1";
 constexpr char kClientId2[] = "client-id-2";
 constexpr char kProfileDirName[] = "Profile 1";
@@ -227,12 +231,32 @@ class ProfileRegistryServiceTest : public testing::Test {
   // Returns the client ID in every stored registry entry.
   std::vector<std::string> StoredClientIds() {
     std::vector<std::string> client_ids;
-    for (const auto& item : ReadAllProfileRegistryEntriesFromKeychain()) {
+    const std::optional<std::vector<ProfileRegistryKeychainItem>> items =
+        ReadAllProfileRegistryEntriesFromKeychain();
+    if (!items.has_value()) {
+      return client_ids;
+    }
+    for (const auto& item : *items) {
       std::optional<ChromeProfileRegistryEntry> entry =
           ParseProfileRegistryEntryFromAny(item.entry_bytes);
       client_ids.push_back(entry ? entry->client_id() : std::string());
     }
     return client_ids;
+  }
+
+  // Adds a storage entry for `profile_` in the state the profile picker
+  // creates profiles in: ephemeral and omitted.
+  ProfileAttributesEntry* AddHiddenStorageEntry(
+      TestingProfileManager& profile_manager) {
+    ProfileAttributesInitParams init_params;
+    init_params.profile_path = profile_->GetPath();
+    init_params.profile_name = u"New";
+    init_params.is_ephemeral = true;
+    init_params.is_omitted = true;
+    profile_manager.profile_attributes_storage()->AddProfile(
+        std::move(init_params));
+    return profile_manager.profile_attributes_storage()
+        ->GetProfileAttributesWithPath(profile_->GetPath());
   }
 
   CoreAccountInfo SignIn(std::string_view email = kTestEmail) {
@@ -255,15 +279,20 @@ class ProfileRegistryServiceTest : public testing::Test {
 
 TEST_F(ProfileRegistryServiceTest,
        SignedOutWritesNothingEvenAfterDeviceInfoReady) {
+  base::HistogramTester histogram_tester;
   CreateService();
   FlushService();
-  EXPECT_THAT(ReadAllProfileRegistryEntriesFromKeychain(), testing::IsEmpty());
+  EXPECT_THAT(ReadAllProfileRegistryEntriesFromKeychain(),
+              testing::Optional(testing::IsEmpty()));
 
   local_provider()->SetLocalDeviceGuid(kClientId1, /*notify_initialized=*/true);
   device_info_sync_service()->NotifyDeviceInfoChanged();
   FlushService();
 
-  EXPECT_THAT(ReadAllProfileRegistryEntriesFromKeychain(), testing::IsEmpty());
+  EXPECT_THAT(ReadAllProfileRegistryEntriesFromKeychain(),
+              testing::Optional(testing::IsEmpty()));
+  histogram_tester.ExpectTotalCount(
+      "Browser.Actuator.ProfileRegistry.DeleteReason", 0);
 }
 
 TEST_F(ProfileRegistryServiceTest,
@@ -274,32 +303,42 @@ TEST_F(ProfileRegistryServiceTest,
   SeedEntry(kClientId1, kProfileDirName, MachServiceName());
   SeedEntry(kClientId2, "Profile 2", MachServiceName());
   SeedEntry("other-install", kProfileDirName, "other.local-actuation.name");
+  base::HistogramTester histogram_tester;
 
   CreateService();
   FlushService();
 
   EXPECT_THAT(StoredClientIds(),
               testing::UnorderedElementsAre(kClientId2, "other-install"));
+  histogram_tester.ExpectUniqueSample(
+      "Browser.Actuator.ProfileRegistry.DeleteReason",
+      ProfileRegistryDeleteReason::kSignOut, 1);
 }
 
 TEST_F(ProfileRegistryServiceTest,
        SignedInWaitsForDeviceInfoThenWritesExpectedEntry) {
+  base::HistogramTester histogram_tester;
   const CoreAccountInfo account = SignIn();
   CreateService();
   FlushService();
-  EXPECT_THAT(ReadAllProfileRegistryEntriesFromKeychain(), testing::IsEmpty());
+  EXPECT_THAT(ReadAllProfileRegistryEntriesFromKeychain(),
+              testing::Optional(testing::IsEmpty()));
 
   local_provider()->SetLocalDeviceGuid(kClientId1, /*notify_initialized=*/true);
-  ASSERT_TRUE(base::test::RunUntil(
-      [&] { return !ReadAllProfileRegistryEntriesFromKeychain().empty(); }));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    const std::optional<std::vector<ProfileRegistryKeychainItem>> items =
+        ReadAllProfileRegistryEntriesFromKeychain();
+    return items.has_value() && !items->empty();
+  }));
 
-  std::vector<ProfileRegistryKeychainItem> items =
+  std::optional<std::vector<ProfileRegistryKeychainItem>> items =
       ReadAllProfileRegistryEntriesFromKeychain();
-  ASSERT_EQ(items.size(), 1u);
-  EXPECT_EQ(items[0].key, base::StrCat({MachServiceName(), "/Profile 1"}));
+  ASSERT_TRUE(items.has_value());
+  ASSERT_EQ(items->size(), 1u);
+  EXPECT_EQ((*items)[0].key, base::StrCat({MachServiceName(), "/Profile 1"}));
 
   std::optional<ChromeProfileRegistryEntry> parsed =
-      ParseProfileRegistryEntryFromAny(items[0].entry_bytes);
+      ParseProfileRegistryEntryFromAny((*items)[0].entry_bytes);
   ASSERT_TRUE(parsed.has_value());
   EXPECT_EQ(parsed->client_id(), kClientId1);
   EXPECT_EQ(parsed->gaia_id(), account.gaia.ToString());
@@ -307,6 +346,9 @@ TEST_F(ProfileRegistryServiceTest,
   EXPECT_EQ(parsed->bundle_id(), base::apple::BaseBundleID());
   EXPECT_EQ(parsed->mach_service_name(),
             GetLocalActuationInstallId(user_data_dir_.GetPath()));
+  histogram_tester.ExpectUniqueSample(
+      "Browser.Actuator.ProfileRegistry.Keychain.WriteStatus", errSecSuccess,
+      1);
 }
 
 TEST_F(ProfileRegistryServiceTest,
@@ -316,7 +358,8 @@ TEST_F(ProfileRegistryServiceTest,
                                        /*notify_initialized=*/false);
   CreateService();
   FlushService();
-  ASSERT_EQ(ReadAllProfileRegistryEntriesFromKeychain().size(), 1u);
+  ASSERT_THAT(ReadAllProfileRegistryEntriesFromKeychain(),
+              testing::Optional(testing::SizeIs(1)));
 
   // Overwrite the stored item directly. A `DeviceInfo` notification that leaves
   // the local GUID and entry unchanged must not write the item again.
@@ -324,11 +367,12 @@ TEST_F(ProfileRegistryServiceTest,
   device_info_sync_service()->NotifyDeviceInfoChanged();
   FlushService();
 
-  std::vector<ProfileRegistryKeychainItem> items =
+  std::optional<std::vector<ProfileRegistryKeychainItem>> items =
       ReadAllProfileRegistryEntriesFromKeychain();
-  ASSERT_EQ(items.size(), 1u);
+  ASSERT_TRUE(items.has_value());
+  ASSERT_EQ(items->size(), 1u);
   std::optional<ChromeProfileRegistryEntry> parsed =
-      ParseProfileRegistryEntryFromAny(items[0].entry_bytes);
+      ParseProfileRegistryEntryFromAny((*items)[0].entry_bytes);
   ASSERT_TRUE(parsed.has_value());
   EXPECT_EQ(parsed->gaia_id(), "gaia");
 }
@@ -339,15 +383,21 @@ TEST_F(ProfileRegistryServiceTest, SignOutDeletesEntry) {
                                        /*notify_initialized=*/false);
   CreateService();
   FlushService();
-  ASSERT_EQ(ReadAllProfileRegistryEntriesFromKeychain().size(), 1u);
+  ASSERT_THAT(ReadAllProfileRegistryEntriesFromKeychain(),
+              testing::Optional(testing::SizeIs(1)));
 
+  base::HistogramTester histogram_tester;
   // Sync may clear local `DeviceInfo` before this service hears about the
   // sign-out.
   local_provider()->ClearLocalDeviceInfo();
   identity_test_env()->ClearPrimaryAccount();
   FlushService();
 
-  EXPECT_THAT(ReadAllProfileRegistryEntriesFromKeychain(), testing::IsEmpty());
+  EXPECT_THAT(ReadAllProfileRegistryEntriesFromKeychain(),
+              testing::Optional(testing::IsEmpty()));
+  histogram_tester.ExpectUniqueSample(
+      "Browser.Actuator.ProfileRegistry.DeleteReason",
+      ProfileRegistryDeleteReason::kSignOut, 1);
 }
 
 TEST_F(ProfileRegistryServiceTest,
@@ -357,61 +407,33 @@ TEST_F(ProfileRegistryServiceTest,
                                        /*notify_initialized=*/false);
   CreateService();
   FlushService();
-  ASSERT_EQ(ReadAllProfileRegistryEntriesFromKeychain().size(), 1u);
+  ASSERT_THAT(ReadAllProfileRegistryEntriesFromKeychain(),
+              testing::Optional(testing::SizeIs(1)));
 
+  base::HistogramTester histogram_tester;
   // Stopping `DEVICE_INFO` sync with `CLEAR_METADATA` while still signed in
   // clears local `DeviceInfo` and notifies `DeviceInfoTracker` observers.
   local_provider()->ClearLocalDeviceInfo();
   device_info_sync_service()->NotifyDeviceInfoChanged();
   FlushService();
-  EXPECT_THAT(ReadAllProfileRegistryEntriesFromKeychain(), testing::IsEmpty());
+  EXPECT_THAT(ReadAllProfileRegistryEntriesFromKeychain(),
+              testing::Optional(testing::IsEmpty()));
+  histogram_tester.ExpectUniqueSample(
+      "Browser.Actuator.ProfileRegistry.DeleteReason",
+      ProfileRegistryDeleteReason::kLocalDeviceInfoCleared, 1);
 
   // Re-initializing `LocalDeviceInfo` with a new GUID re-publishes the entry.
   local_provider()->SetLocalDeviceGuid(kClientId2, /*notify_initialized=*/true);
   FlushService();
-  std::vector<ProfileRegistryKeychainItem> items =
+  std::optional<std::vector<ProfileRegistryKeychainItem>> items =
       ReadAllProfileRegistryEntriesFromKeychain();
-  ASSERT_EQ(items.size(), 1u);
+  ASSERT_TRUE(items.has_value());
+  ASSERT_EQ(items->size(), 1u);
   EXPECT_THAT(StoredClientIds(), testing::ElementsAre(kClientId2));
   std::optional<ChromeProfileRegistryEntry> parsed =
-      ParseProfileRegistryEntryFromAny(items[0].entry_bytes);
+      ParseProfileRegistryEntryFromAny((*items)[0].entry_bytes);
   ASSERT_TRUE(parsed.has_value());
   EXPECT_EQ(parsed->gaia_id(), account.gaia.ToString());
-}
-
-TEST_F(ProfileRegistryServiceTest,
-       DirectPrimaryAccountSwitchDeletesOldEntryAndWaitsForNewClientId) {
-  SignIn(kTestEmail);
-  local_provider()->SetLocalDeviceGuid(kClientId1,
-                                       /*notify_initialized=*/false);
-  CreateService();
-  FlushService();
-  ASSERT_EQ(ReadAllProfileRegistryEntriesFromKeychain().size(), 1u);
-
-  // Switching `ConsentLevel::kSignin` directly to a second account while
-  // `LocalDeviceInfo` still holds `kClientId1` must delete the first account's
-  // entry rather than associating `kClientId1` with the second account.
-  const CoreAccountInfo second_account = SignIn(kSecondEmail);
-  FlushService();
-  EXPECT_THAT(ReadAllProfileRegistryEntriesFromKeychain(), testing::IsEmpty());
-
-  // Sync then clears the old `LocalDeviceInfo` and re-initializes it with a new
-  // client ID, as `DeviceInfoSyncBridge` does when the account changes.
-  local_provider()->ClearLocalDeviceInfo();
-  device_info_sync_service()->NotifyDeviceInfoChanged();
-  FlushService();
-  EXPECT_THAT(ReadAllProfileRegistryEntriesFromKeychain(), testing::IsEmpty());
-
-  local_provider()->SetLocalDeviceGuid(kClientId2, /*notify_initialized=*/true);
-  FlushService();
-  std::vector<ProfileRegistryKeychainItem> items =
-      ReadAllProfileRegistryEntriesFromKeychain();
-  ASSERT_EQ(items.size(), 1u);
-  EXPECT_THAT(StoredClientIds(), testing::ElementsAre(kClientId2));
-  std::optional<ChromeProfileRegistryEntry> parsed =
-      ParseProfileRegistryEntryFromAny(items[0].entry_bytes);
-  ASSERT_TRUE(parsed.has_value());
-  EXPECT_EQ(parsed->gaia_id(), second_account.gaia.ToString());
 }
 
 TEST_F(ProfileRegistryServiceTest,
@@ -426,7 +448,8 @@ TEST_F(ProfileRegistryServiceTest,
   identity_test_env()->ClearPrimaryAccount();
   FlushService();
 
-  EXPECT_THAT(ReadAllProfileRegistryEntriesFromKeychain(), testing::IsEmpty());
+  EXPECT_THAT(ReadAllProfileRegistryEntriesFromKeychain(),
+              testing::Optional(testing::IsEmpty()));
 }
 
 TEST_F(ProfileRegistryServiceTest, ClientIdChangeRewritesEntry) {
@@ -435,19 +458,21 @@ TEST_F(ProfileRegistryServiceTest, ClientIdChangeRewritesEntry) {
                                        /*notify_initialized=*/false);
   CreateService();
   FlushService();
-  ASSERT_EQ(ReadAllProfileRegistryEntriesFromKeychain().size(), 1u);
+  ASSERT_THAT(ReadAllProfileRegistryEntriesFromKeychain(),
+              testing::Optional(testing::SizeIs(1)));
 
   local_provider()->SetLocalDeviceGuid(kClientId2,
                                        /*notify_initialized=*/false);
   device_info_sync_service()->NotifyDeviceInfoChanged();
   FlushService();
 
-  std::vector<ProfileRegistryKeychainItem> items =
+  std::optional<std::vector<ProfileRegistryKeychainItem>> items =
       ReadAllProfileRegistryEntriesFromKeychain();
-  ASSERT_EQ(items.size(), 1u);
+  ASSERT_TRUE(items.has_value());
+  ASSERT_EQ(items->size(), 1u);
   EXPECT_THAT(StoredClientIds(), testing::ElementsAre(kClientId2));
   std::optional<ChromeProfileRegistryEntry> parsed =
-      ParseProfileRegistryEntryFromAny(items[0].entry_bytes);
+      ParseProfileRegistryEntryFromAny((*items)[0].entry_bytes);
   ASSERT_TRUE(parsed.has_value());
   EXPECT_EQ(parsed->gaia_id(), account.gaia.ToString());
 }
@@ -474,10 +499,14 @@ TEST_F(ProfileRegistryServiceTest,
   EXPECT_THAT(StoredClientIds(),
               testing::UnorderedElementsAre(kClientId1, kClientId2));
 
+  base::HistogramTester histogram_tester;
   profile_manager.profile_manager()->NotifyOnProfileMarkedForPermanentDeletion(
       profile_.get());
   FlushService();
   EXPECT_THAT(StoredClientIds(), testing::ElementsAre(kClientId2));
+  histogram_tester.ExpectUniqueSample(
+      "Browser.Actuator.ProfileRegistry.DeleteReason",
+      ProfileRegistryDeleteReason::kProfileDeleted, 1);
 
   // Later `DeviceInfo` changes during profile teardown must not publish the
   // deleted profile's entry again.
@@ -501,8 +530,148 @@ TEST_F(ProfileRegistryServiceTest, DeletesEntryOfProfileLoadedForDeletion) {
   SignIn();
   local_provider()->SetLocalDeviceGuid(kClientId1,
                                        /*notify_initialized=*/false);
+  base::HistogramTester histogram_tester;
 
   CreateService(profile_manager.profile_manager());
+  FlushService();
+
+  EXPECT_THAT(StoredClientIds(), testing::IsEmpty());
+  histogram_tester.ExpectUniqueSample(
+      "Browser.Actuator.ProfileRegistry.DeleteReason",
+      ProfileRegistryDeleteReason::kProfileDeleted, 1);
+}
+
+TEST_F(ProfileRegistryServiceTest, OmittedProfileIsPublishedOnceShown) {
+  TestingProfileManager profile_manager(TestingBrowserProcess::GetGlobal());
+  ASSERT_TRUE(profile_manager.SetUp(user_data_dir_.GetPath()));
+  ProfileAttributesEntry* entry = AddHiddenStorageEntry(profile_manager);
+  ASSERT_NE(entry, nullptr);
+  SignIn();
+  local_provider()->SetLocalDeviceGuid(kClientId1,
+                                       /*notify_initialized=*/false);
+
+  CreateService(profile_manager.profile_manager());
+  device_info_sync_service()->NotifyDeviceInfoChanged();
+  FlushService();
+  EXPECT_THAT(StoredClientIds(), testing::IsEmpty());
+
+  // `FinalizeNewProfileSetup()` clears the omitted bit before the ephemeral
+  // bit.
+  entry->SetIsOmitted(false);
+  FlushService();
+  EXPECT_THAT(StoredClientIds(), testing::ElementsAre(kClientId1));
+}
+
+TEST_F(ProfileRegistryServiceTest, IgnoresOtherProfilesLeavingOmittedState) {
+  TestingProfileManager profile_manager(TestingBrowserProcess::GetGlobal());
+  ASSERT_TRUE(profile_manager.SetUp(user_data_dir_.GetPath()));
+  ProfileAttributesEntry* entry = AddHiddenStorageEntry(profile_manager);
+  ASSERT_NE(entry, nullptr);
+  SignIn();
+  local_provider()->SetLocalDeviceGuid(kClientId1,
+                                       /*notify_initialized=*/false);
+  CreateService(profile_manager.profile_manager());
+
+  // Fail the write that showing the profile triggers, so that any later
+  // update would write again.
+  fake_keychain_->keychain()->set_item_add_result(errSecInteractionNotAllowed);
+  entry->SetIsOmitted(false);
+  FlushService();
+  ASSERT_THAT(StoredClientIds(), testing::IsEmpty());
+  fake_keychain_->keychain()->set_item_add_result(errSecSuccess);
+
+  profile_manager.profile_attributes_storage()->NotifyProfileIsOmittedChanged(
+      user_data_dir_.GetPath().AppendASCII("Profile 2"));
+  FlushService();
+  EXPECT_THAT(StoredClientIds(), testing::IsEmpty());
+
+  profile_manager.profile_attributes_storage()->NotifyProfileIsOmittedChanged(
+      profile_->GetPath());
+  FlushService();
+  EXPECT_THAT(StoredClientIds(), testing::ElementsAre(kClientId1));
+}
+
+TEST_F(ProfileRegistryServiceTest,
+       ProfileForcedEphemeralDuringSetupIsNotPublished) {
+  TestingProfileManager profile_manager(TestingBrowserProcess::GetGlobal());
+  ASSERT_TRUE(profile_manager.SetUp(user_data_dir_.GetPath()));
+  ProfileAttributesEntry* entry = AddHiddenStorageEntry(profile_manager);
+  ASSERT_NE(entry, nullptr);
+  SignIn();
+  local_provider()->SetLocalDeviceGuid(kClientId1,
+                                       /*notify_initialized=*/false);
+  CreateService(profile_manager.profile_manager());
+
+  // Cloud policy arrives with the account, after the profile was created.
+  // `FinalizeNewProfileSetup()` then shows the profile but leaves it
+  // ephemeral.
+  profile_->GetPrefs()->SetBoolean(prefs::kForceEphemeralProfiles, true);
+  entry->SetIsOmitted(false);
+  FlushService();
+
+  EXPECT_THAT(StoredClientIds(), testing::IsEmpty());
+}
+
+TEST_F(ProfileRegistryServiceTest,
+       ForcingProfileEphemeralDeletesEntryUntilPolicyIsLifted) {
+  SignIn();
+  local_provider()->SetLocalDeviceGuid(kClientId1,
+                                       /*notify_initialized=*/false);
+  CreateService();
+  FlushService();
+  ASSERT_THAT(StoredClientIds(), testing::ElementsAre(kClientId1));
+
+  base::HistogramTester histogram_tester;
+  profile_->GetPrefs()->SetBoolean(prefs::kForceEphemeralProfiles, true);
+  FlushService();
+  EXPECT_THAT(StoredClientIds(), testing::IsEmpty());
+  histogram_tester.ExpectUniqueSample(
+      "Browser.Actuator.ProfileRegistry.DeleteReason",
+      ProfileRegistryDeleteReason::kForcedEphemeral, 1);
+
+  profile_->GetPrefs()->SetBoolean(prefs::kForceEphemeralProfiles, false);
+  FlushService();
+  EXPECT_THAT(StoredClientIds(), testing::ElementsAre(kClientId1));
+}
+
+TEST_F(ProfileRegistryServiceTest,
+       ProfileLoadedForcedEphemeralDeletesLeftoverEntryUntilPolicyIsLifted) {
+  // Policy turned on while Chrome was closed: an earlier session's item is
+  // still there when the profile loads.
+  SeedEntry(kClientId2, kProfileDirName, MachServiceName());
+  profile_->GetPrefs()->SetBoolean(prefs::kForceEphemeralProfiles, true);
+  SignIn();
+  local_provider()->SetLocalDeviceGuid(kClientId1,
+                                       /*notify_initialized=*/false);
+  base::HistogramTester histogram_tester;
+
+  CreateService();
+  FlushService();
+  EXPECT_THAT(StoredClientIds(), testing::IsEmpty());
+  histogram_tester.ExpectUniqueSample(
+      "Browser.Actuator.ProfileRegistry.DeleteReason",
+      ProfileRegistryDeleteReason::kForcedEphemeral, 1);
+
+  profile_->GetPrefs()->SetBoolean(prefs::kForceEphemeralProfiles, false);
+  FlushService();
+  EXPECT_THAT(StoredClientIds(), testing::ElementsAre(kClientId1));
+}
+
+TEST_F(ProfileRegistryServiceTest,
+       OmittedProfileIsNotPublishedAfterProfileManagerDestruction) {
+  SignIn();
+  {
+    TestingProfileManager profile_manager(TestingBrowserProcess::GetGlobal());
+    ASSERT_TRUE(profile_manager.SetUp(user_data_dir_.GetPath()));
+    ASSERT_NE(AddHiddenStorageEntry(profile_manager), nullptr);
+    CreateService(profile_manager.profile_manager());
+    FlushService();
+  }
+
+  // `~ProfileManager()` notifies `OnProfileManagerDestroying()` before
+  // destroying owned profiles.
+  local_provider()->SetLocalDeviceGuid(kClientId1, /*notify_initialized=*/true);
+  device_info_sync_service()->NotifyDeviceInfoChanged();
   FlushService();
 
   EXPECT_THAT(StoredClientIds(), testing::IsEmpty());
@@ -560,12 +729,18 @@ TEST_F(ProfileRegistryServiceTest, FailedDeleteIsRetriedOnNextUpdate) {
   FlushService();
   ASSERT_THAT(StoredClientIds(), testing::ElementsAre(kClientId1));
 
+  base::HistogramTester histogram_tester;
   // Another access group makes `ItemDelete` fail with
   // `errSecMissingEntitlement`.
   fake_keychain_.emplace("TEAMID.com.example.other-group");
   local_provider()->ClearLocalDeviceInfo();
   identity_test_env()->ClearPrimaryAccount();
   FlushService();
+  histogram_tester.ExpectTotalCount(
+      "Browser.Actuator.ProfileRegistry.DeleteReason", 0);
+  histogram_tester.ExpectUniqueSample(
+      "Browser.Actuator.ProfileRegistry.Keychain.DeleteStatus",
+      errSecMissingEntitlement, 1);
 
   // Restore the access group with the item still present, as after a failed
   // delete.
@@ -575,6 +750,9 @@ TEST_F(ProfileRegistryServiceTest, FailedDeleteIsRetriedOnNextUpdate) {
   FlushService();
 
   EXPECT_THAT(StoredClientIds(), testing::IsEmpty());
+  histogram_tester.ExpectUniqueSample(
+      "Browser.Actuator.ProfileRegistry.DeleteReason",
+      ProfileRegistryDeleteReason::kSignOut, 1);
 }
 
 TEST_F(ProfileRegistryServiceTest,
@@ -590,12 +768,13 @@ TEST_F(ProfileRegistryServiceTest,
   local_provider()->SetLocalDeviceGuid(kClientId1, /*notify_initialized=*/true);
   FlushService();
 
-  std::vector<ProfileRegistryKeychainItem> items =
+  std::optional<std::vector<ProfileRegistryKeychainItem>> items =
       ReadAllProfileRegistryEntriesFromKeychain();
-  ASSERT_EQ(items.size(), 1u);
+  ASSERT_TRUE(items.has_value());
+  ASSERT_EQ(items->size(), 1u);
   EXPECT_THAT(StoredClientIds(), testing::ElementsAre(kClientId1));
   std::optional<ChromeProfileRegistryEntry> parsed =
-      ParseProfileRegistryEntryFromAny(items[0].entry_bytes);
+      ParseProfileRegistryEntryFromAny((*items)[0].entry_bytes);
   ASSERT_TRUE(parsed.has_value());
   EXPECT_EQ(parsed->gaia_id(), account.gaia.ToString());
 }
@@ -611,12 +790,13 @@ TEST_F(ProfileRegistryServiceTest,
   const CoreAccountInfo account = SignIn();
   FlushService();
 
-  std::vector<ProfileRegistryKeychainItem> items =
+  std::optional<std::vector<ProfileRegistryKeychainItem>> items =
       ReadAllProfileRegistryEntriesFromKeychain();
-  ASSERT_EQ(items.size(), 1u);
+  ASSERT_TRUE(items.has_value());
+  ASSERT_EQ(items->size(), 1u);
   EXPECT_THAT(StoredClientIds(), testing::ElementsAre(kClientId1));
   std::optional<ChromeProfileRegistryEntry> parsed =
-      ParseProfileRegistryEntryFromAny(items[0].entry_bytes);
+      ParseProfileRegistryEntryFromAny((*items)[0].entry_bytes);
   ASSERT_TRUE(parsed.has_value());
   EXPECT_EQ(parsed->gaia_id(), account.gaia.ToString());
 }
@@ -688,15 +868,17 @@ TEST_F(ProfileRegistryServiceTest, ShutdownLeavesKeychainEntryInPlace) {
                                        /*notify_initialized=*/false);
   CreateService();
   FlushService();
-  ASSERT_EQ(ReadAllProfileRegistryEntriesFromKeychain().size(), 1u);
+  ASSERT_THAT(ReadAllProfileRegistryEntriesFromKeychain(),
+              testing::Optional(testing::SizeIs(1)));
 
   service_->Shutdown();
   FlushService();
   service_.reset();
 
-  std::vector<ProfileRegistryKeychainItem> items =
+  std::optional<std::vector<ProfileRegistryKeychainItem>> items =
       ReadAllProfileRegistryEntriesFromKeychain();
-  ASSERT_EQ(items.size(), 1u);
+  ASSERT_TRUE(items.has_value());
+  ASSERT_EQ(items->size(), 1u);
   EXPECT_THAT(StoredClientIds(), testing::ElementsAre(kClientId1));
 }
 

@@ -5,6 +5,7 @@
 #include "extensions/renderer/script_context.h"
 
 #include <algorithm>
+#include <string_view>
 
 #include "base/command_line.h"
 #include "base/containers/flat_set.h"
@@ -23,6 +24,7 @@
 #include "extensions/common/extension.h"
 #include "extensions/common/extension_api.h"
 #include "extensions/common/extension_urls.h"
+#include "extensions/common/features/feature.h"
 #include "extensions/common/manifest_handlers/sandboxed_page_info.h"
 #include "extensions/common/mojom/context_type.mojom.h"
 #include "extensions/common/mojom/match_origin_as_fallback.mojom-shared.h"
@@ -109,6 +111,19 @@ blink::WebDocumentLoader* CurrentDocumentLoader(
   return it == map.end() ? frame->GetDocumentLoader() : it->second;
 }
 
+bool IsTestApiName(std::string_view api_name) {
+  return api_name == "test" ||
+         base::StartsWith(api_name, "test.", base::CompareCase::SENSITIVE);
+}
+
+bool IsTestApiAllowedByCommandLine(mojom::ContextType context_type) {
+  const base::CommandLine* command_line =
+      base::CommandLine::ForCurrentProcess();
+  return command_line->HasSwitch(::switches::kTestType) ||
+         (command_line->HasSwitch(switches::kExtensionTestApiOnWebPages) &&
+          context_type == mojom::ContextType::kWebPage);
+}
+
 }  // namespace
 
 ScriptContext::ScopedFrameDocumentLoader::ScopedFrameDocumentLoader(
@@ -133,7 +148,8 @@ ScriptContext::ScriptContext(const v8::Local<v8::Context>& v8_context,
                              std::optional<int> blink_isolated_world_id,
                              mojom::ContextType context_type,
                              const Extension* effective_extension,
-                             mojom::ContextType effective_context_type)
+                             mojom::ContextType effective_context_type,
+                             bool is_main_world)
     : is_valid_(true),
       v8_context_(v8::Isolate::GetCurrent(), v8_context),
       web_frame_(web_frame),
@@ -146,7 +162,8 @@ ScriptContext::ScriptContext(const v8::Local<v8::Context>& v8_context,
       context_id_(base::UnguessableToken::Create()),
       isolate_(v8::Isolate::GetCurrent()),
       safe_builtins_(this),
-      service_worker_version_id_(blink::mojom::kInvalidServiceWorkerVersionId) {
+      service_worker_version_id_(blink::mojom::kInvalidServiceWorkerVersionId),
+      is_main_world_(is_main_world) {
   VLOG(1) << "Created context:\n" << GetDebugString();
   v8_context_.AnnotateStrongRetainer("extensions::ScriptContext::v8_context_");
   if (web_frame_)
@@ -187,8 +204,29 @@ void ScriptContext::SetModuleSystem(
   module_system_->Initialize();
 }
 
+void ScriptContext::UpdateForReusedWindow(
+    const mojom::HostID& host_id,
+    mojom::ContextType context_type,
+    mojom::ContextType effective_context_type) {
+  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+  CHECK(is_valid_);
+  CHECK(is_main_world_);
+  CHECK(web_frame_);
+  // Only invoked for Controlled Frame-capable `blink::IsIsolatedContext()`
+  // frames, whose main world never hosts an extension or hosted app.
+  CHECK(!extension_);
+  CHECK(!effective_extension_);
+  CHECK(url_.is_empty() || url_.IsAboutBlank());
+
+  host_id_ = host_id;
+  context_type_ = context_type;
+  effective_context_type_ = effective_context_type;
+  content_capabilities_.clear();
+  url_ = GetAccessCheckedFrameURL(web_frame_);
+}
+
 void ScriptContext::Invalidate() {
-  DCHECK(thread_checker_.CalledOnValidThread());
+  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   CHECK(is_valid_);
   is_valid_ = false;
 
@@ -212,7 +250,7 @@ void ScriptContext::Invalidate() {
 }
 
 void ScriptContext::AddInvalidationObserver(base::OnceClosure observer) {
-  DCHECK(thread_checker_.CalledOnValidThread());
+  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   // `Invalidate()` assumes that an `observer` is not added while it's notifying
   // observers so let's be sure of that.
   DCHECK(is_valid_);
@@ -220,12 +258,12 @@ void ScriptContext::AddInvalidationObserver(base::OnceClosure observer) {
 }
 
 const std::string& ScriptContext::GetExtensionID() const {
-  DCHECK(thread_checker_.CalledOnValidThread());
+  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   return extension_.get() ? extension_->id() : base::EmptyString();
 }
 
 content::RenderFrame* ScriptContext::GetRenderFrame() const {
-  DCHECK(thread_checker_.CalledOnValidThread());
+  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   if (web_frame_)
     return content::RenderFrame::FromWebFrame(web_frame_);
   return nullptr;
@@ -242,7 +280,7 @@ void ScriptContext::SafeCallFunction(
     int argc,
     v8::Local<v8::Value> argv[],
     blink::WebScriptExecutionCallback callback) {
-  DCHECK(thread_checker_.CalledOnValidThread());
+  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   v8::HandleScope handle_scope(isolate());
   v8::Context::Scope scope(v8_context());
   v8::MicrotasksScope microtasks(isolate(), v8_context()->GetMicrotaskQueue(),
@@ -277,16 +315,13 @@ Feature::Availability ScriptContext::GetAvailability(
 Feature::Availability ScriptContext::GetAvailability(
     std::string_view api_name,
     CheckAliasStatus check_alias) {
-  DCHECK(thread_checker_.CalledOnValidThread());
+  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
 
   // Special case #1: The `test` API depends on this being run in a test, in
-  // which case the kTestType switch is appended.
-  if (base::StartsWith(api_name, "test", base::CompareCase::SENSITIVE)) {
-    bool allowed = base::CommandLine::ForCurrentProcess()->HasSwitch(
-                       ::switches::kTestType) ||
-                   (base::CommandLine::ForCurrentProcess()->HasSwitch(
-                        switches::kExtensionTestApiOnWebPages) &&
-                    context_type_ == mojom::ContextType::kWebPage);
+  // which case the kTestType switch is appended (or kExtensionTestApiOnWebPages
+  // for web_page contexts).
+  if (IsTestApiName(api_name)) {
+    bool allowed = IsTestApiAllowedByCommandLine(context_type_);
     Feature::AvailabilityResult result =
         allowed ? Feature::AvailabilityResult::kIsAvailable
                 : Feature::AvailabilityResult::kMissingCommandLineSwitch;
@@ -337,12 +372,12 @@ Feature::Availability ScriptContext::GetAvailability(
 }
 
 std::string_view ScriptContext::GetContextTypeDescription() const {
-  DCHECK(thread_checker_.CalledOnValidThread());
+  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   return GetContextTypeDescriptionString(context_type_);
 }
 
 std::string_view ScriptContext::GetEffectiveContextTypeDescription() const {
-  DCHECK(thread_checker_.CalledOnValidThread());
+  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   return GetContextTypeDescriptionString(effective_context_type_);
 }
 
@@ -359,7 +394,11 @@ bool ScriptContext::IsForServiceWorker() const {
 bool ScriptContext::IsAnyFeatureAvailableToContext(
     const Feature& api,
     CheckAliasStatus check_alias) {
-  DCHECK(thread_checker_.CalledOnValidThread());
+  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+  if (IsTestApiName(api.name()) &&
+      !IsTestApiAllowedByCommandLine(context_type_)) {
+    return false;
+  }
   if (web_frame()) {
     return ExtensionAPI::GetSharedInstance()->IsAnyFeatureAvailableToContext(
         api, extension(), context_type(),
@@ -438,7 +477,7 @@ GURL ScriptContext::GetEffectiveDocumentURLForInjection(
 // Grants a set of content capabilities to this context.
 
 bool ScriptContext::HasAPIPermission(mojom::APIPermissionID permission) const {
-  DCHECK(thread_checker_.CalledOnValidThread());
+  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   if (effective_extension_.get()) {
     return effective_extension_->permissions_data()->HasAPIPermission(
         permission);
@@ -453,7 +492,7 @@ bool ScriptContext::HasAPIPermission(mojom::APIPermissionID permission) const {
 }
 
 bool ScriptContext::HasAccessOrThrowError(const std::string& name) {
-  DCHECK(thread_checker_.CalledOnValidThread());
+  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   // Theoretically[1] we could end up with bindings being injected into
   // sandboxed frames, for example content scripts. Don't let them execute API
   // functions.
@@ -490,7 +529,7 @@ bool ScriptContext::HasAccessOrThrowError(const std::string& name) {
 }
 
 std::string ScriptContext::GetDebugString() const {
-  DCHECK(thread_checker_.CalledOnValidThread());
+  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   return base::StringPrintf(
       "  extension id:           %s\n"
       "  frame:                  %p\n"
@@ -506,7 +545,7 @@ std::string ScriptContext::GetDebugString() const {
 }
 
 std::string ScriptContext::GetStackTraceAsString() const {
-  DCHECK(thread_checker_.CalledOnValidThread());
+  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   v8::Local<v8::StackTrace> stack_trace =
       v8::StackTrace::CurrentStackTrace(isolate(), 10);
   if (stack_trace.IsEmpty() || stack_trace->GetFrameCount() == 0) {
@@ -564,7 +603,7 @@ v8::Local<v8::Value> ScriptContext::RunScript(
     v8::Local<v8::String> code,
     RunScriptExceptionHandler exception_handler,
     v8::ScriptCompiler::NoCacheReason no_cache_reason) {
-  DCHECK(thread_checker_.CalledOnValidThread());
+  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
   v8::EscapableHandleScope handle_scope(isolate());
   v8::Context::Scope context_scope(v8_context());
 

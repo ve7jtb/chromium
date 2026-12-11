@@ -37,6 +37,7 @@ import org.chromium.chrome.browser.theme.ThemeColorProvider;
 import org.chromium.chrome.browser.theme.ThemeColorProvider.TintObserver;
 import org.chromium.chrome.browser.toolbar.R;
 import org.chromium.chrome.browser.toolbar.account_menu.AccountMenuCoordinator;
+import org.chromium.chrome.browser.toolbar.account_menu.AccountMenuPopupCoordinator;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
 import org.chromium.chrome.browser.ui.signin.BottomSheetSigninAndHistorySyncConfig;
 import org.chromium.chrome.browser.ui.signin.BottomSheetSigninAndHistorySyncConfig.NoAccountSigninMode;
@@ -398,14 +399,15 @@ final class SigninButtonMediator
         if (isAccountMenuEnabled()) {
             if (mAccountMenuCoordinator == null) {
                 mAccountMenuCoordinator =
-                        new AccountMenuCoordinator(
+                        new AccountMenuPopupCoordinator(
                                 mContext,
                                 mProfile,
                                 mWindowAndroid,
                                 mSigninCoordinator,
-                                mSigninAndHistorySyncActivityLauncher);
+                                mSigninAndHistorySyncActivityLauncher,
+                                (ListMenuButton) view);
             }
-            mAccountMenuCoordinator.toggleVisibility((ListMenuButton) view);
+            mAccountMenuCoordinator.toggleVisibility();
             return;
         }
 

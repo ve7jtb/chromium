@@ -105,7 +105,8 @@ class TestAutofillDriverTemplate : public T {
   void ScrollFieldIntoView(FieldGlobalId field_id) override {}
   void LoadCustomFormControlScript(
       const std::string& script,
-      base::OnceCallback<void(bool success)> callback) override {}
+      base::OnceCallback<void(mojom::CustomFormControlOperationResult)>
+          callback) override {}
 
   base::flat_set<FieldGlobalId> ApplyFormAction(
       mojom::FormActionType action_type,
@@ -137,6 +138,7 @@ class TestAutofillDriver : public TestAutofillDriverTemplate<AutofillDriver> {
   LocalFrameToken GetFrameToken() const override;
   std::optional<LocalFrameToken> Resolve(FrameToken query) override;
   TestAutofillDriver* GetParent() override;
+  bool IsMain() const override;
   bool IsActive() const override;
   bool IsEmbedded() const override;
   TestAutofillClient& GetAutofillClient() override;

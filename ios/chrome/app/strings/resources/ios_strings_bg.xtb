@@ -77,7 +77,6 @@
 <translation id="1217294226280635614">Разделен изглед</translation>
 <translation id="1218730690561976633">Превключване на удостоверяването на потребителя за подобреното автоматично попълване</translation>
 <translation id="1219674500290482172">Не може да се установи връзка с интернет.</translation>
-<translation id="1223498995510244364">Обобщаване</translation>
 <translation id="1227113644794103810">Неактивни раздели</translation>
 <translation id="1231733316453485619">Да се включи ли синхронизирането?</translation>
 <translation id="1238794841176717085">Споделяне на тази страница</translation>
@@ -183,7 +182,6 @@
 <translation id="1513858653616922153">Изтриване на паролата</translation>
 <translation id="1517166097004694782">Скриване на „Продължаване с този раздел“</translation>
 <translation id="1520027731907768768">Получавайте сигнали за понижение на цената за продукти, които следите.</translation>
-<translation id="1521366073263497277">Към мрежата с раздели</translation>
 <translation id="1523567067736644845">Отключете, за да видите паролата</translation>
 <translation id="1524563461097350801">Не, благодаря</translation>
 <translation id="1531038290222364269">Показване на разделите</translation>
@@ -202,6 +200,7 @@
 <translation id="1558391695376153246">Раздели „инкогнито“: Затв.</translation>
 <translation id="1560153516220021659">Свит бутон във вторичната лента с инструменти</translation>
 <translation id="1562601408588733317">Управление на намирането и попълването на информация с Gemini</translation>
+<translation id="156345786953026804">Съдържанието на страницата и URL адресите, които Gemini използва по време на дадена задача, ще бъдат споделени с Google.</translation>
 <translation id="1565371473877914088">Нов раздел в режим „инкогнито“</translation>
 <translation id="1567960978791353852">Показване на режима на четене</translation>
 <translation id="1571780780926010134">Раздели в режим „инкогнито“</translation>
@@ -420,7 +419,6 @@
 <translation id="222798989929574238">Използвахте над 20 снимки за търсене</translation>
 <translation id="2230173723195178503">Уеб страницата се зареди</translation>
 <translation id="2236949375853147973">Моята активност</translation>
-<translation id="2237869114829007407">Получавайте общ преглед и ключова статистика за всяка страница или тема</translation>
 <translation id="2240256190924001613">Налице е конфигурационен профил</translation>
 <translation id="2245007488813216650">Превежда се…</translation>
 <translation id="2246445006133863463">Това ви дава възможност да разговаряте с Gemini, като използвате гласа си</translation>
@@ -441,7 +439,6 @@
 <translation id="2273327106802955778">Меню „Още“</translation>
 <translation id="2274179746480077483">Автоматично попълване на информация от различни приложения, като например Gmail и Снимки. Предоставено от Personal Intelligence.</translation>
 <translation id="2287614783861766820">{count,plural, =1{Този адрес ще бъде изтрит от това устройство.}other{Тези адреси ще бъдат изтрити от това устройство.}}</translation>
-<translation id="2295236662082735391">Натиснете продължително изображение в мрежата, за да го редактирате с Gemini</translation>
 <translation id="2297989278479054870">След като излезете от профила си, отметките, паролите и др. в профила ви в Google ще бъдат премахнати от това устройство.</translation>
 <translation id="2299218006564889602">Паролите ви се шифроват на устройството ви, преди да бъдат запазени в мениджъра на паролите в Google.</translation>
 <translation id="2306265833370324042">Показване на подробностите за <ph name="SEARCH_ENGINE_NAME" /></translation>
@@ -772,7 +769,6 @@
 <translation id="3378214228000661758">Създайте ключ за достъп за</translation>
 <translation id="3380352560400387991">Този сайт се опитва да отвори приложение. Това действие ще изключи режима „инкогнито“.</translation>
 <translation id="3391765987934722383">Не пропускайте понижение на цената</translation>
-<translation id="3392923070107623576">Бъдете организирани с помощта на групи раздели</translation>
 <translation id="3404232721752787413">Запазване в Google Снимки</translation>
 <translation id="3406506285180498376">Споделяне на страницата…</translation>
 <translation id="340669334496430859">Последна промяна</translation>
@@ -787,7 +783,6 @@
 <translation id="3441673211568148613">Запазете сърфирането си частно</translation>
 <translation id="3445288400492335833"><ph name="MINUTES" /> мин</translation>
 <translation id="344589138074534176">Научете повече за Google Обектив</translation>
-<translation id="3449029510150690417">Създайте нова група раздели, като ѝ зададете име и цвят</translation>
 <translation id="345348365500626747">Адресът е намерен</translation>
 <translation id="3453878468834191501">Текущият раздел се споделя с Gemini, когато започнете нов разговор. <ph name="BEGIN_LINK" />Научете повече за AI и поверителността<ph name="END_LINK" /></translation>
 <translation id="3459644598174926977">Активирайте „Live с Gemini“, за да задавате въпроси за дадена страница, да генерирате идеи на глас и да разговаряте с Gemini.</translation>
@@ -847,6 +842,7 @@
 <translation id="3610866916973186448">Да, искам да се изтрие</translation>
 <translation id="3616161326314492065">Правете снимки и ги споделяйте с Gemini, за да създавате и ремиксирате изображения.</translation>
 <translation id="3622175633937495219">История на търсенията (намерени: <ph name="COUNT" />)</translation>
+<translation id="3622367523017909177">Gemini се нуждае от помощта ви за тази стъпка</translation>
 <translation id="3625008969091706597">Можете да прекарате пръст по края, за да се върнете назад.</translation>
 <translation id="362709345066740529">Персонализирайте картите, емисията и др. оттук</translation>
 <translation id="3630104167004786843">Без получаване на актуализации</translation>
@@ -950,7 +946,6 @@
 <translation id="395377504920307820">Използване без профил</translation>
 <translation id="3955740319737378355">Готово</translation>
 <translation id="3955822496205734389">Имате ненадеждни пароли.</translation>
-<translation id="3957016963627617921">Правете повече неща с Gemini в Chrome</translation>
 <translation id="3957737662589242353"><ph name="NAME" />, <ph name="EMAIL" />, членство в Google.</translation>
 <translation id="3958312024468322930">Преместете с плъзгане до лентата Dock в долната част на началния екран</translation>
 <translation id="3962326069546168954">Запазване</translation>
@@ -1005,7 +1000,6 @@
 <translation id="4154753961803534698">Търсене с камерата</translation>
 <translation id="4158491215857439601">Мениджър на пароли</translation>
 <translation id="4159430626587776301">Вижте отзиви за продукти, които сте разгледали наскоро</translation>
-<translation id="4161488339191275792">Създавайте групи раздели, за да организирате отворените си раздели</translation>
 <translation id="4163699139741158298">{count,plural, =1{Отметката е запазена в(ъв) „{title}“. Тя е запазена само на това устройство.}other{{count} отметки са запазени в(ъв) „{title}“. Те са запазени само на това устройство.}}</translation>
 <translation id="4164514562270305824">Автоматично изтриване на изтеглянията</translation>
 <translation id="4165986682804962316">Настройки за сайта</translation>
@@ -1016,6 +1010,7 @@
 <translation id="417273154673973994">{count,plural, =1{1 група раздели е затворена и запазена}other{{count} групи раздели са затворени и запазени}}</translation>
 <translation id="4180726336228139707">Само на това устройство</translation>
 <translation id="4181841719683918333">Езици</translation>
+<translation id="4182186201916145900">Ако затворите този раздел, задачата ви ще бъде прекратена. За да остане активна, докато посещавате други сайтове, отворете нов раздел.</translation>
 <translation id="4183350924949589798">Искате по-високо ниво на сигурност?</translation>
 <translation id="4184063163998877398">{count,plural, =1{{count} ненадеждна парола}other{{count} ненадеждни пароли}}</translation>
 <translation id="4196758674971560031">Създадените от вас групи раздели се запазват в секцията за групи раздели и се актуализират на всичките ви устройства.</translation>
@@ -1558,7 +1553,6 @@
 <translation id="5859715514067755465">Напред</translation>
 <translation id="5860491529813859533">Включване</translation>
 <translation id="5868644772996939262">Автоматично попълване на пароли и ключове за достъп</translation>
-<translation id="5873179562631407582">Докоснете и задръжте отворен раздел</translation>
 <translation id="5887400589839399685">Картата бе запазена</translation>
 <translation id="5888889603768021126">Влезли сте със:</translation>
 <translation id="5889333064153755823">Изтриване на данните за сърфирането</translation>
@@ -1614,7 +1608,6 @@
 <translation id="6052269326659653305">Превключване на потребителския профил</translation>
 <translation id="605721222689873409">ГГ</translation>
 <translation id="6059830886158432458">Управлявайте материалите и активността си тук</translation>
-<translation id="6063802271331271857">Ремиксиране на изображение</translation>
 <translation id="6066301408025741299">Докоснете, за да анулирате.</translation>
 <translation id="6074656473835429958">Получаване на известия</translation>
 <translation id="607620096698446287">Файлът <ph name="FILENAME" /> (<ph name="FILESIZE" />) не бе качен</translation>
@@ -1630,7 +1623,6 @@
 <translation id="6099466082815574659">Това устройство iPad е настроено за дете</translation>
 <translation id="6100617279104942061">Влезли сте като <ph name="USER_EMAIL" />. Отваря настройките.</translation>
 <translation id="6100676328067737810">Данните ви ще бъдат запазени в профила ви в Google (<ph name="USER_EMAIL" />)</translation>
-<translation id="610083648014322104">Получавайте подходящи отговори въз основа на съдържанието на страницата, на която се намирате</translation>
 <translation id="6103540626693881831">Шифроване на устройството</translation>
 <translation id="611361228753138223">Сайтове, които наскоро сте посетили на това устройство</translation>
 <translation id="611705554202268369">Натиснете продължително, за да добавите към група раздели</translation>
@@ -1660,7 +1652,6 @@
 <translation id="6187302354554850004">Последно синхр.: <ph name="LAST_USED_TIME" /></translation>
 <translation id="6188737759358894319">Създадено на <ph name="DATE" /></translation>
 <translation id="6189413832092199491">Непрочетени</translation>
-<translation id="6192388920090306326">Пътуване до Токио</translation>
 <translation id="6193448654517602979">Избиране на раздели</translation>
 <translation id="6196207969502475924">Гласово търсене</translation>
 <translation id="6198252989419008588">Промяна на ПИН</translation>
@@ -1881,7 +1872,6 @@
 <translation id="6782311720357312958">Попитайте Google</translation>
 <translation id="6782531425936234573">Експортиране на данни</translation>
 <translation id="6789665473250283877">Премахване на <ph name="TOOL_NAME" /></translation>
-<translation id="6791425686608802741">Докоснете „Добавяне на раздела към нова група“</translation>
 <translation id="6794476726485507147">Изберете дата и час, когато да получите известие с напомняне да посетите отново тази страница</translation>
 <translation id="6797543908718012274">Включване на режима на четене</translation>
 <translation id="6806550742467879742">Инструменти за страницата</translation>
@@ -1949,7 +1939,6 @@
 <translation id="6979737339423435258">За цялото време</translation>
 <translation id="6980507581230208647">Розова тема</translation>
 <translation id="6983306615164277634">Можете също да докоснете и задържите адресната лента, за да промените позицията.</translation>
-<translation id="6989636517316575338">Задайте въпрос за дадена страница</translation>
 <translation id="6990519590575500580">FaceTime</translation>
 <translation id="6998236305642926573">Всички задачи</translation>
 <translation id="7004032350256606903">Организацията ви изисква да сърфирате частно.
@@ -2068,6 +2057,7 @@
 <translation id="741204030948306876">Да, ще участвам</translation>
 <translation id="7419565702166471774">Винаги да се използват сигурни връзки</translation>
 <translation id="7423098979219808738">Първо ще се извежда запитване</translation>
+<translation id="7424722281312397605">Прекратяване на тази задача</translation>
 <translation id="7425053386765766120">Добавяне на начин на плащане…</translation>
 <translation id="7425346204213733349">Промените в отметките, историята, паролите и другите ви настройки вече няма да се синхронизират с профила ви в Google. Съществуващите ви данни обаче ще продължат да се съхраняват в него.</translation>
 <translation id="742664698522525515">Да се запази ли групата?</translation>
@@ -2120,7 +2110,6 @@
 <translation id="754655535278952384">Проверихте <ph name="TIME" /></translation>
 <translation id="7554645225856321710">Затваряне на всички</translation>
 <translation id="7557508262441527045">Излязохте от профила си</translation>
-<translation id="7561196759112975576">Винаги</translation>
 <translation id="7561982940498449837">Затваряне на менюто</translation>
 <translation id="7562347727679121642">Добавяне на изображение към търсенето ви</translation>
 <translation id="7566349809380613217">Отваряне на „<ph name="GROUP_TITLE" />“, споделена група от <ph name="NUMBER_OF_TABS" />, <ph name="CREATION_TEXT" /></translation>
@@ -2207,7 +2196,6 @@
 <translation id="7812377703891978671">Имате достъп до цялата си история на сърфиране, като изберете „<ph name="HISTORY_BUTTON_ACCESSIBILITY_LABEL" />“.</translation>
 <translation id="78146569776629510">Изтегляния</translation>
 <translation id="7815852444315004084">Скриване засега</translation>
-<translation id="7825973332242257878">Групи раздели</translation>
 <translation id="7828344837949522075">Показване на предложението</translation>
 <translation id="7839994177130598711">Членовете на семейството ви вече могат да използват потребителското име и паролата ви, когато ползват Google Мениджър на пароли за вход в(ъв) <ph name="BEGIN_BOLD" /><ph name="WEBSITE" /><ph name="END_BOLD" />.</translation>
 <translation id="7841180087127694526">Търсене на копирания текст</translation>
@@ -2641,7 +2629,6 @@
 <translation id="9090979472668095374">Произнасяне на отговорите</translation>
 <translation id="9094033019050270033">Актуализиране на паролата</translation>
 <translation id="9098541895599151034">Да се изтрият ли <ph name="NUMBER_OF_ACCOUNTS" /> пароли?</translation>
-<translation id="909874878420399003">Автоматично изпращане</translation>
 <translation id="9099233023029360602">Всеки път да се извежда запитване кой профил да се използва</translation>
 <translation id="9099821309562615674">Проверете дали текстът, който превеждате, се вижда ясно и дали е в кадър.</translation>
 <translation id="9100610230175265781">Изисква се пропуск</translation>
@@ -2660,7 +2647,6 @@
 <translation id="9144230693397287797">Получаване на актуализации за зададените от вас напомняния и за раздели от други устройства</translation>
 <translation id="914781932147356857">Означаване на всички…</translation>
 <translation id="9148126808321036104">Влезте отново</translation>
-<translation id="914964947703922647">Преглед на задачата</translation>
 <translation id="9149866541089851383">Редактиране...</translation>
 <translation id="9152637745605628097">Изберете от теми, цветове или качете изображение</translation>
 <translation id="9153159728062222866">Пропускане на копирането и поставянето</translation>
@@ -2711,6 +2697,7 @@
 <translation id="973788791897303708">Тази група раздели е пълна</translation>
 <translation id="981498610235328462">Организацията ви разрешава да влизате само с определени профили. Неразрешените профили са скрити.</translation>
 <translation id="984275831282074731">Начини на плащане</translation>
+<translation id="98469283110283864">Искате ли да затворите раздела и да прекратите задачата?</translation>
 <translation id="985379595344853742">Затваряне на всички раздели в режим „инкогнито“</translation>
 <translation id="988141524645182168">Други устройства</translation>
 <translation id="994184244350700431">В Google Wallet за <ph name="USER_EMAIL" /></translation>

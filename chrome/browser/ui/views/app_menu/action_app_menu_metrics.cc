@@ -347,7 +347,6 @@ void ActionAppMenuMetrics::LogMenuActionWithId(actions::ActionId action_id) {
     case kActionShowChromeLabs:
       RecordAction(MENU_ACTION_SHOW_CHROME_LABS, "ShowChromeLabs");
       break;
-    case kActionSidePanelShowHistory:
     case kActionSidePanelShowHistoryCluster:
       RecordAction(MENU_ACTION_SHOW_HISTORY_CLUSTER_SIDE_PANEL,
                    "ShowHistoryClustersSidePanel");
@@ -611,9 +610,6 @@ void ActionAppMenuMetrics::LogMenuActionWithId(actions::ActionId action_id) {
       RecordAction(MENU_ACTION_REPORT_UNSAFE_SITE, "ReportUnsafeSite");
       break;
 
-    case kActionSharingHubScreenshot:
-      RecordAction(MENU_ACTION_SHARING_HUB_SCREENSHOT, "SharingHubScreenshot");
-      break;
     case kActionTakeScreenshot:
       RecordAction(MENU_ACTION_TAKE_SCREENSHOT, "TakeScreenshot");
       break;

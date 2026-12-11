@@ -4,10 +4,13 @@
 
 #include "components/search_engines/search_engine_choice/search_engine_choice_service.h"
 
+#include <vector>
+
 #include "base/check_deref.h"
 #include "base/run_loop.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/types/expected.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/search_engine_choice/search_engine_choice_dialog_service.h"
@@ -21,6 +24,7 @@
 #include "components/metrics_services_manager/metrics_services_manager.h"
 #include "components/regional_capabilities/regional_capabilities_switches.h"
 #include "components/regional_capabilities/regional_capabilities_utils.h"
+#include "components/search_engines/search_engine_choice/choice_completion_metadata_store.h"
 #include "components/search_engines/search_engine_choice/search_engine_choice_utils.h"
 #include "components/search_engines/search_engines_pref_names.h"
 #include "components/search_engines/search_engines_switches.h"
@@ -31,7 +35,7 @@
 namespace {
 
 using ::regional_capabilities::SearchEngineChoiceScreenConditions;
-using ::search_engines::GetChoiceCompletionMetadata;
+using ::search_engines::ChoiceCompletionMetadataStore;
 using ::search_engines::SearchEngineChoiceService;
 using ::search_engines::SearchEngineChoiceServiceFactory;
 using ChoiceStatus = ::search_engines::SearchEngineChoiceService::ChoiceStatus;
@@ -87,8 +91,7 @@ IN_PROC_BROWSER_TEST_F(SearchEngineChoiceServiceBrowserTest,
 
 enum class FeatureState {
   kDisabled,
-  kEnabledJustInTime,
-  kEnabledRetroactive,
+  kEnabled,
 };
 
 struct RunExpectations {
@@ -119,6 +122,9 @@ struct RestoreTestParam {
   RunExpectations run_2_expectations;
 };
 
+// TODO(crbug.com/505648224): Revisit these tests; on desktop, pref-consistency
+// logic already wipes choice metadata with `kMissingDefaultSearchEngine`, so
+// the restore-invalidation feature currently has no effect here.
 class SearchEngineChoiceServiceRestoreBrowserTest
     : public SearchEngineChoiceServiceBrowserTest,
       public testing::WithParamInterface<RestoreTestParam> {
@@ -132,14 +138,9 @@ class SearchEngineChoiceServiceRestoreBrowserTest
         feature_list_.InitAndDisableFeature(
             switches::kInvalidateSearchEngineChoiceOnDeviceRestoreDetection);
         break;
-      case FeatureState::kEnabledJustInTime:
+      case FeatureState::kEnabled:
         feature_list_.InitAndEnableFeature(
             switches::kInvalidateSearchEngineChoiceOnDeviceRestoreDetection);
-        break;
-      case FeatureState::kEnabledRetroactive:
-        feature_list_.InitAndEnableFeatureWithParameters(
-            switches::kInvalidateSearchEngineChoiceOnDeviceRestoreDetection,
-            {{"is_retroactive", "true"}});
         break;
     }
 
@@ -179,39 +180,18 @@ const RestoreTestParam kTestParams[] = {
              .choice_status = ChoiceStatus::kValid},
     },
     {
-        .test_name = "FeatureEnabledJustInTime",
-        .feature_state = FeatureState::kEnabledJustInTime,
-        // Run 1: Ideally the search engine choice should be shown here, but it
-        // is technically infeasible on Desktop platforms. The clone detection
-        // happens on a low-priority background task, and it completes after we
-        // are done checking the choice screen eligibility status and declined
-        // initializing the dialog service.
+        .test_name = "FeatureEnabled",
+        .feature_state = FeatureState::kEnabled,
+        // Run 1: On desktop, pref-consistency logic already wipes the choice
+        // metadata with `kMissingDefaultSearchEngine` after a clone, so
+        // re-triggering happens regardless of whether the feature is enabled.
         .run_1_expectations =
             {.has_dialog_service = true,
              .expected_delayed_static_conditions =
                  SearchEngineChoiceScreenConditions::kEligible,
              .choice_status = ChoiceStatus::kNotMade},
-        // Run 2:  Since the choice was not flagged as imported in the session
-        // where the clone was detected, for the "JustInTime" mode, we don't
-        // wipe the choice timestamp later either. this makes this mode very
-        // limited on Desktop.
-        .run_2_expectations =
-            {.has_dialog_service = false,
-             .expected_delayed_static_conditions =
-                 SearchEngineChoiceScreenConditions::kAlreadyCompleted,
-             .choice_status = ChoiceStatus::kValid},
-    },
-    {
-        .test_name = "FeatureEnabledRetroactive",
-        .feature_state = FeatureState::kEnabledRetroactive,
-        // Run 1: Same as the "JustInTime" version.
-        .run_1_expectations =
-            {.has_dialog_service = true,
-             .expected_delayed_static_conditions =
-                 SearchEngineChoiceScreenConditions::kEligible,
-             .choice_status = ChoiceStatus::kNotMade},
-        // Run 2: We are able to wipe the choice timestamp and make remake the
-        // profile eligible to get the choice dialog.
+        // Run 2: Because the choice metadata was already wiped and re-recorded
+        // in Run 1, the feature does not change behavior here either.
         .run_2_expectations =
             {.has_dialog_service = false,
              .expected_delayed_static_conditions =
@@ -250,14 +230,18 @@ IN_PROC_BROWSER_TEST_P(SearchEngineChoiceServiceRestoreBrowserTest,
       search_engines::ChoiceMadeLocation::kChoiceScreen,
       TemplateURLServiceFactory::GetForProfile(profile));
 
-  auto metadata = GetChoiceCompletionMetadata(*profile->GetPrefs());
-  ASSERT_TRUE(metadata.has_value());
+  ChoiceCompletionMetadataStore metadata_store(*profile->GetPrefs());
+  base::expected<std::vector<search_engines::ChoiceCompletionMetadata>,
+                 search_engines::ChoiceCompletionMetadata::ParseError>
+      metadata_list = metadata_store.GetAllMetadata();
+  ASSERT_TRUE(metadata_list.has_value());
+  ASSERT_EQ(metadata_list->size(), 1u);
   ASSERT_TRUE(HasChoiceTimestamp(profile));
 
   // To prevent flakiness since the `DoesChoicePredateDeviceRestore()` function
   // only has per-second granularity, adjust the timestamp back by a second.
-  metadata->timestamp -= base::Seconds(1);
-  SetChoiceCompletionMetadata(*profile->GetPrefs(), *metadata);
+  metadata_list->at(0).timestamp -= base::Seconds(1);
+  metadata_store.SetMetadata(metadata_list->at(0));
 
   ASSERT_EQ(GetStaticConditions(profile),
             GetRunExpectations().expected_delayed_static_conditions);
@@ -284,12 +268,15 @@ IN_PROC_BROWSER_TEST_P(SearchEngineChoiceServiceRestoreBrowserTest,
       SearchEngineChoiceServiceFactory::GetForProfile(profile);
   ASSERT_TRUE(search_engine_choice_service->GetClientForTesting()
                   .IsDeviceRestoreDetectedInCurrentSession());
-  auto choice_completion_metadata =
-      GetChoiceCompletionMetadata(*profile->GetPrefs());
+  base::expected<std::vector<search_engines::ChoiceCompletionMetadata>,
+                 search_engines::ChoiceCompletionMetadata::ParseError>
+      choice_completion_metadata =
+          ChoiceCompletionMetadataStore(*profile->GetPrefs()).GetAllMetadata();
 
   EXPECT_EQ(GetRunExpectations().has_dialog_service,
             !!SearchEngineChoiceDialogServiceFactory::GetForProfile(profile));
-  EXPECT_FALSE(choice_completion_metadata.has_value());
+  ASSERT_TRUE(choice_completion_metadata.has_value());
+  EXPECT_TRUE(choice_completion_metadata->empty());
   EXPECT_FALSE(HasChoiceTimestamp(profile));
 
   EXPECT_EQ(GetStaticConditions(profile),
@@ -328,16 +315,19 @@ IN_PROC_BROWSER_TEST_P(SearchEngineChoiceServiceRestoreBrowserTest,
   ASSERT_FALSE(search_engine_choice_service->GetClientForTesting()
                    .IsDeviceRestoreDetectedInCurrentSession());
 
-  auto choice_completion_metadata =
-      GetChoiceCompletionMetadata(*profile->GetPrefs());
+  base::expected<std::vector<search_engines::ChoiceCompletionMetadata>,
+                 search_engines::ChoiceCompletionMetadata::ParseError>
+      choice_completion_metadata =
+          ChoiceCompletionMetadataStore(*profile->GetPrefs()).GetAllMetadata();
 
   EXPECT_EQ(GetRunExpectations().has_dialog_service,
             !!SearchEngineChoiceDialogServiceFactory::GetForProfile(profile));
   EXPECT_TRUE(HasChoiceTimestamp(profile));
-  EXPECT_TRUE(choice_completion_metadata.has_value());
+  ASSERT_TRUE(choice_completion_metadata.has_value());
+  ASSERT_EQ(choice_completion_metadata->size(), 1u);
   EXPECT_FALSE(
       search_engine_choice_service->GetClientForTesting()
-          .DoesChoicePredateDeviceRestore(choice_completion_metadata.value()));
+          .DoesChoicePredateDeviceRestore(choice_completion_metadata->at(0)));
 
   EXPECT_EQ(GetStaticConditions(profile),
             GetRunExpectations().expected_delayed_static_conditions);

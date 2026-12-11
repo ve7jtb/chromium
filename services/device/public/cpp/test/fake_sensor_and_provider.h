@@ -5,8 +5,12 @@
 #ifndef SERVICES_DEVICE_PUBLIC_CPP_TEST_FAKE_SENSOR_AND_PROVIDER_H_
 #define SERVICES_DEVICE_PUBLIC_CPP_TEST_FAKE_SENSOR_AND_PROVIDER_H_
 
+#include <vector>
+
+#include "base/containers/flat_map.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/read_only_shared_memory_region.h"
+#include "base/memory/weak_ptr.h"
 #include "base/run_loop.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/receiver_set.h"
@@ -61,12 +65,16 @@ class FakeSensor : public mojom::Sensor {
 
   PlatformSensorConfiguration GetDefaultConfiguration();
   mojom::ReportingMode GetReportingMode();
+  void set_reporting_mode(mojom::ReportingMode reporting_mode) {
+    reporting_mode_ = reporting_mode;
+  }
   double GetMaximumSupportedFrequency();
   double GetMinimumSupportedFrequency();
   mojo::PendingReceiver<mojom::SensorClient> GetClient();
   mojo::ScopedSharedBufferHandle GetSharedBufferHandle();
   uint64_t GetBufferOffset();
   void SetReading(SensorReading reading);
+  void FlushClientForTesting() { client_.FlushForTesting(); }
 
   bool WaitForSuspend(bool suspend);
   bool WaitForBrowserSuspend(bool suspend);
@@ -76,6 +84,9 @@ class FakeSensor : public mojom::Sensor {
   void OnBrowserResume();
 
   void SetControllerDisconnectCallback(base::OnceClosure callback);
+  base::WeakPtr<FakeSensor> GetWeakPtr() {
+    return weak_ptr_factory_.GetWeakPtr();
+  }
 
  private:
   class SensorClientControllerImpl;
@@ -83,6 +94,7 @@ class FakeSensor : public mojom::Sensor {
   void SensorReadingChanged();
 
   mojom::SensorType sensor_type_;
+  mojom::ReportingMode reporting_mode_ = mojom::ReportingMode::ON_CHANGE;
   raw_ptr<SensorReadingSharedBuffer> buffer_;
   bool reading_notification_enabled_ = true;
   mojo::Remote<mojom::SensorClient> client_;
@@ -94,6 +106,7 @@ class FakeSensor : public mojom::Sensor {
   bool is_browser_suspended_ = false;
   base::OnceCallback<void()> suspend_callback_;
   std::unique_ptr<SensorClientControllerImpl> client_controller_;
+  base::WeakPtrFactory<FakeSensor> weak_ptr_factory_{this};
 };
 
 class FakeSensorProvider : public mojom::SensorProvider {
@@ -143,6 +156,9 @@ class FakeSensorProvider : public mojom::SensorProvider {
   }
   void set_accelerometer_is_available(bool accelerometer_is_available) {
     accelerometer_is_available_ = accelerometer_is_available;
+  }
+  void set_accelerometer_reporting_mode(mojom::ReportingMode reporting_mode) {
+    accelerometer_reporting_mode_ = reporting_mode;
   }
   void set_linear_acceleration_sensor_is_available(
       bool linear_acceleration_sensor_is_available) {
@@ -206,6 +222,7 @@ class FakeSensorProvider : public mojom::SensorProvider {
   bool CreateSharedBufferIfNeeded();
   SensorReadingSharedBuffer* GetSensorReadingSharedBufferForType(
       mojom::SensorType type);
+  void UpdateSensors(mojom::SensorType type, const SensorReading& reading);
 
   // The following sensor pointers are owned by the caller of
   // FakeSensorProvider::GetSensor().
@@ -231,11 +248,15 @@ class FakeSensorProvider : public mojom::SensorProvider {
   base::OnceCallback<void(mojom::SensorType)> sensor_requested_callback_;
   bool ambient_light_sensor_is_available_ = true;
   bool accelerometer_is_available_ = true;
+  mojom::ReportingMode accelerometer_reporting_mode_ =
+      mojom::ReportingMode::ON_CHANGE;
   bool linear_acceleration_sensor_is_available_ = true;
   bool gravity_sensor_is_available_ = true;
   bool gyroscope_is_available_ = true;
   bool relative_orientation_sensor_is_available_ = true;
   bool absolute_orientation_sensor_is_available_ = true;
+  base::flat_map<mojom::SensorType, std::vector<base::WeakPtr<FakeSensor>>>
+      active_sensors_;
   mojo::ReceiverSet<mojom::SensorProvider> receivers_{};
   base::MappedReadOnlyRegion mapped_region_;
 };

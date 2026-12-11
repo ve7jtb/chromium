@@ -29,11 +29,11 @@
 #include "chrome/common/chrome_paths.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/in_process_browser_test.h"
+#include "components/metrics/birth_year_offset_state.h"
 #include "components/metrics/metrics_log.h"
 #include "components/metrics/metrics_pref_names.h"
 #include "components/metrics/metrics_service.h"
 #include "components/metrics/metrics_service_accessor.h"
-#include "components/metrics/metrics_state_manager.h"
 #include "components/policy/core/common/cloud/test/policy_builder.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/test/browser_test.h"
@@ -317,7 +317,7 @@ IN_PROC_BROWSER_TEST_P(MetricsReportingStateClearDataTest,
 
 #if !BUILDFLAG(IS_CHROMEOS)
 // Verifies that toggling metrics reporting off preserves the
-// `kBirthYearOffsetUnavailableValue` sentinel in
+// `BirthYearOffsetState::kUnavailableValue` sentinel in
 // `kMetricsUserDemographicsBirthYearOffset`, and that re-enabling metrics
 // reporting in the same session mints a brand-new client ID, replaces any stale
 // open `current_log_` from an early opt-out, clears suppression, and populates
@@ -337,7 +337,10 @@ IN_PROC_BROWSER_TEST_F(MetricsReportingStateDemographicsSuppressionTest,
   // Simulate a recovered client ID state where no offset was rolled.
   local_state->SetInteger(
       metrics::prefs::kMetricsUserDemographicsBirthYearOffset,
-      metrics::MetricsStateManager::kBirthYearOffsetUnavailableValue);
+      metrics::BirthYearOffsetState::kUnavailableValue);
+  local_state->SetInteger(metrics::prefs::kMetricsLogRecordId, 42);
+  local_state->SetInteger(metrics::prefs::kMetricsLogFinalizedRecordId, 41);
+  local_state->SetInteger(metrics::prefs::kMetricsSessionID, 7);
 
   // Opt out: suppression sentinel must remain set and no offset may be rolled.
   {
@@ -353,7 +356,14 @@ IN_PROC_BROWSER_TEST_F(MetricsReportingStateDemographicsSuppressionTest,
   }
   EXPECT_EQ(local_state->GetInteger(
                 metrics::prefs::kMetricsUserDemographicsBirthYearOffset),
-            metrics::MetricsStateManager::kBirthYearOffsetUnavailableValue);
+            metrics::BirthYearOffsetState::kUnavailableValue);
+  EXPECT_TRUE(local_state->FindPreference(metrics::prefs::kMetricsLogRecordId)
+                  ->IsDefaultValue());
+  EXPECT_TRUE(
+      local_state->FindPreference(metrics::prefs::kMetricsLogFinalizedRecordId)
+          ->IsDefaultValue());
+  EXPECT_TRUE(local_state->FindPreference(metrics::prefs::kMetricsSessionID)
+                  ->IsDefaultValue());
 
   // Opt back in: a fresh, unlinked client ID is minted, any stale current_log_
   // pinned to `initial_client_id` is replaced, suppression is cleared, and a
@@ -378,10 +388,12 @@ IN_PROC_BROWSER_TEST_F(MetricsReportingStateDemographicsSuppressionTest,
   ASSERT_TRUE(current_log);
   EXPECT_EQ(current_log->uma_proto()->client_id(),
             metrics::MetricsLog::Hash(new_client_id));
+  EXPECT_EQ(current_log->uma_proto()->session_id(), 0);
+  EXPECT_EQ(local_state->GetInteger(metrics::prefs::kMetricsSessionID), 0);
   const int offset = local_state->GetInteger(
       metrics::prefs::kMetricsUserDemographicsBirthYearOffset);
-  EXPECT_GE(offset, -metrics::MetricsStateManager::kBirthYearOffsetRange);
-  EXPECT_LE(offset, metrics::MetricsStateManager::kBirthYearOffsetRange);
+  EXPECT_GE(offset, -metrics::BirthYearOffsetState::kRange);
+  EXPECT_LE(offset, metrics::BirthYearOffsetState::kRange);
 }
 #endif  // !BUILDFLAG(IS_CHROMEOS)
 

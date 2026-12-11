@@ -177,7 +177,7 @@ void SVGSVGElement::ParseAttribute(const AttributeModificationParams& params) {
         JSEventHandler::HandlerType::kOnErrorEventHandler);
   } else if (SVGZoomAndPan::ParseAttribute(name, value)) {
   } else {
-    SVGElement::ParseAttribute(params);
+    SVGViewportContainerElement::ParseAttribute(params);
   }
 }
 
@@ -381,7 +381,7 @@ bool SVGSVGElement::CheckEnclosure(const SVGElement& element,
   AffineTransform ctm =
       To<SVGGraphicsElement>(element).ComputeCTM(kAncestorScope, this);
   gfx::RectF visual_rect = layout_object->VisualRectInLocalSVGCoordinates();
-  SVGLayoutSupport::AdjustWithClipPathAndMask(
+  svg_layout_support::AdjustWithClipPathAndMask(
       *layout_object, layout_object->ObjectBoundingBox(), visual_rect);
   gfx::RectF mapped_repaint_rect = ctm.MapRect(visual_rect);
   return rect.Contains(mapped_repaint_rect);

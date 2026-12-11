@@ -89,6 +89,7 @@ source_set("impl") {
     deps += [
       "//chrome/browser:browser_process",
       "//chrome/browser/lifetime",
+      "//chrome/browser/lifetime:termination_notification",
       "//chrome/browser/page_load_metrics",
       "//chrome/browser/task_manager",
       "//chrome/browser/ui:browser_window_header",
@@ -99,9 +100,13 @@ source_set("impl") {
       "//chrome/browser/ui/tabs/organizer",
       "//chrome/browser/ui/views/frame:browser_view_header",
       "//chrome/browser/ui/webui:log_web_ui_url",
+      "//chrome/browser/ui/webui:webui_url_utils",
       "//components/performance_manager",
       "//components/site_engagement/content",
     ]
+    if (is_mac) {
+      deps += [ "//chrome/browser/renderer_host:delegate_options" ]
+    }
   }
 }
 
@@ -163,7 +168,9 @@ source_set("unit_tests") {
   deps = [
     ":impl",
     ":top_chrome",
+    "//base",
     "//base/test:test_support",
+    "//chrome/browser/ui/waap:waap_utils",
     "//chrome/common",
     "//chrome/common:chrome_features",
     "//chrome/test:test_support",
@@ -186,6 +193,7 @@ source_set("unit_tests") {
     ]
     deps += [
       ":test_support",
+      "//chrome/browser/lifetime",
       "//chrome/browser/profiles:profile",
       "//chrome/browser/ui:ui_features",
       "//chrome/common:constants",
@@ -196,5 +204,8 @@ source_set("unit_tests") {
       "//components/site_engagement/content",
       "//third_party/blink/public/common",
     ]
+    if (is_mac) {
+      deps += [ "//chrome/browser/renderer_host:delegate_options" ]
+    }
   }
 }

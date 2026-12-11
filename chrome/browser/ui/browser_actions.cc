@@ -571,8 +571,7 @@ void BrowserActions::InitializeSidePanelActions() {
           kActionSidePanelShowMerchantTrust, bwi, false)
           .Build());
 
-  if (history_clusters::IsSidePanelSupported(profile) &&
-      !base::FeatureList::IsEnabled(features::kByDateHistoryInSidePanel)) {
+  if (history_clusters::IsSidePanelSupported(profile)) {
     root_action_item_->AddChild(
         SidePanelAction(SidePanelEntryId::kHistoryClusters, IDS_HISTORY_TITLE,
                         IDS_HISTORY_CLUSTERS_SHOW_SIDE_PANEL,
@@ -582,17 +581,6 @@ void BrowserActions::InitializeSidePanelActions() {
                         kActionSidePanelShowHistoryCluster, bwi, true)
             .AddSynonyms(GetSynonymsForAction(
                 IDS_ACTION_SYNONYMS_SIDE_PANEL_SHOW_HISTORY_CLUSTER))
-            .Build());
-  }
-
-  if (base::FeatureList::IsEnabled(features::kByDateHistoryInSidePanel)) {
-    root_action_item_->AddChild(
-        SidePanelAction(SidePanelEntryId::kHistory, IDS_HISTORY_TITLE,
-                        IDS_HISTORY_SHOW_SIDE_PANEL,
-                        features::IsRoundedIconsEnabled()
-                            ? vector_icons::kHistoryIcon
-                            : vector_icons::kHistoryChromeRefreshOldIcon,
-                        kActionSidePanelShowHistory, bwi, true)
             .Build());
   }
 
@@ -4880,35 +4868,6 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
           base::BindRepeating(
               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
                  actions::ActionInvocationContext context) {
-                chrome::SharingHub(bwi);
-              },
-              bwi))
-          .SetActionId(kActionSharingHub)
-          .Build());
-
-  root_action_item_->AddChild(
-      actions::ActionItem::Builder(
-          base::BindRepeating(
-              [](BrowserWindowInterface* bwi, actions::ActionItem* item,
-                 actions::ActionInvocationContext context) {
-                chrome::ScreenshotCapture(bwi);
-              },
-              bwi))
-          .SetActionId(kActionSharingHubScreenshot)
-          .SetText(GetCleanTitleText(
-              l10n_util::GetStringUTF16(IDS_SHARING_HUB_SCREENSHOT_LABEL)))
-          .SetTooltipText(GetCleanTooltipText(
-              l10n_util::GetStringUTF16(IDS_SHARING_HUB_SCREENSHOT_LABEL)))
-          .SetImage(ui::ImageModel::FromVectorIcon(
-              features::IsRoundedIconsEnabled() ? kScreenshotRegionIcon
-                                                : kSharingHubScreenshotOldIcon))
-          .Build());
-
-  root_action_item_->AddChild(
-      actions::ActionItem::Builder(
-          base::BindRepeating(
-              [](BrowserWindowInterface* bwi, actions::ActionItem* item,
-                 actions::ActionInvocationContext context) {
                 chrome::OpenFeedbackDialog(
                     bwi, feedback::kFeedbackSourceBrowserCommand);
               },
@@ -5140,6 +5099,18 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
                   : kBrowserToolsUpdateChromeRefreshOldIcon,
               ui::kColorMenuIconOnEmphasizedBackground))
           .SetVisible(false)
+          .Build());
+
+  root_action_item_->AddChild(
+      actions::ActionItem::Builder()
+          .SetActionId(kActionUpgradeSubmenu)
+          .SetText(AppMenuModel::GetUpgradeDialogTitleText())
+          .SetImage(ui::ImageModel::FromVectorIcon(
+              features::IsRoundedIconsEnabled()
+                  ? kRocketLaunchIcon
+                  : kBrowserToolsUpdateChromeRefreshOldIcon,
+              ui::kColorMenuIconOnEmphasizedBackground))
+          .SetVisible(true)
           .Build());
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)

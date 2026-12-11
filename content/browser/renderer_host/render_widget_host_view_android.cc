@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <optional>
 #include <utility>
 
 #include "base/android/android_info.h"
@@ -26,6 +27,7 @@
 #include "base/logging.h"
 #include "base/memory/ptr_util.h"
 #include "base/memory/ref_counted.h"
+#include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_macros.h"
 #include "base/notimplemented.h"
 #include "base/rand_util.h"
@@ -943,7 +945,11 @@ void RenderWidgetHostViewAndroid::GotFocus() {
   if (destroy_pending()) {
     return;
   }
+  auto weak_this = weak_ptr_factory_.GetWeakPtr();
   host()->GotFocus();
+  if (!weak_this) {
+    return;
+  }
   OnFocusInternal();
 }
 
@@ -951,7 +957,11 @@ void RenderWidgetHostViewAndroid::LostFocus() {
   if (destroy_pending()) {
     return;
   }
+  auto weak_this = weak_ptr_factory_.GetWeakPtr();
   host()->LostFocus();
+  if (!weak_this) {
+    return;
+  }
   LostFocusInternal();
 }
 
@@ -1004,10 +1014,15 @@ void RenderWidgetHostViewAndroid::OnRenderFrameMetadataChangedBeforeActivation(
   }
 
   // ViewAndroid::content_offset() must be in dip.
+  float previous_content_offset_dip = view_.content_offset();
   float top_content_offset_dip = top_content_offset / dip_scale;
   view_.UpdateFrameInfo({scrollable_viewport_size_dip, top_content_offset_dip});
   bool controls_changed =
       UpdateControls(metadata.browser_controls_metadata, controls);
+  if (unbounded_surface_window_ &&
+      previous_content_offset_dip != top_content_offset_dip) {
+    unbounded_surface_window_->UpdateContentOffsets();
+  }
 
   // TODO(crbug.com/40219248): Remove toSkColor and make all SkColor4f.
   SetContentBackgroundColor(is_transparent
@@ -1412,6 +1427,22 @@ int RenderWidgetHostViewAndroid::GetMouseWheelMinimumGranularity() const {
 void RenderWidgetHostViewAndroid::UpdateCursor(const ui::Cursor& cursor) {
   if (IsTooltipsEnabled()) {
     GetCursorManager()->UpdateCursor(this, cursor);
+    if (base::FeatureList::IsEnabled(features::kAndroidDisplayCursor)) {
+      // `CursorManager` already applies the filtered cursor via
+      // `DisplayCursor()`, so do not overwrite it unconditionally below.
+      return;
+    }
+  }
+  view_.OnCursorChanged(cursor);
+}
+
+void RenderWidgetHostViewAndroid::UpdateBrowserCursor(
+    const ui::Cursor& cursor) {
+  if (IsTooltipsEnabled()) {
+    GetCursorManager()->UpdateBrowserCursor(this, cursor);
+    if (base::FeatureList::IsEnabled(features::kAndroidDisplayCursor)) {
+      return;
+    }
   }
   view_.OnCursorChanged(cursor);
 }
@@ -1517,6 +1548,10 @@ void RenderWidgetHostViewAndroid::SendStateOnTouchTransfer(
 
 bool RenderWidgetHostViewAndroid::IsMojoRIRDelegateConnectionSetup() {
   return (host()->mojo_rir_delegate() != nullptr);
+}
+
+bool RenderWidgetHostViewAndroid::HasActiveUnboundedSurface() const {
+  return RenderWidgetHostViewBase::HasActiveUnboundedSurface();
 }
 
 viz::FrameSinkId RenderWidgetHostViewAndroid::GetRootFrameSinkId() {
@@ -1931,6 +1966,10 @@ void RenderWidgetHostViewAndroid::ShutdownAndDisconnect() {
   disconnected_ = true;
 
   weak_ptr_factory_.InvalidateWeakPtrs();
+
+  if (cursor_manager_) {
+    cursor_manager_->ViewBeingDestroyed(this);
+  }
 
   if (GetTextInputManager()) {
     GetTextInputManager()->RemoveObserver(this);
@@ -2383,7 +2422,8 @@ void RenderWidgetHostViewAndroid::SynchronousCopyContents(
   canvas.scale(
       (float)output_width / (float)input_size_in_pixel.width(),
       (float)output_height / (float)input_size_in_pixel.height());
-  sync_compositor_->DemandDrawSw(&canvas, /*software_canvas=*/true);
+  sync_compositor_->DemandDrawSw(&canvas, /*software_canvas=*/true,
+                                 /*top_controls_visible_height=*/std::nullopt);
   std::move(callback).Run(viz::CopyOutputBitmapWithMetadata(bitmap));
 }
 
@@ -3417,6 +3457,12 @@ void RenderWidgetHostViewAndroid::OnDetachedFromWindow() {
   }
 }
 
+void RenderWidgetHostViewAndroid::OnContentOffsetXChanged() {
+  if (unbounded_surface_window_) {
+    unbounded_surface_window_->UpdateContentOffsets();
+  }
+}
+
 void RenderWidgetHostViewAndroid::OnAttachCompositor() {
   CHECK(view_.parent(), base::NotFatalUntil::M152);
   CreateOverscrollControllerIfPossible();
@@ -3973,9 +4019,11 @@ void RenderWidgetHostViewAndroid::SetWebContentsAccessibility(
   UpdateRootScrollOffsetUpdateFrequency();
 }
 
-void RenderWidgetHostViewAndroid::SetNeedsBeginFrameForFlingProgress() {
-  if (sync_compositor_)
-    sync_compositor_->RequestOneBeginFrame();
+void RenderWidgetHostViewAndroid::SetNeedsBeginFrameForFlingProgress(
+    base::WeakPtr<RenderWidgetHostImpl> fling_host) {
+  if (sync_compositor_) {
+    sync_compositor_->RequestBeginFrameForFlingProgress(std::move(fling_host));
+  }
 }
 
 const cc::slim::SurfaceLayer* RenderWidgetHostViewAndroid::GetSurfaceLayer()

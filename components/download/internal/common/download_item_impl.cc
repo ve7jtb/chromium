@@ -23,6 +23,7 @@
 
 #include "components/download/public/common/download_item_impl.h"
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -62,6 +63,7 @@
 #include "components/download/public/common/download_url_parameters.h"
 #include "components/download/public/common/download_utils.h"
 #include "net/base/network_change_notifier.h"
+#include "net/http/http_request_headers.h"
 #include "net/http/http_response_headers.h"
 #include "net/http/http_status_code.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
@@ -506,6 +508,9 @@ DownloadItemImpl::DownloadItemImpl(DownloadItemImplDelegate* delegate,
 #endif  // BUILDFLAG(IS_ANDROID)
 {
   request_info_.fetched_via_service_worker = info.fetched_via_service_worker;
+  request_info_.is_non_get_method =
+      !info.method.empty() &&
+      !base::EqualsCaseInsensitiveASCII(info.method, "GET");
   delegate_->Attach();
   Init(true /* actively downloading */, TYPE_ACTIVE_DOWNLOAD);
   allow_metered_ |= delegate_->IsActiveNetworkMetered();
@@ -719,7 +724,8 @@ void DownloadItemImpl::Resume(bool user_resume) {
     case INTERRUPTED_INTERNAL:
       UpdateResumptionInfo(paused_ || user_resume);
       paused_ = false;
-      if (auto_resume_count_ >= kMaxAutoResumeAttempts) {
+      if (auto_resume_count_ >= kMaxAutoResumeAttempts ||
+          request_info_.is_non_get_method) {
         UpdateObservers();
         return;
       }
@@ -1431,6 +1437,10 @@ void DownloadItemImpl::SimulateErrorForTesting(DownloadInterruptReason reason) {
 ResumeMode DownloadItemImpl::GetResumeMode() const {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
 
+  if (request_info_.is_non_get_method) {
+    return ResumeMode::INVALID;
+  }
+
   // We can't continue without a handle on the intermediate file.
   // We also can't continue if we don't have some verifier to make sure
   // we're getting the same file.
@@ -1490,10 +1500,18 @@ void DownloadItemImpl::UpdateValidatorsOnResumption(
   etag_ = new_create_info.etag;
   last_modified_time_ = new_create_info.last_modified;
   response_headers_ = new_create_info.response_headers;
+  if (!new_create_info.method.empty()) {
+    request_info_.is_non_get_method |=
+        !base::EqualsCaseInsensitiveASCII(new_create_info.method, "GET");
+  }
   content_disposition_ = new_create_info.content_disposition;
   // It is possible that the previous download attempt failed right before the
   // response is received. Need to reset the MIME type.
   mime_type_ = new_create_info.mime_type;
+  request_headers_ = new_create_info.request_headers;
+  if (new_create_info.isolation_info.has_value()) {
+    request_info_.isolation_info = new_create_info.isolation_info;
+  }
 
   // Don't update observers. This method is expected to be called just before a
   // DownloadFile is created and Start() is called. The observers will be
@@ -1759,8 +1777,7 @@ void DownloadItemImpl::Start(
   }
 
   if (state_ == INITIAL_INTERNAL) {
-    RecordNewDownloadStarted(net::NetworkChangeNotifier::GetConnectionType(),
-                             download_source_);
+    RecordNewDownloadStarted(download_source_);
     if (job_->IsParallelizable()) {
       RecordParallelizableDownloadCount(NEW_DOWNLOAD_COUNT,
                                         IsParallelDownloadEnabled());
@@ -2748,8 +2765,15 @@ void DownloadItemImpl::ResumeInterruptedDownload(
   }
 
   // The offset is calculated after decompression, so the range request cannot
-  // involve any compression,
-  download_params->add_request_header("Accept-Encoding", "identity");
+  // involve any compression. Avoid duplicating Accept-Encoding when resuming
+  // multiple times after UpdateValidatorsOnResumption() persists it.
+  if (!std::ranges::any_of(request_headers_, [](const auto& header) {
+        return base::EqualsCaseInsensitiveASCII(
+            header.first, net::HttpRequestHeaders::kAcceptEncoding);
+      })) {
+    download_params->add_request_header(
+        net::HttpRequestHeaders::kAcceptEncoding, "identity");
+  }
 
   // Note that resumed downloads disallow redirects. Hence the referrer URL
   // (which is the contents of the Referer header for the last download request)

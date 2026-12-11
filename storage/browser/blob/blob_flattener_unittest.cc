@@ -9,6 +9,7 @@
 #include "base/files/file_path.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
+#include "base/memory/ref_counted_memory.h"
 #include "base/run_loop.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_simple_task_runner.h"
@@ -73,7 +74,8 @@ class BlobFlattenerTest : public testing::Test {
   }
 
   scoped_refptr<BlobDataItem> CreateDataItem(std::string_view memory) {
-    return BlobDataItem::CreateBytes(base::as_byte_span(memory));
+    return BlobDataItem::CreateBytesFromImmutable(
+        base::MakeRefCounted<base::RefCountedString>(std::string(memory)));
   }
 
   scoped_refptr<BlobDataItem> CreateFileItem(size_t offset, size_t size) {
@@ -87,7 +89,7 @@ class BlobFlattenerTest : public testing::Test {
 
   std::unique_ptr<BlobDataHandle> SetupBasicBlob(const std::string& id) {
     auto builder = std::make_unique<BlobDataBuilder>(id);
-    builder->AppendData(std::string("1"));
+    builder->AppendDataForTesting(std::string("1"));
     builder->set_content_type("text/plain");
     return context_->AddFinishedBlob(std::move(builder));
   }
@@ -125,7 +127,7 @@ TEST_F(BlobFlattenerTest, NoBlobItems) {
   const std::string kBlobUUID = "kId";
 
   BlobDataBuilder builder(kBlobUUID);
-  builder.AppendData(std::string("hi"));
+  builder.AppendDataForTesting(std::string("hi"));
   builder.AppendFile(fake_file_path_, 0u, 10u, base::Time::Max());
 
   EXPECT_EQ(0u, builder.dependent_blobs().size());
@@ -185,7 +187,7 @@ TEST_F(BlobFlattenerTest, BlobWithSlices) {
   std::unique_ptr<BlobDataHandle> data_blob;
   {
     auto builder = std::make_unique<BlobDataBuilder>(kDataBlob);
-    builder->AppendData(std::string("12345"));
+    builder->AppendDataForTesting(std::string("12345"));
     builder->set_content_type("text/plain");
     data_blob = context_->AddFinishedBlob(std::move(builder));
   }
@@ -210,7 +212,7 @@ TEST_F(BlobFlattenerTest, BlobWithSlices) {
   }
 
   BlobDataBuilder builder(kBlobUUID);
-  builder.AppendData(std::string("hi"));
+  builder.AppendDataForTesting(std::string("hi"));
   builder.AppendBlob(kDataBlob, 1u, 2u, registry());
   builder.AppendFile(fake_file_path_, 3u, 5u, base::Time::Max());
   builder.AppendBlob(kDataBlob, registry());

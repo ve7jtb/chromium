@@ -27,6 +27,10 @@
 
 class PrefService;
 
+namespace base {
+class FilePath;
+}  // namespace base
+
 namespace network {
 class SharedURLLoaderFactory;
 }  // namespace network
@@ -113,10 +117,12 @@ class TestConfigurator : public Configurator {
   std::optional<bool> IsMachineExternallyManaged() const override;
   UpdaterStateProvider GetUpdaterStateProvider() const override;
   scoped_refptr<CrxCache> GetCrxCache() const override;
+  std::optional<base::FilePath> GetDownloadCacheRoot() const override;
 #if BUILDFLAG(CHROME_FOR_TESTING)
   std::vector<std::string> GetRequiredComponents() const override;
 #endif
   bool IsConnectionMetered() const override;
+  bool IsVisiblePageLoading() const override;
 
   void SetOnDemandTime(base::TimeDelta seconds);
   void SetInitialDelay(base::TimeDelta seconds);
@@ -130,16 +136,17 @@ class TestConfigurator : public Configurator {
   void SetIsMachineExternallyManaged(
       std::optional<bool> is_machine_externally_managed);
   void SetIsNetworkConnectionMetered(bool is_network_connection_metered);
+  void SetIsVisiblePageLoading(bool is_visible_page_loading);
   void SetUpdaterStateProvider(UpdaterStateProvider update_state_provider);
   void SetProdId(const std::string& prod_id);
   network::TestURLLoaderFactory* test_url_loader_factory() {
     return &test_url_loader_factory_;
   }
 
- private:
-  friend class base::RefCountedThreadSafe<TestConfigurator>;
+ protected:
   ~TestConfigurator() override;
 
+ private:
   class TestPatchService;
 
   SEQUENCE_CHECKER(sequence_checker_);
@@ -161,6 +168,7 @@ class TestConfigurator : public Configurator {
   UpdaterStateProvider updater_state_provider_;
   std::optional<bool> is_machine_externally_managed_;
   bool is_network_connection_metered_;
+  bool is_visible_page_loading_ = false;
   base::ScopedTempDir crx_cache_root_temp_dir_;
   scoped_refptr<CrxCache> crx_cache_;
   std::string prod_id_ = "fake_prodid";

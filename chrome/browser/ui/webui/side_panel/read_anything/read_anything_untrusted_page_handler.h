@@ -15,7 +15,6 @@
 #include "base/containers/flat_set.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
-#include "base/memory/safe_ref.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/time/time.h"
@@ -31,6 +30,7 @@
 #include "components/translate/core/browser/translate_client.h"
 #include "components/web_distiller/core/task_tracker.h"
 #include "content/public/browser/tts_controller.h"
+#include "content/public/browser/web_contents_observer.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "mojo/public/cpp/bindings/receiver.h"
@@ -57,8 +57,11 @@ class NavigationHandle;
 class ScopedAccessibilityMode;
 }
 
+namespace translate {
+class ContentTranslateDriver;
+}
+
 class ReadAnythingIphController;
-class ReadAnythingUntrustedPageHandler;
 
 // LINT.IfChange(EngineInstallationState)
 // Installation state of the TTS engine extension
@@ -113,46 +116,6 @@ enum class ListenToThisPagePlaybackMetricState {
 };
 
 ///////////////////////////////////////////////////////////////////////////////
-// ReadAnythingWebContentsObserver
-//
-//  This class allows the ReadAnythingUntrustedPageHandler to observe multiple
-//  web contents at once.
-//
-class ReadAnythingWebContentsObserver : public content::WebContentsObserver {
- public:
-  ReadAnythingWebContentsObserver(
-      base::SafeRef<ReadAnythingUntrustedPageHandler> page_handler,
-      content::WebContents* web_contents,
-      ui::AXMode accessibility_mode);
-  ReadAnythingWebContentsObserver(const ReadAnythingWebContentsObserver&) =
-      delete;
-  ReadAnythingWebContentsObserver& operator=(
-      const ReadAnythingWebContentsObserver&) = delete;
-  ~ReadAnythingWebContentsObserver() override;
-
-  // content::WebContentsObserver:
-  void AccessibilityEventReceived(
-      const ui::AXUpdatesAndEvents& details) override;
-  void PrimaryPageChanged(content::Page& page) override;
-  void WebContentsDestroyed() override;
-  void DidStopLoading() override;
-  void DidUpdateAudioMutingState(bool muted) override;
-  void DidFinishNavigation(
-      content::NavigationHandle* navigation_handle) override;
-  void RenderFrameDeleted(content::RenderFrameHost* render_frame_host) override;
-
-  // base::SafeRef used since the lifetime of ReadAnythingWebContentsObserver is
-  // completely contained by page_handler_. See
-  // ReadAnythingUntrustedPageHandler's destructor.
-  base::SafeRef<ReadAnythingUntrustedPageHandler> page_handler_;
-
- private:
-  // Enables the kReadAnythingAXMode accessibility mode flags for the
-  // WebContents.
-  std::unique_ptr<content::ScopedAccessibilityMode> scoped_accessibility_mode_;
-};
-
-///////////////////////////////////////////////////////////////////////////////
 // ReadAnythingUntrustedPageHandler
 //
 //  A handler of the Read Anything app
@@ -168,6 +131,7 @@ class ReadAnythingUntrustedPageHandler :
     public extensions::ExtensionRegistryObserver,
 #endif
     public ui::AXActionHandlerObserver,
+    public content::WebContentsObserver,
     public read_anything::mojom::UntrustedPageHandler,
     public ReadAnythingLifecycleObserver,
     public PinnedToolbarActionsModel::Observer {
@@ -217,13 +181,16 @@ class ReadAnythingUntrustedPageHandler :
   static constexpr base::TimeDelta kListenToThisPagePlaybackSustainedDuration =
       base::Seconds(2);
 
-  void AccessibilityEventReceived(const ui::AXUpdatesAndEvents& details);
-  void PrimaryPageChanged();
-  void DidStopLoading();
-  void DidUpdateAudioMutingState(bool muted);
-  void WebContentsDestroyed();
-  void DidFinishNavigation(content::NavigationHandle* navigation_handle);
-  void RenderFrameDeleted(content::RenderFrameHost* render_frame_host);
+  // content::WebContentsObserver:
+  void AccessibilityEventReceived(
+      const ui::AXUpdatesAndEvents& details) override;
+  void PrimaryPageChanged(content::Page& page) override;
+  void DidStopLoading() override;
+  void DidUpdateAudioMutingState(bool muted) override;
+  void DidFinishNavigation(
+      content::NavigationHandle* navigation_handle) override;
+  void RenderFrameDeleted(content::RenderFrameHost* render_frame_host) override;
+
   void OnActiveAXTreeIDChanged();
   // Sends the PDF content frame's tree if it now exists. Returns whether the
   // frame has been found.
@@ -304,11 +271,6 @@ class ReadAnythingUntrustedPageHandler :
 
   void RecordListenToThisPagePlaybackMetricForTesting(bool successful_playback);
 
-  bool IsAllowedLinkNodeForTesting(const ui::AXTreeID& tree_id,
-                                   ui::AXNodeID node_id) const {
-    return IsAllowedLinkNode(tree_id, node_id);
-  }
-
  protected:
   void OnImageDataDownloaded(const ui::AXTreeID& target_tree_id,
                              ui::AXNodeID,
@@ -324,6 +286,10 @@ class ReadAnythingUntrustedPageHandler :
 #endif  // BUILDFLAG(ENABLE_PDF)
 
  private:
+  // Observes `web_contents` and enables kReadAnythingAXMode on it. Passing
+  // null stops observing and releases the accessibility mode.
+  void ObserveWebContents(content::WebContents* web_contents);
+
 #if !BUILDFLAG(IS_CHROMEOS)
   // content::UpdateLanguageStatusDelegate:
   void OnUpdateLanguageStatus(content::BrowserContext* browser_context,
@@ -397,8 +363,6 @@ class ReadAnythingUntrustedPageHandler :
   void OnCopy() override;
   void OnLinkClicked(const ui::AXTreeID& target_tree_id,
                      ui::AXNodeID target_node_id) override;
-  void ScrollToTargetNode(const ui::AXTreeID& target_tree_id,
-                          ui::AXNodeID target_node_id) override;
   void CloseUI() override;
   void TogglePresentation() override;
   void OnSelectionChange(const ui::AXTreeID& target_tree_id,
@@ -418,6 +382,11 @@ class ReadAnythingUntrustedPageHandler :
   // Sends whether the tab is currently translated to the page.
   void SendTranslationState(bool is_translated);
 
+  // Returns the tab's ContentTranslateDriver if PDF translation is available,
+  // or null otherwise. PDF translations are tracked on the tab's driver, which
+  // is attached to the tab's contents.
+  translate::ContentTranslateDriver* GetPdfTranslateDriver();
+
   // Triggers the tab's pending PDF translation, if any. A PDF translation
   // requested while Reading Mode was closed stays pending on the tab's
   // ContentTranslateDriver until Reading Mode has distilled the PDF's content,
@@ -429,7 +398,6 @@ class ReadAnythingUntrustedPageHandler :
   // translate::kEnableTranslatePdf is enabled.
   void SendTranslationFailed();
 
-  void SetUpPdfObserver();
   void CheckIfActiveAXTreeChangedToPdf();
 
   // Called when reading_mode_hidden_ack_timer_ times out without hearing back
@@ -455,11 +423,7 @@ class ReadAnythingUntrustedPageHandler :
   // Returns false if the target tree has no action handler.
   bool PerformActionInTargetTree(const ui::AXActionData& data);
 
-  bool AreInnerContentsPdfContent(
-      std::vector<content::WebContents*> inner_contents);
   bool IsGoogleDocs(const GURL& url) const;
-
-  content::WebContents* GetWebContents() const;
 
   bool HasTransientUserActivation() const;
 
@@ -523,15 +487,12 @@ class ReadAnythingUntrustedPageHandler :
   const raw_ptr<content::WebUI> web_ui_;
   raw_ptr<tabs::TabInterface> tab_;
 
+  // Enables the kReadAnythingAXMode accessibility mode flags for the
+  // WebContents.
+  std::unique_ptr<content::ScopedAccessibilityMode> scoped_accessibility_mode_;
+
   // Shows and closes Reading Mode's IPH.
   std::unique_ptr<ReadAnythingIphController> iph_controller_;
-
-  std::unique_ptr<ReadAnythingWebContentsObserver> main_observer_;
-
-  // This observer is used when the current page is a pdf. It observes a child
-  // (iframe) of the main web contents since that is where the pdf contents is
-  // contained.
-  std::unique_ptr<ReadAnythingWebContentsObserver> pdf_observer_;
 
   // Private implementation for web_distiller::ViewRequestDelegate, not part of
   // the public API.

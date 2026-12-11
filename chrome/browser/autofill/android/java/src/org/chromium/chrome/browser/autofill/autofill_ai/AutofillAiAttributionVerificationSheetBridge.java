@@ -16,6 +16,7 @@ import org.jni_zero.NativeMethods;
 
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
+import org.chromium.components.autofill.AutofillAiVerificationDecision;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetControllerProvider;
 import org.chromium.ui.base.WindowAndroid;
@@ -44,37 +45,36 @@ public class AutofillAiAttributionVerificationSheetBridge
 
     @CalledByNative
     public void requestShowContent(
+            @JniType("std::u16string") String title,
+            @JniType("std::u16string") String subtitle,
             @JniType("std::vector<autofill::EntityAttributeUpdateDetails>")
                     List<EntityAttributeUpdateDetails> attributes) {
         if (mNativeBridge == null) {
             return;
         }
-        if (mCoordinator != null) {
-            mCoordinator.destroy();
-            mCoordinator = null;
-        }
+        destroyCoordinator();
 
         Context context = mWindowAndroid.getContext().get();
         BottomSheetController bottomSheetController =
                 BottomSheetControllerProvider.from(mWindowAndroid);
         if (context == null || bottomSheetController == null) {
-            onDismissed();
+            onDecision(AutofillAiVerificationDecision.DISMISS);
             return;
         }
 
         mCoordinator =
                 new AutofillAiAttributionVerificationSheetCoordinator(
                         context, bottomSheetController, /* delegate= */ this);
-        mCoordinator.requestShowContent(attributes);
+        mCoordinator.requestShowContent(title, subtitle, attributes);
     }
 
     @Override
-    public void onDismissed() {
-        mCoordinator = null;
+    public void onDecision(@AutofillAiVerificationDecision int decision) {
+        destroyCoordinator();
         if (mNativeBridge == null) {
             return;
         }
-        AutofillAiAttributionVerificationSheetBridgeJni.get().onDismissed(mNativeBridge);
+        AutofillAiAttributionVerificationSheetBridgeJni.get().onDecision(mNativeBridge, decision);
     }
 
     @CalledByNative
@@ -83,6 +83,10 @@ public class AutofillAiAttributionVerificationSheetBridge
             mNativeBridge.release();
             mNativeBridge = null;
         }
+        destroyCoordinator();
+    }
+
+    private void destroyCoordinator() {
         if (mCoordinator != null) {
             mCoordinator.destroy();
             mCoordinator = null;
@@ -95,6 +99,10 @@ public class AutofillAiAttributionVerificationSheetBridge
 
     @NativeMethods
     interface Natives {
-        void onDismissed(JniPtr<NativeAutofillAiAttributionVerificationSheetBridge> self);
+        void onDecision(
+                JniPtr<NativeAutofillAiAttributionVerificationSheetBridge> self,
+                @JniType("autofill::AutofillClient::AutofillAiVerificationDecision")
+                        @AutofillAiVerificationDecision
+                        int decision);
     }
 }

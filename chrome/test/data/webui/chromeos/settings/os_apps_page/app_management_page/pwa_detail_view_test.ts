@@ -12,7 +12,7 @@ import {InstallReason} from 'chrome://resources/cr_components/app_management/app
 import type {PermissionTypeIndex} from 'chrome://resources/cr_components/app_management/permission_constants.js';
 import {getPermissionValueBool} from 'chrome://resources/cr_components/app_management/util.js';
 import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
-import {flushTasks} from 'chrome://webui-test/polymer_test_util.js';
+import {flushTasks} from 'chrome://webui-test/chromeos/polymer_test_util.js';
 import {eventToPromise} from 'chrome://webui-test/test_util.js';
 
 import type {FakePageHandler} from '../../app_management/fake_page_handler.js';
@@ -262,5 +262,26 @@ suite('<app-management-pwa-detail-view>', () => {
     assertTrue(!!headerText);
     assertEquals('heading', headerText.getAttribute('role'));
     assertEquals('2', headerText.getAttribute('aria-level'));
+  });
+
+  test('Parent app title rendered as text', async () => {
+    const parentTitle = '<a href="chrome://flags">Settings</a></b><b>';
+    const parentApp = await fakeHandler.addApp('parent', {title: parentTitle});
+    const subAppId = await addSubApp('Sub1', parentApp);
+    await selectPageFor(subAppId);
+    await flushTasks();
+
+    const permissionHeading =
+        pwaDetailView.shadowRoot!.querySelector('#permissionHeading');
+    assertTrue(!!permissionHeading);
+    const explanation = permissionHeading.shadowRoot!.querySelector(
+        '#subAppPermissionExplanation');
+    assertTrue(!!explanation);
+    const links = explanation.shadowRoot!.querySelectorAll('a');
+    assertEquals(1, links.length);
+    assertEquals('#', links[0]!.getAttribute('href'));
+    const container = explanation.shadowRoot!.querySelector('#container');
+    assertTrue(!!container);
+    assertTrue(container.textContent.includes(parentTitle));
   });
 });

@@ -82,6 +82,8 @@ VIZ_COMMON_EXPORT extern const base::FeatureParam<double>
     kCalculateDeadlineDerivedIntervalSnapToleranceParam;
 VIZ_COMMON_EXPORT extern const base::FeatureParam<bool>
     kCalculateDeadlineDerivedIntervalSnapToOsProvidedParam;
+VIZ_COMMON_EXPORT BASE_DECLARE_FEATURE(
+    kAndroidSubsampleVsyncForDisplayRefreshRate);
 #endif
 VIZ_COMMON_EXPORT BASE_DECLARE_FEATURE(kUseMultipleOverlays);
 VIZ_COMMON_EXPORT extern const char kMaxOverlaysParam[];
@@ -121,7 +123,6 @@ VIZ_COMMON_EXPORT BASE_DECLARE_FEATURE(kAdpf);
 VIZ_COMMON_EXPORT extern const base::FeatureParam<std::string>
     kADPFSocManufacturerAllowlist;
 VIZ_COMMON_EXPORT BASE_DECLARE_FEATURE(kEnableADPFRendererMain);
-VIZ_COMMON_EXPORT BASE_DECLARE_FEATURE(kEnableADPFSeparateRendererMainSession);
 VIZ_COMMON_EXPORT BASE_DECLARE_FEATURE(kEnableADPFWorkloadReset);
 VIZ_COMMON_EXPORT BASE_DECLARE_FEATURE(kEnableADPFScrollNoRendererMain);
 VIZ_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
@@ -132,6 +133,8 @@ VIZ_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
     kADPFScrollNoRendererMainRestoreOnWakeUp);
 VIZ_COMMON_EXPORT BASE_DECLARE_FEATURE(kEnableADPFAsyncSetThreads);
 VIZ_COMMON_EXPORT BASE_DECLARE_FEATURE(kEnableADPFPendingRendererMain);
+VIZ_COMMON_EXPORT BASE_DECLARE_FEATURE(
+    kAdpfRelaxFrameDeadlineOnFullscreenVideo);
 VIZ_COMMON_EXPORT BASE_DECLARE_FEATURE(kSelectFutureFrameDeadline);
 VIZ_COMMON_EXPORT BASE_DECLARE_FEATURE(kAllowMultipleSwapsPerVsync);
 
@@ -152,6 +155,10 @@ VIZ_COMMON_EXPORT extern const base::FeatureParam<base::TimeDelta>
     kAndroidCustomFrameDeadlineMaxNonInteractiveIdleDuration;
 VIZ_COMMON_EXPORT extern const base::FeatureParam<base::TimeDelta>
     kAndroidCustomFrameDeadlineMaxInteractionIdleDuration;
+VIZ_COMMON_EXPORT extern const base::FeatureParam<bool>
+    kAndroidCustomFrameDeadlineEnableNavigationLowLatency;
+VIZ_COMMON_EXPORT extern const base::FeatureParam<base::TimeDelta>
+    kAndroidCustomFrameDeadlineNavigationPostLoadSettleDelay;
 #endif
 VIZ_COMMON_EXPORT BASE_DECLARE_FEATURE(kUseDisplaySDRMaxLuminanceNits);
 #if BUILDFLAG(IS_OZONE)
@@ -190,11 +197,6 @@ VIZ_COMMON_EXPORT extern const char kPredictorLsq[];
 VIZ_COMMON_EXPORT BASE_DECLARE_FEATURE(kAckOnSurfaceActivationWhenInteractive);
 
 VIZ_COMMON_EXPORT BASE_DECLARE_FEATURE(kShutdownForFailedChannelCreation);
-VIZ_COMMON_EXPORT BASE_DECLARE_FEATURE(kBatchResourceRelease);
-VIZ_COMMON_EXPORT BASE_DECLARE_FEATURE(kNoLateBeginFrames);
-VIZ_COMMON_EXPORT BASE_DECLARE_FEATURE(kNoCompositorFrameAcks);
-VIZ_COMMON_EXPORT extern const base::FeatureParam<int>
-    kNumberPendingFramesUntilThrottle;
 // Kill switch. When enabled, a client isn't throttled for undrawn frames while
 // an embedder's active frame references a surface of that client that its
 // latest active surface doesn't cover.
@@ -212,6 +214,10 @@ VIZ_COMMON_EXPORT BASE_DECLARE_FEATURE(kSoftwareReadbackIntoBlitDestination);
 
 VIZ_COMMON_EXPORT BASE_DECLARE_FEATURE(
     kUseSrcOverForFirstQuadInTransparentPass);
+
+VIZ_COMMON_EXPORT BASE_DECLARE_FEATURE(kSnapThrottledBeginFrameInterval);
+
+VIZ_COMMON_EXPORT BASE_DECLARE_FEATURE(kExplicitThrottleOverridesSimpleCadence);
 
 VIZ_COMMON_EXPORT int DrawQuadSplitLimit();
 VIZ_COMMON_EXPORT bool IsRenderPassDrawQuadCullingOptimizationEnabled();

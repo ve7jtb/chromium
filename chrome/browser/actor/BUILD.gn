@@ -38,6 +38,7 @@ source_set("actor") {
     "actor_task_metadata.h",
     "actor_task_options.h",
     "actor_util.h",
+    "actuation_flow_logger.h",
     "composite_tool_dispatcher.h",
     "enterprise_policy_checker.h",
     "execution_engine.h",
@@ -95,6 +96,8 @@ source_set("actor") {
     "transport/actuation_yield_coordinator.h",
     "transport/browser_actuator_actor_flow_delegate.h",
     "transport/chrome_actuation_transport_handler_factory.h",
+    "transport/credential_selection_payload.h",
+    "transport/credential_selection_yield_handler.h",
     "transport/tab_context_item_uploader.h",
   ]
   public_deps = [
@@ -116,7 +119,10 @@ source_set("actor") {
     "//components/actor/core:journal",
     "//components/actor/core:task_id",
     "//components/actor/transport",
+    "//components/actor/transport/proto:credential_selection_picker_proto",
     "//components/autofill/core/browser/integrators/actor:actor_form_filling_types",
+    "//components/browser_actuator/public/proto:browser_actuator_flow_proto",
+    "//components/browser_actuator/public/proto:logging_service_proto",
     "//components/critical_actions/core/browser",
     "//components/download/content/public",
     "//components/optimization_guide/content/browser",
@@ -133,7 +139,9 @@ source_set("actor") {
     "//content/public/browser",
     "//third_party/blink/public/mojom:mojom_platform_headers",
     "//ui/base/unowned_user_data",
+    "//ui/gfx",
     "//ui/gfx/geometry",
+    "//url",
   ]
 
   if (!skip_android_unmigrated_actor_files) {
@@ -175,6 +183,7 @@ source_set("impl") {
     "actor_task_metadata.cc",
     "actor_task_options.cc",
     "actor_util.cc",
+    "actuation_flow_logger.cc",
     "aggregated_journal_render_frame_binder.cc",
     "aggregated_journal_render_frame_binder.h",
     "composite_tool_dispatcher.cc",
@@ -316,6 +325,8 @@ source_set("impl") {
     "transport/actor_keyed_service_adapter.cc",
     "transport/actuation_yield_coordinator.cc",
     "transport/browser_actuator_actor_flow_delegate.cc",
+    "transport/credential_selection_payload.cc",
+    "transport/credential_selection_yield_handler.cc",
     "transport/tab_context_item_uploader.cc",
   ]
   deps = [
@@ -385,6 +396,7 @@ source_set("impl") {
     "//components/password_manager/core/browser/actor_login:actor_login_service_impl",
     "//components/password_manager/core/browser/features:password_features",
     "//components/performance_manager",
+    "//components/prefs",
     "//components/safe_browsing:buildflags",
     "//components/safe_browsing/core/common:safe_browsing_prefs",
     "//components/search_engines",
@@ -400,6 +412,7 @@ source_set("impl") {
     "//components/translate/content/browser",
     "//components/translate/core/browser",
     "//components/translate/core/common",
+    "//components/url_matcher",
     "//components/variations/service",
     "//content/public/browser",
     "//net",
@@ -423,6 +436,7 @@ source_set("impl") {
   if (is_android) {
     deps += [
       "//chrome/browser/actor/android",
+      "//chrome/browser/actor/android:jni_headers",
       "//chrome/browser/android:tabs_public",
       "//chrome/browser/ui/android/tab_model",
     ]
@@ -447,6 +461,8 @@ source_set("impl") {
       "//chrome/browser/ui:browser_commands",
       "//chrome/browser/ui:browser_live_tab_context",
       "//chrome/browser/ui:browser_window_header",
+      "//chrome/browser/ui/side_panel",
+      "//chrome/browser/ui/views/side_panel",
       "//chrome/browser/ui/waap:window_creation",
     ]
   }
@@ -594,6 +610,10 @@ source_set("unit_tests") {
     "actor_task_metadata_unittest.cc",
     "actor_task_unittest.cc",
     "actor_test_util_unittest.cc",
+    "actor_util_unittest.cc",
+    "actuation_flow_logger_unittest.cc",
+    "actuation_flow_test_util.cc",
+    "actuation_flow_test_util.h",
     "composite_tool_dispatcher_unittest.cc",
     "execution_engine_unittest.cc",
     "headless_web_contents_manager_unittest.cc",
@@ -631,6 +651,8 @@ source_set("unit_tests") {
     "transport/actuation_task_ui_model_unittest.cc",
     "transport/actuation_yield_coordinator_unittest.cc",
     "transport/chrome_actuation_transport_handler_factory_unittest.cc",
+    "transport/credential_selection_payload_unittest.cc",
+    "transport/credential_selection_yield_handler_unittest.cc",
     "transport/tab_context_item_uploader_unittest.cc",
   ]
   deps = [
@@ -650,6 +672,7 @@ source_set("unit_tests") {
     "//chrome/browser/bookmarks",
     "//chrome/browser/critical_actions",
     "//chrome/browser/glic",
+    "//chrome/browser/glic/actor",
     "//chrome/browser/history",
     "//chrome/browser/optimization_guide",
     "//chrome/browser/optimization_guide:test_support",
@@ -678,6 +701,7 @@ source_set("unit_tests") {
     "//components/password_manager/content/browser",
     "//components/password_manager/core/browser:test_support",
     "//components/policy/core/common:test_support",
+    "//components/prefs",
     "//components/sessions:test_support",
     "//components/signin/public/base",
     "//components/signin/public/identity_manager:test_support",
@@ -700,7 +724,7 @@ source_set("unit_tests") {
     "//url",
   ]
   if (is_android) {
-    deps += [ "//chrome/browser/actor/android:unit_tests" ]
+    deps += [ "//chrome/browser/offscreen_rendering/android:unit_tests" ]
   } else {
     deps += [
       "//chrome/browser/ui/browser_window",
@@ -714,6 +738,9 @@ source_set("unit_tests") {
   if (enable_actor_task_ui_fake_scenario) {
     deps +=
         [ "//chrome/browser/actor/task_ui/test:fake_scripted_task_ui_model" ]
+  }
+  if (!skip_android_unmigrated_actor_files) {
+    sources += [ "tools/load_and_extract_content_tool_unittest.cc" ]
   }
   data = [ "//tools/metrics/histograms/metadata/actor/histograms.xml" ]
 }
@@ -746,6 +773,8 @@ source_set("tools_test_support") {
   if (is_android) {
     deps += [
       "//chrome/browser/actor/android",
+      "//chrome/browser/actor/android:jni_headers",
+      "//chrome/browser/android:tabs_public",
       "//chrome/test:test_support_ui_android",
       "//chrome/test/base:android_ui_test_utils",
     ]
@@ -778,6 +807,7 @@ source_set("browser_tests") {
     "tools/tab_management_tool_browsertest.cc",
     "tools/undo_close_tab_tool_browsertest.cc",
     "tools/window_management_tool_browsertest.cc",
+    "transport/browser_actuator_actor_flow_delegate_browsertest.cc",
   ]
 
   if (is_win || is_mac || is_linux || is_chromeos) {
@@ -852,7 +882,7 @@ source_set("browser_tests") {
   if (is_android) {
     deps += [
       "//chrome/browser/actor/android",
-      "//chrome/browser/actor/android:browser_tests",
+      "//chrome/browser/offscreen_rendering/android:browser_tests",
       "//chrome/test:test_support_ui_android",
     ]
   } else {
@@ -915,14 +945,17 @@ source_set("browser_tests") {
       "//chrome/browser/page_content_annotations:extraction_service",
       "//chrome/browser/password_manager",
       "//chrome/browser/password_manager:test_support",
+      "//chrome/browser/password_manager/factories",
       "//chrome/browser/translate:test_support",
       "//chrome/browser/ui/views:file_system_access_test_support",
       "//components/autofill/core/browser:test_support",
       "//components/autofill/core/browser/actor:test_support",
       "//components/keyed_service/core",
       "//components/page_content_annotations/content",
+      "//components/password_manager/content/browser",
       "//components/password_manager/core/browser",
       "//components/password_manager/core/browser:password_switches",
+      "//components/password_manager/core/browser:test_support",
       "//components/translate/core/browser",
       "//components/translate/core/common",
     ]
@@ -930,8 +963,11 @@ source_set("browser_tests") {
   if (!is_android) {
     deps += [
       "//chrome/browser/ui:browser_window_header",
+      "//chrome/browser/ui/side_panel",
+      "//chrome/browser/ui/tabs:tabs_public",
       "//chrome/browser/ui/views/frame:browser_view_header",
       "//chrome/browser/ui/views/page_action:page_action_test_support",
+      "//chrome/browser/ui/views/side_panel",
     ]
   }
 }

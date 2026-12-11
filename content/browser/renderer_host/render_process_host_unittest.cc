@@ -392,8 +392,9 @@ TEST_F(RenderProcessHostUnitTest, ReuseCommittedSite) {
       TestRenderFrameHost::CreateStubAssociatedInterfaceProviderReceiver(),
       blink::mojom::TreeScopeType::kDocument, std::string(), unique_name, false,
       blink::LocalFrameToken(), base::UnguessableToken::Create(),
-      blink::DocumentToken(), blink::InitiatorStateToken(),
-      blink::FramePolicy(), blink::mojom::FrameOwnerProperties(),
+      blink::DocumentToken(), base::UnguessableToken::Create(),
+      blink::InitiatorStateToken(), blink::FramePolicy(),
+      blink::mojom::FrameOwnerProperties(),
       blink::FrameOwnerElementType::kIframe, ukm::kInvalidSourceId);
   TestRenderFrameHost* subframe =
       static_cast<TestRenderFrameHost*>(contents()
@@ -1302,14 +1303,23 @@ TEST_F(RenderProcessHostUnitTest, HasWarmLockedProcessAvoidPrewarmContention) {
     EXPECT_FALSE(RenderProcessHostImpl::HasWarmLockedProcess(
         browser_context(), isolation_context, site_info,
         ProcessReusePolicy::kReusePrerenderingProcessForMainFrame));
+    EXPECT_FALSE(RenderProcessHostImpl::IsReusableWarmLockedProcess(
+        &prerender_host, isolation_context, site_info,
+        ProcessReusePolicy::kReusePrerenderingProcessForMainFrame));
 
     prerender_host.set_has_loading_frames(false);
     EXPECT_TRUE(RenderProcessHostImpl::HasWarmLockedProcess(
         browser_context(), isolation_context, site_info,
         ProcessReusePolicy::kReusePrerenderingProcessForMainFrame));
+    EXPECT_TRUE(RenderProcessHostImpl::IsReusableWarmLockedProcess(
+        &prerender_host, isolation_context, site_info,
+        ProcessReusePolicy::kReusePrerenderingProcessForMainFrame));
   }
   RenderProcessHostImpl::RemoveFrameWithSite(browser_context(), &prerender_host,
                                              site_info);
+  EXPECT_FALSE(RenderProcessHostImpl::IsReusableWarmLockedProcess(
+      &prerender_host, isolation_context, site_info,
+      ProcessReusePolicy::kReusePrerenderingProcessForMainFrame));
   prerender_host.UnregisterRenderFrameHost(kDummyFrameRoutingId,
                                            /*is_outermost_main_frame=*/true);
 }

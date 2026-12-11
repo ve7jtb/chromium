@@ -24,6 +24,7 @@
 #include "base/location.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
+#include "base/rand_util.h"
 #include "base/run_loop.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_view_util.h"
@@ -3657,7 +3658,21 @@ TEST_F(SSLClientSocketTest, SHA1) {
   EXPECT_THAT(rv, IsError(ERR_SSL_VERSION_OR_CIPHER_MISMATCH));
 }
 
+TEST_F(SSLClientSocketFalseStartTest, FalseStartDisabledByDefault) {
+  // Even with ALPN, ECDHE, and an AEAD, TLS 1.2 False Start is disabled by
+  // default.
+  SSLServerConfig server_config;
+  server_config.version_max = SSL_PROTOCOL_VERSION_TLS1_2;
+  server_config.cipher_suite_for_testing = kModernTLS12Cipher;
+  server_config.alpn_protos = {NextProto::kProtoHTTP11};
+  SSLConfig client_config;
+  client_config.alpn_protos.push_back(NextProto::kProtoHTTP11);
+  ASSERT_NO_FATAL_FAILURE(TestFalseStart(server_config, client_config, false));
+}
+
 TEST_F(SSLClientSocketFalseStartTest, FalseStartEnabled) {
+  AddScopedFeatureList().InitAndDisableFeature(
+      features::kSuppressTLS12FalseStart);
   // False Start requires ALPN, ECDHE, and an AEAD.
   SSLServerConfig server_config;
   server_config.version_max = SSL_PROTOCOL_VERSION_TLS1_2;
@@ -3670,6 +3685,8 @@ TEST_F(SSLClientSocketFalseStartTest, FalseStartEnabled) {
 
 // Test that False Start is disabled without ALPN.
 TEST_F(SSLClientSocketFalseStartTest, NoAlpn) {
+  AddScopedFeatureList().InitAndDisableFeature(
+      features::kSuppressTLS12FalseStart);
   SSLServerConfig server_config;
   server_config.version_max = SSL_PROTOCOL_VERSION_TLS1_2;
   server_config.cipher_suite_for_testing = kModernTLS12Cipher;
@@ -3680,6 +3697,8 @@ TEST_F(SSLClientSocketFalseStartTest, NoAlpn) {
 
 // Test that False Start is disabled with plain RSA ciphers.
 TEST_F(SSLClientSocketFalseStartTest, RSA) {
+  AddScopedFeatureList().InitAndDisableFeature(
+      features::kSuppressTLS12FalseStart);
   SSLServerConfig server_config;
   server_config.version_max = SSL_PROTOCOL_VERSION_TLS1_2;
   server_config.cipher_suite_for_testing = kRSACipher;
@@ -3691,6 +3710,8 @@ TEST_F(SSLClientSocketFalseStartTest, RSA) {
 
 // Test that False Start is disabled without an AEAD.
 TEST_F(SSLClientSocketFalseStartTest, NoAEAD) {
+  AddScopedFeatureList().InitAndDisableFeature(
+      features::kSuppressTLS12FalseStart);
   SSLServerConfig server_config;
   server_config.version_max = SSL_PROTOCOL_VERSION_TLS1_2;
   server_config.cipher_suite_for_testing = kCBCCipher;
@@ -3702,6 +3723,8 @@ TEST_F(SSLClientSocketFalseStartTest, NoAEAD) {
 
 // Test that sessions are resumable after receiving the server Finished message.
 TEST_F(SSLClientSocketFalseStartTest, SessionResumption) {
+  AddScopedFeatureList().InitAndDisableFeature(
+      features::kSuppressTLS12FalseStart);
   // Start a server.
   SSLServerConfig server_config;
   server_config.version_max = SSL_PROTOCOL_VERSION_TLS1_2;
@@ -3729,6 +3752,8 @@ TEST_F(SSLClientSocketFalseStartTest, SessionResumption) {
 // deadlock if NewSessionTicket is sufficiently large that neither it nor the
 // client's HTTP/1.1 POST fit in transport windows.
 TEST_F(SSLClientSocketFalseStartTest, CompleteHandshakeWithoutRequest) {
+  AddScopedFeatureList().InitAndDisableFeature(
+      features::kSuppressTLS12FalseStart);
   // Start a server.
   SSLServerConfig server_config;
   server_config.version_max = SSL_PROTOCOL_VERSION_TLS1_2;
@@ -3775,6 +3800,8 @@ TEST_F(SSLClientSocketFalseStartTest, CompleteHandshakeWithoutRequest) {
 // Test that False Started sessions are not resumable before receiving the
 // server Finished message.
 TEST_F(SSLClientSocketFalseStartTest, NoSessionResumptionBeforeFinished) {
+  AddScopedFeatureList().InitAndDisableFeature(
+      features::kSuppressTLS12FalseStart);
   // Start a server.
   SSLServerConfig server_config;
   server_config.version_max = SSL_PROTOCOL_VERSION_TLS1_2;
@@ -3828,6 +3855,8 @@ TEST_F(SSLClientSocketFalseStartTest, NoSessionResumptionBeforeFinished) {
 // Test that False Started sessions are not resumable if the server Finished
 // message was bad.
 TEST_F(SSLClientSocketFalseStartTest, NoSessionResumptionBadFinished) {
+  AddScopedFeatureList().InitAndDisableFeature(
+      features::kSuppressTLS12FalseStart);
   // Start a server.
   SSLServerConfig server_config;
   server_config.version_max = SSL_PROTOCOL_VERSION_TLS1_2;
@@ -6526,30 +6555,46 @@ TEST_F(SSLClientSocketTest, ECHModeOpportunisticUnusableConfig) {
 struct SSLHandshakeDetailsParams {
   bool alpn;
   bool early_data;
+  bool suppress_false_start;
   uint16_t version;
   SSLHandshakeDetails expected_initial;
   SSLHandshakeDetails expected_resume;
 };
 
 const SSLHandshakeDetailsParams kSSLHandshakeDetailsParams[] = {
-    // TLS 1.2 does False Start if ALPN is enabled.
+    // TLS 1.2 does False Start if ALPN is enabled and False Start is not
+    // suppressed.
     {false /* no ALPN */, false /* no early data */,
-     SSL_PROTOCOL_VERSION_TLS1_2, SSLHandshakeDetails::kTLS12Full,
+     true /* suppress False Start */, SSL_PROTOCOL_VERSION_TLS1_2,
+     SSLHandshakeDetails::kTLS12Full, SSLHandshakeDetails::kTLS12Resume},
+    {true /* ALPN */, false /* no early data */,
+     true /* suppress False Start */, SSL_PROTOCOL_VERSION_TLS1_2,
+     SSLHandshakeDetails::kTLS12Full, SSLHandshakeDetails::kTLS12Resume},
+    {false /* no ALPN */, false /* no early data */,
+     false /* allow False Start */, SSL_PROTOCOL_VERSION_TLS1_2,
+     SSLHandshakeDetails::kTLS12Full, SSLHandshakeDetails::kTLS12Resume},
+    {true /* ALPN */, false /* no early data */, false /* allow False Start */,
+     SSL_PROTOCOL_VERSION_TLS1_2, SSLHandshakeDetails::kTLS12FalseStart,
      SSLHandshakeDetails::kTLS12Resume},
-    {true /* ALPN */, false /* no early data */, SSL_PROTOCOL_VERSION_TLS1_2,
-     SSLHandshakeDetails::kTLS12FalseStart, SSLHandshakeDetails::kTLS12Resume},
 
     // TLS 1.3 supports full handshakes, resumption, and 0-RTT.
     {false /* no ALPN */, false /* no early data */,
-     SSL_PROTOCOL_VERSION_TLS1_3, SSLHandshakeDetails::kTLS13Full,
-     SSLHandshakeDetails::kTLS13Resume},
-    {false /* no ALPN */, true /* early data */, SSL_PROTOCOL_VERSION_TLS1_3,
+     true /* suppress False Start */, SSL_PROTOCOL_VERSION_TLS1_3,
+     SSLHandshakeDetails::kTLS13Full, SSLHandshakeDetails::kTLS13Resume},
+    {false /* no ALPN */, true /* early data */,
+     true /* suppress False Start */, SSL_PROTOCOL_VERSION_TLS1_3,
      SSLHandshakeDetails::kTLS13Full, SSLHandshakeDetails::kTLS13Early},
 };
 
 class SSLHandshakeDetailsTest
     : public SSLClientSocketTest,
-      public ::testing::WithParamInterface<SSLHandshakeDetailsParams> {};
+      public ::testing::WithParamInterface<SSLHandshakeDetailsParams> {
+ protected:
+  SSLHandshakeDetailsTest() {
+    AddScopedFeatureList().InitWithFeatureState(
+        features::kSuppressTLS12FalseStart, GetParam().suppress_false_start);
+  }
+};
 
 INSTANTIATE_TEST_SUITE_P(All,
                          SSLHandshakeDetailsTest,
@@ -6625,6 +6670,19 @@ TEST_P(SSLHandshakeDetailsTest, Metrics) {
     histograms.ExpectUniqueSample("Net.SSLHandshakeDetails",
                                   GetParam().expected_resume, 1);
   }
+}
+
+TEST_F(SSLClientSocketTest, ConnectDurationMetric) {
+  ASSERT_TRUE(
+      StartEmbeddedTestServer(EmbeddedTestServer::CERT_OK, SSLServerConfig()));
+  base::MetricsSubSampler::ScopedAlwaysSampleForTesting always_sample;
+  base::HistogramTester histograms;
+  int rv;
+  ASSERT_TRUE(CreateAndConnectSSLClientSocket(SSLConfig(), &rv));
+  EXPECT_THAT(rv, IsOk());
+  histograms.ExpectTotalCount(
+      "Net.SSLClientSocketImpl.Connect.FirstStepDuration",
+      base::TimeTicks::IsHighResolution() ? 1 : 0);
 }
 
 TEST_F(SSLClientSocketZeroRTTTest, EarlyDataReasonNewSession) {

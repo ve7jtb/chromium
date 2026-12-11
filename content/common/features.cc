@@ -82,6 +82,12 @@ BASE_FEATURE_PARAM(base::TimeDelta,
                    "AsyncBeforeUnloadTimeout",
                    base::Milliseconds(500));
 
+// Establishes the GPU channel asynchronously when creating the
+// RasterContextProvider (or software SharedImageInterface) for video frame
+// compositing instead of blocking the renderer main thread synchronously.
+BASE_FEATURE(kAsyncVideoFrameCompositorContextProvider,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 // Uses drag session IDs to prevent stale Aura drag callbacks and cleanup from
 // modifying a newer drag.
 BASE_FEATURE(kAuraDragDropSessionId,
@@ -174,9 +180,18 @@ BASE_FEATURE(kCacheStorageOpaqueResponseCredentialedForCorp,
 // This should avoid a possible stall due to frames not being presented.
 BASE_FEATURE(kCDPScreenshotNewSurface, base::FEATURE_DISABLED_BY_DEFAULT);
 
+// Killswitch for limiting the size of renderer-supplied drag images and keeping
+// the pointer within them. See https://crbug.com/582885948.
+BASE_FEATURE(kClampDragImage, base::FEATURE_ENABLED_BY_DEFAULT);
+
 // Killswitch for clamping the size of renderer-supplied popup bounds to a
 // fixed maximum. See https://crbug.com/544041106.
 BASE_FEATURE(kClampPopupBounds, base::FEATURE_ENABLED_BY_DEFAULT);
+
+#if BUILDFLAG(IS_ANDROID)
+// Enables Clank startup optimizations in content/.
+BASE_FEATURE(kClankStartupOptimizations, base::FEATURE_DISABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_ANDROID)
 
 // Killswitch for treating a visually non-empty CompositorFrame in an initial
 // empty document as an access to that document, which stops the omnibox from
@@ -239,11 +254,6 @@ BASE_FEATURE(kDocumentIsolationPolicyWithoutSiteIsolation,
 // Enable document policy negotiation mechanism.
 BASE_FEATURE(kDocumentPolicyNegotiation, base::FEATURE_DISABLED_BY_DEFAULT);
 
-// When enabled `EditContext::updateSelection` calls from async selectionchange
-// handlers sync the selection to the browser.
-// See https://crbug.com/516839844
-BASE_FEATURE(kEditContextSelectionSync, base::FEATURE_ENABLED_BY_DEFAULT);
-
 // When enabled, the renderer is killed if a renderer process provides
 // an Origin header on a navigation request.
 BASE_FEATURE(kKillOnUnexpectedOriginHeader, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -290,6 +300,13 @@ BASE_FEATURE(kEnforceSameDocumentOriginInvariants,
 BASE_FEATURE(kEnforceWorkerScriptSameOriginCheck,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
+// When enabled, primary main-frame navigations pause the browser UI thread's
+// PartitionAlloc SchedulerLoopQuarantine for the lifetime of the
+// NavigationHandle. Enabled by default to preserve existing behavior; gated for
+// Finch removal evaluation (https://crbug.com/584611989).
+BASE_FEATURE(kExcludeNavigationsFromSchedulerLoopQuarantine,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 // Content counterpart of ExperimentalContentSecurityPolicyFeatures in
 // third_party/blink/renderer/platform/runtime_enabled_features.json5. Enables
 // experimental Content Security Policy features ('navigate-to').
@@ -324,33 +341,11 @@ BASE_FEATURE(kFilterInstalledAppsWinMatching, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kFocusRenderWidgetHostViewAndroidOnMouseDown,
              base::FEATURE_ENABLED_BY_DEFAULT);
 #endif
-// This feature controls whether the renderer should use FontDataManager to
-// fetch fonts from the Browser's FontDataService. It is currently scoped to
-// Linux and ChromeOS. See
-// crbug.com/335680565.
-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
-const base::FeatureParam<FontDataServiceTypefaceType>::Option
-    font_data_service_typeface[] = {
-        {FontDataServiceTypefaceType::kFreetype, "Freetype"},
-        {FontDataServiceTypefaceType::kFontations, "Fontations"}};
-#if BUILDFLAG(IS_LINUX)
-BASE_FEATURE(kFontDataServiceLinux, base::FEATURE_ENABLED_BY_DEFAULT);
-BASE_FEATURE_ENUM_PARAM(FontDataServiceTypefaceType,
-                        kFontDataServiceTypefaceType,
-                        &kFontDataServiceLinux,
-                        "typeface",
-                        FontDataServiceTypefaceType::kFontations,
-                        &font_data_service_typeface);
-#else
-BASE_FEATURE(kFontDataServiceChromeOS, base::FEATURE_ENABLED_BY_DEFAULT);
-BASE_FEATURE_ENUM_PARAM(FontDataServiceTypefaceType,
-                        kFontDataServiceTypefaceType,
-                        &kFontDataServiceChromeOS,
-                        "typeface",
-                        FontDataServiceTypefaceType::kFontations,
-                        &font_data_service_typeface);
-#endif  // BUILDFLAG(IS_LINUX)
-#endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+
+// Caches resolved SkTypeface instances in FontDataManager by browser typeface
+// ID so repeated lookups resolving to the same font reuse the same SkTypeface.
+BASE_FEATURE(kFontDataManagerCacheResolvedTypefaces,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Enables speculative font family prewarming through FontDataManager.
 BASE_FEATURE(kFontDataManagerPrewarming, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -359,35 +354,19 @@ BASE_FEATURE(kFontDataManagerPrewarming, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kFontDataServiceForCSSLocalFonts,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
 bool IsFontDataServiceEnabled() {
-#if BUILDFLAG(IS_WIN)
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
   return true;
-#elif BUILDFLAG(IS_LINUX)
-  return base::FeatureList::IsEnabled(features::kFontDataServiceLinux);
-#elif BUILDFLAG(IS_CHROMEOS)
-  return base::FeatureList::IsEnabled(features::kFontDataServiceChromeOS);
 #else
   return false;
 #endif
 }
-#endif
 
 // Whether to use the Frame Routing Cache to avoid synchronous IPCs from the
 // renderer side for iframe creation.
 BASE_FEATURE(kFrameRoutingCache, base::FEATURE_ENABLED_BY_DEFAULT);
 const base::FeatureParam<int> kFrameRoutingCacheResponseSize{
     &kFrameRoutingCache, "responseSize", 4};
-
-// Guards the lifetime mediation fix for the Geolocation active frame count.
-// When enabled, `GeolocationProxy` is introduced in the browser process to
-// intermediate between the renderer and the Device Service's Geolocation
-// implementation. This ensures the active frame count (UI location indicator)
-// is tied to the actual geolocation data pipe lifetime, rather than just the
-// broker connection.
-// When disabled, legacy pass-through binding is used.
-// See crbug.com/514489361.
-BASE_FEATURE(kGeolocationProxy, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Group network isolation key(NIK) by storage interest group joining origin to
 // improve privacy and performance -- IGs of the same joining origin can reuse
@@ -562,6 +541,11 @@ BASE_FEATURE(kMediaDevicesSystemMonitorCache,
 
 // Allow cross-context transfer of MediaStreamTracks.
 BASE_FEATURE(kMediaStreamTrackTransfer, base::FEATURE_DISABLED_BY_DEFAULT);
+
+// When enabled, the browser reports a bad message if a frame requests
+// MidiSessionProvider while the "midi" Permissions Policy is disabled.
+BASE_FEATURE(kMidiPermissionsPolicyBadMessage,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // If enabled Mojo uses a dedicated background thread to listen for incoming
 // IPCs. Otherwise it's configured to use Content's IO thread for that purpose.
@@ -862,8 +846,11 @@ BASE_FEATURE(kServiceWorkerSuppressTimeoutWhenPaymentWindowOpen,
 BASE_FEATURE(kServiceWorkerClientUrlIsCreationUrl,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
-// Kill switch for crbug.com/499449324.
-BASE_FEATURE(kServiceWorkerOptionalTimeoutIterator,
+// Kill switch for crbug.com/499449324. When enabled, `ServiceWorkerVersion`
+// stores request timeout metadata directly on `InflightRequest` and scans
+// `inflight_requests_` in `OnTimeoutTimer()` instead of maintaining a
+// secondary `request_timeouts_` set with back-iterators.
+BASE_FEATURE(kServiceWorkerInlineRequestTimeouts,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 // If enabled, the browser process verifies that the URL of a main script
@@ -897,6 +884,15 @@ BASE_FEATURE(kSessionHistoryUseFrameCommittedEntry,
 // SharedWorker connection from its own authoritative ground truth
 // (PolicyContainerHost) instead of trusting the renderer-supplied parameter.
 BASE_FEATURE(kSharedWorkerSecureContextDerivationFromBrowser,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+// When enabled, main-frame same-document commits that replace the current
+// normal (non-initial) entry without changing its entry index, URL, or virtual
+// URL (e.g. `history.replaceState()` with the current URL) skip requesting
+// NavigationStateChanged() invalidations and redundant
+// VisibleSecurityStateChanged() notifications when no pending entry was
+// discarded.
+BASE_FEATURE(kSkipAllInvalidationsForUnchangedSameDocumentReplacement,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Enables skipping the early call to CommitPending when navigating away from a

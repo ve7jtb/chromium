@@ -6,10 +6,12 @@
 
 #include <cstdint>
 #include <memory>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "base/base64.h"
+#include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/logging.h"
@@ -237,6 +239,14 @@ std::unique_ptr<Nigori> MakeNigoriKey(const KeyParamsForTesting& key_params) {
   return Nigori::CreateByDerivation(NigoriPassKey::ForTesting(),
                                     key_params.derivation_params,
                                     key_params.password);
+}
+
+CustomPassphraseBootstrapToken MakeBootstrapToken(
+    const KeyParamsForTesting& key_params) {
+  std::unique_ptr<Nigori> nigori = MakeNigoriKey(key_params);
+  sync_pb::NigoriKey proto;
+  nigori->ExportKeys(proto.mutable_encryption_key(), proto.mutable_mac_key());
+  return CustomPassphraseBootstrapToken::FromProto(std::move(proto));
 }
 
 MATCHER(IsEmptyBootstrapToken, "") {
@@ -781,14 +791,12 @@ TEST_F(NigoriSyncBridgeImplTest, ShouldDecryptPendingKeysInKeystoreMode) {
 }
 
 // This test emulates late arrival of keystore keys in backward-compatible
-// keystore mode, so neither `keystore_decryptor_token` or `encryption_keybag`
-// could be decrypted at the moment NigoriSpecifics arrived. Since primary key
-// is derived from legacy implicit passphrase, pending keys should be decrypted
-// once passphrase passed to SetDecryptionPassphrase().
-// SetKeystoreKeys() intentionally not called in this test, to not allow
-// decryption with `keystore_decryptor_token`.
+// keystore mode, so neither `keystore_decryptor_token` nor `encryption_keybag`
+// can be decrypted when NigoriSpecifics arrives. Passphrase or bootstrap token
+// decryption attempts should be ignored in keystore mode, and pending keys
+// should only be decrypted once keystore keys arrive via SetKeystoreKeys().
 TEST_F(NigoriSyncBridgeImplTest,
-       ShouldDecryptPendingKeysWithPassphraseInKeystoreMode) {
+       ShouldNotDecryptPendingKeysWithPassphraseInKeystoreMode) {
   const KeyParamsForTesting kKeystoreKeyParams =
       KeystoreKeyParamsForTesting(kRawKeystoreKey);
   const KeyParamsForTesting kPassphraseKeyParams =
@@ -799,28 +807,116 @@ TEST_F(NigoriSyncBridgeImplTest,
       /*keystore_decryptor_params=*/kPassphraseKeyParams,
       /*keystore_key_params=*/kKeystoreKeyParams);
 
+  EXPECT_CALL(*observer(), OnPassphraseRequired).Times(0);
   EXPECT_CALL(*observer(), OnCryptographerStateChanged(
                                NotNull(), /*has_pending_keys=*/true));
-  EXPECT_CALL(*observer(), OnPassphraseRequired(IsValidVerifierForPassphrase(
-                               kPassphraseKeyParams.password)));
+  EXPECT_CALL(*observer(), OnKeystoreKeysRequired());
   ASSERT_THAT(bridge()->MergeFullSyncData(std::move(entity_data)),
               Eq(std::nullopt));
+  ASSERT_TRUE(bridge()->HasPendingKeysForTesting());
+  ASSERT_FALSE(cryptographer()->CanEncrypt());
 
+  // Attempting to decrypt with passphrase or bootstrap token in keystore mode
+  // should not unlock the pending keys.
+  EXPECT_CALL(*observer(), OnPassphraseAccepted).Times(0);
+  EXPECT_CALL(*observer(), OnKeystoreKeysRequired());
+  bridge()->SetDecryptionPassphrase(kPassphraseKeyParams.password);
+  EXPECT_TRUE(bridge()->HasPendingKeysForTesting());
+  EXPECT_FALSE(cryptographer()->CanEncrypt());
+
+  EXPECT_CALL(*observer(), OnKeystoreKeysRequired());
+  bridge()->SetDecryptionBootstrapToken(
+      MakeBootstrapToken(kPassphraseKeyParams));
+  EXPECT_TRUE(bridge()->HasPendingKeysForTesting());
+  EXPECT_FALSE(cryptographer()->CanEncrypt());
+
+  // Providing the keystore keys should decrypt the pending keys via
+  // `keystore_decryptor_token`.
   testing::InSequence seq;
   EXPECT_CALL(*observer(), OnCryptographerStateChanged(
                                NotNull(), /*has_pending_keys=*/false));
-  EXPECT_CALL(*observer(), OnPassphraseAccepted(HasBootstrapTokenKeyDerivedFrom(
-                               kPassphraseKeyParams)));
-  bridge()->SetDecryptionPassphrase(kPassphraseKeyParams.password);
-
+  EXPECT_CALL(*observer(), OnKeystoreKeysAccepted());
+  EXPECT_TRUE(bridge()->SetKeystoreKeys({kRawKeystoreKey}));
+  EXPECT_FALSE(bridge()->HasPendingKeysForTesting());
+  EXPECT_FALSE(bridge()->NeedKeystoreKey());
   EXPECT_THAT(*cryptographer(), CanDecryptWith(kKeystoreKeyParams));
   EXPECT_THAT(*cryptographer(), CanDecryptWith(kPassphraseKeyParams));
   EXPECT_THAT(*cryptographer(), HasPrimaryKeyDerivedFrom(kPassphraseKeyParams));
+}
 
-  // Regression part of the test, SetKeystoreKeys() call in this scenario used
-  // to cause the crash (see crbug.com/1042203).
-  EXPECT_TRUE(bridge()->SetKeystoreKeys({kRawKeystoreKey}));
-  EXPECT_FALSE(bridge()->NeedKeystoreKey());
+TEST_P(NigoriSyncBridgeImplTestWithOptionalScryptDerivation,
+       ShouldNotAcceptBootstrapTokenForKeystoreNigori) {
+  const KeyParamsForTesting kKeystoreKeyParams =
+      KeystoreKeyParamsForTesting(kRawKeystoreKey);
+  const KeyParamsForTesting& passphrase_key_params =
+      GetCustomPassphraseKeyParams();
+
+  // Build a keystore Nigori whose `encryption_keybag` is encrypted with
+  // `passphrase_key_params`, while `keystore_decryptor_token` is encrypted with
+  // an unknown key so keystore decryption does not succeed.
+  const KeyParamsForTesting kUnknownKeystoreKeyParams =
+      KeystoreKeyParamsForTesting(std::vector<uint8_t>(32, 0x11));
+  EntityData entity_data;
+  *entity_data.specifics.mutable_nigori() = BuildKeystoreNigoriSpecifics(
+      /*keybag_keys_params=*/{passphrase_key_params},
+      /*keystore_decryptor_params=*/passphrase_key_params,
+      /*keystore_key_params=*/kUnknownKeystoreKeyParams);
+
+  ASSERT_TRUE(bridge()->SetKeystoreKeys({kRawKeystoreKey}));
+  EXPECT_CALL(*observer(), OnPassphraseRequired).Times(0);
+  EXPECT_CALL(*observer(), OnKeystoreKeysRequired());
+  ASSERT_THAT(bridge()->MergeFullSyncData(std::move(entity_data)),
+              Eq(std::nullopt));
+  ASSERT_TRUE(bridge()->HasPendingKeysForTesting());
+
+  // Attempting to unlock via bootstrap token must be rejected.
+  EXPECT_CALL(*observer(), OnPassphraseAccepted).Times(0);
+  EXPECT_CALL(*observer(), OnKeystoreKeysRequired());
+  bridge()->SetDecryptionBootstrapToken(
+      MakeBootstrapToken(passphrase_key_params));
+  EXPECT_TRUE(bridge()->HasPendingKeysForTesting());
+  EXPECT_FALSE(cryptographer()->CanEncrypt());
+
+  // Restarting the bridge must not trigger any local commit (e.g. cross-user
+  // sharing key pair initialization) or re-encrypt the key into
+  // `keystore_decryptor_token`.
+  EXPECT_CALL(*processor(), Put).Times(0);
+  MimicRestartWithLocalData(nigori_local_data());
+  EXPECT_TRUE(bridge()->HasPendingKeysForTesting());
+  EXPECT_FALSE(cryptographer()->CanEncrypt());
+  EXPECT_THAT(bridge()
+                  ->GetDataForDebugging()
+                  ->specifics.nigori()
+                  .keystore_decryptor_token()
+                  .key_name(),
+              Ne(MakeNigoriKey(kKeystoreKeyParams)->GetKeyName()));
+}
+
+TEST_F(NigoriSyncBridgeImplTest,
+       ShouldIgnorePassphraseAndBootstrapTokenInTrustedVaultMode) {
+  const KeyParamsForTesting kTrustedVaultKeyParams =
+      TrustedVaultKeyParamsForTesting(kTrustedVaultKey);
+  EntityData entity_data;
+  *entity_data.specifics.mutable_nigori() =
+      BuildTrustedVaultNigoriSpecifics({kTrustedVaultKey});
+
+  ASSERT_TRUE(bridge()->SetKeystoreKeys({kRawKeystoreKey}));
+  EXPECT_CALL(*observer(), OnTrustedVaultKeyRequired());
+  ASSERT_THAT(bridge()->MergeFullSyncData(std::move(entity_data)),
+              Eq(std::nullopt));
+  ASSERT_TRUE(bridge()->HasPendingKeysForTesting());
+
+  EXPECT_CALL(*observer(), OnPassphraseAccepted).Times(0);
+  EXPECT_CALL(*observer(), OnTrustedVaultKeyRequired());
+  bridge()->SetDecryptionPassphrase(kTrustedVaultKeyParams.password);
+  EXPECT_TRUE(bridge()->HasPendingKeysForTesting());
+  EXPECT_FALSE(cryptographer()->CanEncrypt());
+
+  EXPECT_CALL(*observer(), OnTrustedVaultKeyRequired());
+  bridge()->SetDecryptionBootstrapToken(
+      MakeBootstrapToken(kTrustedVaultKeyParams));
+  EXPECT_TRUE(bridge()->HasPendingKeysForTesting());
+  EXPECT_FALSE(cryptographer()->CanEncrypt());
 }
 
 // Tests that bridge is able to decrypt keystore nigori, when
@@ -2141,8 +2237,7 @@ TEST_F(NigoriSyncBridgeImplTest,
   // Initial sync. The bridge has the current keystore keys, but specifics use
   // a different keystore key for the token.
   ASSERT_TRUE(bridge()->SetKeystoreKeys({kRawKeystoreKey}));
-  EXPECT_CALL(*observer(), OnPassphraseRequired(IsValidVerifierForPassphrase(
-                               kPassphraseKeyParams.password)));
+  EXPECT_CALL(*observer(), OnKeystoreKeysRequired());
   ASSERT_THAT(bridge()->MergeFullSyncData(std::move(entity_data)),
               Eq(std::nullopt));
 
@@ -3025,6 +3120,224 @@ TEST_F(NigoriSyncBridgeImplTest,
   MimicRestartWithLocalData(nigori_local_data());
   EXPECT_EQ(PassphraseType::kImplicitPassphrase, bridge()->GetPassphraseType());
   EXPECT_TRUE(bridge()->HasPendingKeysForTesting());
+}
+
+TEST_F(NigoriSyncBridgeImplTest,
+       ShouldReplaceCrossUserSharingKeyPairWhenSetEncryptionPassphrase) {
+  base::test::ScopedFeatureList feature_list(
+      kSyncReplaceCrossUserSharingKeyOnPassphraseUpgrade);
+
+  ASSERT_TRUE(PerformInitialSyncWithSimpleKeystoreNigori());
+  ASSERT_THAT(bridge()->GetDataForDebugging(), HasPublicKeyVersion(0));
+
+  const std::string initial_public_key = bridge()
+                                             ->GetDataForDebugging()
+                                             ->specifics.nigori()
+                                             .cross_user_sharing_public_key()
+                                             .x25519_public_key();
+  ASSERT_FALSE(initial_public_key.empty());
+
+  const CrossUserSharingPublicPrivateKeyPair sender_key_pair =
+      CrossUserSharingPublicPrivateKeyPair::GenerateNewKeyPair();
+  constexpr std::string_view kPlaintext = "test_message";
+  std::optional<std::vector<uint8_t>> encrypted_to_initial_key =
+      sender_key_pair.HpkeAuthEncrypt(base::as_byte_span(kPlaintext),
+                                      base::as_byte_span(initial_public_key),
+                                      /*authenticated_info=*/{});
+  ASSERT_TRUE(encrypted_to_initial_key.has_value());
+  ASSERT_TRUE(
+      cryptographer()
+          ->AuthDecryptForCrossUserSharing(*encrypted_to_initial_key,
+                                           sender_key_pair.GetRawPublicKey(),
+                                           /*recipient_key_version=*/0)
+          .has_value());
+
+  // Set custom passphrase and verify the committed Nigori replaces the public
+  // key at version 0.
+  std::string replaced_public_key;
+  EXPECT_CALL(*processor(), Put(testing::AllOf(HasCustomPassphraseNigori(),
+                                               HasPublicKeyVersion(0))))
+      .WillOnce([&replaced_public_key](
+                    std::unique_ptr<EntityData> committed_entity_data) {
+        replaced_public_key = committed_entity_data->specifics.nigori()
+                                  .cross_user_sharing_public_key()
+                                  .x25519_public_key();
+      });
+  bridge()->SetEncryptionPassphrase("custom_passphrase");
+
+  EXPECT_FALSE(replaced_public_key.empty());
+  EXPECT_NE(replaced_public_key, initial_public_key);
+
+  // Complete commit and confirm only the new key pair remains active.
+  ASSERT_THAT(bridge()->ApplyIncrementalSyncChanges(std::nullopt),
+              Eq(std::nullopt));
+  EXPECT_THAT(
+      bridge()->GetDataForDebugging(),
+      testing::AllOf(HasCustomPassphraseNigori(),
+                     HasPublicKeyVersionAndValue(0, replaced_public_key)));
+  EXPECT_EQ(bridge()
+                ->GetCryptographerImplForTesting()
+                .CrossUserSharingKeyPairSizeForMetrics(),
+            1u);
+
+  // Ciphertext sealed to the keystore-era key must fail decryption, while
+  // ciphertext sealed to the new key must decrypt.
+  EXPECT_FALSE(
+      cryptographer()
+          ->AuthDecryptForCrossUserSharing(*encrypted_to_initial_key,
+                                           sender_key_pair.GetRawPublicKey(),
+                                           /*recipient_key_version=*/0)
+          .has_value());
+
+  std::optional<std::vector<uint8_t>> encrypted_to_replaced_key =
+      sender_key_pair.HpkeAuthEncrypt(base::as_byte_span(kPlaintext),
+                                      base::as_byte_span(replaced_public_key),
+                                      /*authenticated_info=*/{});
+  ASSERT_TRUE(encrypted_to_replaced_key.has_value());
+  std::optional<std::vector<uint8_t>> decrypted =
+      cryptographer()->AuthDecryptForCrossUserSharing(
+          *encrypted_to_replaced_key, sender_key_pair.GetRawPublicKey(),
+          /*recipient_key_version=*/0);
+  ASSERT_TRUE(decrypted.has_value());
+  EXPECT_THAT(*decrypted, testing::ElementsAreArray(kPlaintext));
+}
+
+TEST_F(
+    NigoriSyncBridgeImplTest,
+    ShouldNotReplaceCrossUserSharingKeyPairWhenSetEncryptionPassphraseIfDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(
+      kSyncReplaceCrossUserSharingKeyOnPassphraseUpgrade);
+
+  ASSERT_TRUE(PerformInitialSyncWithSimpleKeystoreNigori());
+  const std::string initial_public_key = bridge()
+                                             ->GetDataForDebugging()
+                                             ->specifics.nigori()
+                                             .cross_user_sharing_public_key()
+                                             .x25519_public_key();
+  ASSERT_FALSE(initial_public_key.empty());
+
+  EXPECT_CALL(
+      *processor(),
+      Put(testing::AllOf(HasCustomPassphraseNigori(),
+                         HasPublicKeyVersionAndValue(0, initial_public_key))));
+  bridge()->SetEncryptionPassphrase("custom_passphrase");
+
+  ASSERT_THAT(bridge()->ApplyIncrementalSyncChanges(std::nullopt),
+              Eq(std::nullopt));
+  EXPECT_THAT(bridge()->GetDataForDebugging(),
+              HasPublicKeyVersionAndValue(0, initial_public_key));
+}
+
+TEST_F(NigoriSyncBridgeImplTest,
+       ShouldReplaceCrossUserSharingKeyPairWhenSetTrustedVaultPassphrase) {
+  base::test::ScopedFeatureList feature_list(
+      kSyncReplaceCrossUserSharingKeyOnPassphraseUpgrade);
+
+  ASSERT_TRUE(PerformInitialSyncWithSimpleKeystoreNigori());
+  ASSERT_THAT(bridge()->GetDataForDebugging(), HasPublicKeyVersion(0));
+
+  const std::string initial_public_key = bridge()
+                                             ->GetDataForDebugging()
+                                             ->specifics.nigori()
+                                             .cross_user_sharing_public_key()
+                                             .x25519_public_key();
+  ASSERT_FALSE(initial_public_key.empty());
+
+  const CrossUserSharingPublicPrivateKeyPair sender_key_pair =
+      CrossUserSharingPublicPrivateKeyPair::GenerateNewKeyPair();
+  constexpr std::string_view kPlaintext = "test_message";
+  std::optional<std::vector<uint8_t>> encrypted_to_initial_key =
+      sender_key_pair.HpkeAuthEncrypt(base::as_byte_span(kPlaintext),
+                                      base::as_byte_span(initial_public_key),
+                                      /*authenticated_info=*/{});
+  ASSERT_TRUE(encrypted_to_initial_key.has_value());
+  ASSERT_TRUE(
+      cryptographer()
+          ->AuthDecryptForCrossUserSharing(*encrypted_to_initial_key,
+                                           sender_key_pair.GetRawPublicKey(),
+                                           /*recipient_key_version=*/0)
+          .has_value());
+
+  // Transition to trusted vault passphrase and capture the new public key.
+  std::string replaced_public_key;
+  base::MockCallback<base::OnceCallback<void(bool)>> done_cb;
+  EXPECT_CALL(*processor(),
+              Put(testing::AllOf(HasTrustedVaultPassphraseNigori(),
+                                 HasPublicKeyVersion(0))))
+      .WillOnce([&replaced_public_key](
+                    std::unique_ptr<EntityData> committed_entity_data) {
+        replaced_public_key = committed_entity_data->specifics.nigori()
+                                  .cross_user_sharing_public_key()
+                                  .x25519_public_key();
+      });
+  bridge()->SetTrustedVaultEncryptionPassphrase(kTrustedVaultKey, /*version=*/1,
+                                                done_cb.Get());
+
+  EXPECT_FALSE(replaced_public_key.empty());
+  EXPECT_NE(replaced_public_key, initial_public_key);
+
+  // Complete commit and verify old-key decryption fails while new-key
+  // decryption succeeds.
+  EXPECT_CALL(done_cb, Run(true));
+  ASSERT_THAT(bridge()->ApplyIncrementalSyncChanges(std::nullopt),
+              Eq(std::nullopt));
+  EXPECT_THAT(
+      bridge()->GetDataForDebugging(),
+      testing::AllOf(HasTrustedVaultPassphraseNigori(),
+                     HasPublicKeyVersionAndValue(0, replaced_public_key)));
+  EXPECT_EQ(bridge()
+                ->GetCryptographerImplForTesting()
+                .CrossUserSharingKeyPairSizeForMetrics(),
+            1u);
+  EXPECT_FALSE(
+      cryptographer()
+          ->AuthDecryptForCrossUserSharing(*encrypted_to_initial_key,
+                                           sender_key_pair.GetRawPublicKey(),
+                                           /*recipient_key_version=*/0)
+          .has_value());
+
+  std::optional<std::vector<uint8_t>> encrypted_to_replaced_key =
+      sender_key_pair.HpkeAuthEncrypt(base::as_byte_span(kPlaintext),
+                                      base::as_byte_span(replaced_public_key),
+                                      /*authenticated_info=*/{});
+  ASSERT_TRUE(encrypted_to_replaced_key.has_value());
+  std::optional<std::vector<uint8_t>> decrypted =
+      cryptographer()->AuthDecryptForCrossUserSharing(
+          *encrypted_to_replaced_key, sender_key_pair.GetRawPublicKey(),
+          /*recipient_key_version=*/0);
+  ASSERT_TRUE(decrypted.has_value());
+  EXPECT_THAT(*decrypted, testing::ElementsAreArray(kPlaintext));
+}
+
+TEST_F(
+    NigoriSyncBridgeImplTest,
+    ShouldNotReplaceCrossUserSharingKeyPairWhenSetTrustedVaultPassphraseIfDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(
+      kSyncReplaceCrossUserSharingKeyOnPassphraseUpgrade);
+
+  ASSERT_TRUE(PerformInitialSyncWithSimpleKeystoreNigori());
+  const std::string initial_public_key = bridge()
+                                             ->GetDataForDebugging()
+                                             ->specifics.nigori()
+                                             .cross_user_sharing_public_key()
+                                             .x25519_public_key();
+  ASSERT_FALSE(initial_public_key.empty());
+
+  base::MockCallback<base::OnceCallback<void(bool)>> done_cb;
+  EXPECT_CALL(
+      *processor(),
+      Put(testing::AllOf(HasTrustedVaultPassphraseNigori(),
+                         HasPublicKeyVersionAndValue(0, initial_public_key))));
+  bridge()->SetTrustedVaultEncryptionPassphrase(kTrustedVaultKey, /*version=*/1,
+                                                done_cb.Get());
+
+  EXPECT_CALL(done_cb, Run(true));
+  ASSERT_THAT(bridge()->ApplyIncrementalSyncChanges(std::nullopt),
+              Eq(std::nullopt));
+  EXPECT_THAT(bridge()->GetDataForDebugging(),
+              HasPublicKeyVersionAndValue(0, initial_public_key));
 }
 
 }  // namespace

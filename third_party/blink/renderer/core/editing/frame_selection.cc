@@ -64,6 +64,7 @@
 #include "third_party/blink/renderer/core/editing/selection_modifier.h"
 #include "third_party/blink/renderer/core/editing/selection_template.h"
 #include "third_party/blink/renderer/core/editing/serializers/serialization.h"
+#include "third_party/blink/renderer/core/editing/spellcheck/spell_checker.h"
 #include "third_party/blink/renderer/core/editing/text_affinity.h"
 #include "third_party/blink/renderer/core/editing/visible_position.h"
 #include "third_party/blink/renderer/core/editing/visible_selection.h"
@@ -266,8 +267,8 @@ void FrameSelection::SetSelection(const SelectionInDomTree& selection,
 
 // If a selection range is programmatically set (e.g. via setSelectionRange)
 // to the same range, we notify the selection controller so that subsequent
-// mouse releases do not collapse it. However, if this occurs during a mouse
-// or touch release event (mouseup, click, pointerup, touchend), the user is
+// mouse releases do not collapse it. However, if this occurs while
+// dispatching mouse release events (pointerup, mouseup, click), the user is
 // clicking on an already-selected range, so the selection should still
 // collapse as expected.
 void FrameSelection::MaybeNotifyEventHandlerForSelectionChange(
@@ -279,16 +280,10 @@ void FrameSelection::MaybeNotifyEventHandlerForSelectionChange(
   if (!options.ShouldNotifySelectionControllerOfUnchangedSelection()) {
     return;
   }
-  if (LocalDOMWindow* window = frame_->DomWindow()) {
-    if (Event* current_event = window->CurrentEvent()) {
-      const AtomicString& type = current_event->type();
-      if (type == event_type_names::kMouseup ||
-          type == event_type_names::kClick ||
-          type == event_type_names::kPointerup ||
-          type == event_type_names::kTouchend) {
-        return;
-      }
-    }
+  if (frame_->GetEventHandler()
+          .GetSelectionController()
+          .IsDispatchingMouseReleaseEvents()) {
+    return;
   }
   NotifyEventHandlerForSelectionChange();
 }
@@ -556,6 +551,11 @@ void FrameSelection::NodeWillBeRemoved(Node& node) {
 
 void FrameSelection::DidChangeFocus() {
   UpdateAppearance();
+  // Lets idle spell checking run a check it skipped while the editable wasn't
+  // focused. Page focus changes and focus returning from another frame don't
+  // come through here, but they don't need to: they leave
+  // Document::FocusedElement() unchanged, so no check was skipped for focus.
+  frame_->GetSpellChecker().RespondToChangedFocus();
 }
 
 void FrameSelection::UpdateTextOverflowOfSelectionFocus(const Element& element,

@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -44,6 +45,7 @@
 #include "chrome/browser/glic/service/metrics/metrics_types.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/chrome_features.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/enterprise/browser/reporting/saas_usage/saas_usage_reporting_controller.h"
 #include "components/metrics/profile_metrics_service.h"
 #include "components/metrics/structured/buildflags/buildflags.h"
@@ -52,7 +54,7 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
-#include "services/metrics/public/cpp/metrics_utils.h"
+#include "net/base/net_errors.h"
 #include "services/metrics/public/cpp/ukm_builders.h"
 #include "services/metrics/public/cpp/ukm_recorder.h"
 #include "services/metrics/public/cpp/ukm_source_id.h"
@@ -130,20 +132,31 @@ EmbedderType GetEmbedderTypeFromShowOptions(const ShowOptions& options) {
   return EmbedderType::kUnknown;
 }
 
-// These values are persisted to logs. Entries should not be renumbered and
-// numeric values should never be reused.
-// LINT.IfChange(GlicTurnSource)
-enum class GlicTurnSource {
-  kUnknown = 0,
-  kSidePanelText = 1,
-  kSidePanelAudio = 2,
-  kFloatyText = 3,
-  kFloatyAudio = 4,
-  kTabText = 5,
-  kTabAudio = 6,
-  kMaxValue = kTabAudio,
-};
-// LINT.ThenChange(//tools/metrics/histograms/metadata/glic/enums.xml:GlicTurnSource)
+GlicTurnSource GetTurnSource(EmbedderType ui_mode,
+                             mojom::WebClientMode input_mode) {
+  bool is_audio = false;
+  switch (input_mode) {
+    case mojom::WebClientMode::kText:
+      break;
+    case mojom::WebClientMode::kAudio:
+      is_audio = true;
+      break;
+    case mojom::WebClientMode::kUnknown:
+      return GlicTurnSource::kUnknown;
+  }
+  switch (ui_mode) {
+    case EmbedderType::kSidePanel:
+      return is_audio ? GlicTurnSource::kSidePanelAudio
+                      : GlicTurnSource::kSidePanelText;
+    case EmbedderType::kFloaty:
+      return is_audio ? GlicTurnSource::kFloatyAudio
+                      : GlicTurnSource::kFloatyText;
+    case EmbedderType::kTab:
+      return is_audio ? GlicTurnSource::kTabAudio : GlicTurnSource::kTabText;
+    case EmbedderType::kUnknown:
+      return GlicTurnSource::kUnknown;
+  }
+}
 
 void RecordSelectionOverlayMetrics(
     bool is_capture_region_enabled,
@@ -601,15 +614,26 @@ void GlicInstanceMetrics::RecordZeroStateSuggestionsInteraction(
   }
   const ZeroStateSuggestionsImpression impression =
       *std::exchange(zero_state_suggestions_impression_, std::nullopt);
+  // Closes before any source arrived for this impression are reported as
+  // kClosedBeforeSuggestionsLoaded. A same-page refetch keeps the source, so
+  // closing during it still records kClosedWithoutInteraction.
+  const ZeroStateSuggestionsInteraction recorded_interaction =
+      interaction ==
+                  ZeroStateSuggestionsInteraction::kClosedWithoutInteraction &&
+              !impression.source.has_value()
+          ? ZeroStateSuggestionsInteraction::kClosedBeforeSuggestionsLoaded
+          : interaction;
   RecordZeroStateSuggestionsSliceInteraction(
       ZeroStateSuggestionsPageTypeSlice(impression.is_new_tab_page),
-      interaction);
+      recorded_interaction);
   if (std::optional<std::string_view> by_source =
           ZeroStateSuggestionsBySourceSlice(impression.source);
       by_source && impression.source_shown_recorded) {
-    RecordZeroStateSuggestionsSliceInteraction(*by_source, interaction);
+    RecordZeroStateSuggestionsSliceInteraction(*by_source,
+                                               recorded_interaction);
   }
-  if (interaction == ZeroStateSuggestionsInteraction::kSuggestionClicked) {
+  if (recorded_interaction ==
+      ZeroStateSuggestionsInteraction::kSuggestionClicked) {
     // Called before the clicked turn is counted.
     zero_state_suggestion_click_ = ZeroStateSuggestionClick{
         .impression = impression, .turn_seq = turn_count_ + 1};
@@ -862,10 +886,6 @@ void GlicInstanceMetrics::OnShowInSidePanel(tabs::TabInterface* tab) {
     return;
   }
   side_panel_open_times_[tab->GetHandle()] = base::TimeTicks::Now();
-  if (std::ranges::find(tabs_with_side_panel_, tab->GetHandle()) ==
-      tabs_with_side_panel_.end()) {
-    tabs_with_side_panel_.push_back(tab->GetHandle());
-  }
   base::RecordAction(base::UserMetricsAction("Glic.Instance.Show.SidePanel"));
   LogEvent(GlicInstanceEvent::kSidePanelShown);
   LogEvent(GlicInstanceEvent::kShown);
@@ -875,19 +895,7 @@ void GlicInstanceMetrics::OnShowInSidePanel(tabs::TabInterface* tab) {
             mojom::InvocationSource::kNavigationCapture ||
         last_invocation_source_ == mojom::InvocationSource::kWebContinuity) {
       helper->SetIsDaisyChained(DaisyChainSource::kWebHandoff);
-    } else if (last_invocation_source_ ==
-               mojom::InvocationSource::kAutoOpenedForPdf) {
-      helper->SetIsDaisyChained(DaisyChainSource::kAutoOpenPdf);
     }
-  }
-
-  if (last_invocation_source_ == mojom::InvocationSource::kAutoOpenedForPdf &&
-      auto_open_pdf_source_id_ == ukm::kInvalidSourceId) {
-    if (tab->GetContents() && tab->GetContents()->GetPrimaryMainFrame()) {
-      auto_open_pdf_source_id_ =
-          tab->GetContents()->GetPrimaryMainFrame()->GetPageUkmSourceId();
-    }
-    auto_open_pdf_start_time_ = base::TimeTicks::Now();
   }
 }
 
@@ -916,13 +924,19 @@ void GlicInstanceMetrics::MaybeSetInitialInvocationSource(
 }
 
 void GlicInstanceMetrics::OnShowInFloaty(const ShowOptions& options) {
+  // Set before the check below, as in OnShowInSidePanel(): the floaty is the
+  // surface in use even if its previous open was never reported closed.
+  // TODO(b/594881910): Report the floaty closed when `GlicFloatingUi` is
+  // destroyed via `DeactivateCurrentEmbedder()` (e.g. when attaching to the
+  // side panel) so `floaty_open_time_` is cleared, `Floaty.OpenDuration` is
+  // recorded, and re-detaching does not log `kFloatyOpenedWhileAlreadyOpen`.
+  current_ui_mode_ = EmbedderType::kFloaty;
   if (!floaty_open_time_.is_null()) {
     metric_reporter_.RecordEnumeration(
         "Instance.Metrics.Error",
         GlicInstanceMetricsError::kFloatyOpenedWhileAlreadyOpen);
     return;
   }
-  current_ui_mode_ = EmbedderType::kFloaty;
   floaty_open_time_ = base::TimeTicks::Now();
   base::RecordAction(base::UserMetricsAction("Glic.Instance.Show.Floaty"));
   LogEvent(GlicInstanceEvent::kFloatyShown);
@@ -993,12 +1007,6 @@ void GlicInstanceMetrics::OnSidePanelClosed(
 
   if (reason != CloseReason::kTabSwitched) {
     RecordTooltipClosedMetrics();
-    std::erase(tabs_with_side_panel_, tab->GetHandle());
-    if (tabs_with_side_panel_.empty() &&
-        initial_invocation_source_ ==
-            mojom::InvocationSource::kAutoOpenedForPdf) {
-      RecordAndResetAutoOpenPdfMetric();
-    }
   }
   side_panel_open_times_.erase(it);
 }
@@ -1431,6 +1439,13 @@ void GlicInstanceMetrics::OnOpen(glic::mojom::InvocationSource source,
                                            : "Instance.SidePanel.OpenSource";
   metric_reporter_.RecordEnumeration(open_source_base, source);
 
+  // TODO(b/452120577): Decide whether and which tab's UKM source ID should be
+  // attached when the window opens.
+  ukm::builders::Glic_WindowOpen(ukm::NoURLSourceId())
+      .SetAttached(!is_floaty)
+      .SetInvocationSource(static_cast<int64_t>(source))
+      .Record(ukm::UkmRecorder::Get());
+
   // 5. Log Zoom Level
   if (pref_service_) {
     int zoom_level = pref_service_->GetInteger(prefs::kGlicZoomLevel);
@@ -1520,11 +1535,17 @@ void GlicInstanceMetrics::SetActiveInvocationId(
   input_focused_for_current_invocation_ = false;
 }
 
-void GlicInstanceMetrics::OnClientLoadError(ClientLoadErrorReason reason) {
+void GlicInstanceMetrics::OnClientLoadError(const ClientLoadError& error) {
   CancelNativeFreWait();
 #if BUILDFLAG(STRUCTURED_METRICS_ENABLED)
   metrics::structured::events::v2::glic::ClientLoadError event;
-  event.SetReason(ToStructuredClientLoadErrorReason(reason));
+  event.SetReason(ToStructuredClientLoadErrorReason(error.reason));
+  if (error.net_error.has_value() && *error.net_error != net::OK) {
+    event.SetNetError(-static_cast<int>(*error.net_error));
+  }
+  if (error.http_response_code.has_value() && *error.http_response_code > 0) {
+    event.SetHttpResponseCode(*error.http_response_code);
+  }
   if (active_invocation_id_.has_value()) {
     event.SetInvocationId(*active_invocation_id_);
     event.SetElapsedMs((base::TimeTicks::Now() - active_invocation_start_time_)
@@ -2003,6 +2024,7 @@ void GlicInstanceMetrics::OnUserInputSubmitted(mojom::WebClientMode mode,
 
   turn_.ui_mode_ = current_ui_mode_;
   turn_.input_mode_ = mode;
+  turn_.invocation_source_ = last_invocation_source_;
   input_mode_ = mode;
   inputs_modes_used_.Put(mode);
   RecordTurnSubmitted();
@@ -2015,7 +2037,7 @@ void GlicInstanceMetrics::RecordTurnSubmitted() {
       .SetPreConsent(turn_.pre_consent_ ? 1 : 0)
       .SetPromptType(static_cast<int>(turn_.prompt_type_))
       .SetInputMode(static_cast<int>(turn_.input_mode_))
-      .SetInvocationSource(static_cast<int>(last_invocation_source_));
+      .SetInvocationSource(static_cast<int>(turn_.invocation_source_));
   if (turn_.invocation_id_.has_value()) {
     event.SetInvocationId(*turn_.invocation_id_);
   }
@@ -2180,6 +2202,12 @@ void GlicInstanceMetrics::OnResponseStopped(mojom::ResponseStopCause cause) {
       metric_reporter_.RecordMediumTimes("Turn.ResponseStopTime", latency);
       metric_reporter_.RecordMediumTimes(
           base::StrCat({"Turn.ResponseStopTime", cause_suffix}), latency);
+      // Only a turn the user submitted has a source. Responses that did not
+      // follow user input, such as actor steps, leave `turn_` unpopulated.
+      metric_reporter_.RecordEnumeration(
+          "Turn.Source2", GetTurnSource(turn_.ui_mode_, turn_.input_mode_));
+      metric_reporter_.RecordEnumeration("Turn.InvocationSource2",
+                                         turn_.invocation_source_);
     } else if (has_action_result) {
       latency = now - turn_.action_result_submitted_time_;
       metric_reporter_.RecordMediumTimes("Turn.Actuation.ResponseStopTime",
@@ -2207,54 +2235,6 @@ void GlicInstanceMetrics::OnResponseStopped(mojom::ResponseStopCause cause) {
     }
   }
 
-  GlicTurnSource turn_source;
-  switch (turn_.ui_mode_) {
-    case EmbedderType::kSidePanel:
-      switch (turn_.input_mode_) {
-        case mojom::WebClientMode::kText:
-          turn_source = GlicTurnSource::kSidePanelText;
-          break;
-        case mojom::WebClientMode::kAudio:
-          turn_source = GlicTurnSource::kSidePanelAudio;
-          break;
-        case mojom::WebClientMode::kUnknown:
-          turn_source = GlicTurnSource::kUnknown;
-          break;
-      }
-      break;
-    case EmbedderType::kFloaty:
-      switch (turn_.input_mode_) {
-        case mojom::WebClientMode::kText:
-          turn_source = GlicTurnSource::kFloatyText;
-          break;
-        case mojom::WebClientMode::kAudio:
-          turn_source = GlicTurnSource::kFloatyAudio;
-          break;
-        case mojom::WebClientMode::kUnknown:
-          turn_source = GlicTurnSource::kUnknown;
-          break;
-      }
-      break;
-    case EmbedderType::kTab:
-      switch (turn_.input_mode_) {
-        case mojom::WebClientMode::kText:
-          turn_source = GlicTurnSource::kTabText;
-          break;
-        case mojom::WebClientMode::kAudio:
-          turn_source = GlicTurnSource::kTabAudio;
-          break;
-        case mojom::WebClientMode::kUnknown:
-          turn_source = GlicTurnSource::kUnknown;
-          break;
-      }
-      break;
-    case EmbedderType::kUnknown:
-      turn_source = GlicTurnSource::kUnknown;
-      break;
-  }
-  metric_reporter_.RecordEnumeration("Turn.Source", turn_source);
-  metric_reporter_.RecordEnumeration("Turn.InvocationSource",
-                                     last_invocation_source_);
   // Reset the turn.
   last_turn_ = turn_;
   turn_ = {};
@@ -2465,7 +2445,8 @@ void GlicInstanceMetrics::LogClosedCaptionsShown() {
 
 void GlicInstanceMetrics::OnActivateTabFromInstance(tabs::TabInterface* tab) {
   if (auto* actor_service = actor::ActorKeyedService::Get(profile_)) {
-    if (actor_service->GetTaskFromTab(*tab)) {
+    if (actor_service->GetTaskFromActorSurface(
+            actor::ActorSurfaceHandle::From(tab->GetHandle()))) {
       base::RecordAction(
           base::UserMetricsAction("Glic.Instance.TaskTabForegrounded"));
     }
@@ -2562,23 +2543,6 @@ void GlicInstanceMetrics::RecordSkillsWebClientEvent(
     case mojom::SkillsWebClientEvent::kUnknown:
       break;
   }
-}
-
-void GlicInstanceMetrics::RecordAndResetAutoOpenPdfMetric() {
-  if (auto_open_pdf_source_id_ == ukm::kInvalidSourceId) {
-    return;
-  }
-  base::TimeDelta auto_open_duration;
-  if (!auto_open_pdf_start_time_.is_null()) {
-    auto_open_duration = base::TimeTicks::Now() - auto_open_pdf_start_time_;
-  }
-  int64_t bucketed_duration_ms = ukm::GetExponentialBucketMinForUserTiming(
-      auto_open_duration.InMilliseconds());
-  ukm::builders::Glic_AutoOpen_Closed(auto_open_pdf_source_id_)
-      .SetSessionDurationMs(bucketed_duration_ms)
-      .Record(ukm::UkmRecorder::Get());
-  auto_open_pdf_source_id_ = ukm::kInvalidSourceId;
-  auto_open_pdf_start_time_ = base::TimeTicks();
 }
 
 }  // namespace glic

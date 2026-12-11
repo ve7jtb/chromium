@@ -35,12 +35,15 @@ import org.chromium.base.task.PostTask;
 import org.chromium.base.task.TaskTraits;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
+import org.chromium.build.annotations.ServiceImpl;
 import org.chromium.chrome.R;
-import org.chromium.chrome.browser.IntentHandler;
 import org.chromium.chrome.browser.browserservices.intents.BrowserServicesIntentDataProvider.CustomTabsUiType;
 import org.chromium.chrome.browser.customtabs.CustomTabIntentDataProvider;
 import org.chromium.chrome.browser.document.ChromeLauncherActivity;
+import org.chromium.chrome.browser.download.DownloadIntentUtils;
+import org.chromium.chrome.browser.download.MediaViewerIntentHelper;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.intents.BrowserIntentUtils;
 import org.chromium.ui.util.ColorUtils;
 
 import java.util.Locale;
@@ -59,6 +62,29 @@ public class MediaViewerUtils {
 
     @GuardedBy("sMediaLauncherLock")
     private static boolean sIsMediaLauncherActivityForceEnabledForTest;
+
+    /** Stateless {@link MediaViewerIntentHelper} delegating to {@link MediaViewerUtils}. */
+    @ServiceImpl(MediaViewerIntentHelper.class)
+    public static final class MediaViewerIntentHelperImpl implements MediaViewerIntentHelper {
+        @Override
+        public Intent getMediaViewerIntent(
+                @Nullable Uri displayUri,
+                @Nullable Uri contentUri,
+                @Nullable String mimeType,
+                boolean allowExternalAppHandlers,
+                boolean allowShareAction,
+                boolean isIncognito,
+                Context context) {
+            return MediaViewerUtils.getMediaViewerIntent(
+                    displayUri,
+                    contentUri,
+                    mimeType,
+                    allowExternalAppHandlers,
+                    allowShareAction,
+                    isIncognito,
+                    context);
+        }
+    }
 
     /**
      * Creates an Intent that allows viewing the given file in an internal media viewer.
@@ -87,12 +113,14 @@ public class MediaViewerUtils {
         // (DeviceFormFactor.isNonMultiDisplayContextOnTablet(context)) once rollout is complete.
         if (ChromeFeatureList.isEnabled(ChromeFeatureList.OPEN_DOWNLOAD_IN_NEW_TAB)
                 || DeviceInfo.isDesktop()) {
-            Intent intent = createViewIntentForUri(contentUri, mimeType, null, null);
+            Intent intent =
+                    DownloadIntentUtils.createViewIntentForUri(
+                            contentUri, mimeType, /* originalUrl= */ null, /* referrer= */ null);
             intent.removeFlags(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             intent.setClass(context, ChromeLauncherActivity.class);
             intent.putExtra(Browser.EXTRA_CREATE_NEW_TAB, true);
-            intent.putExtra(IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_TAB, isIncognito);
+            intent.putExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB, isIncognito);
             intent.putExtra(Browser.EXTRA_APPLICATION_ID, context.getPackageName());
             // TODO(crbug.com/531944280): Choose the right window to open the new tab. The latest
             // used activity window will be used by default.
@@ -115,7 +143,9 @@ public class MediaViewerUtils {
 
         if (allowExternalAppHandlers && !willExposeFileUri(contentUri)) {
             // Create a PendingIntent that can be used to view the file externally.
-            Intent viewIntent = createViewIntentForUri(contentUri, mimeType, null, null);
+            Intent viewIntent =
+                    DownloadIntentUtils.createViewIntentForUri(
+                            contentUri, mimeType, /* originalUrl= */ null, /* referrer= */ null);
             Intent chooserIntent = Intent.createChooser(viewIntent, null);
             chooserIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             String openWithStr = context.getString(R.string.download_manager_open_with);
@@ -184,49 +214,6 @@ public class MediaViewerUtils {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         intent.setClass(context, ChromeLauncherActivity.class);
         return intent;
-    }
-
-    /**
-     * Creates an Intent to open the file in another app by firing an Intent to Android.
-     *
-     * @param fileUri Uri pointing to the file.
-     * @param mimeType MIME type for the file.
-     * @param originalUrl The original url of the downloaded file.
-     * @param referrer Referrer of the downloaded file.
-     * @return Intent that can be used to start an Activity for the file.
-     */
-    public static Intent createViewIntentForUri(
-            @Nullable Uri fileUri,
-            @Nullable String mimeType,
-            @Nullable String originalUrl,
-            @Nullable String referrer) {
-        Intent fileIntent = new Intent(Intent.ACTION_VIEW);
-        String normalizedMimeType = Intent.normalizeMimeType(mimeType);
-        if (TextUtils.isEmpty(normalizedMimeType)) {
-            fileIntent.setData(fileUri);
-        } else {
-            fileIntent.setDataAndType(fileUri, normalizedMimeType);
-        }
-        fileIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        fileIntent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-        fileIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        setOriginalUrlAndReferralExtraToIntent(fileIntent, originalUrl, referrer);
-        return fileIntent;
-    }
-
-    /**
-     * Adds the originating Uri and referrer extras to an intent if they are not null.
-     *
-     * @param intent Intent for adding extras.
-     * @param originalUrl The original url of the downloaded file.
-     * @param referrer Referrer of the downloaded file.
-     */
-    public static void setOriginalUrlAndReferralExtraToIntent(
-            Intent intent, @Nullable String originalUrl, @Nullable String referrer) {
-        if (originalUrl != null) {
-            intent.putExtra(Intent.EXTRA_ORIGINATING_URI, Uri.parse(originalUrl));
-        }
-        if (referrer != null) intent.putExtra(Intent.EXTRA_REFERRER, Uri.parse(referrer));
     }
 
     /**

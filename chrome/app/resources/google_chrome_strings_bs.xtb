@@ -33,6 +33,7 @@ Neke funkcije možda neće biti dostupne i promjene postavki se neće sačuvati.
 <translation id="1278833599417554002">Ponovo pokrenite da ažurirate Chrome</translation>
 <translation id="1289911795790071537">Otvori pretraživanje putem Chromea</translation>
 <translation id="1290883685122687410">Greška prilikom postavljanja: <ph name="METAINSTALLER_EXIT_CODE" />. <ph name="WINDOWS_ERROR" /></translation>
+<translation id="1294709357058979305">Da koristite ovaj profil uz Pretraživanje putem Chromea, otvorite Chrome i prijavite se</translation>
 <translation id="1330562121671411446">Otkrij jezik</translation>
 <translation id="1333654552732143316">Pokreni Chrome</translation>
 <translation id="1341711321000856656">Možete se prebaciti da vidite lozinke s drugog Chrome profila</translation>
@@ -229,6 +230,7 @@ Ako ova stranica ne funkcionira kako se očekuje, pokušajte dozvoliti optimizac
 <translation id="3100998948628680988">Dajte naziv Chrome profilu</translation>
 <translation id="310459126943037700">Prekidanje zadataka nije uspjelo.</translation>
 <translation id="3112458742631356345">Chrome je blokirao ovo preuzimanje jer se fajl ne preuzima često i možda je opasan</translation>
+<translation id="3119234755690025886">Prikazuj prečice web lokacija u Chromeu</translation>
 <translation id="3119573284443908657">Chrome je blokirao preuzimanje jer arhivski fajl uključuje druge fajlove koji možda sakrivaju zlonamjerni softver</translation>
 <translation id="3124332159330678621">Prilagodite Chrome da osvježe izgled preglednika</translation>
 <translation id="3125851611828811913">Pretražujte i postavljajte pitanja s bilo kojeg mjesta, čak i ako je Chrome minimiziran. Ovo dozvoljava Chromeu da radi u pozadini.</translation>
@@ -647,7 +649,6 @@ Google Chrome ne može vratiti vaše postavke.</translation>
 <translation id="7288567540154601580">Kartice i ekstenzije</translation>
 <translation id="7290997427370476749">Ponovno otvaranje ploče Google Pretraživanja pomoću dugmeta "Ploča Google Pretraživanja" na alatnoj traci radi postavljanja pitanja tokom pregledanja</translation>
 <translation id="7299899569525778554">Pretraživanje s računara</translation>
-<translation id="7302361266603927550">Određeni podaci Chromea još uvijek nisu sačuvani na Google račun. Pričekajte nekoliko minuta prije odjave. Ako se sada odjavite, ti podaci će se izbrisati.</translation>
 <translation id="7306401458628386911">Počnite pregledati u trenu: Chrome se sada može pokrenuti zajedno s Windowsom.</translation>
 <translation id="7352651011704765696">Nešto nije uredu</translation>
 <translation id="7371412052245999753">Štiti memoriju Chromea od drugih aplikacija na računaru.</translation>

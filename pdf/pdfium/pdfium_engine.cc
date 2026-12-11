@@ -18,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "base/auto_reset.h"
 #include "base/check_op.h"
@@ -97,6 +98,7 @@
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/cursor/mojom/cursor_type.mojom-shared.h"
+#include "ui/base/mojom/window_open_disposition.mojom-shared.h"
 #include "ui/base/window_open_disposition_utils.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/geometry/insets.h"
@@ -1132,6 +1134,7 @@ PDFiumEngine::~PDFiumEngine() {
   find_results_.clear();
   selection_.clear();
   text_fragment_highlights_.clear();
+  block_highlights_.clear();
 #if BUILDFLAG(ENABLE_PDF_INK2)
   ink_stroke_data_.clear();
   ink_text_data_.clear();
@@ -2343,7 +2346,7 @@ bool PDFiumEngine::OnRightMouseDown(const blink::WebMouseEvent& event) {
 bool PDFiumEngine::NavigateToLinkDestination(
     PDFiumPage::Area area,
     const PDFiumPage::LinkTarget& target,
-    WindowOpenDisposition disposition) {
+    ui::mojom::WindowOpenDisposition disposition) {
   if (area == PDFiumPage::WEBLINK_AREA) {
     client_->NavigateTo(target.url, disposition);
     SetFieldFocus(FocusFieldType::kNoFocus);
@@ -2354,7 +2357,7 @@ bool PDFiumEngine::NavigateToLinkDestination(
       return true;
     }
 
-    if (disposition == WindowOpenDisposition::kCurrentTab) {
+    if (disposition == ui::mojom::WindowOpenDisposition::kCurrentTab) {
       client_->NavigateToDestination(target.page,
                                      base::OptionalToPtr(target.x_in_pixels),
                                      base::OptionalToPtr(target.y_in_pixels),
@@ -2400,7 +2403,7 @@ bool PDFiumEngine::OnMouseUp(const blink::WebMouseEvent& event) {
     bool meta_key = !!(modifiers & blink::WebInputEvent::Modifiers::kMetaKey);
     bool shift_key = !!(modifiers & blink::WebInputEvent::Modifiers::kShiftKey);
 
-    WindowOpenDisposition disposition = ui::DispositionFromClick(
+    ui::mojom::WindowOpenDisposition disposition = ui::DispositionFromClick(
         middle_button, alt_key, ctrl_key, meta_key, shift_key);
 
     if (NavigateToLinkDestination(point_data.area, point_data.target,
@@ -3203,8 +3206,8 @@ void PDFiumEngine::HandleAccessibilityAction(
           PDFiumPage::Area area =
               pages_[action_data.page_index]->GetLinkTargetAtIndex(
                   action_data.annotation_index, &target);
-          NavigateToLinkDestination(area, target,
-                                    WindowOpenDisposition::kCurrentTab);
+          NavigateToLinkDestination(
+              area, target, ui::mojom::WindowOpenDisposition::kCurrentTab);
         }
       }
       return;
@@ -3237,7 +3240,7 @@ std::string PDFiumEngine::GetLinkAtPosition(const gfx::PointF& point) {
                                                      : std::string();
 }
 
-std::optional<PDFiumEngine::WordInfo> PDFiumEngine::GetWordAtPoint(
+std::optional<PDFiumEngine::TextInfo> PDFiumEngine::GetWordAtPoint(
     const gfx::PointF& point) {
   const PointData point_data = GetPointData(point);
   if (!IsSelectableArea(point_data.area) ||
@@ -3260,9 +3263,39 @@ std::optional<PDFiumEngine::WordInfo> PDFiumEngine::GetWordAtPoint(
   }
   const PDFiumRange range = GetMultipleClickRange(
       /*click_count=*/2, point_data.page_index, char_index);
-  const int word_start = range.char_index();
   CHECK_GT(range.char_count(), 0);
+  std::u16string text = range.GetText();
+  if (text.empty()) {
+    return std::nullopt;
+  }
+  std::optional<TextPlacement> placement = GetTextPlacement(range);
+  if (!placement) {
+    return std::nullopt;
+  }
+  return TextInfo{.text = std::move(text), .placement = std::move(*placement)};
+}
 
+std::optional<PDFiumEngine::TextPlacement>
+PDFiumEngine::GetSelectionPlacement() {
+  // The selection starts on the first of the selected pages. `selection_` has
+  // one range per page, in the order the pages were selected in.
+  const PDFiumRange* first_range = nullptr;
+  for (const PDFiumRange& range : selection_) {
+    if (range.char_count() != 0 &&
+        (!first_range || range.page_index() < first_range->page_index())) {
+      first_range = &range;
+    }
+  }
+  if (!first_range) {
+    return std::nullopt;
+  }
+
+  return GetTextPlacement(*first_range);
+}
+
+std::optional<PDFiumEngine::TextPlacement> PDFiumEngine::GetTextPlacement(
+    const PDFiumRange& range) {
+  // The rect of the first line.
   const gfx::Point visible_origin = GetVisibleRect().origin();
   const PageOrientation orientation = GetCurrentOrientation();
   const std::vector<gfx::Rect>& rects =
@@ -3270,65 +3303,65 @@ std::optional<PDFiumEngine::WordInfo> PDFiumEngine::GetWordAtPoint(
   if (rects.empty() || rects[0].IsEmpty()) {
     return std::nullopt;
   }
-  const gfx::Rect& word_rect = rects[0];
+  const gfx::Rect& line_rect = rects[0];
 
-  WordInfo info;
-  info.text = range.GetText();
-  if (info.text.empty()) {
-    return std::nullopt;
-  }
+  // Take the font and the baseline from the first character that is drawn.
+  PDFiumPage* page = pages_[range.page_index()].get();
+  FPDF_TEXTPAGE text_page = page->GetTextPage();
+  const int first_char = range.GetFirstDrawnCharIndex();
 
-  // The rect is the font's ascent and descent around the word, so the baseline
+  TextPlacement placement;
+
+  // The rect is the font's ascent and descent around the text, so the baseline
   // is somewhere above the rect's bottom. Use the first character's origin for
   // it, unless the view is rotated, in which case the text doesn't run
   // horizontally on screen anyway.
-  FPDF_TEXTPAGE text_page = page->GetTextPage();
-  info.baseline_origin = gfx::PointF(word_rect.bottom_left());
+  placement.baseline_origin = gfx::PointF(line_rect.bottom_left());
   double origin_x;
   double origin_y;
   if (orientation == PageOrientation::kOriginal &&
-      FPDFText_GetCharOrigin(text_page, word_start, &origin_x, &origin_y)) {
+      FPDFText_GetCharOrigin(text_page, first_char, &origin_x, &origin_y)) {
     const gfx::Rect origin =
         page->PageToScreen(visible_origin, current_zoom_, origin_x, origin_y,
                            origin_x, origin_y, orientation);
-    if (origin.y() > word_rect.y() && origin.y() <= word_rect.bottom()) {
-      info.baseline_origin.set_y(origin.y());
+    if (origin.y() > line_rect.y() && origin.y() <= line_rect.bottom()) {
+      placement.baseline_origin.set_y(origin.y());
     }
   }
 
   // The font size in points, scaled by the character's matrix, since many
   // documents use a font of size 1 and scale it up with the text matrix. Then
   // convert it from points to device pixels.
-  double font_size = FPDFText_GetFontSize(text_page, word_start);
+  double font_size = FPDFText_GetFontSize(text_page, first_char);
   FS_MATRIX matrix;
-  if (FPDFText_GetMatrix(text_page, word_start, &matrix)) {
+  if (FPDFText_GetMatrix(text_page, first_char, &matrix)) {
     font_size *= std::hypot(matrix.c, matrix.d);
   }
   font_size *=
       (static_cast<double>(kPixelsPerInch) / kPointsPerInch) * current_zoom_;
 
   // The size can still be off, for example for Type 3 fonts, which have their
-  // own glyph coordinate system. If it doesn't fit the word's rect, estimate it
+  // own glyph coordinate system. If it doesn't fit the line's rect, estimate it
   // from the rect instead.
   const int line_height = IsTransposedPageOrientation(orientation)
-                              ? word_rect.width()
-                              : word_rect.height();
+                              ? line_rect.width()
+                              : line_rect.height();
   if (!std::isfinite(font_size) || font_size < line_height / 2.0 ||
       font_size > line_height * 2.0) {
     font_size = line_height * 0.8;
   }
-  info.font_size = static_cast<float>(font_size);
+  placement.font_size = static_cast<float>(font_size);
 
-  info.font_name = GetBaseFontName(
-      FPDFTextObj_GetFont(FPDFText_GetTextObject(text_page, word_start)));
+  placement.font_name = GetBaseFontName(
+      FPDFTextObj_GetFont(FPDFText_GetTextObject(text_page, first_char)));
   // Embedded font subsets are named "ABCDEF+Name".
-  if (info.font_name.size() > 7 && info.font_name[6] == '+' &&
-      std::ranges::all_of(std::string_view(info.font_name).substr(0, 6),
+  if (placement.font_name.size() > 7 && placement.font_name[6] == '+' &&
+      std::ranges::all_of(std::string_view(placement.font_name).substr(0, 6),
                           [](char c) { return base::IsAsciiUpper(c); })) {
-    info.font_name.erase(0, 7);
+    placement.font_name.erase(0, 7);
   }
 
-  return info;
+  return placement;
 }
 
 bool PDFiumEngine::HasPermission(DocumentPermission permission) const {
@@ -3680,6 +3713,8 @@ void PDFiumEngine::AppendBlankPages(size_t num_pages) {
   }
 
   selection_.clear();
+  // `SetBlockHighlight()` can't be called in Print Preview.
+  CHECK(block_highlights_.empty());
   pending_pages_.clear();
 
   // Delete all pages except the first one.
@@ -3980,6 +4015,10 @@ std::vector<gfx::Size> PDFiumEngine::LoadPageSizes(
     // indices.
     selection_.clear();
     saved_selection_.clear();
+    // Clear block highlights before `RemoveTextFragments()`, whose invalidator
+    // would otherwise get the screen rects of block highlights on removed
+    // pages.
+    block_highlights_.clear();
     RemoveTextFragments();
     ClearFindResults();
 
@@ -4495,8 +4534,20 @@ void PDFiumEngine::DrawSelections(size_t progressive_index,
                         kHighlightColor, highlighted_rects);
   }
 
+  // Draw block highlights like the selection. Rects already drawn for the
+  // selection are skipped, so where they overlap, the highlight isn't drawn on
+  // top of the selection.
+  for (const auto& range : block_highlights_) {
+    if (range.page_index() != page_index) {
+      continue;
+    }
+
+    DrawHighlightOnPage(range, dirty_in_screen, visible_rect, region.value(),
+                        kHighlightColor, highlighted_rects);
+  }
+
   // Draw text fragment and form highlights last. This ensures that the previous
-  // selection highlights are drawn on top.
+  // selection and block highlights are drawn on top.
   for (const PDFiumRange& range : text_fragment_highlights_) {
     if (range.page_index() != page_index) {
       continue;
@@ -4809,7 +4860,11 @@ PDFiumEngine::HighlightChangeInvalidator::~HighlightChangeInvalidator() {
 
 std::vector<gfx::Rect>
 PDFiumEngine::HighlightChangeInvalidator::GetVisibleChangeRects() const {
-  return GetVisibleScreenRectsFromRanges(engine_->text_fragment_highlights_);
+  std::vector<gfx::Rect> rects =
+      GetVisibleScreenRectsFromRanges(engine_->text_fragment_highlights_);
+  base::Extend(rects,
+               GetVisibleScreenRectsFromRanges(engine_->block_highlights_));
+  return rects;
 }
 
 PDFiumEngine::MouseDownState::MouseDownState(
@@ -5060,6 +5115,13 @@ gfx::Size PDFiumEngine::ApplyDocumentLayout(
 
   RestoreSelection();
 
+  // Like the selection, recreate the block highlight ranges, since the screen
+  // rects they cached are stale after the layout change.
+  for (PDFiumRange& range : block_highlights_) {
+    range = PDFiumRange(pages_[range.page_index()].get(), range.char_index(),
+                        range.char_count());
+  }
+
   return layout_.size();
 }
 
@@ -5158,10 +5220,14 @@ FPDF_BOOL PDFiumEngine::Pause_NeedToPauseNow(IFSDK_PAUSE* param) {
 void PDFiumEngine::SetSelection(const PageCharacterIndex& selection_start_index,
                                 const PageCharacterIndex& selection_end_index) {
   SelectionChangeInvalidator selection_invalidator(this);
-  selection_.clear();
+  selection_ = GetRangesBetween(selection_start_index, selection_end_index);
+}
 
-  PageCharacterIndex sel_start_index = selection_start_index;
-  PageCharacterIndex sel_end_index = selection_end_index;
+std::vector<PDFiumRange> PDFiumEngine::GetRangesBetween(
+    const PageCharacterIndex& start,
+    const PageCharacterIndex& end) {
+  PageCharacterIndex sel_start_index = start;
+  PageCharacterIndex sel_end_index = end;
   if (sel_end_index.page_index < sel_start_index.page_index) {
     std::swap(sel_end_index.page_index, sel_start_index.page_index);
     std::swap(sel_end_index.char_index, sel_start_index.char_index);
@@ -5172,6 +5238,7 @@ void PDFiumEngine::SetSelection(const PageCharacterIndex& selection_start_index,
     std::swap(sel_end_index.char_index, sel_start_index.char_index);
   }
 
+  std::vector<PDFiumRange> ranges;
   for (uint32_t i = sel_start_index.page_index; i <= sel_end_index.page_index;
        ++i) {
     int32_t char_count = pages_[i]->GetCharCount();
@@ -5186,9 +5253,34 @@ void PDFiumEngine::SetSelection(const PageCharacterIndex& selection_start_index,
     if (i == sel_end_index.page_index) {
       end_char_index = sel_end_index.char_index;
     }
-    selection_.push_back(PDFiumRange(pages_[i].get(), start_char_index,
-                                     end_char_index - start_char_index));
+    ranges.emplace_back(pages_[i].get(), start_char_index,
+                        end_char_index - start_char_index);
   }
+  return ranges;
+}
+
+void PDFiumEngine::SetBlockHighlight(const PageCharacterIndex& start,
+                                     const PageCharacterIndex& end) {
+  CHECK(!client_->IsPrintPreview());
+
+  if (!IsSelectionBoundaryInBounds(start) ||
+      !IsSelectionBoundaryInBounds(end)) {
+    return;
+  }
+  HighlightChangeInvalidator invalidator(this);
+  block_highlights_ = GetRangesBetween(start, end);
+  // Empty ranges draw nothing, but would keep their pages loaded.
+  std::erase_if(block_highlights_, [](const PDFiumRange& range) {
+    return range.char_count() == 0;
+  });
+}
+
+void PDFiumEngine::ClearBlockHighlight() {
+  if (block_highlights_.empty()) {
+    return;
+  }
+  HighlightChangeInvalidator invalidator(this);
+  block_highlights_.clear();
 }
 
 void PDFiumEngine::SaveSelection() {
@@ -5816,6 +5908,11 @@ FPDF_FONT PDFiumEngine::GetAddedFont(FontId font_id) {
 }
 
 void PDFiumEngine::DiscardText(InkTextId id) {
+  // Changing the text can remove or shift the characters that the block
+  // highlight refers to. Clear it while the old text can still be used to
+  // invalidate it.
+  ClearBlockHighlight();
+
   std::vector<gfx::Rect> canceled_rects = CancelPaints();
 
   auto it = ink_text_data_.find(id);
@@ -5850,6 +5947,9 @@ void PDFiumEngine::DrawText(int page_index,
                             float ascent,
                             double pdf_zoom,
                             const InkTextBoxAttributes& attributes) {
+  // See `DiscardText()`.
+  ClearBlockHighlight();
+
   std::vector<gfx::Rect> canceled_rects = CancelPaints();
 
   CHECK(PageIndexInBounds(page_index));
@@ -6295,6 +6395,9 @@ bool PDFiumEngine::PageStillHasEdits(int page_index) const {
 
 void PDFiumEngine::UpdateTextActiveAndInvalidateHelper(InkTextData& data,
                                                        bool active) {
+  // See `DiscardText()`.
+  ClearBlockHighlight();
+
   int page_index = data.page_index;
   PDFiumPage* pdfium_page = GetPage(page_index);
   CHECK(pdfium_page);

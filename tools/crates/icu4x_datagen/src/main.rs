@@ -15,6 +15,7 @@ mod config;
 mod dump_json;
 mod filters;
 mod overlay;
+mod temporal;
 
 use crate::config::DatagenTomlConfig;
 use crate::dump_json::DumpJsonArgs;
@@ -38,6 +39,87 @@ const DEFAULT_UNICODE_TAG: &str = SourceDataProvider::TESTED_UNICODE_TAG;
 const DEFAULT_TZDB_TAG: &str = SourceDataProvider::TESTED_TZDB_TAG;
 const DEFAULT_SEGMENTER_LSTM_TAG: &str = SourceDataProvider::TESTED_SEGMENTER_LSTM_TAG;
 
+/// Path to ICU4C's `zoneinfo64.txt` relative to the Chromium `src/` root.
+pub(crate) const ZONEINFO64_TXT_REL_PATH: &str = "third_party/icu/source/data/misc/zoneinfo64.txt";
+
+/// Parse a TZDB release tag (`YYYY[a-z]+`, e.g. `"2026f"`, `"2026aa"`) into an
+/// orderable key `(year, suffix_len, suffix)` so tags compare chronologically
+/// (e.g. `2025c < 2026e < 2026f < 2026z < 2026aa`).
+pub(crate) fn parse_tzdb_tag_key(tag: &str) -> Result<(u32, usize, &str)> {
+    anyhow::ensure!(
+        tag.is_ascii() && tag.len() >= 5,
+        "Invalid TZDB tag `{tag}`: expected YYYY[a-z]+"
+    );
+    let (year_str, suffix) = tag.split_at(4);
+    anyhow::ensure!(
+        year_str.bytes().all(|b| b.is_ascii_digit()),
+        "Invalid TZDB tag `{tag}`: expected 4-digit year prefix"
+    );
+    anyhow::ensure!(
+        !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_lowercase()),
+        "Invalid TZDB tag `{tag}`: expected lowercase ASCII letter suffix"
+    );
+    let year: u32 =
+        year_str.parse().with_context(|| format!("Invalid year in TZDB tag `{tag}`"))?;
+    Ok((year, suffix.len(), suffix))
+}
+
+/// Extract and validate `TZVersion { "<tag>" }` from the contents of ICU4C's
+/// `zoneinfo64.txt`.
+pub(crate) fn parse_zoneinfo64_tzdb_tag(contents: &str) -> Result<String> {
+    for line in contents.lines() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix("TZVersion") else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let Some(rest) = rest.strip_prefix('{') else {
+            continue;
+        };
+        let rest = rest.trim();
+        let Some(inner) = rest.strip_suffix('}') else {
+            anyhow::bail!("Malformed TZVersion line in zoneinfo64.txt: `{trimmed}`");
+        };
+        let inner = inner.trim();
+        let Some(tag) = inner.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
+            anyhow::bail!("Malformed TZVersion string in zoneinfo64.txt: `{trimmed}`");
+        };
+        parse_tzdb_tag_key(tag)?;
+        return Ok(tag.to_string());
+    }
+    anyhow::bail!("Could not find `TZVersion {{ \"<tag>\" }}` in zoneinfo64.txt");
+}
+
+/// Read and validate `TZVersion` from
+/// `third_party/icu/source/data/misc/zoneinfo64.txt` under `src_root`.
+pub(crate) fn read_zoneinfo64_tzdb_tag(src_root: &Path) -> Result<String> {
+    let path = src_root.join(ZONEINFO64_TXT_REL_PATH);
+    let contents = std::fs::read_to_string(&path)
+        .with_context(|| format!("Failed to read {}", path.display()))?;
+    parse_zoneinfo64_tzdb_tag(&contents)
+        .with_context(|| format!("Failed to parse TZVersion from {}", path.display()))
+}
+
+/// Select the TZDB tag for `SourceDataProvider`: explicit `--tzdb-tag` if
+/// supplied, otherwise `max(zoneinfo64_tag, tested_tag)`.
+fn select_source_provider_tzdb_tag(
+    explicit: Option<&str>,
+    zoneinfo64_tag: &str,
+    tested_tag: &str,
+) -> Result<String> {
+    if let Some(tag) = explicit {
+        parse_tzdb_tag_key(tag)?;
+        return Ok(tag.to_string());
+    }
+    let zi_key = parse_tzdb_tag_key(zoneinfo64_tag)?;
+    let tested_key = parse_tzdb_tag_key(tested_tag)?;
+    if zi_key >= tested_key {
+        Ok(zoneinfo64_tag.to_string())
+    } else {
+        Ok(tested_tag.to_string())
+    }
+}
+
 /// Upstream data tag overrides shared by `generate` and `dump-json`.
 #[derive(Args, Clone)]
 pub(crate) struct SourceTags {
@@ -53,9 +135,11 @@ pub(crate) struct SourceTags {
     #[arg(long, default_value = DEFAULT_UNICODE_TAG)]
     pub(crate) unicode_tag: String,
 
-    /// Override TZDB tag (defaults to `DEFAULT_TZDB_TAG`).
-    #[arg(long, default_value = DEFAULT_TZDB_TAG)]
-    pub(crate) tzdb_tag: String,
+    /// Override TZDB tag. When omitted, reads `TZVersion` from
+    /// `third_party/icu/source/data/misc/zoneinfo64.txt` (clamped to at least
+    /// `SourceDataProvider::TESTED_TZDB_TAG` for `SourceDataProvider`).
+    #[arg(long)]
+    pub(crate) tzdb_tag: Option<String>,
 
     /// Override segmenter LSTM tag (defaults to
     /// `DEFAULT_SEGMENTER_LSTM_TAG`).
@@ -69,20 +153,37 @@ impl Default for SourceTags {
             cldr_tag: DEFAULT_CLDR_TAG.to_string(),
             icuexport_tag: DEFAULT_ICUEXPORT_TAG.to_string(),
             unicode_tag: DEFAULT_UNICODE_TAG.to_string(),
-            tzdb_tag: DEFAULT_TZDB_TAG.to_string(),
+            tzdb_tag: None,
             segmenter_lstm_tag: DEFAULT_SEGMENTER_LSTM_TAG.to_string(),
         }
     }
 }
 
 impl SourceTags {
-    pub(crate) fn source_data_provider(&self) -> SourceDataProvider {
-        SourceDataProvider::new_custom()
+    pub(crate) fn resolve_source_provider_tzdb_tag(&self, src_root: &Path) -> Result<String> {
+        if let Some(ref explicit) = self.tzdb_tag {
+            parse_tzdb_tag_key(explicit)?;
+            log::info!("Using explicit --tzdb-tag `{explicit}` for SourceDataProvider");
+            return Ok(explicit.clone());
+        }
+        let zi_tag = read_zoneinfo64_tzdb_tag(src_root)?;
+        let selected = select_source_provider_tzdb_tag(None, &zi_tag, DEFAULT_TZDB_TAG)?;
+        log::info!(
+            "Detected TZVersion `{zi_tag}` in {ZONEINFO64_TXT_REL_PATH}; \
+             selected TZDB tag `{selected}` for SourceDataProvider \
+             (TESTED_TZDB_TAG = `{DEFAULT_TZDB_TAG}`)"
+        );
+        Ok(selected)
+    }
+
+    pub(crate) fn source_data_provider(&self) -> Result<SourceDataProvider> {
+        let tzdb_tag = self.resolve_source_provider_tzdb_tag(&chromium_src_root())?;
+        Ok(SourceDataProvider::new_custom()
             .with_cldr_for_tag(&self.cldr_tag)
             .with_icuexport_for_tag(&self.icuexport_tag)
             .with_unicode_rscd_for_tag(&self.unicode_tag)
-            .with_tzdb_for_tag(&self.tzdb_tag)
-            .with_segmenter_lstm_for_tag(&self.segmenter_lstm_tag)
+            .with_tzdb_for_tag(&tzdb_tag)
+            .with_segmenter_lstm_for_tag(&self.segmenter_lstm_tag))
     }
 }
 
@@ -202,6 +303,18 @@ enum Commands {
         /// payloads (appended after `patches` from `config.toml`).
         #[arg(long, num_args = 1..)]
         patches: Vec<PathBuf>,
+    },
+    /// Generate Temporal IANA identifier normalizer data
+    /// (`//third_party/rust/icu4x_data/temporal/iana_normalizer.rs.data`).
+    GenerateTemporal {
+        /// Path to the existing `//third_party/rust/icu4x_data` crate.
+        #[arg(long, default_value = "third_party/rust/icu4x_data")]
+        icu4x_data_dir: PathBuf,
+
+        /// Override TZDB tag. When omitted, reads the exact `TZVersion` from
+        /// `third_party/icu/source/data/misc/zoneinfo64.txt`.
+        #[arg(long)]
+        tzdb_tag: Option<String>,
     },
 }
 
@@ -355,7 +468,7 @@ fn main() -> Result<()> {
             log::info!("Selected {} ICU4X markers to generate", selected_markers.len());
 
             // Configure SourceDataProvider
-            let provider = source_tags.source_data_provider();
+            let provider = source_tags.source_data_provider()?;
 
             let fallbacker = LocaleFallbacker::try_new_unstable(&provider)
                 .context("Failed to initialize LocaleFallbacker from SourceDataProvider")?;
@@ -443,6 +556,7 @@ fn main() -> Result<()> {
             deduplicate_cross_platform_data(&data_root, &platform_list)?;
 
             write_crate_files(
+                &src_root,
                 &icu4x_data_dir,
                 &platform_list,
                 &source_tags.cldr_tag,
@@ -450,7 +564,19 @@ fn main() -> Result<()> {
                 &source_tags.segmenter_lstm_tag,
             )?;
 
+            if marker_args.iter().any(|m| m == "chromium" || m == "all") {
+                temporal::generate_temporal_data(
+                    &src_root,
+                    &icu4x_data_dir,
+                    source_tags.tzdb_tag.as_deref(),
+                )?;
+            }
+
             Ok(())
+        }
+        Commands::GenerateTemporal { icu4x_data_dir, tzdb_tag } => {
+            let src_root = chromium_src_root();
+            temporal::generate_temporal_data(&src_root, &icu4x_data_dir, tzdb_tag.as_deref())
         }
     }
 }
@@ -536,8 +662,45 @@ fn deduplicate_cross_platform_data(data_root: &Path, platforms: &[Icu4xPlatform]
     Ok(())
 }
 
+/// Format Rust source text via Chromium's `rustfmt` piped over stdin/stdout.
+/// Piping over stdin avoids both `rustfmt`'s `@generated` file skip and
+/// `ignore`/`gitignore.rs` panics on temporary paths outside `src/`. Returns
+/// `content` unchanged if Chromium's `rustfmt` binary is not present.
+pub(crate) fn format_rust_with_chromium_rustfmt(src_root: &Path, content: &str) -> Result<String> {
+    let rustfmt = src_root
+        .join("third_party/rust-toolchain/bin/rustfmt")
+        .with_extension(std::env::consts::EXE_EXTENSION);
+    if !rustfmt.exists() {
+        return Ok(content.to_string());
+    }
+    let mut cmd = std::process::Command::new(&rustfmt);
+    let config_path = src_root.join(".rustfmt.toml");
+    if config_path.exists() {
+        cmd.arg(format!("--config-path={}", config_path.display()));
+    }
+    cmd.arg("--emit=stdout")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child =
+        cmd.spawn().with_context(|| format!("Failed to spawn {}", rustfmt.display()))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        use std::io::Write;
+        stdin.write_all(content.as_bytes())?;
+    }
+    let output = child.wait_with_output()?;
+    anyhow::ensure!(
+        output.status.success(),
+        "rustfmt failed (exit {:?}): {}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).context("rustfmt produced non-UTF-8 output")
+}
+
 /// Write `src/lib.rs` and `sources.gni` in `//third_party/rust/icu4x_data`.
 fn write_crate_files(
+    src_root: &Path,
     icu4x_data_dir: &Path,
     platforms: &[Icu4xPlatform],
     cldr_tag: &str,
@@ -647,42 +810,19 @@ macro_rules! segmenter_lstm_tag {
     std::fs::write(icu4x_data_dir.join("sources.gni"), sources_gni)?;
 
     // 3. Format `src/lib.rs` and `src/data/*/mod.rs` with Chromium's `rustfmt`
-    //    if present. Note that `mod.rs` starts with `// @generated`, which
-    //    file-based `rustfmt` skips, whereas `git cl format` pipes via stdin.
-    let rustfmt = Path::new("third_party/rust-toolchain/bin/rustfmt")
-        .with_extension(std::env::consts::EXE_EXTENSION);
-    if rustfmt.exists() {
-        let mut cmd = std::process::Command::new(&rustfmt);
-        if Path::new(".rustfmt.toml").exists() {
-            cmd.arg("--config-path=.rustfmt.toml");
-        }
-        cmd.arg(src_dir.join("lib.rs"));
-        let _ = cmd.status();
-
-        for plat in platforms {
-            let mod_rs = data_root.join(plat.as_str()).join("mod.rs");
-            if mod_rs.exists() {
-                let mut fmt_cmd = std::process::Command::new(&rustfmt);
-                if Path::new(".rustfmt.toml").exists() {
-                    fmt_cmd.arg("--config-path=.rustfmt.toml");
-                }
-                fmt_cmd
-                    .arg("--emit=stdout")
-                    .stdin(std::process::Stdio::piped())
-                    .stdout(std::process::Stdio::piped());
-                if let Ok(mut child) = fmt_cmd.spawn() {
-                    if let Some(mut stdin) = child.stdin.take() {
-                        use std::io::Write;
-                        let content = std::fs::read(&mod_rs)?;
-                        let _ = stdin.write_all(&content);
-                    }
-                    if let Ok(output) = child.wait_with_output() {
-                        if output.status.success() && !output.stdout.is_empty() {
-                            std::fs::write(&mod_rs, output.stdout)?;
-                        }
-                    }
-                }
-            }
+    //    if present.
+    let lib_rs_path = src_dir.join("lib.rs");
+    if lib_rs_path.exists() {
+        let content = std::fs::read_to_string(&lib_rs_path)?;
+        let formatted = format_rust_with_chromium_rustfmt(src_root, &content)?;
+        std::fs::write(&lib_rs_path, formatted)?;
+    }
+    for plat in platforms {
+        let mod_rs = data_root.join(plat.as_str()).join("mod.rs");
+        if mod_rs.exists() {
+            let content = std::fs::read_to_string(&mod_rs)?;
+            let formatted = format_rust_with_chromium_rustfmt(src_root, &content)?;
+            std::fs::write(&mod_rs, formatted)?;
         }
     }
 
@@ -709,6 +849,64 @@ mod tests {
         assert!(select_markers_by_args(&["calender".to_string()]).is_err());
         let chromium = select_markers_by_args(&["chromium".to_string()]).unwrap();
         assert!(!chromium.is_empty());
+    }
+
+    #[test]
+    fn test_read_real_zoneinfo64_tzdb_tag() {
+        let tag = read_zoneinfo64_tzdb_tag(&chromium_src_root()).unwrap();
+        let (year, suffix_len, suffix) = parse_tzdb_tag_key(&tag).unwrap();
+        assert!(year >= 2026, "Expected zoneinfo64 TZVersion year >= 2026, got `{tag}`");
+        assert!(suffix_len >= 1 && !suffix.is_empty());
+    }
+
+    #[test]
+    fn test_tzdb_tag_ordering_and_clamping() {
+        assert!(parse_tzdb_tag_key("2025c").unwrap() < parse_tzdb_tag_key("2026a").unwrap());
+        assert!(parse_tzdb_tag_key("2026e").unwrap() < parse_tzdb_tag_key("2026f").unwrap());
+        assert!(parse_tzdb_tag_key("2026z").unwrap() < parse_tzdb_tag_key("2026aa").unwrap());
+        assert!(parse_tzdb_tag_key("2026aa").unwrap() < parse_tzdb_tag_key("2026ab").unwrap());
+
+        // Newer zoneinfo64.txt wins over TESTED_TZDB_TAG.
+        assert_eq!(select_source_provider_tzdb_tag(None, "2026f", "2026e").unwrap(), "2026f");
+        // Older zoneinfo64.txt clamps up to TESTED_TZDB_TAG.
+        assert_eq!(select_source_provider_tzdb_tag(None, "2026d", "2026e").unwrap(), "2026e");
+        // Equal tags return that tag.
+        assert_eq!(select_source_provider_tzdb_tag(None, "2026e", "2026e").unwrap(), "2026e");
+        // Multi-letter suffix beats single-letter suffix.
+        assert_eq!(select_source_provider_tzdb_tag(None, "2026aa", "2026z").unwrap(), "2026aa");
+        // Explicit override bypasses clamping even when older.
+        assert_eq!(
+            select_source_provider_tzdb_tag(Some("2025c"), "2026f", "2026e").unwrap(),
+            "2025c"
+        );
+        // Malformed explicit override fails with Invalid TZDB tag.
+        let err = select_source_provider_tzdb_tag(Some("2026"), "2026f", "2026e").unwrap_err();
+        assert!(err.to_string().contains("Invalid TZDB tag"), "Unexpected error: {err}");
+    }
+
+    #[test]
+    fn test_parse_zoneinfo64_tzdb_tag_valid_and_malformed() {
+        let sample = "// header\nzoneinfo64:table(nofallback) {\n TZVersion { \"2026f\" }\n";
+        assert_eq!(parse_zoneinfo64_tzdb_tag(sample).unwrap(), "2026f");
+
+        let err_missing =
+            parse_zoneinfo64_tzdb_tag("zoneinfo64:table(nofallback) {\n}\n").unwrap_err();
+        assert!(err_missing.to_string().contains("Could not find `TZVersion"));
+
+        let err_unclosed = parse_zoneinfo64_tzdb_tag(" TZVersion { \"2026f\"\n").unwrap_err();
+        assert!(err_unclosed.to_string().contains("Malformed TZVersion line"));
+
+        let err_unquoted = parse_zoneinfo64_tzdb_tag(" TZVersion { 2026f }\n").unwrap_err();
+        assert!(err_unquoted.to_string().contains("Malformed TZVersion string"));
+
+        for bad_tag in ["", "2026", "2026F", "26a", "2026a1", "abcd", "2026-a"] {
+            let content = format!(" TZVersion {{ \"{bad_tag}\" }}\n");
+            let err = parse_zoneinfo64_tzdb_tag(&content).unwrap_err();
+            assert!(
+                err.to_string().contains("Invalid TZDB tag"),
+                "Expected Invalid TZDB tag for `{bad_tag}`, got: {err}"
+            );
+        }
     }
 
     #[test]

@@ -38,7 +38,6 @@
 #include "third_party/blink/renderer/bindings/core/v8/v8_assigned_nodes_options.h"
 #include "third_party/blink/renderer/core/css/style_change_reason.h"
 #include "third_party/blink/renderer/core/css/style_engine.h"
-#include "third_party/blink/renderer/core/dom/element_traversal.h"
 #include "third_party/blink/renderer/core/dom/events/event.h"
 #include "third_party/blink/renderer/core/dom/flat_tree_node_data.h"
 #include "third_party/blink/renderer/core/dom/mutation_observer.h"
@@ -340,28 +339,15 @@ void HTMLSlotElement::ClearAssignedNodes() {
 }
 
 void HTMLSlotElement::ClearAssignedNodesAndFlatTreeChildren() {
-  HeapVector<Member<Element>> elements_to_clear_canvas;
   for (Node* node : assigned_nodes_) {
     if (FlatTreeNodeData* data = node->GetFlatTreeNodeData();
         data && data->AssignedSlot() == this) {
       data->Clear();
-      if (auto* element = DynamicTo<Element>(node);
-          element && element->IsInCanvasSubtree()) {
-        elements_to_clear_canvas.push_back(element);
-      }
     }
   }
   ClearAssignedNodes();
   flat_tree_children_.clear();
   fallback_children_changed_ = true;
-  for (Element* element : elements_to_clear_canvas) {
-    element->SetIsInCanvasSubtree(false);
-  }
-  if (IsInCanvasSubtree() && SupportsAssignment()) {
-    for (Element& child : ElementTraversal::ChildrenOf(*this)) {
-      child.SetIsInCanvasSubtree(true);
-    }
-  }
 }
 
 void HTMLSlotElement::UpdateFlatTreeNodeDataForAssignedNodes(
@@ -391,7 +377,7 @@ void HTMLSlotElement::UpdateFlatTreeNodeDataForAssignedNodes(
     }
     previous = current;
     if (mark_parent_slot_changed) {
-      side_effects.nodes_needing_parent_slot_changed.push_back(current);
+      side_effects.nodes_needing_parent_slot_changed.insert(current);
     }
   }
   if (previous) {
@@ -421,8 +407,14 @@ void HTMLSlotElement::RecalcFlatTreeChildren(
     SlotRecalcSideEffects& side_effects) {
   DCHECK(SupportsAssignment());
 
-  CHECK(side_effects.old_flat_tree_children.empty());
-  side_effects.old_flat_tree_children.swap(flat_tree_children_);
+  if (!side_effects.initialized) {
+    side_effects.initialized = true;
+    CHECK(side_effects.old_flat_tree_children.empty());
+    side_effects.old_flat_tree_children.swap(flat_tree_children_);
+    side_effects.old_children_were_fallback = flat_tree_children_are_fallback_;
+  } else {
+    flat_tree_children_.clear();
+  }
 
   const bool new_children_are_fallback = assigned_nodes_.empty();
   if (new_children_are_fallback) {
@@ -437,7 +429,7 @@ void HTMLSlotElement::RecalcFlatTreeChildren(
     flat_tree_children_ = assigned_nodes_;
   }
 
-  side_effects.switched_between_assignment_and_fallback =
+  const bool switched_between_assignment_and_fallback =
       flat_tree_children_are_fallback_ != new_children_are_fallback;
   flat_tree_children_are_fallback_ = new_children_are_fallback;
   // Children of a slot with assigned nodes are inactive fallback content, and
@@ -446,16 +438,15 @@ void HTMLSlotElement::RecalcFlatTreeChildren(
   // have been attached since then (see fallback_children_changed_).
   side_effects.detach_fallback_children =
       !new_children_are_fallback &&
-      (side_effects.switched_between_assignment_and_fallback ||
-       fallback_children_changed_);
+      (side_effects.detach_fallback_children ||
+       switched_between_assignment_and_fallback || fallback_children_changed_);
   fallback_children_changed_ = false;
 }
 
-SlotRecalcSideEffects* HTMLSlotElement::DidRecalcAssignedNodes() {
-  auto* side_effects = MakeGarbageCollected<SlotRecalcSideEffects>();
-  UpdateFlatTreeNodeDataForAssignedNodes(*side_effects);
-  RecalcFlatTreeChildren(*side_effects);
-  return side_effects;
+void HTMLSlotElement::DidRecalcAssignedNodes(
+    SlotRecalcSideEffects& side_effects) {
+  UpdateFlatTreeNodeDataForAssignedNodes(side_effects);
+  RecalcFlatTreeChildren(side_effects);
 }
 
 void HTMLSlotElement::ApplyRecalcSideEffects(
@@ -465,10 +456,15 @@ void HTMLSlotElement::ApplyRecalcSideEffects(
     has_slotted_invalidation_pending_ = false;
     PseudoStateChanged(CSSSelector::kPseudoHasSlotted);
   }
+  Element* host = OwnerShadowHost();
   for (Node* node : side_effects.nodes_needing_parent_slot_changed) {
-    node->ParentSlotChanged();
+    if (node->parentNode() == host &&
+        node->AssignedSlotWithoutRecalc() == this) {
+      node->ParentSlotChanged();
+    }
   }
-  if (side_effects.detach_fallback_children) {
+  if (side_effects.detach_fallback_children &&
+      !flat_tree_children_are_fallback_) {
     for (auto& child : NodeTraversal::ChildrenOf(*this)) {
       // Detach fallback nodes. Host children which are no longer slotted are
       // detached by SlotAssignment.
@@ -477,9 +473,12 @@ void HTMLSlotElement::ApplyRecalcSideEffects(
       }
     }
   }
-  NotifySlottedNodesOfFlatTreeChange(
-      side_effects.old_flat_tree_children, flat_tree_children_,
-      side_effects.switched_between_assignment_and_fallback);
+  const bool switched_between_assignment_and_fallback =
+      side_effects.old_children_were_fallback !=
+      flat_tree_children_are_fallback_;
+  NotifySlottedNodesOfFlatTreeChange(side_effects.old_flat_tree_children,
+                                     flat_tree_children_,
+                                     switched_between_assignment_and_fallback);
   if (display_locked_subtree) {
     MarkAssignedNodesForDisplayLockDetachCheck();
   }
@@ -505,12 +504,12 @@ void HTMLSlotElement::AttachLayoutTreeForSlotChildren(AttachContext& context) {
   }
 }
 
-void HTMLSlotElement::DetachLayoutTree(bool performing_reattach) {
-  DetachAssignedNodesLayoutTree(performing_reattach);
-  HTMLElement::DetachLayoutTree(performing_reattach);
+void HTMLSlotElement::DetachLayoutTree(DetachReason reason) {
+  DetachAssignedNodesLayoutTree(reason);
+  HTMLElement::DetachLayoutTree(reason);
 }
 
-void HTMLSlotElement::DetachAssignedNodesLayoutTree(bool performing_reattach) {
+void HTMLSlotElement::DetachAssignedNodesLayoutTree(DetachReason reason) {
   if (SupportsAssignment()) {
     auto* host = OwnerShadowHost();
     // Defensive copy to prevent UAF from sync recalc. See crbug.com/497830330.
@@ -527,7 +526,25 @@ void HTMLSlotElement::DetachAssignedNodesLayoutTree(bool performing_reattach) {
       //    calling DetachLayoutTree here would have incorrectly cleared those
       //    dirty bits.
       if (host == node->parentNode()) {
-        node->DetachLayoutTree(performing_reattach);
+        node->DetachLayoutTree(reason);
+      }
+    }
+    // If pass 1 ran lazily without pass 2 yet, nodes that were previously
+    // assigned to this slot may still have layout objects parented under this
+    // slot's LayoutObject. Detach them before this slot's LayoutObject is
+    // destroyed.
+    if (ShadowRoot* root = ContainingShadowRoot();
+        root && root->HasSlotAssignment()) {
+      if (const SlotRecalcSideEffects* side_effects =
+              root->GetSlotAssignment().PendingSideEffectsForSlot(*this);
+          side_effects && !side_effects->old_children_were_fallback) {
+        const HeapVector<Member<Node>> old_assigned =
+            side_effects->old_flat_tree_children;
+        for (auto& node : old_assigned) {
+          if (host == node->parentNode()) {
+            node->DetachLayoutTree(reason);
+          }
+        }
       }
     }
     // If `assigned_nodes_` was cleared during a state-preserving move (for
@@ -538,8 +555,8 @@ void HTMLSlotElement::DetachAssignedNodesLayoutTree(bool performing_reattach) {
     // ancestor). Check that layout-tree parenting relationship explicitly
     // before detaching so unrelated children under other slots/wrappers are
     // left untouched. For display:contents children (which have no
-    // LayoutObject of their own, though their descendants may even when
-    // `performing_reattach` is true), detach unconditionally rather than
+    // LayoutObject of their own, though their descendants may even on
+    // reattach), detach unconditionally rather than
     // walking their descendants. Note that if two display:contents slots share
     // the same layout container and both lost their `assigned_nodes_`, this
     // can also detach unassigned children from the sibling slot, which is safe.
@@ -558,7 +575,7 @@ void HTMLSlotElement::DetachAssignedNodesLayoutTree(bool performing_reattach) {
           if (has_display_contents ||
               (child_layout_object &&
                child_layout_object->IsDescendantOf(slot_layout_container))) {
-            child.DetachLayoutTree(performing_reattach);
+            child.DetachLayoutTree(reason);
           }
         }
       }

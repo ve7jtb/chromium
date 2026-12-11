@@ -16,13 +16,6 @@ export enum FreChinMode {
   SHORTCUT_REMINDER = 'shortcut-reminder',
 }
 
-export interface ShowHotkeyDropdownDetail {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
 const OmniboxEverywhereFreChinElementBase = I18nMixinLit(CrLitElement);
 
 export class OmniboxEverywhereFreChinElement extends
@@ -41,9 +34,17 @@ export class OmniboxEverywhereFreChinElement extends
 
   static override get properties() {
     return {
-      mode: {type: String},
+      mode: {
+        type: String,
+        reflect: true,
+      },
       hotkeyTokens: {type: Array},
       dropdownOpen: {type: Boolean},
+      isGoogleDse: {
+        type: Boolean,
+        reflect: true,
+        attribute: 'is-google-dse',
+      },
       smallLoomnibox: {
         type: Boolean,
         reflect: true,
@@ -55,59 +56,17 @@ export class OmniboxEverywhereFreChinElement extends
   accessor mode: FreChinMode = FreChinMode.SHORTCUT_SETUP;
   accessor hotkeyTokens: string[] = [];
   accessor dropdownOpen: boolean = false;
+  accessor isGoogleDse: boolean = true;
   accessor smallLoomnibox: boolean = false;
 
   protected isSetupMode_(): boolean {
     return this.mode === FreChinMode.SHORTCUT_SETUP;
   }
 
-  protected hasHotkeyTokens_(): boolean {
-    return Array.isArray(this.hotkeyTokens) && this.hotkeyTokens.length > 0;
-  }
-
-  protected getDropdownAriaLabel_(): string {
-    const baseLabel = this.i18n('loomniboxFreSelectKeyboardShortcut');
-    if (this.hasHotkeyTokens_()) {
-      return `${baseLabel}: ${this.hotkeyTokens.join(' ')}`;
-    }
-    return baseLabel;
-  }
-
-  protected getToSearchLabelHtml_(): TrustedHTML {
-    return this.i18nAdvanced('loomniboxFreToSearchOrCustomize', {
-      attrs: ['class'],
-    });
-  }
-
   protected getChangeShortcutLabelHtml_(): TrustedHTML {
     return this.i18nAdvanced('loomniboxFreChangeShortcutIn', {
       attrs: ['class'],
     });
-  }
-
-  protected onDropdownClick_(e: MouseEvent) {
-    e.stopPropagation();
-    const trigger = e.currentTarget as HTMLElement;
-    const rect = trigger.getBoundingClientRect();
-    const detail: ShowHotkeyDropdownDetail = {
-      x: Math.round(rect.left),
-      y: Math.round(rect.top),
-      width: Math.round(rect.width),
-      height: Math.round(rect.height),
-    };
-    this.fire('show-hotkey-dropdown', detail);
-  }
-
-  protected onLabelClick_(e: MouseEvent) {
-    const target = e.target as HTMLElement | null;
-    if (target?.closest('.settings-link') || target?.closest('a')) {
-      this.onSettingsClick_(e);
-    }
-  }
-
-  private onSettingsClick_(e: Event) {
-    e.preventDefault();
-    this.fire('open-settings');
   }
 
   protected onCloseClick_() {

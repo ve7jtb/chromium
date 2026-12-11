@@ -96,9 +96,10 @@ export class SettingsGlicWebActuationSectionElement extends
         });
     this.addWebUiListener(
         'glic-web-actuation-disabled-for-enterprise-changed',
-        (disabledForEnterprise: boolean) =>
-            this.onWebActuationDisabledForEnterpriseChanged_(
-                disabledForEnterprise));
+        (disabledForEnterprise: boolean) => {
+          this.onWebActuationDisabledForEnterpriseChanged_(
+              disabledForEnterprise);
+        });
     this.addWebUiListener(
         'glic-web-actuation-toggle-visibility-changed',
         (visible: boolean) =>
@@ -149,6 +150,15 @@ export class SettingsGlicWebActuationSectionElement extends
 
   protected onWebActuationExpandClick_() {
     this.webActuationEnabledExpanded_ = !this.webActuationEnabledExpanded_;
+  }
+
+  protected onWebActuationSubLabelClick_(e: Event) {
+    if ((e.target as HTMLElement).tagName !== 'A') {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    this.onWebActuationToggleSubLabelLinkClicked_();
   }
 
   protected onWebActuationToggleSubLabelLinkClicked_() {

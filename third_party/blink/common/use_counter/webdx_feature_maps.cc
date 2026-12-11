@@ -189,7 +189,7 @@ std::optional<WebDXFeature> MapWebFeatureToWebDXFeature(WebFeature feature) {
        WebDXFeature::kClipboardSupports},
       {WebFeature::kV8AbortController_Constructor, WebDXFeature::kAborting},
       {WebFeature::kV8AbortSignal_Abort_Method, WebDXFeature::kAborting},
-      {WebFeature::kAbortSignalTimeout, WebDXFeature::kAborting},
+      {WebFeature::kAbortSignalTimeout, WebDXFeature::kAbortsignalTimeout},
       {WebFeature::kEditContext, WebDXFeature::kEditContext},
       {WebFeature::kInertAttribute, WebDXFeature::kInert},
       {WebFeature::kSegmenter, WebDXFeature::kIntlSegmenter},
@@ -476,6 +476,28 @@ std::optional<WebDXFeature> MapWebFeatureToWebDXFeature(WebFeature feature) {
       {WebFeature::kGeolocationAccuracyModeApproximate,
        WebDXFeature::kDRAFT_GeolocationAccuracyModeApproximate},
       {WebFeature::kAudioVideoTracks, WebDXFeature::kAudioVideoTracks},
+      {WebFeature::kCSSLightDarkImage, WebDXFeature::kLightDarkImage},
+      {WebFeature::kCreateImageBitmap, WebDXFeature::kCreateimagebitmap},
+      {WebFeature::kLazyLoadImageLoadingAttributeLazy,
+       WebDXFeature::kLoadingLazy},
+      {WebFeature::kLazyLoadFrameLoadingAttributeLazy,
+       WebDXFeature::kLoadingLazy},
+      {WebFeature::kLinkRelModulePreload, WebDXFeature::kModulepreload},
+      {WebFeature::kLinkRelPreloadImageSrcset,
+       WebDXFeature::kPreloadingResponsiveImages},
+      {WebFeature::kPersistentStoragePersist, WebDXFeature::kStorageManager},
+      {WebFeature::kPersistentStoragePersisted, WebDXFeature::kStorageManager},
+      {WebFeature::kPersistentStorageEstimate, WebDXFeature::kStorageManager},
+      {WebFeature::kV8UserActivation_HasBeenActive_AttributeGetter,
+       WebDXFeature::kUserActivation},
+      {WebFeature::kV8UserActivation_IsActive_AttributeGetter,
+       WebDXFeature::kUserActivation},
+      {WebFeature::kAriaNotify, WebDXFeature::kArianotify},
+      {WebFeature::kWindowDevicePixelRatio, WebDXFeature::kDevicepixelratio},
+      {WebFeature::kCSSPseudoOpen, WebDXFeature::kOpenPseudo},
+      {WebFeature::kSharedWorkerStart, WebDXFeature::kSharedWorkers},
+      {WebFeature::kV8WasmJavaScriptPromiseIntegration,
+       WebDXFeature::kWasmJspi},
       // Add new features above this line.
   });
 
@@ -616,6 +638,9 @@ std::optional<WebDXFeature> MapCSSPropertyToWebDXFeature(
       {CSSSampleId::kLineBreak, WebDXFeature::kLineBreak},
       {CSSSampleId::kFontLanguageOverride, WebDXFeature::kFontLanguageOverride},
       {CSSSampleId::kTextJustify, WebDXFeature::kTextJustify},
+      {CSSSampleId::kZoom, WebDXFeature::kZoom},
+      {CSSSampleId::kBaselineShift, WebDXFeature::kBaselineShift},
+      {CSSSampleId::kOverflowAnchor, WebDXFeature::kOverflowAnchor},
       // Add new features above this line.
   });
 

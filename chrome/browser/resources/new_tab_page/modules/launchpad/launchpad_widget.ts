@@ -2,41 +2,157 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+import 'chrome://resources/cr_elements/cr_button/cr_button.js';
 import 'chrome://resources/cr_elements/cr_icon/cr_icon.js';
 import 'chrome://resources/cr_elements/cr_icon_button/cr_icon_button.js';
 import 'chrome://resources/cr_elements/icons.html.js';
 import '../module_header.js';
+import './icons.html.js';
 import './launchpad_task_list.js';
 
 import {getInstance as getAnnouncerInstance} from 'chrome://resources/cr_elements/cr_a11y_announcer/cr_a11y_announcer.js';
+import type {CrButtonElement} from 'chrome://resources/cr_elements/cr_button/cr_button.js';
 import type {CrIconButtonElement} from 'chrome://resources/cr_elements/cr_icon_button/cr_icon_button.js';
 import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 import type {PropertyValues} from 'chrome://resources/lit/v3_0/lit.rollup.js';
+import type {Time} from 'chrome://resources/mojo/mojo/public/mojom/base/time.mojom-webui.js';
 
 import {I18nMixinLit, loadTimeData} from '../../i18n_setup.js';
-import type {LaunchpadTask} from '../../launchpad_types.mojom-webui.js';
+import {browserProxyFactory as launchpadProxyFactory} from '../../launchpad.mojom-webui.js';
+import {TaskStatus} from '../../launchpad_types.mojom-webui.js';
+import type {LaunchpadTask, TasksGenerationMetadata} from '../../launchpad_types.mojom-webui.js';
+import {WindowProxy} from '../../window_proxy.js';
 import {ModuleDescriptor} from '../module_descriptor.js';
 import type {MenuItem, ModuleHeaderElement} from '../module_header.js';
 
+import {LaunchpadUserAction, recordLaunchpadUserAction} from './launchpad_metrics.js';
 import type {LaunchpadTaskListElement} from './launchpad_task_list.js';
+import {getValidatedLaunchpadHttpsUrl} from './launchpad_utils.js';
 import {getCss} from './launchpad_widget.css.js';
 import {getHtml} from './launchpad_widget.html.js';
 
+const MAX_VISIBLE_TASKS = 3;
+// Delay before showing the initial-load shimmer card while `getTasks()` is in
+// flight, avoiding a shimmer flash on fast warm-cache hits while still giving
+// loading feedback on slow cold server misses.
+const INITIAL_LOAD_SHIMMER_DELAY_MS = 400;
+const RELATIVE_TIME_UPDATE_INTERVAL_MS = 60_000;
+
+// Sample tasks displayed with disabled controls when the user clicks
+// "Show sample to-dos" in the empty state.
+// TODO(b/585642638): Localize sample task strings once UX copy is finalized.
+const SAMPLE_TASKS: LaunchpadTask[] = [
+  {
+    id: 'sample-1',
+    title: 'Review Q2 launch readiness doc',
+    description: 'Comment on open action items before Friday’s sync',
+    status: TaskStatus.kActive,
+    score: 0.9,
+    sourceReferences: [],
+    actions: [{
+      label: 'Open doc',
+      payload: {humanAction: {targetUrl: 'https://docs.google.com/'}},
+    }],
+    deadlineLabel: '',
+  },
+  {
+    id: 'sample-2',
+    title: 'Reply to Alex’s design feedback',
+    description: 'From Gmail · 2 unread replies on the mockups thread',
+    status: TaskStatus.kActive,
+    score: 0.8,
+    sourceReferences: [],
+    actions: [{
+      label: 'Open thread',
+      payload: {humanAction: {targetUrl: 'https://mail.google.com/'}},
+    }],
+    deadlineLabel: '',
+  },
+  {
+    id: 'sample-3',
+    title: 'Check in for tomorrow’s flight',
+    description: 'Online check-in is open for your morning departure',
+    status: TaskStatus.kActive,
+    score: 0.7,
+    sourceReferences: [],
+    actions: [{
+      label: 'Check in',
+      payload: {humanAction: {targetUrl: 'https://www.google.com/'}},
+    }],
+    deadlineLabel: '',
+  },
+];
+// Converts a Mojo `Time` (microseconds since the Windows epoch)
+// to a JS `Date`, returning `null` for unset or out-of-range values.
+// TODO(b/585642152): Move to a shared location so Context Hub and NTP can
+// reuse this helper.
+function convertMojoTimeToDate(mojoTime: Time|null): Date|null {
+  if (!mojoTime || mojoTime.internalValue <= 0n) {
+    return null;
+  }
+  const unixEpochUs = mojoTime.internalValue - 11644473600000000n;
+  const date = new Date(Number(unixEpochUs / 1000n));
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+// Orders tasks by descending importance score, breaking ties alphabetically
+// by title.
+// TODO(b/585642152): Move to a shared location so Context Hub and NTP can
+// reuse this helper.
+function compareTasks(a: LaunchpadTask, b: LaunchpadTask): number {
+  return b.score - a.score || a.title.localeCompare(b.title);
+}
+
+// Filters to active tasks sorted for display.
+function getActiveTasks(tasks: LaunchpadTask[]): LaunchpadTask[] {
+  return tasks.filter(task => task.status === TaskStatus.kActive)
+      .sort(compareTasks);
+}
+
+// Formats `date` as a compact relative status string (e.g., "Updated just now",
+// "Updated 5m ago"), clamping future clock skew to 0.
+// TODO(b/585642638): Localize relative timestamp strings once UX copy is
+// finalized.
+// TODO(b/585642152): Move to a shared location so Context Hub and NTP can
+// reuse this helper.
+function formatRelativeTime(date: Date, nowMs: number): string {
+  const diffMs = Math.max(0, nowMs - date.getTime());
+  const diffMin = Math.floor(diffMs / 60000);
+  if (diffMin < 1) {
+    return 'Updated just now';
+  }
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 1) {
+    return `Updated ${diffMin}m ago`;
+  }
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 1) {
+    return `Updated ${diffHours}h ago`;
+  }
+  return `Updated ${diffDays}d ago`;
+}
+
 export interface LaunchpadWidgetElement {
   $: {
+    debuggingDocButton: CrButtonElement,
+    emptyStateActions: HTMLElement,
     emptyStateCard: HTMLElement,
     emptyStateDescription: HTMLElement,
     emptyStateTitle: HTMLElement,
+    errorStatus: HTMLElement,
+    feedbackLink: HTMLAnchorElement,
     generatingCard: HTMLElement,
     generatingDescription: HTMLElement,
     generatingTitle: HTMLElement,
     greeting: HTMLElement,
+    greetingRow: HTMLElement,
     headerActions: HTMLElement,
     moduleHeader: ModuleHeaderElement,
     refreshButton: CrIconButtonElement,
     refreshSpinner: HTMLElement,
     refreshingStatus: HTMLElement,
     refreshingText: HTMLElement,
+    showSampleTodosButton: CrButtonElement,
     taskList: LaunchpadTaskListElement,
     updatedText: HTMLElement,
   };
@@ -63,51 +179,161 @@ export class LaunchpadWidgetElement extends LaunchpadWidgetElementBase {
 
   static override get properties() {
     return {
-      isRefreshing: {type: Boolean},
-      isRunningInitialGeneration: {type: Boolean},
-      lastUpdatedText: {type: String},
-      tasks: {type: Array},
-      userName: {type: String},
+      hasError_: {type: Boolean},
+      isAwaitingInitialLoad_: {type: Boolean},
+      isRefreshing_: {type: Boolean},
+      isRunningInitialGeneration_: {type: Boolean},
+      lastUpdatedText_: {type: String},
+      showSampleTasks_: {type: Boolean},
+      totalActiveTaskCount_: {type: Number},
+      visibleTasks_: {type: Array},
     };
   }
 
-  // TODO(b/585642152): Populate tasks, loading state, timestamps, and user
-  // name from Launchpad Mojom once wired.
-  /**
-   * Whether an in-place refresh (e.g. manual refresh or background cache
-   * reload) is in progress. Shows a compact spinner in the header while
-   * keeping the current greeting and task list or empty state visible.
-   */
-  accessor isRefreshing: boolean = false;
-  /**
-   * Whether initial or cold-cache task generation is in progress (e.g. right
-   * after setup or before any cached tasks exist). Replaces the header
-   * actions, greeting, and body with the full-card shimmer state.
-   */
-  accessor isRunningInitialGeneration: boolean = false;
-  accessor lastUpdatedText: string = '';
-  accessor tasks: LaunchpadTask[] = [];
-  accessor userName: string = '';
+  protected accessor hasError_: boolean = false;
+  private accessor isAwaitingInitialLoad_: boolean = false;
+  // In-place refresh shows a compact header spinner while keeping the current
+  // greeting and task list or empty state visible.
+  protected accessor isRefreshing_: boolean = false;
+  // Initial or cold-cache generation replaces the header actions, greeting,
+  // and body with the full-card shimmer state.
+  protected accessor isRunningInitialGeneration_: boolean = false;
+  protected accessor lastUpdatedText_: string = '';
+  private accessor showSampleTasks_: boolean = false;
+  protected accessor totalActiveTaskCount_: number = 0;
+  private accessor visibleTasks_: LaunchpadTask[] = [];
+  protected readonly debuggingDocUrl_: string =
+      getValidatedLaunchpadHttpsUrl('launchpadDebuggingDocUrl');
+  protected readonly feedbackFormUrl_: string =
+      getValidatedLaunchpadHttpsUrl('launchpadFeedbackUrl');
+  protected readonly userName_: string =
+      (loadTimeData.valueExists('userGivenName') ?
+           loadTimeData.getString('userGivenName') :
+           '')
+          .trim();
 
+  private listenerIds_: number[] = [];
+  private initialLoadTimerId_: number|null = null;
+  private relativeTimeTimerId_: number|null = null;
+  private lastGenerationTime_: Date|null = null;
+  private hasLoadedTasks_: boolean = false;
+  private showInitialLoadShimmer_: boolean = false;
+  // Guards against stale `getTasks()` task lists when a newer `onTasksChanged`
+  // notification or reconnect supersedes it.
+  private loadEpoch_: number = 0;
+  // Guards against stale `generateTasks()` replies across observer completion,
+  // newer clicks, and disconnect/reconnect.
+  private generateEpoch_: number = 0;
+  // Guards against stale `getTasks()` generation metadata when an observer
+  // event or local `generateTasks()` starts before `getTasks()` resolves.
+  private generationStateEpoch_: number = 0;
+  // Tracks whether task generation is idle, awaiting the observer start of a
+  // local `generateTasks()` RPC (`'local-pending'`), running a local cycle
+  // confirmed by the observer (`'local-started'`), or running a remote cycle
+  // (`'remote'`).
+  private generationState_: 'idle'|'local-pending'|'local-started'|'remote' =
+      'idle';
+  // Underlying generation/update error state before visibility suppression.
+  private hasGenerationError_: boolean = false;
+  // Latches the presentation mode ('initial' shimmer vs. 'refresh' spinner)
+  // once initial task loading completes so receiving `onTasksChanged` shortly
+  // before `onTasksGenerationStateChanged(false)` does not flash modes or emit
+  // a duplicate announcement.
+  private activeGenerationMode_: 'none'|'initial'|'refresh' = 'none';
+  // Tracks whether `#refreshButton` had focus when activated so focus can be
+  // restored after the button is re-enabled/shown, unless the user focused
+  // another element while generation was in progress.
+  private restoreRefreshFocus_: boolean = false;
+
+  // Subscribes to live task and generation state push updates, resumes the
+  // relative-timestamp timer if needed, and triggers the initial `getTasks()`
+  // fetch.
+  override connectedCallback() {
+    super.connectedCallback();
+    const {callbackRouter} = launchpadProxyFactory.getInstance();
+    this.listenerIds_.push(
+        callbackRouter.onTasksChanged.addListener((tasks: LaunchpadTask[]) => {
+          this.loadEpoch_++;
+          this.finishInitialLoad_();
+          this.updateTasks_(tasks);
+          this.syncGenerationState_();
+        }));
+    this.listenerIds_.push(
+        callbackRouter.onTasksGenerationStateChanged.addListener(
+            (metadata: TasksGenerationMetadata) => {
+              this.generationStateEpoch_++;
+              this.applyMetadata_(metadata);
+            }));
+    this.updateLastUpdatedText_();
+    this.scheduleRelativeTimeTimer_();
+    this.fetchTasks_();
+  }
+
+  // Invalidates in-flight RPCs, cancels pending timers, resets transient
+  // loading state, and unregisters Mojo callback listeners.
+  override disconnectedCallback() {
+    super.disconnectedCallback();
+    this.loadEpoch_++;
+    this.generateEpoch_++;
+    this.generationStateEpoch_++;
+    this.finishInitialLoad_();
+    this.clearRelativeTimeTimer_();
+    this.generationState_ = 'idle';
+    this.hasGenerationError_ = false;
+    this.restoreRefreshFocus_ = false;
+    this.showSampleTasks_ = false;
+    this.syncGenerationState_();
+    if (this.listenerIds_.length > 0) {
+      const {callbackRouter} = launchpadProxyFactory.getInstance();
+      this.listenerIds_.forEach(id => callbackRouter.removeListener(id));
+      this.listenerIds_ = [];
+    }
+  }
+
+  // Announces initial-generation, in-place refresh, and error transitions to
+  // screen readers, and restores keyboard focus to `#refreshButton` once a
+  // user-initiated refresh finishes if focus was dropped to `document.body`.
   override updated(changedProperties: PropertyValues<this>) {
     super.updated(changedProperties);
     if (!this.isConnected) {
       return;
     }
+    const changedPrivateProperties =
+        changedProperties as Map<PropertyKey, unknown>;
     // TODO(b/585642638): Localize status announcements once UX copy is
     // finalized.
-    if (changedProperties.has('isRunningInitialGeneration') &&
-        this.isRunningInitialGeneration) {
+    if (changedPrivateProperties.has('isRunningInitialGeneration_') &&
+        this.isRunningInitialGeneration_) {
       getAnnouncerInstance().announce('Generating your to-dos…');
     } else if (
-        changedProperties.has('isRefreshing') && this.isRefreshing &&
-        !this.isRunningInitialGeneration) {
+        changedPrivateProperties.has('isRefreshing_') && this.isRefreshing_ &&
+        !this.isRunningInitialGeneration_) {
       getAnnouncerInstance().announce('Refreshing to-dos');
+    } else if (changedPrivateProperties.has('hasError_') && this.hasError_) {
+      getAnnouncerInstance().announce('Failed to update to-dos');
+    }
+
+    if (this.restoreRefreshFocus_ && !this.isGenerating_() &&
+        !this.isBodyHidden_()) {
+      this.restoreRefreshFocus_ = false;
+      if (!document.activeElement || document.activeElement === document.body) {
+        this.$.refreshButton.focus({preventScroll: true});
+      }
     }
   }
 
-  protected getDisplayUserName_(): string {
-    return this.userName.trim();
+  // Hides header actions, greeting, empty state, and task list while initial
+  // loading is pending or the full-card shimmer is active.
+  protected isBodyHidden_(): boolean {
+    return this.isAwaitingInitialLoad_ || this.isRunningInitialGeneration_;
+  }
+
+  protected isShowingSampleTasks_(): boolean {
+    return this.visibleTasks_.length === 0 && this.showSampleTasks_;
+  }
+
+  protected getDisplayedTasks_(): LaunchpadTask[] {
+    return this.isShowingSampleTasks_() ? SAMPLE_TASKS : this.visibleTasks_;
   }
 
   protected getMenuItems_(): MenuItem[] {
@@ -125,10 +351,10 @@ export class LaunchpadWidgetElement extends LaunchpadWidgetElementBase {
 
   // TODO(b/585642638): Localize to-do count string via PluralStringProxy once
   // UX copy is finalized.
-  // TODO(b/585642152): Use total pending count from Mojom if visible tasks are
-  // capped in the NTP widget.
   protected getTodoCountText_(): string {
-    return this.tasks.length === 1 ? '1 to-do' : `${this.tasks.length} to-dos`;
+    return this.totalActiveTaskCount_ === 1 ?
+        '1 to-do' :
+        `${this.totalActiveTaskCount_} to-dos`;
   }
 
   protected onDisableButtonClick_() {
@@ -136,6 +362,265 @@ export class LaunchpadWidgetElement extends LaunchpadWidgetElementBase {
       message: this.i18n(
           'disableModuleToastMessage', this.i18n('modulesLaunchpadTitle')),
     });
+  }
+
+  protected onFeedbackLinkClick_() {
+    this.fire('usage');
+  }
+
+  protected onShowSampleTodosClick_() {
+    this.fire('usage');
+    this.showSampleTasks_ = true;
+    // TODO(b/585642638): Localize status announcement once UX copy is
+    // finalized.
+    getAnnouncerInstance().announce('Showing sample to-dos');
+    void this.updateComplete.then(() => this.$.taskList.updateComplete)
+        .then(() => {
+          if (this.isConnected && this.isShowingSampleTasks_()) {
+            this.$.taskList.$.seeMoreLink.focus({preventScroll: true});
+          }
+        });
+  }
+
+  protected onDebuggingDocButtonClick_() {
+    if (!this.debuggingDocUrl_) {
+      return;
+    }
+    this.fire('usage');
+    WindowProxy.getInstance().open(this.debuggingDocUrl_);
+  }
+
+  // Fires `usage` and triggers a manual task refresh, ignoring clicks while a
+  // generation cycle is already in progress and tracking `generateEpoch_` /
+  // `generationState_` so late RPC replies do not overwrite observer-completed
+  // or newer remote generation cycles.
+  protected async onRefreshButtonClick_() {
+    if (!this.isConnected || this.isGenerating_()) {
+      return;
+    }
+    this.restoreRefreshFocus_ =
+        this.shadowRoot.activeElement === this.$.refreshButton;
+    const generateEpoch = ++this.generateEpoch_;
+    this.finishInitialLoad_();
+    this.showSampleTasks_ = false;
+    this.generationState_ = 'local-pending';
+    this.generationStateEpoch_++;
+    this.syncGenerationState_();
+    this.fire('usage');
+    recordLaunchpadUserAction(LaunchpadUserAction.REFRESH_CLICKED);
+    if (!this.isConnected || generateEpoch !== this.generateEpoch_) {
+      return;
+    }
+    let hasError = false;
+    try {
+      const {success} =
+          await launchpadProxyFactory.getInstance().handler.generateTasks();
+      hasError = !success;
+    } catch {
+      hasError = true;
+    }
+    if (!this.isConnected || generateEpoch !== this.generateEpoch_) {
+      return;
+    }
+    this.finishGenerateTasks_(hasError);
+  }
+
+  // Returns whether either a remote generation or local `generateTasks()`
+  // request is currently active.
+  private isGenerating_(): boolean {
+    return this.generationState_ !== 'idle';
+  }
+
+  // Cancels any pending initial-load shimmer delay timer.
+  private clearInitialLoadTimer_() {
+    if (this.initialLoadTimerId_ !== null) {
+      WindowProxy.getInstance().clearTimeout(this.initialLoadTimerId_);
+      this.initialLoadTimerId_ = null;
+    }
+  }
+
+  // Ends the initial-load wait phase and clears the delayed shimmer state once
+  // tasks arrive or the fetch fails/disconnects.
+  private finishInitialLoad_() {
+    this.clearInitialLoadTimer_();
+    this.isAwaitingInitialLoad_ = false;
+    this.showInitialLoadShimmer_ = false;
+  }
+
+  // Cancels any scheduled relative-timestamp refresh timer.
+  private clearRelativeTimeTimer_() {
+    if (this.relativeTimeTimerId_ !== null) {
+      WindowProxy.getInstance().clearTimeout(this.relativeTimeTimerId_);
+      this.relativeTimeTimerId_ = null;
+    }
+  }
+
+  // Recomputes `lastUpdatedText_` relative to current wall-clock time, or
+  // clears it when no server generation timestamp is available.
+  private updateLastUpdatedText_() {
+    this.lastUpdatedText_ = this.lastGenerationTime_ ?
+        formatRelativeTime(
+            this.lastGenerationTime_,
+            WindowProxy.getInstance().currentTimeMs()) :
+        '';
+  }
+
+  // Schedules a self-repeating 60s timer to keep `lastUpdatedText_` current
+  // while connected with a valid server generation timestamp.
+  private scheduleRelativeTimeTimer_() {
+    this.clearRelativeTimeTimer_();
+    if (!this.isConnected || !this.lastGenerationTime_) {
+      return;
+    }
+    this.relativeTimeTimerId_ = WindowProxy.getInstance().setTimeout(() => {
+      this.relativeTimeTimerId_ = null;
+      if (!this.isConnected || !this.lastGenerationTime_) {
+        return;
+      }
+      this.updateLastUpdatedText_();
+      this.scheduleRelativeTimeTimer_();
+    }, RELATIVE_TIME_UPDATE_INTERVAL_MS);
+  }
+
+  // Filters to sorted active tasks, tracking the total count for the greeting
+  // while capping rendered cards at `MAX_VISIBLE_TASKS`.
+  private updateTasks_(tasks: LaunchpadTask[]) {
+    const activeTasks = getActiveTasks(tasks);
+    this.hasLoadedTasks_ = true;
+    this.totalActiveTaskCount_ = activeTasks.length;
+    this.visibleTasks_ = activeTasks.slice(0, MAX_VISIBLE_TASKS);
+    if (activeTasks.length > 0) {
+      this.showSampleTasks_ = false;
+    }
+  }
+
+  // Applies browser generation metadata, advancing `generationState_`, managing
+  // the 60s timestamp timer, and syncing loading and error presentation state.
+  private applyMetadata_(metadata: TasksGenerationMetadata) {
+    this.hasGenerationError_ = metadata.hasError;
+    if (metadata.isGenerating) {
+      this.generationState_ = this.generationState_ === 'local-pending' ||
+              this.generationState_ === 'local-started' ?
+          'local-started' :
+          'remote';
+    } else if (this.generationState_ === 'local-started') {
+      this.generationState_ = 'idle';
+      this.generateEpoch_++;
+    } else if (this.generationState_ === 'remote') {
+      this.generationState_ = 'idle';
+    }
+    const nextTime = convertMojoTimeToDate(metadata.lastGenerationTime);
+    const timeChanged =
+        nextTime?.getTime() !== this.lastGenerationTime_?.getTime();
+    this.lastGenerationTime_ = nextTime;
+    this.updateLastUpdatedText_();
+    if (!nextTime) {
+      this.clearRelativeTimeTimer_();
+    } else if (timeChanged || this.relativeTimeTimerId_ === null) {
+      this.scheduleRelativeTimeTimer_();
+    }
+    this.syncGenerationState_();
+  }
+
+  // Latches `activeGenerationMode_` ('initial' vs. 'refresh') once initial
+  // task loading completes, then derives `isRunningInitialGeneration_`,
+  // `isRefreshing_`, and `hasError_` while suppressing `isRefreshing_` until
+  // `#headerActions` is shown.
+  private syncGenerationState_() {
+    const isGenerating = this.isGenerating_();
+    if (!isGenerating) {
+      this.activeGenerationMode_ = 'none';
+    } else if (
+        this.activeGenerationMode_ === 'none' && !this.isAwaitingInitialLoad_) {
+      this.activeGenerationMode_ =
+          this.totalActiveTaskCount_ === 0 && !this.lastGenerationTime_ ?
+          'initial' :
+          'refresh';
+    }
+
+    this.isRunningInitialGeneration_ = this.showInitialLoadShimmer_ ||
+        this.activeGenerationMode_ === 'initial';
+    this.isRefreshing_ = !this.isAwaitingInitialLoad_ &&
+        !this.isRunningInitialGeneration_ &&
+        this.activeGenerationMode_ === 'refresh';
+    this.hasError_ = this.isBodyHidden_() || this.isRefreshing_ ?
+        false :
+        this.hasGenerationError_;
+  }
+
+  // Fetches cached tasks and generation metadata from `LaunchpadPageHandler`.
+  // On the first load, hides body content immediately and arms a 400ms timer to
+  // show the shimmer card only if the fetch is slow (e.g., cold server miss).
+  // Guards replies with `loadEpoch_` and `generationStateEpoch_` so stale
+  // responses cannot overwrite newer observer updates or survive disconnect.
+  private async fetchTasks_() {
+    if (!this.isConnected) {
+      return;
+    }
+    const loadEpoch = ++this.loadEpoch_;
+    const generationStateEpoch = ++this.generationStateEpoch_;
+    if (!this.hasLoadedTasks_) {
+      this.isAwaitingInitialLoad_ = true;
+      this.showInitialLoadShimmer_ = false;
+      this.clearInitialLoadTimer_();
+      this.initialLoadTimerId_ = WindowProxy.getInstance().setTimeout(() => {
+        this.initialLoadTimerId_ = null;
+        if (!this.isConnected || !this.isAwaitingInitialLoad_ ||
+            loadEpoch !== this.loadEpoch_) {
+          return;
+        }
+        this.showInitialLoadShimmer_ = true;
+        this.syncGenerationState_();
+      }, INITIAL_LOAD_SHIMMER_DELAY_MS);
+    }
+    try {
+      const {tasks, metadata} =
+          await launchpadProxyFactory.getInstance().handler.getTasks();
+      if (!this.isConnected) {
+        return;
+      }
+      if (loadEpoch === this.loadEpoch_) {
+        this.finishInitialLoad_();
+        this.updateTasks_(tasks);
+      }
+      if (generationStateEpoch === this.generationStateEpoch_) {
+        this.applyMetadata_(metadata);
+      } else {
+        this.syncGenerationState_();
+      }
+    } catch {
+      if (!this.isConnected ||
+          (loadEpoch !== this.loadEpoch_ &&
+           generationStateEpoch !== this.generationStateEpoch_)) {
+        return;
+      }
+      if (loadEpoch === this.loadEpoch_) {
+        this.finishInitialLoad_();
+      }
+      if (generationStateEpoch === this.generationStateEpoch_) {
+        this.hasGenerationError_ = true;
+      }
+      this.syncGenerationState_();
+    }
+  }
+
+  // Applies the local `generateTasks()` outcome. On failure (false result or
+  // RPC rejection) before observer completion, transitions back to `'idle'`
+  // with `hasGenerationError_ = true` so the widget does not wedge in the
+  // loading state; on an early `{success: true}` while observer-confirmed
+  // generation is still running (`'local-started'`), hands off to `'remote'`
+  // until the observer reports completion.
+  private finishGenerateTasks_(hasError: boolean) {
+    if (hasError) {
+      this.hasGenerationError_ = true;
+      this.generationState_ = 'idle';
+    } else if (this.generationState_ === 'local-started') {
+      this.generationState_ = 'remote';
+    } else {
+      this.hasGenerationError_ = false;
+      this.generationState_ = 'idle';
+    }
+    this.syncGenerationState_();
   }
 }
 
@@ -151,5 +636,5 @@ function createLaunchpadElement(): Promise<LaunchpadWidgetElement|null> {
   return Promise.resolve(document.createElement('ntp-launchpad-widget'));
 }
 
-export const launchpadDescriptor: ModuleDescriptor =
-    new ModuleDescriptor(/*id=*/ 'launchpad', createLaunchpadElement);
+export const launchpadDescriptor: ModuleDescriptor = new ModuleDescriptor(
+    /*id=*/ 'launchpad', createLaunchpadElement, {resizable: false});

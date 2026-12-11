@@ -136,7 +136,6 @@ after discussions on the right group.
       <annotation id="payment_manifest_downloader"/>
       <annotation id="proxy_config_settings"/>
       <annotation id="qr_code_save"/>
-      <annotation id="desktop_screenshot_save"/>
       <annotation id="safe_browsing_cache_collector"/>
       <annotation id="safety_check_update_connectivity"/>
       <annotation id="open_search"/>
@@ -394,7 +393,6 @@ after discussions on the right group.
       <annotation id="preload_activation_beacon"/>
       <annotation id="ambient_autofill_request"/>
       <annotation id="chrome_sync_preview_fetcher"/>
-      <annotation id="drive_thumbnail_source"/>
       <annotation id="partial_translate_one_platform"/>
       <annotation id="contextual_search_fpop_service"/>
       <annotation id="web_install_manifest_fetcher"/>
@@ -443,6 +441,7 @@ after discussions on the right group.
       <annotation id="context_hub_memory_bank_image_fetch"/>
       <annotation id="android_connectivity_detector"/>
       <annotation id="proxy_config_mac_resolver"/>
+      <annotation id="glic_network_warmer"/>
     </sender>
   </group>
   <group name="Admin Features">

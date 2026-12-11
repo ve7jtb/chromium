@@ -489,6 +489,7 @@ class CONTENT_EXPORT WebContentsImpl
       bool is_activity) override;
   bool IsBeingCaptured() override;
   bool IsBeingVisiblyCaptured() override;
+  [[nodiscard]] base::ScopedClosureRunner KeepPageVisible() override;
 #if BUILDFLAG(IS_MAC) && BUILDFLAG(USE_EXTERNAL_POPUP_MENU)
   [[nodiscard]] base::ScopedClosureRunner ForbidExternalPopupMenus() override;
 #endif  // BUILDFLAG(IS_MAC) && BUILDFLAG(USE_EXTERNAL_POPUP_MENU)
@@ -702,6 +703,7 @@ class CONTENT_EXPORT WebContentsImpl
                              bool destination_is_frozen) override;
   ui::mojom::WindowOpenDisposition GetOriginalWindowOpenDisposition()
       const override;
+  bool IsForInitialWebUI() const override;
 
   // Implementation of PageNavigator.
   WebContents* OpenURL(const OpenURLParams& params,
@@ -1159,7 +1161,8 @@ class CONTENT_EXPORT WebContentsImpl
       HardwareBufferResultCallback callback) override;
 #endif
   bool SupportsForwardTransitionAnimation() override;
-  bool IsForInitialWebUI() const override;
+  // The following function is already listed under WebContents overrides:
+  // bool IsForInitialWebUI() const override;
 
 #if BUILDFLAG(IS_ANDROID)
   void SetSupportsForwardTransitionAnimation(bool supports);
@@ -1168,6 +1171,7 @@ class CONTENT_EXPORT WebContentsImpl
   // RenderWidgetHostDelegate --------------------------------------------------
 
   std::optional<SkColor> GetBaseBackgroundColor() override;
+  PageVisibilityState GetPageVisibilityState() const override;
   void SetTopControlsShownRatio(RenderWidgetHostImpl* render_widget_host,
                                 float ratio) override;
   void SetTopControlsGestureScrollInProgress(bool in_progress) override;
@@ -1292,7 +1296,6 @@ class CONTENT_EXPORT WebContentsImpl
       RenderFrameProxyHost* proxy_host,
       const std::optional<base::UnguessableToken>& navigation_metrics_token)
       override;
-  void ReattachOuterDelegateIfNeeded() override;
   void CreateRenderWidgetHostViewForRenderManager(
       RenderViewHost* render_view_host) override;
   void BeforeUnloadFiredFromRenderManager(
@@ -1453,10 +1456,6 @@ class CONTENT_EXPORT WebContentsImpl
   // Update the web contents visibility.
   void UpdateWebContentsVisibility(Visibility visibility) override;
 
-  // Returns the PageVisibilityState for the primary page of this web contents,
-  // taking the capturing state into account.
-  PageVisibilityState GetPageVisibilityState() const;
-
   // Called by FindRequestManager when find replies come in from a renderer
   // process.
   void NotifyFindReply(int request_id,
@@ -1566,6 +1565,9 @@ class CONTENT_EXPORT WebContentsImpl
       scoped_refptr<FileChooserImpl::FileSelectListenerImpl> listener,
       const base::FilePath& directory_path);
 
+  // Clears `active_file_chooser_` if it currently points to `file_chooser`.
+  void ClearActiveFileChooser(FileChooserImpl* file_chooser);
+
 #if BUILDFLAG(IS_ANDROID)
   // Called by FindRequestManager when all of the find match rects are in.
   void NotifyFindMatchRectsReply(int version,
@@ -1597,6 +1599,9 @@ class CONTENT_EXPORT WebContentsImpl
 
   // Reattaches this inner WebContents to its outer WebContents.
   virtual void ReattachToOuterWebContentsFrame();
+
+  // If this is an inner WebContents, reattaches it to its outer WebContents.
+  void ReattachOuterDelegateIfNeeded();
 
   // Notifies observers that this WebContents completed preview activation
   // steps.
@@ -1760,6 +1765,7 @@ class CONTENT_EXPORT WebContentsImpl
   FRIEND_TEST_ALL_PREFIXES(WebContentsImplTest, FrameTreeShape);
   FRIEND_TEST_ALL_PREFIXES(WebContentsImplTest,
                            NonActivityCaptureDoesNotCountAsActivity);
+  FRIEND_TEST_ALL_PREFIXES(WebContentsImplTest, KeepPageVisible);
   FRIEND_TEST_ALL_PREFIXES(WebContentsImplTest, GetLastActiveTimeTicks);
   FRIEND_TEST_ALL_PREFIXES(WebContentsImplTest,
                            LoadResourceFromMemoryCacheWithBadSecurityInfo);
@@ -2335,6 +2341,8 @@ class CONTENT_EXPORT WebContentsImpl
                               bool stay_awake,
                               bool is_activity = true);
 
+  void ReleaseKeepPageVisible();
+
 #if BUILDFLAG(IS_MAC) && BUILDFLAG(USE_EXTERNAL_POPUP_MENU)
   // Helper for ForbidExternalPopupMenus() -- called by the ScopedClosureRunner
   // it returns to re-enable external popups (by decrementing
@@ -2562,6 +2570,7 @@ class CONTENT_EXPORT WebContentsImpl
   // to be hidden but still paint.
   int visible_capturer_count_ = 0;
   int hidden_capturer_count_ = 0;
+  int keep_page_visible_count_ = 0;
 
   // The last notified Capture Handle configuration.
   blink::mojom::CaptureHandleConfig last_notified_capture_handle_config_;

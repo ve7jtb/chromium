@@ -282,14 +282,6 @@ interface UntrustedPageHandler {
   // Informs the browser of the content returned by the distiller.
   OnDistillationStateChanged(read_anything.mojom.ReadAnythingDistillationState state);
 
-  // Informs the browser controller that the side page was scrolled to the end.
-  // The browser controller responds by scrolling the main page to show the
-  // last line of text on the side page. target_node_id should be the last
-  // display node shown in the side page.
-  // TODO (b/358169090): Create a cpp typemap to use the ui::AXNodeID type
-  // instead of int32
-  ScrollToTargetNode(ax.mojom.AXTreeID target_tree_id, int32 target_node_id);
-
   // Informs the browser that the user clicked the close button. This is
   // only used by the immersive reading mode, because the Side Panel
   // has its own close button that handles closing itself.
@@ -400,11 +392,12 @@ interface UntrustedPage {
   // because of the tab closing, OnTabWillDetach is called instead.
   // tab_active indicates whether the tab for reading mode is still the active
   // tab. If it's true, then Reading mode was closed. If false, then the tab was
-  // switched. presentation_state is the state after hiding: kInactive once the
-  // host has closed (an immersive overlay also closes on a tab switch), or
-  // kInSidePanel for a side panel tab that was switched away from.
+  // switched. web_ui_owner indicates who owns the WebUI after hiding:
+  // kController once the view has closed (an immersive overlay also closes on a
+  // tab switch), or kSidePanel for a side panel tab that was switched away
+  // from.
   OnReadingModeHidden(bool tab_active,
-                      ReadAnythingPresentationState presentation_state);
+                      ReadAnythingWebUiOwner web_ui_owner);
 
   // Notifies the WebUI that current tab will detach so it can clean up.
   OnTabWillDetach();
@@ -434,15 +427,15 @@ interface UntrustedPage {
   OnMainFrameSameDocumentNavigation(url.mojom.Url url);
 
   // Called by the browser to trigger renderer-side actions after the webui is
-  // shown. presentation_state is the host that shows Reading Mode.
+  // shown. web_ui_owner indicates which class currently owns the WebUI.
   OnReadingModeShown(ReadAnythingOpenTrigger open_trigger,
-                     ReadAnythingPresentationState presentation_state);
+                     ReadAnythingWebUiOwner web_ui_owner);
 
   // Called when a shown Reading Mode session moves to the other presentation
   // host without closing, carrying the trigger that initiated the switch.
-  // presentation_state is the host Reading Mode moved to.
+  // web_ui_owner indicates which class owns the WebUI after the transition.
   OnPresentationTransitioned(ReadAnythingOpenTrigger open_trigger,
-                             ReadAnythingPresentationState presentation_state);
+                             ReadAnythingWebUiOwner web_ui_owner);
 
   // Notifies the WebUI whether the contents of the active tab are currently
   // translated (translate::LanguageState::IsPageTranslated()). Only sent when

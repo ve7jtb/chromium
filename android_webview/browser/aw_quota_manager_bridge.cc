@@ -4,47 +4,45 @@
 
 #include "android_webview/browser/aw_quota_manager_bridge.h"
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
 #include <utility>
+#include <vector>
 
 #include "android_webview/browser/aw_browser_context.h"
-#include "android_webview/browser/aw_content_browser_client.h"
-#include "android_webview/common/aw_features.h"
 #include "base/android/callback_android.h"
 #include "base/android/jni_string.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/functional/concurrent_callbacks.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/numerics/clamped_math.h"
+#include "base/numerics/safe_conversions.h"
 #include "base/scoped_observation.h"
-#include "base/synchronization/waitable_event.h"
 #include "base/task/bind_post_task.h"
+#include "components/browsing_data/content/browsing_data_model.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/browsing_data_filter_builder.h"
 #include "content/public/browser/browsing_data_remover.h"
 #include "content/public/browser/storage_partition.h"
-#include "content/public/common/content_client.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
-#include "net/base/schemeful_site.h"
 #include "storage/browser/quota/quota_manager_impl.h"
 #include "storage/browser/quota/quota_manager_proxy.h"
 #include "third_party/blink/public/common/storage_key/storage_key.h"
 #include "third_party/jni_zero/default_conversions.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "android_webview/browser_jni_headers/AwQuotaManagerBridge_jni.h"
 
-using base::android::AttachCurrentThread;
-using base::android::JavaRef;
-using base::android::ScopedJavaGlobalRef;
 using content::BrowserThread;
 using content::StoragePartition;
 
@@ -76,9 +74,9 @@ using GetOriginsResultCallback =
 // been invoked.
 class DeleteDataObserver : public content::BrowsingDataRemover::Observer {
  public:
-  explicit DeleteDataObserver(content::BrowsingDataRemover* data_remover,
-                              const base::android::JavaRef<jobject>& callback)
-      : observation_(this), callback_(callback) {
+  DeleteDataObserver(content::BrowsingDataRemover* data_remover,
+                     base::OnceCallback<void(bool)> callback)
+      : observation_(this), callback_(std::move(callback)) {
     observation_.Observe(data_remover);
   }
   ~DeleteDataObserver() override = default;
@@ -94,9 +92,9 @@ class DeleteDataObserver : public content::BrowsingDataRemover::Observer {
   }
 
   // Callback to be executed on the UI thread after removal is done.
-  // Will call the Java callback and delete itself.
+  // Will invoke the callback and delete itself.
   void OnRemovalDone(bool success) {
-    base::android::RunBooleanCallbackAndroid(callback_, success);
+    std::move(callback_).Run(success);
     delete this;
   }
 
@@ -104,7 +102,7 @@ class DeleteDataObserver : public content::BrowsingDataRemover::Observer {
   base::ScopedObservation<content::BrowsingDataRemover,
                           content::BrowsingDataRemover::Observer>
       observation_;
-  base::android::ScopedJavaGlobalRef<jobject> callback_;
+  base::OnceCallback<void(bool)> callback_;
 };
 
 std::string GetRegisterableDomain(const std::string& host) {
@@ -148,14 +146,14 @@ AwQuotaManagerBridge::GetQuotaManagerProxy() const {
 }
 
 void AwQuotaManagerBridge::DeleteBrowsingData(
-    const base::android::JavaRef<jobject>& jcallback) {
+    base::OnceCallback<void(bool)> callback) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
 
   content::BrowsingDataRemover* data_remover =
       browser_context_->GetBrowsingDataRemover();
   // DeleteDataObserver manages its own lifetime.
   DeleteDataObserver* observer =
-      new DeleteDataObserver(data_remover, jcallback);
+      new DeleteDataObserver(data_remover, std::move(callback));
   data_remover->RemoveAndReply(base::Time(), base::Time::Max(),
                                kDataRemovalMask,
                                kDataRemovalOriginProtectionTypes, observer);
@@ -163,7 +161,7 @@ void AwQuotaManagerBridge::DeleteBrowsingData(
 
 std::string AwQuotaManagerBridge::DeleteBrowsingDataForSite(
     const std::string& domain,
-    const base::android::JavaRef<jobject>& jcallback) {
+    base::OnceCallback<void(bool)> callback) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
 
   std::unique_ptr<content::BrowsingDataFilterBuilder> filter_builder =
@@ -178,12 +176,42 @@ std::string AwQuotaManagerBridge::DeleteBrowsingDataForSite(
       browser_context_->GetBrowsingDataRemover();
   // DeleteDataObserver manages its own lifetime.
   DeleteDataObserver* observer =
-      new DeleteDataObserver(data_remover, jcallback);
+      new DeleteDataObserver(data_remover, std::move(callback));
   data_remover->RemoveWithFilterAndReply(
       base::Time(), base::Time::Max(), kDataRemovalMask,
       kDataRemovalOriginProtectionTypes, std::move(filter_builder), observer);
 
   return site;
+}
+
+void AwQuotaManagerBridge::GetBrowsingDataSites(
+    base::OnceCallback<void(std::map<std::string, int64_t>)> callback) {
+  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+
+  BrowsingDataModel::BuildFromDisk(
+      browser_context_, /*delegate=*/nullptr,
+      base::BindOnce(&AwQuotaManagerBridge::DidGetBrowsingDataSites,
+                     weak_factory_.GetWeakPtr(), std::move(callback)));
+}
+
+void AwQuotaManagerBridge::DidGetBrowsingDataSites(
+    base::OnceCallback<void(std::map<std::string, int64_t>)> callback,
+    std::unique_ptr<BrowsingDataModel> model) {
+  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+
+  std::map<std::string, int64_t> site_storage_sizes;
+  for (const BrowsingDataModel::BrowsingDataEntryView& entry : *model) {
+    std::string host = BrowsingDataModel::GetHost(entry.data_owner.get());
+    if (host.empty()) {
+      continue;
+    }
+    std::string site = GetRegisterableDomain(host);
+    site_storage_sizes[site] = base::ClampAdd(
+        site_storage_sizes[site],
+        base::saturated_cast<int64_t>(entry.data_details->storage_size));
+  }
+
+  std::move(callback).Run(std::move(site_storage_sizes));
 }
 
 void AwQuotaManagerBridge::DeleteAllDataFramework() {
@@ -208,12 +236,10 @@ void AwQuotaManagerBridge::DeleteOriginFramework(const std::u16string& origin) {
                                         base::DoNothing());
 }
 
-void AwQuotaManagerBridge::GetOrigins(JNIEnv* env,
-                                      const JavaRef<jobject>& object,
-                                      const JavaRef<jobject>& callback) {
+void AwQuotaManagerBridge::GetOrigins(OriginsCallback callback) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   GetOriginsResultCallback ui_callback = base::BindOnce(
-      [](const JavaRef<jobject>& obj, const JavaRef<jobject>& callback,
+      [](OriginsCallback callback,
          std::vector<std::optional<OriginUsageAndQuota>> results) {
         std::vector<std::string> origins;
         std::vector<int64_t> usages;
@@ -225,12 +251,11 @@ void AwQuotaManagerBridge::GetOrigins(JNIEnv* env,
             quotas.push_back(result->quota);
           }
         }
-        JNIEnv* env = AttachCurrentThread();
-        Java_AwQuotaManagerBridge_onGetOriginsCallback(env, obj, callback,
-                                                       origins, usages, quotas);
+        JNIEnv* env = jni_zero::AttachCurrentThread();
+        std::move(callback).Run(
+            AwQuotaManagerBridge_OriginsJni::New(env, origins, usages, quotas));
       },
-      ScopedJavaGlobalRef<jobject>(env, object),
-      ScopedJavaGlobalRef<jobject>(env, callback));
+      std::move(callback));
   GetQuotaManagerProxy()->PostTaskWithQuotaManager(base::BindOnce(
       [](GetOriginsResultCallback callback,
          base::WeakPtr<storage::QuotaManagerImpl> quota_manager) {
@@ -271,7 +296,7 @@ void AwQuotaManagerBridge::GetOrigins(JNIEnv* env,
 
 void AwQuotaManagerBridge::GetUsageAndQuotaForOrigin(
     const std::u16string& origin,
-    const JavaRef<jobject>& callback,
+    base::OnceCallback<void(int64_t)> callback,
     bool is_quota) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
 
@@ -286,8 +311,7 @@ void AwQuotaManagerBridge::GetUsageAndQuotaForOrigin(
                        : 0;
           },
           is_quota)
-          .Then(base::BindOnce(&base::android::RunLongCallbackAndroid,
-                               ScopedJavaGlobalRef<jobject>(callback))));
+          .Then(std::move(callback)));
 }
 
 }  // namespace android_webview

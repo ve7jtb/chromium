@@ -22,6 +22,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/user_metrics.h"
+#include "base/numerics/safe_conversions.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
@@ -106,7 +107,7 @@ namespace {
 constexpr int kMinOmniboxContextMenuRecentTabsCommandId = 33000;
 // Default limit for the maximum number of files if the input state is
 // uninitialized.
-constexpr int kDefaultMaxNumFiles = 10;
+constexpr size_t kDefaultMaxNumFiles = 10;
 
 std::u16string GetSmartTabSharingMegaplusMenuLabel() {
   switch (contextual_tasks::kSmartTabSharingMegaplusStringOption.Get()) {
@@ -177,8 +178,6 @@ SearchboxContextData::Context* GetOrCreatePendingSearchboxContext(
 
 bool IsStaticOmniboxCommandId(int command_id) {
   switch (command_id) {
-    case IDC_OMNIBOX_CONTEXT_ADD_IMAGE:
-    case IDC_OMNIBOX_CONTEXT_ADD_FILE:
     case IDC_OMNIBOX_CONTEXT_CREATE_IMAGES:
     case IDC_OMNIBOX_CONTEXT_DEEP_RESEARCH:
     case IDC_OMNIBOX_CONTEXT_CANVAS:
@@ -207,29 +206,53 @@ bool IsThinkingModel(omnibox::ModelKey model) {
          model == omnibox::ModelMode::MODEL_MODE_GEMINI_PRO_NO_GEN_UI;
 }
 
-ui::ImageModel GetPtmToolImageModel() {
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
+struct ThemedPngIcon {
+  int light_id;
+  int dark_id;
+};
+
+constexpr std::optional<ThemedPngIcon> GetThemedPngIcon(
+    omnibox::IconResourceIds icon_id) {
+  switch (icon_id) {
+    case omnibox::IconResourceIds::PTM_TOOL:
+      return ThemedPngIcon{
+          .light_id = IDR_SEARCHBOX_ICONS_PTM_TOOL_LIGHT_32_PNG,
+          .dark_id = IDR_SEARCHBOX_ICONS_PTM_TOOL_DARK_32_PNG,
+      };
+    default:
+      return std::nullopt;
+  }
+}
+
+// Builds a 16-DIP menu icon for `IconResourceIds` backed by full-color 32px
+// (2x) light/dark PNG pairs, selecting the variant from `kColorMenuBackground`.
+ui::ImageModel GetThemedPngMenuIcon(omnibox::IconResourceIds icon_id) {
+  const std::optional<ThemedPngIcon> icon = GetThemedPngIcon(icon_id);
+  CHECK(icon);
   return ui::ImageModel::FromImageGenerator(
-      base::BindRepeating([](const ui::ColorProvider* color_provider) {
-        CHECK(color_provider);
-        const bool is_dark = color_utils::IsDark(
-            color_provider->GetColor(ui::kColorMenuBackground));
-        const int resource_id = is_dark
-                                    ? IDR_SEARCHBOX_ICONS_PTM_TOOL_DARK_32_PNG
-                                    : IDR_SEARCHBOX_ICONS_PTM_TOOL_LIGHT_32_PNG;
-        // Tag the 32px asset as 2x so Views treats it as 16 DIP.
-        return gfx::ImageSkia(
-            gfx::ImageSkiaRep(ui::ResourceBundle::GetSharedInstance()
-                                  .GetImageNamed(resource_id)
-                                  .AsBitmap(),
-                              2.0f));
-      }),
+      base::BindRepeating(
+          [](ThemedPngIcon icon, const ui::ColorProvider* color_provider) {
+            CHECK(color_provider);
+            const bool is_dark = color_utils::IsDark(
+                color_provider->GetColor(ui::kColorMenuBackground));
+            const int resource_id = is_dark ? icon.dark_id : icon.light_id;
+            // Tag the 32px asset as 2x so Views treats it as 16 DIP.
+            return gfx::ImageSkia(
+                gfx::ImageSkiaRep(ui::ResourceBundle::GetSharedInstance()
+                                      .GetImageNamed(resource_id)
+                                      .AsBitmap(),
+                                  2.0f));
+          },
+          *icon),
       gfx::Size(ui::SimpleMenuModel::kDefaultIconSize,
                 ui::SimpleMenuModel::kDefaultIconSize));
-#else
-  return ui::ImageModel();
-#endif
 }
+#else
+ui::ImageModel GetThemedPngMenuIcon(omnibox::IconResourceIds icon_id) {
+  return ui::ImageModel();
+}
+#endif
 
 // Helper to resolve an IconResourceIds to its corresponding ImageModel.
 // LINT.IfChange(SearchboxConfigIcons)
@@ -291,7 +314,7 @@ std::optional<ui::ImageModel> GetImageModelForIconResourceId(
           kImageCreateIcon, ui::kColorMenuIcon,
           ui::SimpleMenuModel::kDefaultIconSize);
     case omnibox::IconResourceIds::PTM_TOOL:
-      return GetPtmToolImageModel();
+      return GetThemedPngMenuIcon(icon_id);
     default:
       return std::nullopt;
   }
@@ -335,36 +358,33 @@ OmniboxContextMenuController::OmniboxContextMenuController(
       web_contents_(web_contents->GetWeakPtr()),
       contextual_searchbox_handler_(contextual_searchbox_handler) {
   menu_model_ = std::make_unique<TabSimpleMenuModel>(this);
-  if (base::FeatureList::IsEnabled(omnibox::kAimUsePecApi)) {
-    ContextualSearchboxHandler* contextual_searchbox_handler_ptr =
-        contextual_searchbox_handler_
-            ? contextual_searchbox_handler_.get()
-            : GetContextualSearchboxHandler(web_contents_.get());
-    // The AI Mode page binds its handler once it loads, which may not have
-    // happened yet if opening this menu created the page. Read the model that
-    // handler will use, so the menu has its tabs, inputs and tools now.
-    contextual_search::InputStateModel* input_state_model = nullptr;
-    if (contextual_searchbox_handler_ptr) {
-      input_state_model = contextual_searchbox_handler_ptr->input_state_model();
-    } else if (OmniboxPopupUI* omnibox_popup_ui =
-                   GetOmniboxPopupUI(web_contents_.get())) {
-      input_state_model = omnibox_popup_ui->GetComposeboxInputStateModel();
-    }
-    if (input_state_model) {
-      // Pre-populate `input_state_` synchronously from the cached model state
-      // so dynamic items like recent tabs are available during initial menu
-      // build. Otherwise, menu will not have tabs.
-      input_state_ = input_state_model->GetInputState();
-      input_state_subscription_ =
-          input_state_model->Subscribe(base::BindRepeating(
-              &OmniboxContextMenuController::OnInputStateChanged,
-              weak_ptr_factory_.GetWeakPtr()));
-    }
-    if (contextual_searchbox_handler_ptr) {
-      contextual_searchbox_handler_ptr->GetInputState(
-          base::BindOnce(&OmniboxContextMenuController::OnGetInputState,
-                         weak_ptr_factory_.GetWeakPtr()));
-    }
+  ContextualSearchboxHandler* contextual_searchbox_handler_ptr =
+      contextual_searchbox_handler_
+          ? contextual_searchbox_handler_.get()
+          : GetContextualSearchboxHandler(web_contents_.get());
+  // The AI Mode page binds its handler once it loads, which may not have
+  // happened yet if opening this menu created the page. Read the model that
+  // handler will use, so the menu has its tabs, inputs and tools now.
+  contextual_search::InputStateModel* input_state_model = nullptr;
+  if (contextual_searchbox_handler_ptr) {
+    input_state_model = contextual_searchbox_handler_ptr->input_state_model();
+  } else if (OmniboxPopupUI* omnibox_popup_ui =
+                 GetOmniboxPopupUI(web_contents_.get())) {
+    input_state_model = omnibox_popup_ui->GetComposeboxInputStateModel();
+  }
+  if (input_state_model) {
+    // Pre-populate `input_state_` synchronously from the cached model state
+    // so dynamic items like recent tabs are available during initial menu
+    // build. Otherwise, menu will not have tabs.
+    input_state_ = input_state_model->GetInputState();
+    input_state_subscription_ = input_state_model->Subscribe(
+        base::BindRepeating(&OmniboxContextMenuController::OnInputStateChanged,
+                            weak_ptr_factory_.GetWeakPtr()));
+  }
+  if (contextual_searchbox_handler_ptr) {
+    contextual_searchbox_handler_ptr->GetInputState(
+        base::BindOnce(&OmniboxContextMenuController::OnGetInputState,
+                       weak_ptr_factory_.GetWeakPtr()));
   }
   // TODO(crbug.com/558703434): Avoid redundant BuildMenu() call if
   // GetInputState() already executed synchronously during construction.
@@ -421,45 +441,32 @@ void OmniboxContextMenuController::BuildMenu() {
       kMinOmniboxContextMenuRecentTabsCommandId +
       static_cast<int>(max_suggestions.value_or(0));
 
-  if (base::FeatureList::IsEnabled(omnibox::kAimUsePecApi)) {
-    InitializeMenuItemInfo();
+  InitializeMenuItemInfo();
 
-    auto is_browser_tab =
-        [](const std::pair<omnibox::InputType, MenuItemInfo> p) {
-          return p.first == omnibox::InputType::INPUT_TYPE_BROWSER_TAB;
-        };
+  auto is_browser_tab =
+      [](const std::pair<omnibox::InputType, MenuItemInfo> p) {
+        return p.first == omnibox::InputType::INPUT_TYPE_BROWSER_TAB;
+      };
 
-    auto browser_tab_it = std::find_if(input_type_info_.begin(),
-                                       input_type_info_.end(), is_browser_tab);
-    if (browser_tab_it != input_type_info_.end()) {
-      AddRecentTabItems();
-    }
-    auto non_browser_tab_it = std::find_if_not(
-        input_type_info_.begin(), input_type_info_.end(), is_browser_tab);
-    if (non_browser_tab_it != input_type_info_.end()) {
-      AddSeparator();
-      AddContextualInputItems();
-    }
-    if (!tool_info_.empty()) {
-      AddSeparator();
-      AddToolItems();
-    }
-    if (!model_info_.empty()) {
-      AddSeparator();
-      AddModelPickerItems();
-    }
-  } else {
+  auto browser_tab_it = std::find_if(input_type_info_.begin(),
+                                     input_type_info_.end(), is_browser_tab);
+  if (browser_tab_it != input_type_info_.end()) {
     AddRecentTabItems();
+  }
+  auto non_browser_tab_it = std::find_if_not(
+      input_type_info_.begin(), input_type_info_.end(), is_browser_tab);
+  if (non_browser_tab_it != input_type_info_.end()) {
+    AddSeparator();
     AddContextualInputItems();
+  }
+  if (!tool_info_.empty()) {
+    AddSeparator();
     AddToolItems();
   }
-}
-
-void OmniboxContextMenuController::AddItemWithStringIdAndIcon(
-    int id,
-    int localization_id,
-    const ui::ImageModel& icon) {
-  menu_model_->AddItemWithStringIdAndIcon(id, localization_id, icon);
+  if (!model_info_.empty()) {
+    AddSeparator();
+    AddModelPickerItems();
+  }
 }
 
 void OmniboxContextMenuController::AddItemWithIcon(int command_id,
@@ -655,11 +662,6 @@ void OmniboxContextMenuController::AddRecentTabItems() {
     target_menu_model->SetElementIdentifierAt(first_tab_index + 1,
                                               kSecondTabMenuItemIdForTesting);
   }
-
-  if (!base::FeatureList::IsEnabled(omnibox::kAimUsePecApi) &&
-      (!tabs.empty() || include_tabs_submenu)) {
-    AddSeparator();
-  }
 }
 
 std::optional<size_t> OmniboxContextMenuController::GetSingleTabIndex(
@@ -705,95 +707,53 @@ int OmniboxContextMenuController::ResolveCommandId(int command_id) const {
 }
 
 void OmniboxContextMenuController::AddContextualInputItems() {
-  if (base::FeatureList::IsEnabled(omnibox::kAimUsePecApi)) {
-    next_command_id_ = min_tools_and_models_command_id_;
-    for (const auto input_type : input_state_.allowed_input_types) {
-      // BROWSER_TAB input type is handled by `AddRecentTabItems()`.
-      if (input_type == omnibox::InputType::INPUT_TYPE_BROWSER_TAB) {
-        continue;
-      }
-      // Drive context input is unsupported in Loomnibox (Omnibox Everywhere)
-      // surfaces, so omit it from the context menu.
-      if (input_type == omnibox::InputType::INPUT_TYPE_DRIVE && IsLoomnibox()) {
-        continue;
-      }
-      auto& menu_item_info = input_type_info_[input_type];
-      AddItemWithIcon(next_command_id_, menu_item_info.menu_label,
-                      menu_item_info.menu_icon);
-      if (input_type == omnibox::InputType::INPUT_TYPE_LENS_IMAGE) {
-        menu_model_->SetElementIdentifierAt(menu_model_->GetItemCount() - 1,
-                                            kImageUploadMenuItemIdForTesting);
-      } else if (input_type == omnibox::InputType::INPUT_TYPE_LENS_FILE) {
-        menu_model_->SetElementIdentifierAt(menu_model_->GetItemCount() - 1,
-                                            kFileUploadMenuItemIdForTesting);
-      }
-      input_type_for_command_id_[next_command_id_] = input_type;
-      next_command_id_++;
+  next_command_id_ = min_tools_and_models_command_id_;
+  for (const auto input_type : input_state_.allowed_input_types) {
+    // BROWSER_TAB input type is handled by `AddRecentTabItems()`.
+    if (input_type == omnibox::InputType::INPUT_TYPE_BROWSER_TAB) {
+      continue;
     }
-    min_tools_and_models_command_id_ = next_command_id_;
-  } else {
-    auto add_image_icon = ui::ImageModel::FromVectorIcon(
-        features::IsRoundedIconsEnabled() ? kAddPhotoAlternateIcon
-                                          : kAddPhotoAlternateOldIcon,
-        ui::kColorMenuIcon, ui::SimpleMenuModel::kDefaultIconSize);
-    AddItemWithStringIdAndIcon(IDC_OMNIBOX_CONTEXT_ADD_IMAGE,
-                               IDS_NTP_COMPOSE_ADD_IMAGE, add_image_icon);
-
-    auto add_file_icon = ui::ImageModel::FromVectorIcon(
-        features::IsRoundedIconsEnabled() ? kAttachFileIcon
-                                          : kAttachFileOldIcon,
-        ui::kColorMenuIcon, ui::SimpleMenuModel::kDefaultIconSize);
-    AddItemWithStringIdAndIcon(IDC_OMNIBOX_CONTEXT_ADD_FILE,
-                               IDS_NTP_COMPOSE_ADD_FILE, add_file_icon);
+    // Drive context input is unsupported in Loomnibox (Omnibox Everywhere)
+    // surfaces, so omit it from the context menu.
+    if (input_type == omnibox::InputType::INPUT_TYPE_DRIVE && IsLoomnibox()) {
+      continue;
+    }
+    auto& menu_item_info = input_type_info_[input_type];
+    AddItemWithIcon(next_command_id_, menu_item_info.menu_label,
+                    menu_item_info.menu_icon);
+    if (input_type == omnibox::InputType::INPUT_TYPE_LENS_IMAGE) {
+      menu_model_->SetElementIdentifierAt(menu_model_->GetItemCount() - 1,
+                                          kImageUploadMenuItemIdForTesting);
+    } else if (input_type == omnibox::InputType::INPUT_TYPE_LENS_FILE) {
+      menu_model_->SetElementIdentifierAt(menu_model_->GetItemCount() - 1,
+                                          kFileUploadMenuItemIdForTesting);
+    }
+    input_type_for_command_id_[next_command_id_] = input_type;
+    next_command_id_++;
   }
+  min_tools_and_models_command_id_ = next_command_id_;
 }
 
 void OmniboxContextMenuController::AddToolItems() {
-  Profile* profile = GetProfile();
-
-  bool use_pec_api = base::FeatureList::IsEnabled(omnibox::kAimUsePecApi);
-  if (!use_pec_api && (omnibox::IsDeepSearchEnabled(profile) ||
-                       omnibox::IsCreateImagesEnabled(profile))) {
-    AddSeparator();
+  auto tool_section_config = GetToolSectionConfig();
+  if (omnibox::kShowContextMenuHeaders.Get() && tool_section_config &&
+      !tool_section_config->header().empty()) {
+    menu_model_->AddTitle(base::UTF8ToUTF16(tool_section_config->header()));
   }
 
-  auto create_images_icon = ui::ImageModel::FromResourceId(
-      IDR_OMNIBOX_POPUP_IMAGES_CREATE_IMAGES_PNG);
-  auto deep_search_icon = ui::ImageModel::FromVectorIcon(
-      features::IsRoundedIconsEnabled() ? kTravelExploreIcon
-                                        : kTravelExploreOldIcon,
-      ui::kColorMenuIcon, ui::SimpleMenuModel::kDefaultIconSize);
-
-  if (use_pec_api) {
-    auto tool_section_config = GetToolSectionConfig();
-    if (omnibox::kShowContextMenuHeaders.Get() && tool_section_config &&
-        !tool_section_config->header().empty()) {
-      menu_model_->AddTitle(base::UTF8ToUTF16(tool_section_config->header()));
+  next_command_id_ = min_tools_and_models_command_id_;
+  for (const auto tool : input_state_.allowed_tools) {
+    auto& menu_item_info = tool_info_[tool];
+    AddItemWithIcon(next_command_id_, menu_item_info.menu_label,
+                    menu_item_info.menu_icon);
+    if (tool == omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH) {
+      menu_model_->SetElementIdentifierAt(menu_model_->GetItemCount() - 1,
+                                          kDeepResearchIdForTesting);
     }
-
-    next_command_id_ = min_tools_and_models_command_id_;
-    for (const auto tool : input_state_.allowed_tools) {
-      auto& menu_item_info = tool_info_[tool];
-      AddItemWithIcon(next_command_id_, menu_item_info.menu_label,
-                      menu_item_info.menu_icon);
-      if (tool == omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH) {
-        menu_model_->SetElementIdentifierAt(menu_model_->GetItemCount() - 1,
-                                            kDeepResearchIdForTesting);
-      }
-      tool_for_command_id_[next_command_id_] = tool;
-      next_command_id_++;
-    }
-    min_tools_and_models_command_id_ = next_command_id_;
-  } else {
-    AddItemWithStringIdAndIcon(IDC_OMNIBOX_CONTEXT_CREATE_IMAGES,
-                               IDS_NTP_COMPOSE_CREATE_IMAGES,
-                               create_images_icon);
-
-    AddItemWithStringIdAndIcon(IDC_OMNIBOX_CONTEXT_DEEP_RESEARCH,
-                               IDS_NTP_COMPOSE_DEEP_SEARCH, deep_search_icon);
-    menu_model_->SetElementIdentifierAt(menu_model_->GetItemCount() - 1,
-                                        kDeepResearchIdForTesting);
+    tool_for_command_id_[next_command_id_] = tool;
+    next_command_id_++;
   }
+  min_tools_and_models_command_id_ = next_command_id_;
 }
 
 void OmniboxContextMenuController::AddModelPickerItems() {
@@ -940,29 +900,8 @@ bool OmniboxContextMenuController::IsTabContextEnabled() const {
     return true;
   }
 
-  if (base::FeatureList::IsEnabled(omnibox::kAimUsePecApi)) {
-    auto it = input_type_info_.find(omnibox::InputType::INPUT_TYPE_BROWSER_TAB);
-    return it != input_type_info_.end() && it->second.enabled;
-  }
-
-  auto* omnibox_controller = GetOmniboxController();
-  if (!omnibox_controller) {
-    return false;
-  }
-  auto* contextual_searchbox_handler = GetContextualSearchboxHandler();
-  if (!contextual_searchbox_handler ||
-      !contextual_searchbox_handler->input_state_model()) {
-    return false;
-  }
-
-  auto* model = contextual_searchbox_handler->input_state_model();
-  const auto& disabled_types = model->GetInputState().disabled_input_types;
-  if (std::ranges::contains(disabled_types,
-                            omnibox::InputType::INPUT_TYPE_BROWSER_TAB)) {
-    return false;
-  }
-
-  return true;
+  auto it = input_type_info_.find(omnibox::InputType::INPUT_TYPE_BROWSER_TAB);
+  return it != input_type_info_.end() && it->second.enabled;
 }
 
 void OmniboxContextMenuController::AddTabFavicon(int command_id,
@@ -1308,59 +1247,53 @@ omnibox::ContextType OmniboxContextMenuController::CommandIdToEnum(
     int command_id) const {
   command_id = ResolveCommandId(command_id);
   // Translate to generic omnibox type for logging, etc.
-  if (base::FeatureList::IsEnabled(omnibox::kAimUsePecApi)) {
-    if (auto it = input_type_for_command_id_.find(command_id);
-        it != input_type_for_command_id_.end()) {
-      switch (it->second) {
-        case omnibox::InputType::INPUT_TYPE_BROWSER_TAB:
-          return omnibox::ContextType::kTab;
-        case omnibox::InputType::INPUT_TYPE_LENS_IMAGE:
-          return omnibox::ContextType::kImage;
-        case omnibox::InputType::INPUT_TYPE_LENS_FILE:
-          return omnibox::ContextType::kFile;
-        case omnibox::InputType::INPUT_TYPE_DRIVE:
-          return omnibox::ContextType::kDrive;
-        default:
-          return omnibox::ContextType::kUnknown;
-      }
+  if (auto it = input_type_for_command_id_.find(command_id);
+      it != input_type_for_command_id_.end()) {
+    switch (it->second) {
+      case omnibox::InputType::INPUT_TYPE_BROWSER_TAB:
+        return omnibox::ContextType::kTab;
+      case omnibox::InputType::INPUT_TYPE_LENS_IMAGE:
+        return omnibox::ContextType::kImage;
+      case omnibox::InputType::INPUT_TYPE_LENS_FILE:
+        return omnibox::ContextType::kFile;
+      case omnibox::InputType::INPUT_TYPE_DRIVE:
+        return omnibox::ContextType::kDrive;
+      default:
+        return omnibox::ContextType::kUnknown;
     }
+  }
 
-    if (auto it = tool_for_command_id_.find(command_id);
-        it != tool_for_command_id_.end()) {
-      switch (it->second) {
-        case omnibox::ToolMode::TOOL_MODE_IMAGE_GEN:
-          return omnibox::ContextType::kImageGen;
-        case omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH:
-          return omnibox::ContextType::kDeepResearch;
-        case omnibox::ToolMode::TOOL_MODE_CANVAS:
-          return omnibox::ContextType::kCanvas;
-        default:
-          return omnibox::ContextType::kUnknown;
-      }
+  if (auto it = tool_for_command_id_.find(command_id);
+      it != tool_for_command_id_.end()) {
+    switch (it->second) {
+      case omnibox::ToolMode::TOOL_MODE_IMAGE_GEN:
+        return omnibox::ContextType::kImageGen;
+      case omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH:
+        return omnibox::ContextType::kDeepResearch;
+      case omnibox::ToolMode::TOOL_MODE_CANVAS:
+        return omnibox::ContextType::kCanvas;
+      default:
+        return omnibox::ContextType::kUnknown;
     }
+  }
 
-    if (auto it = model_for_command_id_.find(command_id);
-        it != model_for_command_id_.end()) {
-      switch (it->second) {
-        case omnibox::ModelMode::MODEL_MODE_GEMINI_PRO_AUTOROUTE:
-          return omnibox::ContextType::kAutoModel;
-        case omnibox::ModelMode::MODEL_MODE_GEMINI_REGULAR:
-          return omnibox::ContextType::kRegularModel;
-        case omnibox::ModelMode::MODEL_MODE_GEMINI_PRO:
-          return omnibox::ContextType::kThinkingModel;
-        case omnibox::ModelMode::MODEL_MODE_GEMINI_PRO_NO_GEN_UI:
-          return omnibox::ContextType::kProNoGenUiModel;
-        default:
-          return omnibox::ContextType::kUnknown;
-      }
+  if (auto it = model_for_command_id_.find(command_id);
+      it != model_for_command_id_.end()) {
+    switch (it->second) {
+      case omnibox::ModelMode::MODEL_MODE_GEMINI_PRO_AUTOROUTE:
+        return omnibox::ContextType::kAutoModel;
+      case omnibox::ModelMode::MODEL_MODE_GEMINI_REGULAR:
+        return omnibox::ContextType::kRegularModel;
+      case omnibox::ModelMode::MODEL_MODE_GEMINI_PRO:
+        return omnibox::ContextType::kThinkingModel;
+      case omnibox::ModelMode::MODEL_MODE_GEMINI_PRO_NO_GEN_UI:
+        return omnibox::ContextType::kProNoGenUiModel;
+      default:
+        return omnibox::ContextType::kUnknown;
     }
   }
 
   switch (command_id) {
-    case IDC_OMNIBOX_CONTEXT_ADD_IMAGE:
-      return omnibox::ContextType::kImage;
-    case IDC_OMNIBOX_CONTEXT_ADD_FILE:
-      return omnibox::ContextType::kFile;
     case IDC_OMNIBOX_CONTEXT_CREATE_IMAGES:
       return omnibox::ContextType::kImageGen;
     case IDC_OMNIBOX_CONTEXT_DEEP_RESEARCH:
@@ -1868,19 +1801,13 @@ void OmniboxContextMenuController::ExecuteCommand(int id, int event_flags) {
   } else {
     auto* contextual_searchbox_handler = GetContextualSearchboxHandler();
 
-    bool use_input_state_model =
-        base::FeatureList::IsEnabled(omnibox::kAimUsePecApi);
-
-    bool is_file_upload_command = id == IDC_OMNIBOX_CONTEXT_ADD_IMAGE ||
-                                  id == IDC_OMNIBOX_CONTEXT_ADD_FILE;
-    if (use_input_state_model) {
-      if (auto it = input_type_for_command_id_.find(id);
-          it != input_type_for_command_id_.end()) {
-        is_file_upload_command =
-            it->second == omnibox::InputType::INPUT_TYPE_LENS_IMAGE ||
-            it->second == omnibox::InputType::INPUT_TYPE_LENS_FILE ||
-            it->second == omnibox::InputType::INPUT_TYPE_DRIVE;
-      }
+    bool is_file_upload_command = false;
+    if (auto it = input_type_for_command_id_.find(id);
+        it != input_type_for_command_id_.end()) {
+      is_file_upload_command =
+          it->second == omnibox::InputType::INPUT_TYPE_LENS_IMAGE ||
+          it->second == omnibox::InputType::INPUT_TYPE_LENS_FILE ||
+          it->second == omnibox::InputType::INPUT_TYPE_DRIVE;
     }
 
     if (is_aim_popup_open && is_file_upload_command) {
@@ -1892,108 +1819,88 @@ void OmniboxContextMenuController::ExecuteCommand(int id, int event_flags) {
       }
     }
 
-    if (use_input_state_model) {
-      if (auto it = input_type_for_command_id_.find(id);
-          it != input_type_for_command_id_.end()) {
-        const omnibox::InputType input_type = it->second;
-        if (input_type == omnibox::InputType::INPUT_TYPE_DRIVE) {
-          // Drive context input is unsupported in Loomnibox (Omnibox
-          // Everywhere) surfaces, so no-op if triggered.
-          if (IsLoomnibox()) {
-            return;
-          }
-          if (contextual_searchbox_handler) {
-            contextual_searchbox_handler->GetDriveDisclaimerStatus(
-                base::BindOnce(
-                    [](base::WeakPtr<content::WebContents> web_contents,
-                       bool is_aim_popup_open,
-                       searchbox::mojom::DriveDisclaimerStatus status) {
-                      // Abort only if the account is restricted/ineligible. If
-                      // unconsented (kNotAccepted), allow the click through so
-                      // OnDriveUploadClicked can trigger the ConsentKit
-                      // disclaimer onboarding dialog.
-                      if (status == searchbox::mojom::DriveDisclaimerStatus::
-                                        kRestricted) {
-                        return;
-                      }
-                      auto* handler =
-                          GetContextualSearchboxHandler(web_contents.get());
-                      if (handler) {
-                        handler->OnDriveUploadClicked(
-                            base::BindOnce(&OmniboxContextMenuController::
-                                               HandleDriveUploadResponse,
-                                           is_aim_popup_open, web_contents));
-                      }
-                    },
-                    web_contents_, is_aim_popup_open));
-          }
-          RecordContextMenuItemSelection(sliced_prefix, id);
+    if (auto it = input_type_for_command_id_.find(id);
+        it != input_type_for_command_id_.end()) {
+      const omnibox::InputType input_type = it->second;
+      if (input_type == omnibox::InputType::INPUT_TYPE_DRIVE) {
+        // Drive context input is unsupported in Loomnibox (Omnibox
+        // Everywhere) surfaces, so no-op if triggered.
+        if (IsLoomnibox()) {
           return;
         }
-        file_selector_->OpenFileUploadDialog(
-            web_contents_.get(),
-            /*is_image=*/input_type ==
-                omnibox::InputType::INPUT_TYPE_LENS_IMAGE,
-            GetEditModel(),
-            OmniboxPopupFileSelector::CreateImageEncodingOptions(),
-            /*was_ai_mode_open=*/is_aim_popup_open);
+        if (contextual_searchbox_handler) {
+          contextual_searchbox_handler->GetDriveDisclaimerStatus(base::BindOnce(
+              [](base::WeakPtr<content::WebContents> web_contents,
+                 bool is_aim_popup_open,
+                 searchbox::mojom::DriveDisclaimerStatus status) {
+                // Abort only if the account is restricted/ineligible. If
+                // unconsented (kNotAccepted), allow the click through so
+                // OnDriveUploadClicked can trigger the ConsentKit
+                // disclaimer onboarding dialog.
+                if (status ==
+                    searchbox::mojom::DriveDisclaimerStatus::kRestricted) {
+                  return;
+                }
+                auto* handler =
+                    GetContextualSearchboxHandler(web_contents.get());
+                if (handler) {
+                  handler->OnDriveUploadClicked(base::BindOnce(
+                      &OmniboxContextMenuController::HandleDriveUploadResponse,
+                      is_aim_popup_open, web_contents));
+                }
+              },
+              web_contents_, is_aim_popup_open));
+        }
+        RecordContextMenuItemSelection(sliced_prefix, id);
         return;
       }
+      file_selector_->OpenFileUploadDialog(
+          web_contents_.get(),
+          /*is_image=*/input_type == omnibox::InputType::INPUT_TYPE_LENS_IMAGE,
+          GetEditModel(),
+          OmniboxPopupFileSelector::CreateImageEncodingOptions(),
+          /*was_ai_mode_open=*/is_aim_popup_open);
+      return;
+    }
 
-      if (auto it = tool_for_command_id_.find(id);
-          it != tool_for_command_id_.end()) {
-        const omnibox::ToolKey tool_mode = it->second;
-        RecordContextMenuItemSelection(sliced_prefix, id);
-        SetActiveToolMode(tool_mode);
+    if (auto it = tool_for_command_id_.find(id);
+        it != tool_for_command_id_.end()) {
+      const omnibox::ToolKey tool_mode = it->second;
+      RecordContextMenuItemSelection(sliced_prefix, id);
+      SetActiveToolMode(tool_mode);
 
-        auto initial_state =
-            omnibox_everywhere::mojom::ComposeboxInitialState::New();
-        initial_state->tool = static_cast<omnibox::ToolMode>(tool_mode);
-        OpenAiMode(OmniboxEditModel::AimActivation::kContextMenu,
-                   std::move(initial_state));
-        return;
-      }
+      auto initial_state =
+          omnibox_everywhere::mojom::ComposeboxInitialState::New();
+      initial_state->tool = static_cast<omnibox::ToolMode>(tool_mode);
+      OpenAiMode(OmniboxEditModel::AimActivation::kContextMenu,
+                 std::move(initial_state));
+      return;
+    }
 
-      if (auto it = model_for_command_id_.find(id);
-          it != model_for_command_id_.end()) {
-        const omnibox::ModelKey model_mode = it->second;
-        RecordContextMenuItemSelection(sliced_prefix, id);
-        SetActiveModelMode(model_mode);
-        if (is_aim_popup_open) {
-          if (auto* omnibox_popup_ui = GetOmniboxPopupUI()) {
-            if (omnibox_popup_ui->popup_aim_handler()) {
-              omnibox_popup_ui->popup_aim_handler()->FocusInput();
-            }
+    if (auto it = model_for_command_id_.find(id);
+        it != model_for_command_id_.end()) {
+      const omnibox::ModelKey model_mode = it->second;
+      RecordContextMenuItemSelection(sliced_prefix, id);
+      SetActiveModelMode(model_mode);
+      if (is_aim_popup_open) {
+        if (auto* omnibox_popup_ui = GetOmniboxPopupUI()) {
+          if (omnibox_popup_ui->popup_aim_handler()) {
+            omnibox_popup_ui->popup_aim_handler()->FocusInput();
           }
         }
-
-        auto initial_state =
-            omnibox_everywhere::mojom::ComposeboxInitialState::New();
-        initial_state->model = static_cast<omnibox::ModelMode>(model_mode);
-        OpenAiMode(OmniboxEditModel::AimActivation::kContextMenu,
-                   std::move(initial_state));
-        return;
       }
+
+      auto initial_state =
+          omnibox_everywhere::mojom::ComposeboxInitialState::New();
+      initial_state->model = static_cast<omnibox::ModelMode>(model_mode);
+      OpenAiMode(OmniboxEditModel::AimActivation::kContextMenu,
+                 std::move(initial_state));
+      return;
     }
 
     // All context actions will eventually log a histogram, but those that open
     // a dialog do so only after the dialog is closed.
     switch (id) {
-      case IDC_OMNIBOX_CONTEXT_ADD_IMAGE: {
-        file_selector_->OpenFileUploadDialog(
-            web_contents_.get(),
-            /*is_image=*/true, GetEditModel(),
-            OmniboxPopupFileSelector::CreateImageEncodingOptions(),
-            /*was_ai_mode_open=*/is_aim_popup_open);
-        break;
-      }
-      case IDC_OMNIBOX_CONTEXT_ADD_FILE:
-        file_selector_->OpenFileUploadDialog(
-            web_contents_.get(),
-            /*is_image=*/false, GetEditModel(),
-            OmniboxPopupFileSelector::CreateImageEncodingOptions(),
-            /*was_ai_mode_open=*/is_aim_popup_open);
-        break;
       case IDC_OMNIBOX_CONTEXT_CREATE_IMAGES: {
         SetActiveToolMode(omnibox::ToolMode::TOOL_MODE_IMAGE_GEN);
         RecordContextMenuItemSelection(sliced_prefix, id);
@@ -2059,124 +1966,17 @@ bool OmniboxContextMenuController::IsCommandIdEnabled(int command_id) const {
     return false;
   }
 
-  const OmniboxPopupState popup_state =
-      IsAimPopupOpen() ? OmniboxPopupState::kAim : OmniboxPopupState::kClassic;
-  if (base::FeatureList::IsEnabled(omnibox::kAimUsePecApi)) {
-    const std::string prefix = IsAimPopupOpen()
-                                   ? kAimContextTypeHistogramPrefix
-                                   : kClassicContextTypeHistogramPrefix;
-    const std::string sliced_prefix = base::StrCat({prefix, ".Shown"});
-
-    // Command ID corresponds to tabs section/submenu item.
-    if (IsTabCommandId(command_id)) {
-      std::vector<OmniboxContextMenuController::TabInfo> tabs = GetRecentTabs();
-      int tab_index_in_menu =
-          command_id - kMinOmniboxContextMenuRecentTabsCommandId;
-      if (static_cast<size_t>(tab_index_in_menu) < tabs.size()) {
-        const auto& tab_info = tabs[tab_index_in_menu];
-        if (tab_info.is_checked) {
-          base::UmaHistogramEnumeration(sliced_prefix,
-                                        CommandIdToEnum(command_id));
-          return true;
-        }
-      }
-      bool tab_context_enabled = IsTabContextEnabled();
-      if (tab_context_enabled) {
-        int max_num_files = input_state_.allowed_models.empty()
-                                ? kDefaultMaxNumFiles
-                                : input_state_.max_total_inputs;
-        // Count tokens rather than `FileInfo`s, since a tab whose page context
-        // is still being fetched has a token but no `FileInfo` yet.
-        size_t num_inputs = 0;
-        if (auto* session_handle = GetOrCreateContextualSessionHandle()) {
-          num_inputs = session_handle->GetUploadedContextTokens().size();
-        }
-        if (static_cast<int>(num_inputs) >= max_num_files) {
-          return false;
-        }
-
-        base::UmaHistogramEnumeration(sliced_prefix,
-                                      CommandIdToEnum(command_id));
-      }
-      return tab_context_enabled;
-    }
-
-    if (auto it = input_type_for_command_id_.find(command_id);
-        it != input_type_for_command_id_.end()) {
-      bool input_type_enabled = input_type_info_.at(it->second).enabled;
-      if (input_type_enabled) {
-        base::UmaHistogramEnumeration(sliced_prefix,
-                                      CommandIdToEnum(command_id));
-      }
-      return input_type_enabled;
-    }
-
-    if (auto it = tool_for_command_id_.find(command_id);
-        it != tool_for_command_id_.end()) {
-      bool tool_enabled = tool_info_.at(it->second).enabled;
-      if (tool_enabled) {
-        base::UmaHistogramEnumeration(sliced_prefix,
-                                      CommandIdToEnum(command_id));
-      }
-      return tool_enabled;
-    }
-
-    if (auto it = model_for_command_id_.find(command_id);
-        it != model_for_command_id_.end()) {
-      bool model_enabled = model_info_.at(it->second).enabled;
-      if (model_enabled) {
-        base::UmaHistogramEnumeration(sliced_prefix,
-                                      CommandIdToEnum(command_id));
-      }
-      return model_enabled;
-    }
-
-    base::UmaHistogramEnumeration(sliced_prefix, CommandIdToEnum(command_id));
-    return true;
-  }
-
-  ContextualSearchboxHandler* contextual_searchbox_handler =
-      GetContextualSearchboxHandler();
-  if (!contextual_searchbox_handler ||
-      !contextual_searchbox_handler->input_state_model()) {
-    return false;
-  }
-
-  const auto& input_state =
-      contextual_searchbox_handler->input_state_model()->GetInputState();
-  const omnibox::ToolKey aim_tool_mode = input_state.active_tool;
-  // If `allowed_models` is empty, the `input_state` is uninitialized and we
-  // fallback to a default limit of 10. Otherwise, we use the limit provided by
-  // the `input_state` even if it is 0.
-  const int max_num_files = input_state.allowed_models.empty()
-                                ? kDefaultMaxNumFiles
-                                : input_state.max_total_inputs;
-
-  std::vector<contextual_search::FileInfo> file_infos;
-  if (auto* session_handle = GetOrCreateContextualSessionHandle()) {
-    file_infos = session_handle->GetUploadedContextFileInfos();
-  }
-
-  return IsCommandIdEnabledHelper(command_id, aim_tool_mode, file_infos,
-                                  max_num_files, popup_state);
-}
-
-bool OmniboxContextMenuController::IsCommandIdEnabledHelper(
-    int command_id,
-    omnibox::ToolKey aim_tool_mode,
-    const std::vector<contextual_search::FileInfo>& file_infos,
-    int max_num_files,
-    OmniboxPopupState popup_state) const {
-  const std::string prefix = popup_state == OmniboxPopupState::kClassic
-                                 ? kClassicContextTypeHistogramPrefix
-                                 : kAimContextTypeHistogramPrefix;
+  const std::string prefix = IsAimPopupOpen()
+                                 ? kAimContextTypeHistogramPrefix
+                                 : kClassicContextTypeHistogramPrefix;
   const std::string sliced_prefix = base::StrCat({prefix, ".Shown"});
 
+  // Command ID corresponds to tabs section/submenu item.
   if (IsTabCommandId(command_id)) {
     std::vector<OmniboxContextMenuController::TabInfo> tabs = GetRecentTabs();
-    int tab_index_in_menu =
-        command_id - kMinOmniboxContextMenuRecentTabsCommandId;
-    if (static_cast<size_t>(tab_index_in_menu) < tabs.size()) {
+    const size_t tab_index_in_menu = base::checked_cast<size_t>(
+        command_id - kMinOmniboxContextMenuRecentTabsCommandId);
+    if (tab_index_in_menu < tabs.size()) {
       const auto& tab_info = tabs[tab_index_in_menu];
       if (tab_info.is_checked) {
         base::UmaHistogramEnumeration(sliced_prefix,
@@ -2184,58 +1984,52 @@ bool OmniboxContextMenuController::IsCommandIdEnabledHelper(
         return true;
       }
     }
-    auto file_upload_count = static_cast<int>(file_infos.size());
-    if (file_upload_count < max_num_files) {
-      base::UmaHistogramEnumeration(sliced_prefix, CommandIdToEnum(command_id));
-    }
-    return file_upload_count < max_num_files;
-  }
-
-  if (aim_tool_mode == omnibox::ToolMode::TOOL_MODE_IMAGE_GEN) {
-    const bool command_enabled =
-        command_id == IDC_OMNIBOX_CONTEXT_ADD_IMAGE && file_infos.empty();
-    if (command_enabled) {
-      base::UmaHistogramEnumeration(sliced_prefix, CommandIdToEnum(command_id));
-    }
-    return command_enabled;
-  }
-
-  auto file_upload_count = static_cast<int>(file_infos.size());
-
-  if (file_upload_count > 0) {
-    switch (command_id) {
-      case IDC_OMNIBOX_CONTEXT_DEEP_RESEARCH:
-      case IDC_OMNIBOX_CONTEXT_CANVAS:
+    bool tab_context_enabled = IsTabContextEnabled();
+    if (tab_context_enabled) {
+      const size_t max_num_files =
+          input_state_.allowed_models.empty()
+              ? kDefaultMaxNumFiles
+              : base::saturated_cast<size_t>(input_state_.max_total_inputs);
+      // Count tokens rather than `FileInfo`s, since a tab whose page context
+      // is still being fetched has a token but no `FileInfo` yet.
+      size_t num_inputs = 0;
+      if (auto* session_handle = GetOrCreateContextualSessionHandle()) {
+        num_inputs = session_handle->GetUploadedContextTokens().size();
+      }
+      if (num_inputs >= max_num_files) {
         return false;
-      case IDC_OMNIBOX_CONTEXT_CREATE_IMAGES: {
-        const bool create_images_enabled =
-            file_upload_count == 1 &&
-            file_infos[0].mime_type == lens::MimeType::kImage;
-        if (create_images_enabled) {
-          base::UmaHistogramEnumeration(sliced_prefix,
-                                        CommandIdToEnum(command_id));
-        }
-        return create_images_enabled;
       }
-      default: {
-        bool is_checked = false;
-        if (IsTabCommandId(command_id)) {
-          std::vector<OmniboxContextMenuController::TabInfo> tabs =
-              GetRecentTabs();
-          int tab_index_in_menu =
-              command_id - kMinOmniboxContextMenuRecentTabsCommandId;
-          if (static_cast<size_t>(tab_index_in_menu) < tabs.size()) {
-            is_checked = tabs[tab_index_in_menu].is_checked;
-          }
-        }
-        bool is_enabled = is_checked || file_upload_count < max_num_files;
-        if (is_enabled) {
-          base::UmaHistogramEnumeration(sliced_prefix,
-                                        CommandIdToEnum(command_id));
-        }
-        return is_enabled;
-      }
+
+      base::UmaHistogramEnumeration(sliced_prefix, CommandIdToEnum(command_id));
     }
+    return tab_context_enabled;
+  }
+
+  if (auto it = input_type_for_command_id_.find(command_id);
+      it != input_type_for_command_id_.end()) {
+    bool input_type_enabled = input_type_info_.at(it->second).enabled;
+    if (input_type_enabled) {
+      base::UmaHistogramEnumeration(sliced_prefix, CommandIdToEnum(command_id));
+    }
+    return input_type_enabled;
+  }
+
+  if (auto it = tool_for_command_id_.find(command_id);
+      it != tool_for_command_id_.end()) {
+    bool tool_enabled = tool_info_.at(it->second).enabled;
+    if (tool_enabled) {
+      base::UmaHistogramEnumeration(sliced_prefix, CommandIdToEnum(command_id));
+    }
+    return tool_enabled;
+  }
+
+  if (auto it = model_for_command_id_.find(command_id);
+      it != model_for_command_id_.end()) {
+    bool model_enabled = model_info_.at(it->second).enabled;
+    if (model_enabled) {
+      base::UmaHistogramEnumeration(sliced_prefix, CommandIdToEnum(command_id));
+    }
+    return model_enabled;
   }
 
   base::UmaHistogramEnumeration(sliced_prefix, CommandIdToEnum(command_id));
@@ -2261,35 +2055,8 @@ bool OmniboxContextMenuController::IsCommandIdVisible(int command_id) const {
                           GetIsSmartTabSharingEnabled(profile);
   }
 
-  // When using the PEC API, whether or not an item is visible is controlled
-  // purely by server-side logic (see `InitializeMenuItemInfo()` for details).
-  if (base::FeatureList::IsEnabled(omnibox::kAimUsePecApi)) {
-    return true;
-  }
-
-  // Command ID corresponds to tab section/submenu item.
-  if (IsTabCommandId(command_id)) {
-    return true;
-  }
-
-  if (command_id == IDC_OMNIBOX_CONTEXT_ADD_IMAGE ||
-      command_id == IDC_OMNIBOX_CONTEXT_ADD_FILE ||
-      command_id == IDC_OMNIBOX_CONTEXT_DEEP_RESEARCH ||
-      command_id == IDC_OMNIBOX_CONTEXT_CREATE_IMAGES) {
-    if (!profile) {
-      return false;
-    }
-
-    if (command_id == IDC_OMNIBOX_CONTEXT_ADD_IMAGE ||
-        command_id == IDC_OMNIBOX_CONTEXT_ADD_FILE) {
-      return IsContentSharingEnabled();
-    } else if (command_id == IDC_OMNIBOX_CONTEXT_DEEP_RESEARCH) {
-      return omnibox::IsDeepSearchEnabled(profile);
-    } else if (command_id == IDC_OMNIBOX_CONTEXT_CREATE_IMAGES) {
-      return omnibox::IsCreateImagesEnabled(profile);
-    }
-  }
-
+  // Whether or not an item is visible is controlled by server-side logic (see
+  // `InitializeMenuItemInfo()` for details).
   return true;
 }
 

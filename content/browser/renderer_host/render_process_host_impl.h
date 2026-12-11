@@ -445,6 +445,7 @@ class CONTENT_EXPORT RenderProcessHostImpl
       int32_t& new_routing_id,
       base::UnguessableToken& devtools_frame_token,
       blink::DocumentToken& document_token,
+      base::UnguessableToken& devtools_navigation_token,
       std::unique_ptr<base::UnguessableToken>& sandbox_origin_token);
 
   void AddInternalObserver(RenderProcessHostInternalObserver* observer);
@@ -555,12 +556,21 @@ class CONTENT_EXPORT RenderProcessHostImpl
                                     SiteInstanceImpl* site_instance);
 
   // Returns true if there is at least one "warm" (pending, committed, or
-  // delayed shutdown) process that is locked to `site_info` and suitable
-  // for reuse in `isolation_context`.
+  // delayed shutdown) process that is locked to `site_info` and eligible for
+  // reuse in `isolation_context` under `process_reuse_policy`.
   static bool HasWarmLockedProcess(BrowserContext* browser_context,
                                    const IsolationContext& isolation_context,
                                    const SiteInfo& site_info,
                                    ProcessReusePolicy process_reuse_policy);
+
+  // Returns true if `host` is a tracked "warm" (pending, committed, or delayed
+  // shutdown) process that is locked to `site_info` and eligible for reuse in
+  // `isolation_context` under `process_reuse_policy`.
+  static bool IsReusableWarmLockedProcess(
+      RenderProcessHost* host,
+      const IsolationContext& isolation_context,
+      const SiteInfo& site_info,
+      ProcessReusePolicy process_reuse_policy);
 
   // Returns true if RenderProcessHost shutdown should be delayed by a few
   // seconds to allow the subframe's process to be potentially reused. This aims
@@ -1109,8 +1119,9 @@ class CONTENT_EXPORT RenderProcessHostImpl
   void InitializeChannelProxy();
 
   // Initializes shared memory regions between this host and its renderer.
-  // Called at the end of each call to InitializeChannelProxy() so the shared
-  // memory regions can be sent to the (new) renderer.
+  // Called from each call to Init(), after the channel is set up, so the shared
+  // memory regions can be sent to the (new) renderer. Not called for hosts that
+  // are never launched, so they don't hold the regions' file descriptors.
   void InitializeSharedMemoryRegionsOnceChannelIsUp();
 
   // Resets |channel_|, removing it from the attachment broker if necessary.
@@ -1377,6 +1388,13 @@ class CONTENT_EXPORT RenderProcessHostImpl
       const GlobalRenderFrameHostId& render_frame_host_id,
       bool is_prerendering);
 
+  // The callback for handling the prewarmed speculative state change of each
+  // RFH in the process. Tracked so `IsOnlyHostingPrerenderedFramesOrEmpty()`
+  // and `HasLoadingFrames()` treat idle prewarmed speculative RFHs explicitly.
+  void OnRenderFrameHostPrewarmedSpeculativeStateChanged(
+      const GlobalRenderFrameHostId& render_frame_host_id,
+      bool is_prewarmed_speculative);
+
   bool ShouldPauseChannelUntilProcessLaunched();
 
   mojo::OutgoingInvitation mojo_invitation_;
@@ -1503,6 +1521,8 @@ class CONTENT_EXPORT RenderProcessHostImpl
   std::set<GlobalRenderFrameHostId> render_frame_host_id_set_;
 
   std::set<GlobalRenderFrameHostId> prerendering_frame_host_id_set_;
+
+  std::set<GlobalRenderFrameHostId> prewarmed_speculative_frame_host_id_set_;
 
   // The observers watching our lifetime.
   base::ObserverList<RenderProcessHostObserver> observers_;
@@ -1666,7 +1686,8 @@ class CONTENT_EXPORT RenderProcessHostImpl
   // A shared memory mapping of a std::atomic<TimeTicks> used to atomically
   // communicate the last time the hosted renderer was foregrounded. This is
   // preferable to IPC as it ensures the timing is visible immediately after
-  // recovering from a jank (e.g. important for metrics).
+  // recovering from a jank (e.g. important for metrics). Empty until the first
+  // Init(), or if creating the region failed.
   // TODO(pmonette): Update this to support all process priority levels.
   std::optional<base::AtomicSharedMemory<base::TimeTicks>>
       last_foreground_time_region_;

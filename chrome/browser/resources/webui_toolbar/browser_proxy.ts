@@ -39,10 +39,10 @@ export type FocusRequestListener = (target: FocusRequestTarget) => void;
 export type FocusRequestHandle = number;
 export const INVALID_FOCUS_REQUEST_HANDLE: FocusRequestHandle = -1;
 
-export type ShowSplitTabsContextMenuListener = () => void;
-export type ShowSplitTabsContextMenuHandle = number;
-export const INVALID_SHOW_SPLIT_TABS_CONTEXT_MENU_HANDLE:
-    ShowSplitTabsContextMenuHandle = -1;
+export type ShowSplitTabsActionMenuListener = () => void;
+export type ShowSplitTabsActionMenuHandle = number;
+export const INVALID_SHOW_SPLIT_TABS_ACTION_MENU_HANDLE:
+    ShowSplitTabsActionMenuHandle = -1;
 
 /**
  * Keys corresponding to initial toolbar state values provided by the browser.
@@ -240,6 +240,10 @@ export interface BrowserProxy extends PermissionChipDelegate {
   browserControlsHandler: BrowserControlsServiceInterface;
   toolbarUIHandler: ToolbarUIServiceInterface;
 
+  // Optional in PermissionChipDelegate, but the toolbar always reports chip
+  // focus, for pane traversal.
+  onChipFocusChanged(identifier: LhsChipIdentifier, focused: boolean): void;
+
   /**
    * Returns the parsed and cached initial toolbar state reader.
    */
@@ -257,14 +261,13 @@ export interface BrowserProxy extends PermissionChipDelegate {
   addToolbarStateListener(listener: ToolbarStateListener):
       ToolbarStateListenerHandle;
   addFocusRequestListener(listener: FocusRequestListener): FocusRequestHandle;
-  addShowSplitTabsContextMenuListener(
-      listener: ShowSplitTabsContextMenuListener):
-      ShowSplitTabsContextMenuHandle;
+  addShowSplitTabsActionMenuListener(listener: ShowSplitTabsActionMenuListener):
+      ShowSplitTabsActionMenuHandle;
 
   removeToolbarStateListener(handle: ToolbarStateListenerHandle): void;
   removeFocusRequestListener(handle: FocusRequestHandle): void;
-  removeShowSplitTabsContextMenuListener(
-      handle: ShowSplitTabsContextMenuHandle): void;
+  removeShowSplitTabsActionMenuListener(handle: ShowSplitTabsActionMenuHandle):
+      void;
 
   /**
    * Resolves once the browser has dispatched every message sent so far on the
@@ -320,6 +323,10 @@ export class BrowserProxyImpl implements BrowserProxy {
     this.toolbarUIHandler.onLhsChipCollapseAnimationEnded(id);
   }
 
+  onChipFocusChanged(id: LhsChipIdentifier, focused: boolean) {
+    this.toolbarUIHandler.onLhsChipFocusChanged(id, focused);
+  }
+
   getInitialState(): InitialStateReader {
     if (!this.initialState_) {
       this.initialState_ =
@@ -354,9 +361,9 @@ export class BrowserProxyImpl implements BrowserProxy {
     return this.callbackRouter.onFocusRequested.addListener(listener);
   }
 
-  addShowSplitTabsContextMenuListener(
-      listener: ShowSplitTabsContextMenuListener) {
-    return this.callbackRouter.showSplitTabsContextMenu.addListener(listener);
+  addShowSplitTabsActionMenuListener(
+      listener: ShowSplitTabsActionMenuListener) {
+    return this.callbackRouter.showSplitTabsActionMenu.addListener(listener);
   }
 
   removeToolbarStateListener(handle: ToolbarStateListenerHandle) {
@@ -371,9 +378,8 @@ export class BrowserProxyImpl implements BrowserProxy {
     }
   }
 
-  removeShowSplitTabsContextMenuListener(
-      handle: ShowSplitTabsContextMenuHandle) {
-    if (handle !== INVALID_SHOW_SPLIT_TABS_CONTEXT_MENU_HANDLE) {
+  removeShowSplitTabsActionMenuListener(handle: ShowSplitTabsActionMenuHandle) {
+    if (handle !== INVALID_SHOW_SPLIT_TABS_ACTION_MENU_HANDLE) {
       this.callbackRouter.removeListener(handle);
     }
   }

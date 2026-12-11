@@ -38,8 +38,6 @@ export interface SettingsRecentSitePermissionsElement {
   };
 }
 
-export type RecentSitePermissionsElement = SettingsRecentSitePermissionsElement;
-
 const SettingsRecentSitePermissionsElementBase =
     TooltipMixinLit(RouteObserverMixinLit(SiteSettingsMixinLit(
         WebUiListenerMixinLit(I18nMixinLit(CrLitElement)))));
@@ -177,10 +175,10 @@ export class SettingsRecentSitePermissionsElement extends
           recentPermissions.filter(
               exception => exception.source === SiteSettingSource.EMBARGO)),
       this.getPermissionGroupText_(
-          'Blocked',
-          recentPermissions.filter(
-              exception => exception.setting === ContentSetting.BLOCK &&
-                  exception.source !== SiteSettingSource.EMBARGO)),
+          'Blocked', recentPermissions.filter(exception => {
+            return exception.setting === ContentSetting.BLOCK &&
+                exception.source !== SiteSettingSource.EMBARGO;
+          })),
     ].filter(string => string.length > 0);
 
     let finalText = '';
@@ -223,8 +221,10 @@ export class SettingsRecentSitePermissionsElement extends
       return this.i18n(`recentPermission${setting}TwoItems`, ...typeStrings);
     }
 
+    const firstTypeString = typeStrings[0];
+    assert(firstTypeString !== undefined);
     return this.i18n(
-        `recentPermission${setting}MoreThanTwoItems`, typeStrings[0],
+        `recentPermission${setting}MoreThanTwoItems`, firstTypeString,
         exceptions.length - 1);
   }
 

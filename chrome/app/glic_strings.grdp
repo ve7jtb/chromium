@@ -674,6 +674,9 @@
   <message name="IDS_GLIC_CONTEXT_MENU_ASK_GEMINI_ABOUT_PAGE_AND_SELECTION" desc="Text for the context menu item, shown when text is selected on a page, that sends the current page and the selected text to Gemini and automatically submits a question about them.">
       Ask Gemini about this page and “<ph name="SELECTION">$1<ex>selected text</ex></ph>”
     </message>
+  <message name="IDS_GLIC_CONTEXT_MENU_ASK_GEMINI_ABOUT_IMAGE" desc="Label for a context menu item shown when right-clicking an image on a web page, allowing the user to share the image with Gemini and ask questions about it.">
+    Ask Gemini about this image
+  </message>
 
   <!-- IPH -->
   <if expr="use_titlecase">
@@ -695,6 +698,32 @@
   </message>
   <message name="IDS_GLIC_SHORTCUT_IPH_TEXT" desc="Title for a promo pointing to the Gemini icon in Chrome. It informs the user about a keyboard shortcut for quicly opening Gemini in Chrome.">
     Use <ph name="FOCUS_TOGGLE_HOTKEY">$1<ex>Ctrl+⌘+G</ex></ph> to open Gemini in Chrome
+  </message>
+
+  <!-- Ask Gemini Wayfinding tip -->
+  <message name="IDS_GLIC_WAYFINDING_TIP_TEMPLATE" translateable="false" desc="Placeholder for the tip shown on the Gemini button after the user closes Gemini in Chrome.">
+    <ph name="message">$1<ex>Next time you want to ask about a page, click here or press Ctrl+G</ex></ph>
+  </message>
+  <message name="IDS_GLIC_WAYFINDING_TIP_SCREENREADER_TEMPLATE" translateable="false" desc="Placeholder for the screen reader text of the tip shown on the Gemini button after the user closes Gemini in Chrome.">
+    <ph name="message">$1<ex>Next time you want to ask about a page, select the Gemini button at the top of the window or press Ctrl+G</ex></ph>
+  </message>
+  <message name="IDS_GLIC_WAYFINDING_TIP_CLICK_OR_SHORTCUT" desc="Tip shown on the Gemini button after the user closes Gemini in Chrome. Tells the user they can click the button or press the keyboard shortcut next time. HOTKEY is the platform keyboard shortcut for opening Gemini in Chrome, such as Ctrl+G on macOS or Alt+G on Windows.">
+    Next time you want to ask about a page, click here or press <ph name="HOTKEY">$1<ex>Ctrl+G</ex></ph>
+  </message>
+  <message name="IDS_GLIC_WAYFINDING_TIP_CLICK_OR_SHORTCUT_SCREENREADER" is_accessibility_with_no_ui="true" desc="Screen reader text for a tip shown on the Gemini button after the user closes Gemini in Chrome. HOTKEY is the platform keyboard shortcut for opening Gemini in Chrome, such as Ctrl+G on macOS or Alt+G on Windows.">
+    Next time you want to ask about a page, select the Gemini button at the top of the window or press <ph name="HOTKEY">$1<ex>Ctrl+G</ex></ph>
+  </message>
+  <message name="IDS_GLIC_WAYFINDING_TIP_CLICK_HERE" desc="Tip shown on the Gemini button after the user closes Gemini in Chrome when the keyboard shortcut is turned off. Tells the user they can click the button next time.">
+    Next time you want to ask about a page, click here
+  </message>
+  <message name="IDS_GLIC_WAYFINDING_TIP_CLICK_HERE_SCREENREADER" is_accessibility_with_no_ui="true" desc="Screen reader text for a tip shown on the Gemini button after the user closes Gemini in Chrome when the keyboard shortcut is turned off.">
+    Next time you want to ask about a page, select the Gemini button at the top of the window
+  </message>
+  <message name="IDS_GLIC_WAYFINDING_TIP_ONE_CLICK_AWAY" desc="Tip shown on the Gemini button after the user closes Gemini in Chrome. Tells the user Gemini in Chrome is always one click away at this button.">
+    Want to use Gemini in Chrome again? It's always just one click away.
+  </message>
+  <message name="IDS_GLIC_WAYFINDING_TIP_ONE_CLICK_AWAY_SCREENREADER" is_accessibility_with_no_ui="true" desc="Screen reader text for a tip shown on the Gemini button after the user closes Gemini in Chrome.">
+    Want to use Gemini in Chrome again? The Gemini button at the top of the window is always just one click away.
   </message>
 
   <!-- Selection Nudge -->

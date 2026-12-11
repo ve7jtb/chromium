@@ -1573,12 +1573,10 @@ public class MainSettingsFragmentTest {
 
     @Test
     @SmallTest
-    public void testDefaultBrowserSettingEnabled() {
-        FeatureOverrides.enable(ChromeFeatureList.DEFAULT_BROWSER_PROMO_ENTRY_POINT);
+    public void testDefaultBrowserSetting() {
         startSettings();
         Preference preference = mMainSettings.findPreference(MainSettings.PREF_DEFAULT_BROWSER);
-        Assert.assertNotNull(
-                "Default Browser preference should exist when flag is enabled", preference);
+        Assert.assertNotNull("Default Browser preference should exist", preference);
         Assert.assertTrue("Default Browser preference should be visible", preference.isVisible());
 
         ThreadUtils.runOnUiThreadBlocking(
@@ -1599,25 +1597,32 @@ public class MainSettingsFragmentTest {
 
     @Test
     @SmallTest
-    public void testDefaultBrowserSettingDisabled() {
-        FeatureOverrides.disable(ChromeFeatureList.DEFAULT_BROWSER_PROMO_ENTRY_POINT);
+    @Policies.Add({@Policies.Item(key = "DefaultBrowserSettingEnabled", string = "false")})
+    public void testDefaultBrowserSettingDisabledByPolicy() {
         startSettings();
         Assert.assertNull(
-                "Default Browser preference should not exist when flag is disabled",
+                "Default Browser preference should not exist when disabled by policy",
                 mMainSettings.findPreference(MainSettings.PREF_DEFAULT_BROWSER));
 
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    var indexProvider = MainSettings.SEARCH_INDEX_DATA_PROVIDER;
-                    indexProvider.updateDynamicPreferences(
-                            mSettingsTestRule.getActivity(),
-                            mSearchIndexDataMock,
-                            mMainSettings.getProfile());
-                });
-
-        // Verify that the preference is removed from the search index so that it does not appear in
-        // search results.
+        updateSearchIndex();
         verify(mSearchIndexDataMock)
+                .removeEntry(
+                        MainSettings.SEARCH_INDEX_DATA_PROVIDER.getUniqueId(
+                                MainSettings.PREF_DEFAULT_BROWSER));
+    }
+
+    @Test
+    @SmallTest
+    @Policies.Add({@Policies.Item(key = "DefaultBrowserSettingEnabled", string = "true")})
+    public void testDefaultBrowserSettingEnabledByPolicy() {
+        startSettings();
+        Preference preference = mMainSettings.findPreference(MainSettings.PREF_DEFAULT_BROWSER);
+        Assert.assertNotNull(
+                "Default Browser preference should exist when enabled by policy", preference);
+        Assert.assertTrue("Default Browser preference should be visible", preference.isVisible());
+
+        updateSearchIndex();
+        verify(mSearchIndexDataMock, never())
                 .removeEntry(
                         MainSettings.SEARCH_INDEX_DATA_PROVIDER.getUniqueId(
                                 MainSettings.PREF_DEFAULT_BROWSER));

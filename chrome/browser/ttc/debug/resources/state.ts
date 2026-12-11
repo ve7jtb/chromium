@@ -4,10 +4,11 @@
 
 // Page state of chrome://ttc-internals: what the browser has sent so far.
 
-import type {Snapshot, TimelineEvent} from './ttc_debug.mojom-webui.js';
+import type {Issue, Snapshot, TimelineEvent} from './ttc_debug.mojom-webui.js';
 
 // Lists that need to be rebuilt on the next animation frame.
 interface DirtyLists {
+  problems: boolean;
   events: boolean;
 }
 
@@ -17,7 +18,11 @@ interface PageState {
   // because the reply includes them.
   awaitingState: boolean;
   snapshot: Snapshot|null;
+  // performance.now() when `snapshot` arrived.
+  snapshotReceivedAt: number;
   events: TimelineEvent[];
+  issues: Map<number, Issue>;
+  openEvidence: Set<number>;
   dirty: DirtyLists;
 }
 
@@ -25,14 +30,19 @@ export const state: PageState = {
   connected: false,
   awaitingState: false,
   snapshot: null,
+  snapshotReceivedAt: 0,
   events: [],
+  issues: new Map(),
+  openEvidence: new Set(),
   dirty: {
+    problems: true,
     events: true,
   },
 };
 
 export function markAllDirty() {
   state.dirty = {
+    problems: true,
     events: true,
   };
 }
@@ -60,4 +70,18 @@ export function scheduleRender() {
 
 export function hasSession(): boolean {
   return !!state.snapshot && state.snapshot.hasSession;
+}
+
+export function isLive(): boolean {
+  return !!state.snapshot && state.snapshot.hasSession && !state.snapshot.ended;
+}
+
+// The current time in session milliseconds, extrapolated between snapshots
+// while the session is live.
+export function sessionNowMs(): number {
+  if (!state.snapshot || !state.snapshot.hasSession) {
+    return 0;
+  }
+  const drift = isLive() ? performance.now() - state.snapshotReceivedAt : 0;
+  return state.snapshot.nowMs + drift;
 }

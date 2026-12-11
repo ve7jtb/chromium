@@ -6,9 +6,9 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <ranges>
 
-#include "base/check_op.h"
 #include "base/containers/to_vector.h"
 #include "base/functional/bind.h"
 #include "base/metrics/histogram_functions.h"
@@ -16,7 +16,6 @@
 #include "base/notimplemented.h"
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
-#include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/glic/glic_profile_manager.h"
 #include "chrome/browser/glic/host/context/glic_pin_candidate_provider.h"
 #include "chrome/browser/glic/host/context/glic_sharing_manager_provider.h"
@@ -27,10 +26,7 @@
 #include "chrome/browser/glic/host/glic_web_client_manager.h"
 #include "chrome/browser/glic/host/glic_web_contents_manager.h"
 #include "chrome/browser/glic/host/glic_web_contents_warming_pool.h"
-#include "chrome/browser/glic/public/features.h"
-#include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/glic/public/glic_instance_metrics_backwards_compatibility.h"
-#include "chrome/browser/glic/public/glic_provider_switch_notice.h"
 #include "chrome/browser/glic/public/service/glic_instance_coordinator.h"
 #include "chrome/browser/glic/service/glic_instance_coordinator_impl.h"
 #include "chrome/browser/profiles/profile.h"
@@ -47,15 +43,15 @@
 
 #if BUILDFLAG(ENABLE_PRINTING)
 #include "chrome/browser/printing/print_view_manager_common.h"
-
-#if !BUILDFLAG(IS_ANDROID)
-#include "components/web_modal/web_contents_modal_dialog_manager.h"
-#endif  // !BUILDFLAG(IS_ANDROID)
-
-#if BUILDFLAG(IS_CHROMEOS)
-#include "mojo/public/cpp/bindings/associated_remote.h"
-#endif  // BUILDFLAG(IS_CHROMEOS)
 #endif  // BUILDFLAG(ENABLE_PRINTING)
+
+#if BUILDFLAG(ENABLE_PRINTING) && !BUILDFLAG(IS_ANDROID)
+#include "components/web_modal/web_contents_modal_dialog_manager.h"
+#endif  // BUILDFLAG(ENABLE_PRINTING) && !BUILDFLAG(IS_ANDROID)
+
+#if BUILDFLAG(ENABLE_PRINTING) && BUILDFLAG(IS_CHROMEOS)
+#include "mojo/public/cpp/bindings/associated_remote.h"
+#endif  // BUILDFLAG(ENABLE_PRINTING) && BUILDFLAG(IS_CHROMEOS)
 
 namespace glic {
 
@@ -108,26 +104,11 @@ Host::Host(Profile* profile,
            GlicInstance* glic_instance,
            InstanceDelegate* instance_delegate)
     : profile_(profile),
-      pending_provider_change_(GlicEnabling::GetPendingProviderChange(profile)),
-      onboarded_to_latched_provider_(
-          GlicEnabling::HasConsentedForProfile(profile)),
-      // The relaunch prompt takes priority over the notice.
-      provider_switch_notice_(pending_provider_change_ ==
-                                      GlicProviderChange::kNone
-                                  ? GetProviderSwitchNotice(*profile)
-                                  : GlicProviderChange::kNone),
+      provider_change_state_(profile),
       instance_delegate_(instance_delegate),
       glic_instance_(glic_instance),
       sharing_manager_provider_(sharing_manager_provider) {
   VLOG(1) << "Glic [Host] Constructor";
-  if (provider_switch_notice_ != GlicProviderChange::kNone) {
-    // Drops the notice if the user continues from it in another instance.
-    known_provider_registrar_.Init(profile_->GetPrefs());
-    known_provider_registrar_.Add(
-        prefs::kGlicProviderSwitchNoticeKnownProviderKey,
-        base::BindRepeating(&Host::OnKnownProviderChanged,
-                            base::Unretained(this)));
-  }
 }
 
 Host::~Host() {
@@ -222,29 +203,6 @@ void Host::InvokeInternal(mojom::InvokeOptionsPtr options,
   }
 }
 
-void Host::AcknowledgeProviderSwitchNotice() {
-  if (provider_switch_notice_ == GlicProviderChange::kNone) {
-    return;
-  }
-  provider_switch_notice_ = GlicProviderChange::kNone;
-  known_provider_registrar_.RemoveAll();
-  glic::AcknowledgeProviderSwitchNotice(*profile_);
-}
-
-void Host::OnKnownProviderChanged() {
-  // The registrar only observes while this instance has a notice.
-  CHECK_NE(provider_switch_notice_, GlicProviderChange::kNone);
-  // Only ever clears the notice: one is never added to an existing instance.
-  if (GetProviderSwitchNotice(*profile_) != GlicProviderChange::kNone) {
-    return;
-  }
-  provider_switch_notice_ = GlicProviderChange::kNone;
-  known_provider_registrar_.RemoveAll();
-  if (contents_) {
-    contents_->OnProviderSwitchNoticeCleared();
-  }
-}
-
 void Host::Reload() {
   if (!contents_) {
     return;
@@ -311,7 +269,7 @@ void Host::PanelWillOpen(mojom::InvocationSource invocation_source,
         glic_instance_
             ? mojom::PanelOpeningData::New(
                   glic_instance_->GetPanelState()->Clone(), invocation_source,
-                  std::move(options.prompt_suggestion), options.auto_send,
+                  std::move(options.prompt_suggestion), /*auto_send=*/false,
                   /*skill_to_invoke=*/nullptr,
                   std::move(options.recently_active_conversations),
                   std::move(options.conversation_info), options.fre_override)
@@ -371,14 +329,6 @@ void Host::ReloadIfNeeded() {
   if (contents_ && contents_->ShouldReloadOnShow()) {
     Reload();
   }
-}
-
-void Host::WaitForLoad(base::OnceCallback<void(bool failed)> callback) {
-  if (!contents_) {
-    std::move(callback).Run(/*failed=*/true);
-    return;
-  }
-  contents_->WaitForLoad(std::move(callback));
 }
 
 void Host::Zoom(mojom::ZoomAction zoom_action, ZoomSource source) {
@@ -455,7 +405,6 @@ void Host::WebClientInitialized() {
         recently_active_conversations;
     auto conversation_info = mojom::ConversationInfo::New();
 
-    bool auto_send = false;
     mojom::FreOverride fre_override = mojom::FreOverride::kUnspecified;
     if (pending_panel_open_options_) {
       prompt_suggestion =
@@ -464,7 +413,6 @@ void Host::WebClientInitialized() {
           std::move(pending_panel_open_options_->recently_active_conversations);
       conversation_info =
           std::move(pending_panel_open_options_->conversation_info);
-      auto_send = pending_panel_open_options_->auto_send;
       fre_override = pending_panel_open_options_->fre_override;
       pending_panel_open_options_.reset();
     }
@@ -473,7 +421,8 @@ void Host::WebClientInitialized() {
         mojom::PanelOpeningData::New(
             glic_instance_ ? glic_instance_->GetPanelState()->Clone()
                            : mojom::PanelState::New(),
-            *invocation_source_, std::move(prompt_suggestion), auto_send,
+            *invocation_source_, std::move(prompt_suggestion),
+            /*auto_send=*/false,
             /*skill_to_invoke=*/nullptr,
             std::move(recently_active_conversations),
             std::move(conversation_info), fre_override),
@@ -485,12 +434,6 @@ void Host::WebClientInitialized() {
   instance_delegate().skills_manager().UpdateSkillPreviews(std::nullopt);
 
   observers_.Notify(&Observer::WebClientConnected);
-}
-
-void Host::WebClientInitializeFailed() {
-  SetClientLoadFailed(
-      client_load_error_reason_.value_or(ClientLoadErrorReason::kClientError));
-  observers_.Notify(&Observer::WebClientInitializeFailed);
 }
 
 void Host::SetContextAccessIndicator(bool enabled) {
@@ -651,9 +594,9 @@ bool Host::IsWebClientConnected() const {
   return GetPrimaryWebClient() != nullptr;
 }
 
-void Host::ClientLoadErrorOccurred(ClientLoadErrorReason reason) {
-  client_load_error_reason_ = reason;
-  observers_.Notify(&Observer::ClientLoadErrorOccurred, reason);
+void Host::ClientLoadErrorOccurred(const ClientLoadError& error) {
+  client_load_error_reason_ = error.reason;
+  observers_.Notify(&Observer::ClientLoadErrorOccurred, error);
 }
 
 void Host::SetClientLoadFailed(ClientLoadErrorReason error_reason) {
@@ -721,10 +664,7 @@ void Host::UpdateNativeLoadingState() {
 }
 
 bool Host::ComputeIsShowingNativeLoading() const {
-  if (!features::IsGlicNativeLoadingPlaceholderEnabled() || !contents_) {
-    return false;
-  }
-  return contents_->IsShowingNativeLoading();
+  return contents_ && contents_->IsShowingNativeLoading();
 }
 
 void Host::NotifyInstanceActivationChanged(bool is_active) {
@@ -736,6 +676,12 @@ void Host::NotifyInstanceActivationChanged(bool is_active) {
 void Host::OnActuatingChanged(bool actuating) {
   if (contents_) {
     contents_->OnActuatingChanged(actuating);
+  }
+}
+
+void Host::OnAwaitingResponseChanged(bool awaiting_response) {
+  if (contents_) {
+    contents_->OnAwaitingResponseChanged(awaiting_response);
   }
 }
 

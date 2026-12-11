@@ -4,7 +4,12 @@
 
 #include "components/safe_browsing/content/browser/interstitials/base_ui_manager.h"
 
+#include <iterator>
+#include <map>
+#include <optional>
+#include <ranges>
 #include <utility>
+#include <vector>
 
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
@@ -40,11 +45,11 @@ namespace {
 
 using safe_browsing::ThreatSeverity;
 
-// Returns the key that should be used in a AllowlistUrlSet.
+// Returns the key that should be used in an `AllowlistUrlSet`, or an empty
+// string if `url` is invalid.
 std::string GetAllowlistEntryKey(const GURL& url) {
-  // Embedders (such as Android WebView) can pass empty or uninitialized
-  // GURLs before a navigation commits. Guard against them here to prevent
-  // crashes during allowlist key generation.
+  // `SBProtocolManagerUtil::CanonicalizeUrl()` requires a valid URL, so guard
+  // against invalid URLs here before generating the key.
   if (!url.is_valid()) {
     return std::string();
   }
@@ -94,19 +99,54 @@ class AllowlistUrlSet : public content::WebContentsUserData<AllowlistUrlSet> {
     std::string canonicalized_entry = GetAllowlistEntryKey(url);
     return ContainsEntry(canonicalized_entry, threat_type);
   }
+  // Removes the pending entry associated with `navigation_id` (if specified and
+  // tracked) or the most recent pending entry for `url` (when `navigation_id`
+  // is not specified), provided its stored threat type matches `threat_type`
+  // when specified.
   void RemovePending(const GURL& url,
-                     const std::optional<int64_t> navigation_id) {
+                     const std::optional<int64_t> navigation_id,
+                     std::optional<SBThreatType> threat_type) {
+    if (navigation_id.has_value()) {
+      for (auto it = pending_entries_.begin(); it != pending_entries_.end();
+           ++it) {
+        if (it->navigation_id == navigation_id) {
+          if (!threat_type.has_value() ||
+              it->threat_type == threat_type.value()) {
+            pending_entries_.erase(it);
+          }
+          return;
+        }
+      }
+      return;
+    }
+
     std::string canonicalized_entry = GetAllowlistEntryKey(url);
     if (canonicalized_entry.empty()) {
       return;
     }
-    if (navigation_id.has_value()) {
-      pending_navigation_ids_.erase(navigation_id.value());
+    // Prefer removing a matching entry that also has no `navigation_id` so a
+    // `std::nullopt` dismissal cannot steal a navigation-tracked entry (which
+    // would otherwise leak the `std::nullopt` entry when the navigation later
+    // dismisses by `navigation_id`). Fall back to any matching entry so callers
+    // like `ChromePasswordProtectionService` can still clear a host to
+    // intentionally override showing a dangerous security state.
+    std::optional<std::vector<PendingEntry>::reverse_iterator> fallback;
+    for (auto it = pending_entries_.rbegin(); it != pending_entries_.rend();
+         ++it) {
+      if (it->entry == canonicalized_entry &&
+          (!threat_type.has_value() ||
+           it->threat_type == threat_type.value())) {
+        if (!it->navigation_id.has_value()) {
+          pending_entries_.erase(std::next(it).base());
+          return;
+        }
+        if (!fallback.has_value()) {
+          fallback = it;
+        }
+      }
     }
-    DCHECK(pending_allowlisted_entries_.end() !=
-           pending_allowlisted_entries_.find(canonicalized_entry));
-    if (--pending_allowlisted_entries_[canonicalized_entry].second < 1) {
-      pending_allowlisted_entries_.erase(canonicalized_entry);
+    if (fallback.has_value()) {
+      pending_entries_.erase(std::next(fallback.value()).base());
     }
   }
   void Remove(const GURL& url) {
@@ -123,10 +163,9 @@ class AllowlistUrlSet : public content::WebContentsUserData<AllowlistUrlSet> {
     if (canonicalized_entry.empty()) {
       return;
     }
-    if (ContainsEntry(canonicalized_entry, nullptr)) {
-      return;
+    if (!ContainsEntry(canonicalized_entry, nullptr)) {
+      allowlisted_entries_[canonicalized_entry] = threat_type;
     }
-    allowlisted_entries_[canonicalized_entry] = threat_type;
     RemoveAllPending(canonicalized_entry, navigation_id);
   }
   bool ContainsPending(const GURL& url, SBThreatType* threat_type) {
@@ -134,16 +173,17 @@ class AllowlistUrlSet : public content::WebContentsUserData<AllowlistUrlSet> {
     if (canonicalized_entry.empty()) {
       return false;
     }
-    auto found = pending_allowlisted_entries_.find(canonicalized_entry);
-    if (found == pending_allowlisted_entries_.end()) {
-      return false;
+    for (const PendingEntry& pending : std::views::reverse(pending_entries_)) {
+      if (pending.entry == canonicalized_entry) {
+        if (threat_type) {
+          *threat_type = pending.threat_type;
+        }
+        return true;
+      }
     }
-    if (threat_type) {
-      *threat_type = found->second.first;
-    }
-    return true;
+    return false;
   }
-  void InsertPending(const GURL url,
+  void InsertPending(const GURL& url,
                      const std::optional<int64_t> navigation_id,
                      SBThreatType threat_type) {
     std::string canonicalized_entry = GetAllowlistEntryKey(url);
@@ -151,56 +191,57 @@ class AllowlistUrlSet : public content::WebContentsUserData<AllowlistUrlSet> {
       return;
     }
     if (navigation_id.has_value()) {
-      if (pending_navigation_ids_.contains(navigation_id.value())) {
-        // Do not add URL entry for the same navigation id in
-        // |pending_allowlisted_entries_| more than once. Otherwise, the
-        // security indicator may not be cleared properly when navigating away.
-        return;
-      } else {
-        pending_navigation_ids_.insert(navigation_id.value());
+      for (const PendingEntry& pending : pending_entries_) {
+        if (pending.navigation_id == navigation_id) {
+          // Do not add a pending entry for the same navigation ID more than
+          // once. Otherwise, the security indicator may not be cleared properly
+          // when navigating away.
+          return;
+        }
       }
     }
-    if (pending_allowlisted_entries_.find(canonicalized_entry) !=
-        pending_allowlisted_entries_.end()) {
-      pending_allowlisted_entries_[canonicalized_entry].first = threat_type;
-      pending_allowlisted_entries_[canonicalized_entry].second++;
-      return;
-    }
-    pending_allowlisted_entries_[canonicalized_entry] = {threat_type, 1};
+    pending_entries_.push_back(
+        {std::move(canonicalized_entry), navigation_id, threat_type});
   }
 
  private:
   friend class content::WebContentsUserData<AllowlistUrlSet>;
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 
+  struct PendingEntry {
+    // Non-empty key determined by `GetAllowlistEntryKey()`.
+    std::string entry;
+    // Navigation ID associated with this pending warning, or `std::nullopt` for
+    // non-navigation warnings (e.g. password protection).
+    std::optional<int64_t> navigation_id;
+    // Threat type that triggered the pending warning.
+    SBThreatType threat_type;
+  };
+
   explicit AllowlistUrlSet(content::WebContents* web_contents)
       : content::WebContentsUserData<AllowlistUrlSet>(*web_contents) {}
 
-  // Method to remove all the instances of a website in
-  // `pending_allowlisted_entries_` disregarding the count. Used when adding a
-  // site to `allowlisted_entries_`.
+  // Removes all entries in `pending_entries_` matching `canonicalized_entry` or
+  // `navigation_id` (if specified). Used when adding a site to
+  // `allowlisted_entries_`.
   void RemoveAllPending(const std::string& canonicalized_entry,
                         const std::optional<int64_t> navigation_id) {
-    if (navigation_id.has_value()) {
-      pending_navigation_ids_.erase(navigation_id.value());
-    }
-    pending_allowlisted_entries_.erase(canonicalized_entry);
+    std::erase_if(pending_entries_, [&](const PendingEntry& pending) {
+      return pending.entry == canonicalized_entry ||
+             (navigation_id.has_value() &&
+              pending.navigation_id == navigation_id);
+    });
   }
 
   // Entries of URLs that have been allowlisted (i.e. bypassed by the user).
   // The key is determined by `GetAllowlistEntryKey(const GURL& url)`.
   std::map<std::string, SBThreatType> allowlisted_entries_;
   // Entries of URLs that are pending to be allowlisted (i.e. actively showing
-  // interstitials). Keep a count of how many times a site has been added to the
-  // pending list in order to solve a problem where upon reloading an
-  // interstitial, a site would be re-added to and removed from the allowlist in
-  // the wrong order.
-  // The key is determined by `GetAllowlistEntryKey(const GURL& url)`.
-  std::map<std::string, std::pair<SBThreatType, int>>
-      pending_allowlisted_entries_;
-  // Ensure that the URL entry for the same navigation id is added to
-  // |pending_allowlisted_entries_| at most once.
-  std::set<int64_t> pending_navigation_ids_;
+  // warnings). Stored as a vector since a `WebContents` typically has at most a
+  // couple of pending entries at a time; each pending warning is tracked
+  // separately so reloading an interstitial or concurrent redirect checks can
+  // clean up the exact entry that was added.
+  std::vector<PendingEntry> pending_entries_;
 };
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(AllowlistUrlSet);
@@ -394,26 +435,14 @@ void BaseUIManager::OnBlockingPageDone(
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   for (const auto& resource : resources) {
     resource.DispatchCallback(FROM_HERE, proceed, showed_interstitial,
-                              false /* has_post_commit_interstitial_skipped */);
+                              /*has_post_commit_interstitial_skipped=*/false);
 
     if (proceed) {
-      AddToAllowlistUrlSet(main_frame_url, resource.navigation_id, web_contents,
-                           false /* Pending -> permanent */,
-                           resource.threat_type);
-      if (web_contents && GetAllowlistEntryKey(resource.url) !=
-                              GetAllowlistEntryKey(main_frame_url)) {
-        RemoveAllowlistUrlSet(resource.url, resource.navigation_id,
-                              web_contents, /*from_pending_only=*/true);
-      }
-    } else if (web_contents) {
-      // |web_contents| doesn't exist if the tab has been closed.
+      AddToAllowlistUrlSet(resource.url, resource.navigation_id, web_contents,
+                           /*is_pending=*/false, resource.threat_type);
+    } else {
       RemoveAllowlistUrlSet(resource.url, resource.navigation_id, web_contents,
                             /*from_pending_only=*/true);
-      if (GetAllowlistEntryKey(resource.url) !=
-          GetAllowlistEntryKey(main_frame_url)) {
-        RemoveAllowlistUrlSet(main_frame_url, resource.navigation_id,
-                              web_contents, /*from_pending_only=*/true);
-      }
     }
   }
 }
@@ -756,28 +785,19 @@ void BaseUIManager::RemoveAllowlistUrlSetInternal(
   // |web_contents_getter| may no longer be valid.
   AllowlistUrlSet* site_list = AllowlistUrlSet::FromWebContents(web_contents);
 
-  // Note that this function does not DCHECK that |allowlist_url|
-  // appears in the pending allowlist. In the common case, it's expected
-  // that a URL is in the pending allowlist when it is removed, but it's
-  // not always the case. For example, if there are several blocking
-  // pages queued up for different resources on the same page, and the
-  // user goes back to dimiss the first one, the subsequent blocking
-  // pages get dismissed as well (as if the user had clicked "Back to
-  // safety" on each of them). In this case, the first dismissal will
-  // remove the main-frame URL from the pending allowlist, so the
-  // main-frame URL will have already been removed when the subsequent
-  // blocking pages are dismissed.
-  // Only remove the entry if |threat_type| is not specified or if the stored
-  // threat type matches |threat_type|. This prevents accidentally removing an
+  // Note that this function does not DCHECK that `allowlist_url` appears in
+  // the pending allowlist. In the common case, it's expected that a URL is in
+  // the pending allowlist when it is removed, but it's not always the case
+  // (for example, if a pending entry for the same URL or navigation was
+  // already removed by an earlier dismissal or proceed).
+  // Only remove the entry if `threat_type` is not specified or if the stored
+  // threat type matches `threat_type`. This prevents accidentally removing an
   // entry belonging to a different threat type (e.g., a severe interstitial).
-  SBThreatType existing_threat_type;
-  if (site_list &&
-      site_list->ContainsPending(allowlist_url, &existing_threat_type) &&
-      (!threat_type.has_value() ||
-       existing_threat_type == threat_type.value())) {
-    site_list->RemovePending(allowlist_url, navigation_id);
+  if (site_list) {
+    site_list->RemovePending(allowlist_url, navigation_id, threat_type);
   }
 
+  SBThreatType existing_threat_type = SBThreatType::SB_THREAT_TYPE_SAFE;
   if (!from_pending_only && site_list &&
       site_list->Contains(allowlist_url, &existing_threat_type) &&
       (!threat_type.has_value() ||

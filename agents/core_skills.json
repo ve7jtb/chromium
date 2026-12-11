@@ -14,6 +14,18 @@
     },
     {
       "path": "agents/shared/skills/utr"
+    },
+    {
+      "path": "third_party/depot_tools/agents/skills/luci"
+    },
+    {
+      "path": "agents/skills/code-review"
+    },
+    {
+      "path": "agents/skills/ruled-code-review"
+    },
+    {
+      "path": "agents/skills/security-review"
     }
   ]
 }

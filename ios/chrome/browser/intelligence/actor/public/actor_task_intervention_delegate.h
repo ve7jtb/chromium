@@ -7,6 +7,7 @@
 
 #import <Foundation/Foundation.h>
 
+#import "base/ios/block_types.h"
 #import "ios/chrome/browser/intelligence/actor/public/actor_types.h"
 
 @class ActorFormSuggestion;
@@ -39,6 +40,9 @@ using ActorSuggestionSelectionCallback =
 // the user confirmed).
 using ActorNavigationConfirmationCallback =
     void (^)(actor::InterventionDelegateResult<bool>);
+
+// Receives the result of a user takeover prompt.
+using ActorTakeoverCallback = void (^)(actor::InterventionDelegateResult<void>);
 
 // The ActorTask intervention delegate protocol (1-to-1). Used for blocking
 // interventions (likely user facing prompts, but can be programmatic in
@@ -88,6 +92,18 @@ using ActorNavigationConfirmationCallback =
 - (void)actorTask:(actor::ActorTaskId)taskID
     requestClarificationWithMessage:(NSString*)message
                            callback:(ActorClarificationCallback)callback;
+
+// Asks the user to take over control with `message` (corresponds to the Actor
+// Pause flow from Desktop). Both callbacks must be non-nil and each runs at
+// most once: `startCallback` when the user accepts takeover (unlocking
+// controlled tabs, optional if completing directly or failing), and
+// `completionCallback` when the user hands control back to resume the task or
+// with an error if the takeover cannot be presented. To abort, the user should
+// stop the execution.
+- (void)actorTask:(actor::ActorTaskId)taskID
+    requestUserTakeoverWithMessage:(NSString*)message
+                     startCallback:(ProceduralBlock)startCallback
+                completionCallback:(ActorTakeoverCallback)completionCallback;
 
 @end
 

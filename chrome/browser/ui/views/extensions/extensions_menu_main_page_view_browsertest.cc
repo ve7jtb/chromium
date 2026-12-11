@@ -12,7 +12,9 @@
 #include "base/test/metrics/user_action_tester.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/extensions/chrome_test_extension_loader.h"
+#include "chrome/browser/extensions/commands/command_service.h"
 #include "chrome/browser/extensions/extension_action_runner.h"
+#include "chrome/browser/extensions/extension_management_test_util.h"
 #include "chrome/browser/extensions/extension_service.h"
 #include "chrome/browser/extensions/extension_ui_util.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
@@ -30,28 +32,36 @@
 #include "chrome/common/chrome_features.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/test/base/ui_test_utils.h"
+#include "components/crx_file/id_util.h"
+#include "components/policy/core/browser/browser_policy_connector.h"
+#include "components/policy/core/common/mock_configuration_policy_provider.h"
 #include "components/strings/grit/components_strings.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
-#include "extensions/browser/extension_util.h"
 #include "extensions/browser/host_access_request_helper.h"
 #include "extensions/browser/permissions/active_tab_permission_granter.h"
 #include "extensions/browser/permissions/scripting_permissions_modifier.h"
 #include "extensions/browser/permissions/site_permissions_helper.h"
 #include "extensions/browser/permissions_manager.h"
 #include "extensions/browser/test_extension_registry_observer.h"
+#include "extensions/common/command.h"
 #include "extensions/common/extension_features.h"
+#include "extensions/common/manifest_constants.h"
 #include "extensions/test/permissions_manager_waiter.h"
 #include "extensions/test/test_extension_dir.h"
 #include "testing/gmock/include/gmock/gmock.h"
+#include "ui/base/accelerators/accelerator.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/ui_base_features.h"
+#include "ui/events/event_constants.h"
+#include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/image/image_unittest_util.h"
 #include "ui/gfx/paint_vector_icon.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/button/toggle_button.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/scroll_view.h"
+#include "ui/views/focus/focus_manager.h"
 #include "ui/views/interaction/element_tracker_views.h"
 #include "ui/views/test/widget_test.h"
 #include "ui/views/view_utils.h"
@@ -125,8 +135,12 @@ class ExtensionsMenuMainPageViewBrowserTest
   }
 
   // ExtensionsToolbarBrowserTest:
+  void SetUpInProcessBrowserTestFixture() override;
   void SetUpCommandLine(base::CommandLine* command_line) override;
   void TearDownOnMainThread() override;
+
+ protected:
+  testing::NiceMock<policy::MockConfigurationPolicyProvider> policy_provider_;
 
  private:
   base::test::ScopedFeatureList scoped_feature_list_;
@@ -232,6 +246,16 @@ views::Button* ExtensionsMenuMainPageViewBrowserTest::GetBackButton() {
       ->GetUniqueViewAs<views::Button>(
           ExtensionsMenuMainPageView::kBackButtonElementId,
           views::ElementTrackerViews::GetContextForWidget(widget));
+}
+
+void ExtensionsMenuMainPageViewBrowserTest::SetUpInProcessBrowserTestFixture() {
+  ExtensionsToolbarBrowserTest::SetUpInProcessBrowserTestFixture();
+  policy_provider_.SetDefaultReturns(
+      /*is_initialization_complete_return=*/true,
+      /*is_first_policy_load_complete_return=*/true);
+  policy_provider_.SetAutoRefresh();
+  policy::BrowserPolicyConnector::SetPolicyProviderForTesting(
+      &policy_provider_);
 }
 
 void ExtensionsMenuMainPageViewBrowserTest::SetUpCommandLine(
@@ -645,14 +669,10 @@ IN_PROC_BROWSER_TEST_F(ExtensionsMenuMainPageViewBrowserTest,
       InstallExtensionWithHostPermissions("Extension", {"<all_urls>"});
 
   // Set up policy-blocked host pattern.
-  URLPattern default_policy_blocked_pattern =
-      URLPattern(URLPattern::SCHEME_ALL, "*://*.policy-blocked.com/*");
-  extensions::URLPatternSet default_allowed_hosts;
-  extensions::URLPatternSet default_blocked_hosts;
-  default_blocked_hosts.AddPattern(default_policy_blocked_pattern);
-  extensions::PermissionsData::SetDefaultPolicyHostRestrictions(
-      extensions::util::GetBrowserContextId(browser()->GetProfile()),
-      default_blocked_hosts, default_allowed_hosts);
+  {
+    extensions::ExtensionManagementPolicyUpdater pref(&policy_provider_);
+    pref.AddPolicyBlockedHost("*", "*://*.policy-blocked.com");
+  }
 
   const GURL policy_blocked_url("https://www.policy-blocked.com");
   NavigateAndCommit(policy_blocked_url);
@@ -1333,14 +1353,10 @@ IN_PROC_BROWSER_TEST_F(ExtensionsMenuMainPageViewBrowserTest,
   InstallExtensionWithPermissions("Extension: activeTab", {"activeTab"});
 
   // Add a policy-blocked site.
-  URLPattern default_policy_blocked_pattern =
-      URLPattern(URLPattern::SCHEME_ALL, "*://*.policy-blocked.com/*");
-  extensions::URLPatternSet default_allowed_hosts;
-  extensions::URLPatternSet default_blocked_hosts;
-  default_blocked_hosts.AddPattern(default_policy_blocked_pattern);
-  extensions::PermissionsData::SetDefaultPolicyHostRestrictions(
-      extensions::util::GetBrowserContextId(browser()->GetProfile()),
-      default_blocked_hosts, default_allowed_hosts);
+  {
+    extensions::ExtensionManagementPolicyUpdater pref(&policy_provider_);
+    pref.AddPolicyBlockedHost("*", "*://*.policy-blocked.com");
+  }
 
   // Navigate to the policy-blocked site.
   const GURL policy_blocked_url("https://www.policy-blocked.com");
@@ -1407,27 +1423,23 @@ IN_PROC_BROWSER_TEST_F(ExtensionsMenuMainPageViewBrowserTest,
 // informs the user that enterprise extensions still have access.
 IN_PROC_BROWSER_TEST_F(ExtensionsMenuMainPageViewBrowserTest,
                        PolicyBlockedSite_EnterpriseExtension) {
-  // Add a policy-blocked site.
-  URLPattern default_policy_blocked_pattern =
-      URLPattern(URLPattern::SCHEME_ALL, "*://*.policy-blocked.com/*");
-  extensions::URLPatternSet default_allowed_hosts;
-  extensions::URLPatternSet default_blocked_hosts;
-  default_blocked_hosts.AddPattern(default_policy_blocked_pattern);
-  extensions::PermissionsData::SetDefaultPolicyHostRestrictions(
-      extensions::util::GetBrowserContextId(browser()->GetProfile()),
-      default_blocked_hosts, default_allowed_hosts);
+  // Add a policy-blocked site and allow the enterprise extension access to it
+  // before installing the enterprise extension so the policy update does not
+  // trigger ExternalPolicyLoader to uninstall the synthetic kExternalPolicy
+  // extension.
+  constexpr char kEnterpriseExtensionName[] = "Extension: enterprise";
+  {
+    extensions::ExtensionManagementPolicyUpdater pref(&policy_provider_);
+    pref.AddPolicyBlockedHost("*", "*://*.policy-blocked.com");
+    pref.AddPolicyAllowedHost(
+        crx_file::id_util::GenerateId(kEnterpriseExtensionName),
+        "*://*.policy-blocked.com");
+  }
 
   // Install extensions requesting host permissions or activeTab.
   auto enterprise_extension =
-      InstallEnterpriseExtension("Extension: enterprise",
+      InstallEnterpriseExtension(kEnterpriseExtensionName,
                                  /*host_permissions=*/{"<all_urls>"});
-
-  // Allow enterprise extension access to policy-blocked site.
-  extensions::URLPatternSet allowed_hosts;
-  extensions::URLPatternSet blocked_hosts;
-  allowed_hosts.AddPattern(default_policy_blocked_pattern);
-  enterprise_extension->permissions_data()->SetPolicyHostRestrictions(
-      blocked_hosts, allowed_hosts);
 
   // Navigate to the policy-blocked site.
   const GURL policy_blocked_url("https://www.policy-blocked.com");
@@ -2366,4 +2378,60 @@ IN_PROC_BROWSER_TEST_F(ExtensionsMenuMainPageViewBrowserTest,
   UninstallExtension(extension->id());
   subpage_waiter.Wait();
   EXPECT_FALSE(menu_coordinator()->IsShowing());
+}
+
+// Verifies that updating an extension's action keybinding while the extensions
+// menu is open does not leave a dangling accelerator target registered on the
+// browser's FocusManager after the extension is uninstalled.
+// Regression test for crbug.com/586896815.
+IN_PROC_BROWSER_TEST_F(ExtensionsMenuMainPageViewBrowserTest,
+                       CommandUpdateWhileMenuOpenDoesNotLeakAccelerator) {
+  extensions::TestExtensionDir test_dir;
+  test_dir.WriteManifest(R"({
+    "name": "Command Extension",
+    "version": "1.0",
+    "manifest_version": 3,
+    "action": {},
+    "commands": {
+      "_execute_action": {
+        "suggested_key": {
+          "default": "Ctrl+Shift+U"
+        }
+      }
+    }
+  })");
+
+  extensions::ChromeTestExtensionLoader loader(profile());
+  scoped_refptr<const extensions::Extension> extension =
+      loader.LoadExtension(test_dir.UnpackedPath());
+  ASSERT_TRUE(extension);
+
+  ShowMenu();
+  LayoutMenuIfNecessary();
+  ASSERT_EQ(menu_entries().size(), 1u);
+
+  views::FocusManager* focus_manager = browser_view()->GetFocusManager();
+  ASSERT_TRUE(focus_manager);
+
+  ui::Accelerator old_accelerator(
+      ui::VKEY_U, ui::EF_PLATFORM_ACCELERATOR | ui::EF_SHIFT_DOWN);
+  EXPECT_TRUE(focus_manager->IsAcceleratorRegistered(old_accelerator));
+
+  // Update the action keybinding while the menu is open.
+  ui::Accelerator new_accelerator(
+      ui::VKEY_Y, ui::EF_PLATFORM_ACCELERATOR | ui::EF_SHIFT_DOWN);
+  extensions::CommandService::Get(profile())->UpdateKeybindingPrefs(
+      extension->id(), extensions::manifest_values::kActionCommandEvent,
+      extensions::Command::AcceleratorToString(new_accelerator));
+
+  EXPECT_FALSE(focus_manager->IsAcceleratorRegistered(old_accelerator));
+  EXPECT_TRUE(focus_manager->IsAcceleratorRegistered(new_accelerator));
+
+  // Uninstall the extension while the menu is still open. Both the toolbar
+  // action and the menu entry are removed, so no accelerator target should
+  // remain registered for the extension.
+  UninstallExtension(extension->id());
+
+  EXPECT_FALSE(focus_manager->IsAcceleratorRegistered(new_accelerator));
+  EXPECT_FALSE(focus_manager->ProcessAccelerator(new_accelerator));
 }

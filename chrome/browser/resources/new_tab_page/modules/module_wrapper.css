@@ -18,10 +18,12 @@
 }
 
 :host([widget-platform-enabled]) {
+  --ntp-focus-shadow: inset 0 0 0 2px var(--color-new-tab-page-focus-ring);
   --resize-active-cursor: nwse-resize;
   grid-column: span var(--widget-col-span, 1);
   grid-row: span var(--widget-row-span, 1);
   height: 100%;
+  overflow: clip;
   width: 100%;
 }
 
@@ -40,10 +42,15 @@
   cursor: var(--resize-active-cursor, nwse-resize);
 }
 
+:host([widget-platform-enabled][resizing][resize-at-max]),
+:host([widget-platform-enabled][resizing][resize-at-max]) #resizeHandle {
+  cursor: not-allowed;
+}
+
 :host([widget-platform-enabled][resizing])::after {
   background-color: color-mix(
-      in srgb, var(--color-sys-primary) 10%, transparent);
-  border: 2px dashed var(--color-sys-primary);
+      in srgb, var(--color-new-tab-page-link) 10%, transparent);
+  border: 2px dashed var(--color-new-tab-page-link);
   border-radius: inherit;
   box-sizing: border-box;
   content: '';
@@ -60,14 +67,42 @@
   width: 100%;
 }
 
+#dragGrip {
+  background-color: var(--color-new-tab-page-secondary-foreground);
+  border-radius: 1px;
+  height: 2px;
+  inset-inline: 0;
+  margin-inline: auto;
+  opacity: 0;
+  pointer-events: none;
+  position: absolute;
+  top: 6px;
+  transition: opacity 150ms ease;
+  width: 14px;
+  z-index: 2;
+}
+
+:host([widget-platform-enabled]:hover) #dragGrip {
+  opacity: 0.4;
+}
+
+:host([widget-platform-enabled][drag-floating][lifted]) #dragGrip {
+  opacity: 0.35;
+}
+
+:host([widget-platform-enabled][resizing]) #dragGrip {
+  opacity: 0;
+}
+
 #resizeBadge {
-  background-color: var(--color-sys-surface, #fff);
-  border: 1.5px solid var(--color-sys-primary);
+  background-color: var(--color-new-tab-page-background);
+  border: 1.5px solid var(--color-new-tab-page-link);
   border-radius: 999px;
   bottom: 10px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
-  color: var(--color-sys-primary);
+  box-shadow: var(--cr-elevation-1);
+  color: var(--color-new-tab-page-link);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
   font-weight: 600;
   inset-inline-end: 26px;
   line-height: 1;
@@ -78,73 +113,101 @@
   z-index: 2;
 }
 
+#resizeBadge[at-max] {
+  background-color: var(--color-new-tab-page-link);
+  color: var(--color-new-tab-page-background);
+}
+
 #resizeHandle {
+  appearance: none;
+  background: transparent;
+  border: 0;
   border-end-end-radius: var(--ntp-module-border-radius);
-  border-start-start-radius: 6px;
+  border-start-start-radius: 3px;
   bottom: 0;
-  cursor: pointer;
-  height: 22px;
+  cursor: var(--resize-active-cursor, nwse-resize);
+  height: 24px;
   inset-inline-end: 0;
   opacity: 0;
+  padding: 0;
   position: absolute;
   touch-action: none;
   transition: background-color 150ms ease, opacity 150ms ease;
-  width: 22px;
+  width: 24px;
   z-index: 2;
-}
-
-#resizeHandle:hover {
-  background-color: color-mix(
-      in srgb, var(--color-sys-primary) 12%, transparent);
 }
 
 #resizeHandle::before,
 #resizeHandle::after {
   background-color: var(--color-new-tab-page-secondary-foreground);
-  border-radius: 2px;
+  border-radius: 1.5px;
   content: '';
   height: 1.5px;
   position: absolute;
   transform: rotate(-45deg);
 }
 
+:host-context([dir='rtl']) #resizeHandle::before,
+:host-context([dir='rtl']) #resizeHandle::after {
+  transform: rotate(45deg);
+}
+
+/* Centered on the 45deg corner diagonal so both bars stay inside the 24px
+ * rounded card corner. */
 #resizeHandle::before {
-  bottom: 8px;
-  inset-inline-end: 3px;
+  bottom: 9.75px;
+  inset-inline-end: 5px;
   width: 11px;
 }
 
 #resizeHandle::after {
-  bottom: 5px;
-  inset-inline-end: 3px;
+  bottom: 7.75px;
+  inset-inline-end: 5.5px;
   width: 6px;
 }
 
-:host([widget-platform-enabled]:hover) #resizeHandle,
-:host([widget-platform-enabled][resizing]) #resizeHandle {
+:host([widget-platform-enabled]:hover) #resizeHandle {
+  opacity: 0.55;
+}
+
+:host([widget-platform-enabled][resizing]) #resizeHandle,
+:host([widget-platform-enabled]) #resizeHandle:hover {
+  background-color: color-mix(
+      in srgb, var(--color-new-tab-page-link) 11%, transparent);
   opacity: 1;
+}
+
+:host([widget-platform-enabled]) #resizeHandle:focus-visible {
+  opacity: 1;
+}
+
+#resizeHandle:focus-visible {
+  outline: 2px solid var(--color-new-tab-page-focus-ring);
+  outline-offset: -2px;
 }
 
 :host([widget-platform-enabled][resizing]) #resizeHandle::before,
 :host([widget-platform-enabled][resizing]) #resizeHandle::after,
 #resizeHandle:hover::before,
 #resizeHandle:hover::after {
-  background-color: var(--color-sys-primary);
+  background-color: var(--color-new-tab-page-link);
 }
 
 #moduleElement {
   align-items: center;
   background: var(--color-new-tab-page-module-background);
   border-radius: var(--ntp-module-border-radius);
+  box-sizing: border-box;
   display: flex;
   height: 100%;
   justify-content: center;
+  padding: var(--ntp-module-padding, 0);
 }
 
 :host([widget-platform-enabled]) #moduleElement {
   align-items: stretch;
   justify-content: stretch;
-  overflow: hidden;
+  overflow: clip;
 }
 
 :host([widget-platform-enabled][resizing]) #moduleElement {
@@ -153,6 +216,60 @@
 
 :host([widget-platform-enabled]) ::slotted(*) {
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
   height: 100%;
   width: 100%;
+}
+
+@media (forced-colors: active) {
+  :host([widget-platform-enabled][resizing])::after {
+    background-color: transparent;
+    border-color: Highlight;
+  }
+
+  #dragGrip,
+  #resizeHandle::before,
+  #resizeHandle::after {
+    background-color: CanvasText;
+    forced-color-adjust: none;
+  }
+
+  :host([widget-platform-enabled][resizing]) #resizeHandle::before,
+  :host([widget-platform-enabled][resizing]) #resizeHandle::after,
+  #resizeHandle:hover::before,
+  #resizeHandle:hover::after {
+    background-color: Highlight;
+  }
+
+  #resizeHandle:focus-visible {
+    outline-color: Highlight;
+  }
+
+  #resizeBadge {
+    background-color: Canvas;
+    border-color: CanvasText;
+    color: CanvasText;
+  }
+
+  #resizeBadge[at-max] {
+    background-color: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #dragGrip,
+  #resizeHandle {
+    transition: none;
+  }
+}
+
+@container style(--cr-animations-disabled: 1) {
+  #dragGrip,
+  #resizeHandle {
+    transition: none;
+  }
 }

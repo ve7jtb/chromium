@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <ranges>
 #include <set>
 #include <string>
 #include <utility>
@@ -2786,6 +2787,45 @@ TEST_F(TextfieldTest, TextInputClientTest) {
   EXPECT_TRUE(input_method()->text_input_type_changed());
 }
 
+TEST_F(TextfieldTest, TextInputClientHasBeenPasswordTest) {
+  InitTextfield();
+  ui::TextInputClient* client = textfield_;
+  textfield_->SetText(u"0123456789");
+
+  gfx::Range range;
+  std::u16string substring;
+  EXPECT_TRUE(client->GetTextRange(&range));
+  EXPECT_TRUE(client->GetTextFromRange(gfx::Range(1, 4), &substring));
+  EXPECT_EQ(u"123", substring);
+
+  input_method()->Clear();
+  textfield_->SetTextInputFlags(ui::TEXT_INPUT_FLAG_HAS_BEEN_PASSWORD);
+  EXPECT_TRUE(input_method()->text_input_type_changed());
+  EXPECT_EQ(ui::TEXT_INPUT_TYPE_TEXT, client->GetTextInputType());
+
+  EXPECT_FALSE(client->GetTextRange(&range));
+  EXPECT_FALSE(client->GetTextFromRange(gfx::Range(1, 4), &substring));
+  EXPECT_FALSE(client->GetEditableSelectionRange(&range));
+  EXPECT_FALSE(client->GetCompositionTextRange(&range));
+  EXPECT_FALSE(client->SetEditableSelectionRange(gfx::Range(1, 4)));
+  EXPECT_FALSE(textfield_->DeleteRange(gfx::Range(1, 4)));
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+  EXPECT_FALSE(client->SetCompositionFromExistingText(gfx::Range(1, 4), {}));
+  EXPECT_FALSE(client->HasCompositionText());
+#endif
+
+  // Direct key insertion continues to work when
+  // TEXT_INPUT_FLAG_HAS_BEEN_PASSWORD is set.
+  textfield_->SetSelectedRange(gfx::Range(10, 10));
+  SendKeyEvent(ui::VKEY_A);
+  EXPECT_EQ(u"0123456789a", textfield_->GetText());
+
+  // TEXT_INPUT_FLAG_HAS_BEEN_CUSTOM_PASSWORD does not disallow IME editing.
+  textfield_->SetTextInputFlags(ui::TEXT_INPUT_FLAG_HAS_BEEN_CUSTOM_PASSWORD);
+  EXPECT_TRUE(client->GetTextRange(&range));
+  EXPECT_TRUE(client->GetTextFromRange(gfx::Range(1, 4), &substring));
+}
+
 TEST_F(TextfieldTest, UndoRedoTest) {
   InitTextfield();
   SendKeyEvent(ui::VKEY_A);
@@ -3486,16 +3526,16 @@ TEST_F(TextfieldTest, HitInsideTextAreaTest) {
       std::to_array<size_t>({0, 1, 1, 2, 4, 3, 3, 2});
 
   int index = 0;
-  for (size_t i = 0; i < cursor_bounds.size() - 1; ++i) {
-    int half_width = (cursor_bounds[i + 1].x() - cursor_bounds[i].x()) / 2;
-    MouseClick(cursor_bounds[i], half_width / 2);
+  for (auto [curr, next] : std::views::pairwise(cursor_bounds)) {
+    int half_width = (next.x() - curr.x()) / 2;
+    MouseClick(curr, half_width / 2);
     EXPECT_EQ(cursor_pos_expected[index++], textfield_->GetCursorPosition());
 
     // To avoid trigger double click. Not using sleep() since it takes longer
     // for the test to run if using sleep().
     NonClientMouseClick();
 
-    MouseClick(cursor_bounds[i + 1], -(half_width / 2));
+    MouseClick(next, -(half_width / 2));
     EXPECT_EQ(cursor_pos_expected[index++], textfield_->GetCursorPosition());
 
     NonClientMouseClick();

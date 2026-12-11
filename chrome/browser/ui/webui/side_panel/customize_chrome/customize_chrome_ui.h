@@ -28,7 +28,7 @@
 #include "ui/webui/resources/cr_components/theme_color_picker/theme_color_picker.mojom.h"
 
 #if !BUILDFLAG(IS_ANDROID)
-#include "chrome/browser/ui/webui/side_panel/customize_chrome/customize_toolbar/customize_toolbar.mojom.h"
+#include "chrome/browser/ui/webui/customize_toolbar/customize_toolbar.mojom.h"
 #include "chrome/browser/ui/webui/side_panel/customize_chrome/wallpaper_search/wallpaper_search.mojom.h"
 #endif
 
@@ -81,6 +81,11 @@ class CustomizeChromeUI
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kChromeThemeBackElementId);
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kChromeThemeCollectionElementId);
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kChromeThemeElementId);
+
+  // Whether the page draws the side panel header itself, in place of the
+  // side panel's common header. Only on Android, as part of the Customize
+  // Chrome refresh.
+  static bool IsSidePanelHeaderEnabled();
 
   // Passthrough that calls the CustomizeChromePage's ScrollToSection.
   void ScrollToSection(CustomizeChromeSection section);

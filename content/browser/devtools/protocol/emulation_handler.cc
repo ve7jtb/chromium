@@ -4,6 +4,7 @@
 
 #include "content/browser/devtools/protocol/emulation_handler.h"
 
+#include <cmath>
 #include <utility>
 
 #include "base/check_deref.h"
@@ -22,6 +23,7 @@
 #include "content/browser/device_posture/device_posture_provider_impl.h"
 #include "content/browser/devtools/devtools_agent_host_impl.h"
 #include "content/browser/devtools/protocol/emulation.h"
+#include "content/browser/devtools/protocol/handler_helpers.h"
 #include "content/browser/generic_sensor/web_contents_sensor_provider_proxy.h"
 #include "content/browser/idle/idle_manager_impl.h"
 #include "content/browser/renderer_host/input/touch_emulator_impl.h"
@@ -45,6 +47,7 @@
 #include "third_party/blink/public/mojom/device_posture/device_posture_provider.mojom.h"
 #include "third_party/blink/public/mojom/page/widget.mojom-shared.h"
 #include "ui/display/mojom/screen_orientation.mojom.h"
+#include "ui/display/screen_info.h"
 #include "ui/events/gesture_detection/gesture_provider_config_helper.h"
 
 namespace content {
@@ -699,7 +702,7 @@ Response EmulationHandler::SetDeviceMetricsOverride(
     std::optional<bool> screen_orientation_lock_emulation,
     std::optional<std::string> viewport_meta,
     std::optional<std::string> text_layout_mode) {
-  const static int max_size = 10000000;
+  const static int max_size = kMaxViewportDimension;
   const static double max_scale = 10;
   const static int max_orientation_angle = 360;
 
@@ -730,12 +733,56 @@ Response EmulationHandler::SetDeviceMetricsOverride(
         base::NumberToString(max_size));
   }
 
-  if (device_scale_factor < 0)
-    return Response::InvalidParams("deviceScaleFactor must be non-negative");
+  if (!base::IsValueInRangeForNumericType<float>(device_scale_factor) ||
+      device_scale_factor < 0) {
+    return Response::InvalidParams(
+        "deviceScaleFactor must be finite and non-negative");
+  }
+  // Zero means "no override". Other values must survive the validation of
+  // `display::ScreenInfo::device_scale_factor` in Mojo messages.
+  if (device_scale_factor != 0 &&
+      !display::ScreenInfo::IsValidDeviceScaleFactor(
+          static_cast<float>(device_scale_factor))) {
+    return Response::InvalidParams(
+        "deviceScaleFactor must be zero or between 0.01 and 100");
+  }
 
-  if (scale.value_or(1) <= 0 || scale.value_or(1) > max_scale) {
+  if (!std::isfinite(scale.value_or(1)) || scale.value_or(1) <= 0 ||
+      scale.value_or(1) > max_scale) {
     return Response::InvalidParams("scale must be positive, not greater than " +
                                    base::NumberToString(max_scale));
+  }
+
+  std::optional<double> validated_viewport_scale;
+  if (viewport) {
+    if (!std::isfinite(static_cast<float>(viewport->GetX())) ||
+        !std::isfinite(static_cast<float>(viewport->GetY())) ||
+        !std::isfinite(viewport->GetWidth()) ||
+        !std::isfinite(viewport->GetHeight()) ||
+        !std::isfinite(static_cast<float>(viewport->GetScale()))) {
+      return Response::InvalidParams("Viewport parameters must be finite");
+    }
+    if (viewport->GetWidth() < 0 || viewport->GetHeight() < 0 ||
+        viewport->GetScale() < 0) {
+      return Response::InvalidParams(
+          "Viewport width, height, and scale must be non-negative");
+    }
+    double dpfactor =
+        device_scale_factor
+            ? device_scale_factor /
+                  host_->GetRenderWidgetHost()->GetDeviceScaleFactor()
+            : 1;
+    double viewport_scale = viewport->GetScale() * dpfactor;
+    double scaled_width = viewport->GetWidth() * viewport_scale;
+    double scaled_height = viewport->GetHeight() * viewport_scale;
+    if (!std::isfinite(static_cast<float>(viewport_scale)) ||
+        !std::isfinite(scaled_width) || !std::isfinite(scaled_height) ||
+        scaled_width > max_size || scaled_height > max_size) {
+      return Response::InvalidParams(
+          "Viewport width and height values must not be greater than " +
+          base::NumberToString(max_size));
+    }
+    validated_viewport_scale = viewport_scale;
   }
 
   display::mojom::ScreenOrientation orientationType =
@@ -819,7 +866,7 @@ Response EmulationHandler::SetDeviceMetricsOverride(
     params.view_position =
         gfx::Point(position_x.value_or(0), position_y.value_or(0));
   }
-  params.device_scale_factor = device_scale_factor;
+  params.device_scale_factor = static_cast<float>(device_scale_factor);
   if (width > 0 || height > 0) {
     params.view_size = gfx::Size(width, height);
   }
@@ -854,13 +901,7 @@ Response EmulationHandler::SetDeviceMetricsOverride(
 
   if (viewport) {
     params.viewport_offset.SetPoint(viewport->GetX(), viewport->GetY());
-
-    double dpfactor =
-        device_scale_factor
-            ? device_scale_factor /
-                  host_->GetRenderWidgetHost()->GetDeviceScaleFactor()
-            : 1;
-    params.viewport_scale = viewport->GetScale() * dpfactor;
+    params.viewport_scale = *validated_viewport_scale;
 
     // Resize the RenderWidgetHostView to the size of the overridden viewport.
     width = base::ClampRound(viewport->GetWidth() * params.viewport_scale);
@@ -930,8 +971,12 @@ Response EmulationHandler::ClearDeviceMetricsOverride() {
 }
 
 Response EmulationHandler::SetVisibleSize(int width, int height) {
-  if (width < 0 || height < 0)
-    return Response::InvalidParams("Width and height must be non-negative");
+  if (width < 0 || height < 0 || width > kMaxViewportDimension ||
+      height > kMaxViewportDimension) {
+    return Response::InvalidParams(
+        "Width and height values must be non-negative, not greater than " +
+        base::NumberToString(kMaxViewportDimension));
+  }
 
   if (!host_)
     return Response::ServerError("Can't find the associated web contents");
@@ -1246,6 +1291,9 @@ Response EmulationHandler::SetDisplayFeaturesOverride(
   // moment.
   if (features->size() > 1) {
     return Response::InvalidParams("Only one display feature is supported");
+  }
+  if (features->empty()) {
+    return Response::InvalidParams("At least one display feature is required");
   }
   protocol::Emulation::DisplayFeature& emu_display_feature =
       CHECK_DEREF(features->front().get());

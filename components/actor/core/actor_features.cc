@@ -120,6 +120,9 @@ BASE_FEATURE(kActorBindCreatedTabToTask, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kGlicActorSkipScreenshot, base::FEATURE_DISABLED_BY_DEFAULT);
 
+BASE_FEATURE(kGlicActorWithholdEnterpriseBlockedObservations,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 BASE_FEATURE(kActorRestartObservationDelayControllerOnNavigate,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -162,10 +165,6 @@ const base::FeatureParam<int> kActorGetPointerToolMaxResults{
     &kActorGetPointerTool, "max_results", 1};
 const base::FeatureParam<base::TimeDelta> kActorGetPointerToolCaptureTimeout{
     &kActorGetPointerTool, "capture_timeout", base::Seconds(3)};
-const base::FeatureParam<bool> kActorGetPointerToolUseSelection{
-    &kActorGetPointerTool, "use_selection", false};
-const base::FeatureParam<bool> kActorGetPointerToolShowMark{
-    &kActorGetPointerTool, "show_mark", false};
 const base::FeatureParam<bool> kActorGetPointerToolSpeechCapture{
     &kActorGetPointerTool, "speech_capture", false};
 const base::FeatureParam<base::TimeDelta> kActorGetPointerToolSpeechLag{
@@ -189,6 +188,8 @@ const base::FeatureParam<std::string> kGlicActorFileUploadToolCredentialedHosts{
 
 BASE_FEATURE(kGlicActorFileUploadToolCredentialedHostsOnly,
              base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kGlicActorBlockFilePicker, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kGlicActorTransientTasks, base::FEATURE_DISABLED_BY_DEFAULT);
 const base::FeatureParam<bool> kGlicActorTransientTasksForceTransient{
@@ -292,6 +293,12 @@ BASE_FEATURE(kActorPageToolTimeout, base::FEATURE_ENABLED_BY_DEFAULT);
 const base::FeatureParam<base::TimeDelta> kActorPageToolTimeoutParam{
     &kActorPageToolTimeout, "actor-page-tool-timeout", base::Seconds(30)};
 
+BASE_FEATURE(kActorNavigateToolTimeout, base::FEATURE_ENABLED_BY_DEFAULT);
+
+const base::FeatureParam<base::TimeDelta> kActorNavigateToolTimeoutParam{
+    &kActorNavigateToolTimeout, "actor-navigate-tool-timeout",
+    base::Seconds(30)};
+
 BASE_FEATURE(kActorClickDelay, base::FEATURE_ENABLED_BY_DEFAULT);
 
 const base::FeatureParam<base::TimeDelta> kActorClickDelayParam{
@@ -312,5 +319,7 @@ BASE_FEATURE_PARAM(base::TimeDelta,
                    kActorOffscreenFrameInterval,
                    &kActorThrottleOffscreenFrameRate,
                    base::Milliseconds(60));
+
+BASE_FEATURE(kActorTaskViewerDebugUI, base::FEATURE_DISABLED_BY_DEFAULT);
 
 }  // namespace actor

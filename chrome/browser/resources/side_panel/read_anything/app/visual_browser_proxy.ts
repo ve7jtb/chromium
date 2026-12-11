@@ -5,7 +5,7 @@
 import type {ChromeEvent} from '/tools/typescript/definitions/chrome_event.js';
 
 import {EventForwarder} from '../content/read_anything_types.js';
-import type {Colors, LetterSpacing, LineFocus, LineSpacing, ReadAnythingPresentationState} from '../read_anything_webui_enums.mojom-webui.js';
+import type {Colors, LetterSpacing, LineFocus, LineSpacing, ReadAnythingWebUiOwner} from '../read_anything_webui_enums.mojom-webui.js';
 
 export interface OriginalPageMetrics {
   hasMathML: boolean;
@@ -14,20 +14,20 @@ export interface OriginalPageMetrics {
 
 // Interface for accessing and updating visual presentation, layout, and theme
 // settings (such as fonts, line and letter spacing, color themes, line focus,
-// and presentation states) in Read Anything.
+// and WebUI owner) in Read Anything.
 export interface VisualBrowserProxy {
   onPinStateReceived: ChromeEvent<(pinState: boolean) => void>;
-  onPresentationStateReceived:
-      ChromeEvent<(presentationState: ReadAnythingPresentationState) => void>;
+  onWebUiOwnerReceived:
+      ChromeEvent<(webUiOwner: ReadAnythingWebUiOwner) => void>;
   restoreSettingsFromPrefs: ChromeEvent<() => void>;
 
-  getActivePresentationState(): ReadAnythingPresentationState;
+  getWebUiOwner(): ReadAnythingWebUiOwner|null;
   isReadAnythingImprovedUiEnabled(): boolean;
   isReadAnythingReadAloudExperimentalPlaybackUiEnabled(): boolean;
   // TODO(crbug.com/564944081): Move the translation methods (this and
   // onTranslationRequested()) to ContentBrowserProxy, with the other
   // translation methods.
-  isReadAnythingTranslateEntryPointEnabled(): boolean;
+  isReadAnythingTranslationEnabled(): boolean;
   isImagesEnabled(): boolean;
   isLinksEnabled(): boolean;
   isPdf(): boolean;
@@ -79,8 +79,8 @@ export interface VisualBrowserProxy {
 
 export class VisualBrowserProxyImpl implements VisualBrowserProxy {
   onPinStateReceived = new EventForwarder<(pinState: boolean) => void>();
-  onPresentationStateReceived = new EventForwarder<
-      (presentationState: ReadAnythingPresentationState) => void>();
+  onWebUiOwnerReceived =
+      new EventForwarder<(webUiOwner: ReadAnythingWebUiOwner) => void>();
   restoreSettingsFromPrefs = new EventForwarder<() => void>();
 
   constructor() {
@@ -88,18 +88,17 @@ export class VisualBrowserProxyImpl implements VisualBrowserProxy {
       this.onPinStateReceived.forward(pinState);
     };
 
-    chrome.readingMode.onPresentationStateReceived =
-        (presentationState: number) => {
-          this.onPresentationStateReceived.forward(presentationState);
-        };
+    chrome.readingMode.onWebUiOwnerReceived = (webUiOwner: number) => {
+      this.onWebUiOwnerReceived.forward(webUiOwner);
+    };
 
     chrome.readingMode.restoreSettingsFromPrefs = () => {
       this.restoreSettingsFromPrefs.forward();
     };
   }
 
-  getActivePresentationState(): ReadAnythingPresentationState {
-    return chrome.readingMode.activePresentationState;
+  getWebUiOwner(): ReadAnythingWebUiOwner|null {
+    return chrome.readingMode.webUiOwner || null;
   }
 
   isReadAnythingReadAloudExperimentalPlaybackUiEnabled(): boolean {
@@ -217,8 +216,8 @@ export class VisualBrowserProxyImpl implements VisualBrowserProxy {
     chrome.readingMode.onFontSizeReset();
   }
 
-  isReadAnythingTranslateEntryPointEnabled(): boolean {
-    return chrome.readingMode.isReadAnythingTranslateEntryPointEnabled;
+  isReadAnythingTranslationEnabled(): boolean {
+    return chrome.readingMode.isReadAnythingTranslationEnabled;
   }
 
   onTranslationRequested(): void {

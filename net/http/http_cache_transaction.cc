@@ -50,7 +50,6 @@
 #include "net/base/load_flags.h"
 #include "net/base/load_timing_info.h"
 #include "net/base/net_errors.h"
-#include "net/base/scheduler/task_runner.h"
 #include "net/base/trace_constants.h"
 #include "net/base/transport_info.h"
 #include "net/base/upload_data_stream.h"
@@ -107,14 +106,6 @@ enum ExternallyConditionalizedType {
 // TODO(https://crbug.com/390459312): Consider supporting additional methods.
 bool MethodUsesNoVarySearch(const std::string& method) {
   return method == "GET" || method == "HEAD";
-}
-
-const scoped_refptr<base::SingleThreadTaskRunner>& TaskRunner(
-    net::RequestPriority priority) {
-  if (features::kNetTaskSchedulerHttpCacheTransaction.Get()) {
-    return net::GetTaskRunner(priority);
-  }
-  return base::SingleThreadTaskRunner::GetCurrentDefault();
 }
 
 }  // namespace
@@ -1483,7 +1474,7 @@ void HttpCache::Transaction::AddCacheLockTimeoutHandler(ActiveEntry* entry) {
   if ((bypass_lock_for_test_ && next_state_ == STATE_ADD_TO_ENTRY_COMPLETE) ||
       (bypass_lock_after_headers_for_test_ &&
        next_state_ == STATE_FINISH_HEADERS_COMPLETE)) {
-    TaskRunner(priority_)->PostTask(
+    HttpCache::GetTaskRunner(priority_)->PostTask(
         FROM_HERE,
         base::BindOnce(&HttpCache::Transaction::OnCacheLockTimeout,
                        weak_factory_.GetWeakPtr(), entry_lock_waiting_since_));
@@ -1510,7 +1501,7 @@ void HttpCache::Transaction::AddCacheLockTimeoutHandler(ActiveEntry* entry) {
       // the cache if at all possible. See http://crbug.com/408765
       timeout_milliseconds = 25;
     }
-    TaskRunner(priority_)->PostDelayedTask(
+    HttpCache::GetTaskRunner(priority_)->PostDelayedTask(
         FROM_HERE,
         base::BindOnce(&HttpCache::Transaction::OnCacheLockTimeout,
                        weak_factory_.GetWeakPtr(), entry_lock_waiting_since_),
@@ -2230,6 +2221,9 @@ int HttpCache::Transaction::DoUpdateCachedResponse() {
   response_.network_accessed = new_response_->network_accessed;
   response_.unused_since_prefetch = new_response_->unused_since_prefetch;
   response_.restricted_prefetch = new_response_->restricted_prefetch;
+  const bool became_credentialed = !response_.was_fetched_with_credentials &&
+                                   request_->may_include_credentials;
+  response_.was_fetched_with_credentials |= request_->may_include_credentials;
   response_.ssl_info = new_response_->ssl_info;
   response_.dns_aliases = new_response_->dns_aliases;
 
@@ -2238,7 +2232,12 @@ int HttpCache::Transaction::DoUpdateCachedResponse() {
   // Update the data with the new/updated request headers.
   response_.vary_data.Init(request_->extra_headers, *response_.headers);
 
-  if (UpdateAndReportCacheability(*response_.headers)) {
+  // Once reading has started, response metadata cannot be rewritten to disk
+  // (see below). A false->true flip only happens for a credentialed request
+  // (which is already allowed to see the data), so doom the entry to stop
+  // future anonymous requests from reading it while disk metadata says false.
+  if (UpdateAndReportCacheability(*response_.headers) ||
+      (reading_ && became_credentialed)) {
     if (!entry_->IsDoomed()) {
       int ret = cache_->DoomEntry(cache_key_, nullptr);
       DCHECK_EQ(OK, ret);
@@ -3994,8 +3993,6 @@ int HttpCache::Transaction::DoRestartPartialRequest() {
   // The stored data cannot be used. Get rid of it and restart this request.
   net_log_.AddEvent(NetLogEventType::HTTP_CACHE_RESTART_PARTIAL_REQUEST);
 
-  // WRITE + Doom + STATE_INIT_ENTRY == STATE_CREATE_ENTRY (without an attempt
-  // to Doom the entry again).
   ResetPartialState(!range_requested_);
 
   CHECK(!IsUsingURLFromNoVarySearchCache());
@@ -4003,7 +4000,10 @@ int HttpCache::Transaction::DoRestartPartialRequest() {
   // Change mode to WRITE after ResetPartialState as that may have changed the
   // mode to NONE.
   mode_ = WRITE;
-  TransitionToState(STATE_CREATE_ENTRY);
+
+  // ResetPartialState got rid of our entry, but it might not actually be *the*
+  // active entry if something newer is operating on our cache key.
+  TransitionToState(STATE_INIT_ENTRY);
   return OK;
 }
 
@@ -4098,6 +4098,7 @@ void HttpCache::Transaction::SetResponse(const HttpResponseInfo& response) {
   if (response_.headers) {
     DCHECK(request_);
     response_.vary_data.Init(request_->extra_headers, *response_.headers);
+    response_.was_fetched_with_credentials = request_->may_include_credentials;
   }
 
   // Clear zstd decompression state unconditionally. This covers:

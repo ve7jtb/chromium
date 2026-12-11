@@ -39,8 +39,10 @@
 #include "chrome/test/base/testing_browser_process.h"
 #include "chrome/test/base/testing_profile_manager.h"
 #include "components/account_id/account_id.h"
+#include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/scoped_user_pref_update.h"
 #include "components/profile_metrics/state.h"
+#include "components/signin/public/base/signin_prefs.h"
 #include "components/signin/public/base/signin_switches.h"
 #include "components/signin/public/identity_manager/signin_constants.h"
 #include "components/supervised_user/core/common/supervised_user_constants.h"
@@ -2420,6 +2422,21 @@ TEST_F(ProfileAttributesStorageTest, UpdateProfilesOrderPref) {
         ProfileOrderUpdateType::kContextMenuButton, 1u);
     histogram_tester.ExpectTotalCount("Profile.ProfilesOrderChanged", 2u);
   }
+
+  {
+    EXPECT_CALL(observer(), OnProfilesOrderChanged()).Times(1);
+    storage()->UpdateProfilesOrderPref(
+        2, 0, ProfileOrderUpdateType::kAccountSwitching);
+    VerifyAndResetCallExpectations();
+    std::vector<std::string> expected_keys{"A", "D", "B", "C"};
+    EXPECT_EQ(
+        EntriesToKeys(storage()->GetAllProfilesAttributesSortedForDisplay()),
+        expected_keys);
+    histogram_tester.ExpectBucketCount(
+        "Profile.ProfilesOrderChanged",
+        ProfileOrderUpdateType::kAccountSwitching, 1u);
+    histogram_tester.ExpectTotalCount("Profile.ProfilesOrderChanged", 3u);
+  }
 }
 
 // This test makes sure that performing the inverse of an action will result in
@@ -2923,6 +2940,74 @@ TEST_F(ProfileAttributesStorageDeathTest,
       base::NotFatalUntil::M165, UNTIL_THEN({
         EXPECT_EQ("Default", storage()->StorageKeyFromProfilePath(nested_path));
       }));
+}
+
+TEST_F(ProfileAttributesStorageTest, AccountSwitchingTag) {
+  base::FilePath path = AddTestingProfile();
+  ProfileAttributesEntry* entry = storage()->GetProfileAttributesWithPath(path);
+  ASSERT_NE(entry, nullptr);
+
+  PrefService* local_state = g_browser_process->local_state();
+  int pref_change_count = 0;
+  PrefChangeRegistrar registrar;
+  registrar.Init(local_state);
+  registrar.Add(
+      prefs::kProfileAttributes,
+      base::BindRepeating([](int* count) { ++(*count); }, &pref_change_count));
+
+  // Unset defaults to `kNone` and setting `kNone` is a zero-write no-op.
+  EXPECT_EQ(entry->GetAccountSwitchingTag(),
+            SigninPrefs::AccountSwitchingTag::kNone);
+  entry->SetAccountSwitchingTag(SigninPrefs::AccountSwitchingTag::kNone);
+  EXPECT_EQ(pref_change_count, 0);
+
+  // Setting each valid tag persists it; re-setting the same value is a no-op.
+  static constexpr std::array kTags = {
+      SigninPrefs::AccountSwitchingTag::kSwitchedFrom,
+      SigninPrefs::AccountSwitchingTag::kSwitchedTo,
+      SigninPrefs::AccountSwitchingTag::kSwitchedBack,
+  };
+  for (SigninPrefs::AccountSwitchingTag tag : kTags) {
+    const int before = pref_change_count;
+    entry->SetAccountSwitchingTag(tag);
+    EXPECT_EQ(entry->GetAccountSwitchingTag(), tag);
+    EXPECT_EQ(pref_change_count, before + 1);
+
+    entry->SetAccountSwitchingTag(tag);
+    EXPECT_EQ(pref_change_count, before + 1);
+  }
+
+  // Setting `kNone` clears the key; a repeated `kNone` is a zero-write no-op.
+  const int before_clear = pref_change_count;
+  entry->SetAccountSwitchingTag(SigninPrefs::AccountSwitchingTag::kNone);
+  EXPECT_EQ(entry->GetAccountSwitchingTag(),
+            SigninPrefs::AccountSwitchingTag::kNone);
+  EXPECT_EQ(pref_change_count, before_clear + 1);
+  EXPECT_EQ(local_state->GetDict(prefs::kProfileAttributes)
+                .FindDict(path.BaseName().MaybeAsASCII())
+                ->Find("account_switching_tag"),
+            nullptr);
+
+  entry->SetAccountSwitchingTag(SigninPrefs::AccountSwitchingTag::kNone);
+  EXPECT_EQ(pref_change_count, before_clear + 1);
+
+  // Out-of-range or wrong-typed Local State values fall back to `kNone`.
+  auto write_raw = [&](base::Value value) {
+    ScopedDictPrefUpdate update(local_state, prefs::kProfileAttributes);
+    base::DictValue* profile_dict =
+        update->FindDict(path.BaseName().MaybeAsASCII());
+    ASSERT_TRUE(profile_dict);
+    profile_dict->Set("account_switching_tag", std::move(value));
+  };
+  write_raw(base::Value(-1));
+  EXPECT_EQ(entry->GetAccountSwitchingTag(),
+            SigninPrefs::AccountSwitchingTag::kNone);
+  write_raw(base::Value(99));
+  EXPECT_EQ(entry->GetAccountSwitchingTag(),
+            SigninPrefs::AccountSwitchingTag::kNone);
+  write_raw(base::Value("invalid"));
+  EXPECT_EQ(entry->GetAccountSwitchingTag(),
+            SigninPrefs::AccountSwitchingTag::kNone);
 }
 
 INSTANTIATE_FEATURE_OVERRIDE_TEST_SUITE(

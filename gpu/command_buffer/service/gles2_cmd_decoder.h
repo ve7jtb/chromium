@@ -92,7 +92,8 @@ struct GPU_GLES2_EXPORT DisallowedFeatures {
 // This class implements the DecoderContext interface, decoding GLES2
 // commands and calling GL.
 class GPU_GLES2_EXPORT GLES2Decoder : public CommonDecoder,
-                                      public DecoderContext {
+                                      public DecoderContext,
+                                      public GLContextVirtualDelegate {
  public:
   typedef error::Error Error;
 
@@ -113,18 +114,16 @@ class GPU_GLES2_EXPORT GLES2Decoder : public CommonDecoder,
 
   ~GLES2Decoder() override;
 
+  virtual base::WeakPtr<GLES2Decoder> AsWeakPtr() = 0;
+
+  // Restores all attributes in the gl context state.
+  virtual void RestoreAllAttributes() const = 0;
+
+  // Restores texture states for a given service id.
+  virtual void RestoreTextureState(unsigned service_id) = 0;
+
   // DecoderContext implementation.
   bool initialized() const override;
-  TextureBase* GetTextureBase(uint32_t client_id) override;
-  void SetLevelInfo(uint32_t client_id,
-                    int level,
-                    unsigned internal_format,
-                    unsigned width,
-                    unsigned height,
-                    unsigned depth,
-                    unsigned format,
-                    unsigned type,
-                    const gfx::Rect& cleared_rect) override;
   void BeginDecoding() override;
   void EndDecoding() override;
   std::string_view GetLogPrefix() override;

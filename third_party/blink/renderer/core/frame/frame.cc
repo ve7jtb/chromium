@@ -32,6 +32,7 @@
 
 #include <memory>
 
+#include "base/check.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/no_destructor.h"
 #include "base/strings/strcat.h"
@@ -108,6 +109,7 @@ void Frame::Trace(Visitor* visitor) const {
   visitor->Trace(navigation_rate_limiter_);
   visitor->Trace(window_agent_factory_);
   visitor->Trace(opened_frame_tracker_);
+  visitor->Trace(lifecycle_observers_);
 }
 
 bool Frame::Detach(FrameDetachType type) {
@@ -177,6 +179,11 @@ bool Frame::Detach(FrameDetachType type) {
   // TODO(dcheng): Once https://crbug.com/820782 is fixed, Frame::Client() will
   // also assert that it is only accessed when the frame is not detached.
   lifecycle_.AdvanceTo(FrameLifecycle::kDetached);
+  if (type == FrameDetachType::kRemove) {
+    lifecycle_observers_.ForEachObserver(
+        [&](LifecycleObserver* observer) { observer->FrameDetached(*this); });
+    lifecycle_observers_.Clear();
+  }
   // TODO(dcheng): This currently needs to happen after calling
   // FrameClient::Detached() to make it easier for FrameClient::Detached()
   // implementations to detect provisional frames and avoid removing them from
@@ -254,6 +261,25 @@ bool Frame::HasCrossOriginAncestorFrame() const {
         f->GetSecurityContext()->GetSecurityOrigin();
     if (!security_origin->CanAccess(ancestor_security_origin)) {
       return true;
+    }
+  }
+  return false;
+}
+
+bool Frame::HasInsecureContextInAncestors() const {
+  for (const Frame* parent = Tree().Parent(); parent;
+       parent = parent->Tree().Parent()) {
+    if (!parent->GetSecurityContext()
+             ->GetSecurityOrigin()
+             ->IsPotentiallyTrustworthy()) {
+      return true;
+    }
+    // Stop the walk at a secure-context root; see
+    // `ContentBrowserClient::IsSecureContextRoot()` for details. Check the
+    // root's own origin trustworthiness first so an untrustworthy root cannot
+    // exempt its descendants.
+    if (parent->GetSecurityContext()->IsSecureContextRoot()) {
+      return false;
     }
   }
   return false;
@@ -626,7 +652,7 @@ void Frame::InsertAfter(Frame* new_child, Frame* previous_sibling) {
       !local_owner ||
       // If `local_owner` is non-null but is not experiencing a state-preserving
       // atomic move, then increment the subframe count as usual.
-      !local_owner->GetDocument().StatePreservingAtomicMoveInProgress();
+      !local_owner->IsInAtomicMoveSubtree();
 
   if (increment_subframe_count) {
     GetPage()->IncrementSubframeCount();
@@ -998,19 +1024,34 @@ bool Frame::SwapImpl(
 
       // Set the provisioanl LocalFrame to become the new page's main frame.
       new_page->SetMainFrame(new_local_frame);
-      // We've done this in init() already, but any changes to the state have
-      // only been dispatched to the active frame tree and pending frames
-      // did not get them.
-      new_local_frame->OnPageLifecycleStateUpdated();
 
       // This trace event is needed to detect the main frame of the
       // renderer in telemetry metrics. See crbug.com/692112#c11.
       TRACE_EVENT_INSTANT("loading", "markAsMainFrame", "frame",
                           ::blink::GetFrameIdForTracing(new_local_frame));
     }
+
+    // We've done this in `Init()` already, but any changes to the state have
+    // only been dispatched to the active frame tree and pending frames
+    // did not get them.
+    CHECK(new_local_frame->IsAttached());
+    new_local_frame->OnPageLifecycleStateUpdated();
   }
 
   new_frame->GetWindowProxyManager()->SetGlobalProxies(global_proxies);
+
+  // Notify after window proxy references have been updated.
+  lifecycle_observers_.ForEachObserver([&](LifecycleObserver* observer) {
+    new_frame->lifecycle_observers_.AddObserver(observer);
+  });
+  lifecycle_observers_.Clear();
+  {
+    ScriptForbiddenScope forbid_scripts;
+    new_frame->lifecycle_observers_.ForEachObserver(
+        [&](LifecycleObserver* observer) {
+          observer->DidSwapFrame(*this, *new_frame);
+        });
+  }
 
   if (auto* frame_owner_element = DynamicTo<HTMLFrameOwnerElement>(owner)) {
     if (auto* new_local_frame = DynamicTo<LocalFrame>(new_frame)) {
@@ -1023,6 +1064,15 @@ bool Frame::SwapImpl(
   }
 
   return true;
+}
+
+void Frame::AddLifecycleObserver(LifecycleObserver* observer) {
+  CHECK(!IsDetached());
+  lifecycle_observers_.AddObserver(observer);
+}
+
+void Frame::RemoveLifecycleObserver(LifecycleObserver* observer) {
+  lifecycle_observers_.RemoveObserver(observer);
 }
 
 // static

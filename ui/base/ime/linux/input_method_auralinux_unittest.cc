@@ -25,6 +25,7 @@
 #include "ui/base/ime/init/input_method_initializer.h"
 #include "ui/base/ime/linux/linux_input_method_context_factory.h"
 #include "ui/base/ime/text_input_client.h"
+#include "ui/base/ime/text_input_flags.h"
 #include "ui/base/ime/virtual_keyboard_controller_stub.h"
 #include "ui/events/base_event_utils.h"
 #include "ui/events/event.h"
@@ -273,8 +274,10 @@ class TextInputClientForTesting : public DummyTextInputClient {
   std::optional<gfx::Rect> caret_not_in_rect;
 
   bool can_compose_inline = false;
+  int text_input_flags = TEXT_INPUT_FLAG_NONE;
 
  protected:
+  int GetTextInputFlags() const override { return text_input_flags; }
   bool CanComposeInline() const override { return can_compose_inline; }
 
   void SetCompositionText(const CompositionText& composition) override {
@@ -1222,6 +1225,48 @@ TEST_F(InputMethodAuraLinuxTest, SurroundingText_CompositionTest) {
   RemoveLastClient(client.get());
 }
 
+// Committing the composition internally (e.g. by a mouse click in the text
+// field) leaves the text and selection unchanged but clears the composition.
+// The surrounding text must be sent again, since the input method context
+// treats composition text differently (crbug.com/353915732).
+TEST_F(InputMethodAuraLinuxTest, SurroundingText_CompositionCanceled) {
+  auto client =
+      std::make_unique<TextInputClientForTesting>(TEXT_INPUT_TYPE_TEXT);
+  InstallFirstClient(client.get());
+
+  client->surrounding_text = u"abc";
+  client->text_range = gfx::Range(0, 3);
+  client->composition_range = gfx::Range(0, 3);
+  client->selection_range = gfx::Range(3, 3);
+  input_method_auralinux_->OnCaretBoundsChanged(client.get());
+
+  test_result_->ExpectAction("surroundingtext:abc");
+  test_result_->ExpectAction("textrangestart:0");
+  test_result_->ExpectAction("textrangeend:3");
+  test_result_->ExpectAction("compositionrangestart:0");
+  test_result_->ExpectAction("compositionrangeend:3");
+  test_result_->ExpectAction("selectionrangestart:3");
+  test_result_->ExpectAction("selectionrangeend:3");
+  test_result_->Verify();
+
+  input_method_auralinux_->CancelComposition(client.get());
+  client->composition_range = gfx::Range::InvalidRange();
+  input_method_auralinux_->OnCaretBoundsChanged(client.get());
+
+  test_result_->ExpectAction("surroundingtext:abc");
+  test_result_->ExpectAction("textrangestart:0");
+  test_result_->ExpectAction("textrangeend:3");
+  test_result_->ExpectAction(base::StringPrintf(
+      "compositionrangestart:%zu", gfx::Range::InvalidRange().start()));
+  test_result_->ExpectAction(base::StringPrintf(
+      "compositionrangeend:%zu", gfx::Range::InvalidRange().end()));
+  test_result_->ExpectAction("selectionrangestart:3");
+  test_result_->ExpectAction("selectionrangeend:3");
+  test_result_->Verify();
+
+  RemoveLastClient(client.get());
+}
+
 TEST_F(InputMethodAuraLinuxTest, SurroundingText_PartialText) {
   auto client =
       std::make_unique<TextInputClientForTesting>(TEXT_INPUT_TYPE_TEXT);
@@ -1240,6 +1285,54 @@ TEST_F(InputMethodAuraLinuxTest, SurroundingText_PartialText) {
   test_result_->ExpectAction("compositionrangeend:0");
   test_result_->ExpectAction("selectionrangestart:7");
   test_result_->ExpectAction("selectionrangeend:9");
+  test_result_->Verify();
+
+  RemoveLastClient(client.get());
+}
+
+TEST_F(InputMethodAuraLinuxTest, SurroundingText_PasswordTest) {
+  auto client =
+      std::make_unique<TextInputClientForTesting>(TEXT_INPUT_TYPE_PASSWORD);
+  InstallFirstClient(client.get());
+
+  client->surrounding_text = u"abcdef";
+  client->text_range = gfx::Range(0, 6);
+  client->selection_range = gfx::Range(3, 3);
+
+  input_method_auralinux_->OnCaretBoundsChanged(client.get());
+  test_result_->Verify();
+
+  client->text_input_type_ = TEXT_INPUT_TYPE_TEXT;
+  client->text_input_flags = TEXT_INPUT_FLAG_HAS_BEEN_PASSWORD;
+  input_method_auralinux_->OnTextInputTypeChanged(client.get());
+  EXPECT_EQ(context_->input_type(), TEXT_INPUT_TYPE_PASSWORD);
+  input_method_auralinux_->OnCaretBoundsChanged(client.get());
+  test_result_->Verify();
+
+  client->text_input_flags = TEXT_INPUT_FLAG_HAS_BEEN_CUSTOM_PASSWORD;
+  input_method_auralinux_->OnTextInputTypeChanged(client.get());
+  EXPECT_EQ(context_->input_type(), TEXT_INPUT_TYPE_PASSWORD);
+  input_method_auralinux_->OnCaretBoundsChanged(client.get());
+  test_result_->Verify();
+
+  client->text_input_type_ = TEXT_INPUT_TYPE_NONE;
+  client->text_input_flags = TEXT_INPUT_FLAG_NONE;
+  input_method_auralinux_->OnTextInputTypeChanged(client.get());
+  EXPECT_EQ(context_->input_type(), TEXT_INPUT_TYPE_NONE);
+  input_method_auralinux_->OnCaretBoundsChanged(client.get());
+  test_result_->Verify();
+
+  client->text_input_type_ = TEXT_INPUT_TYPE_TEXT;
+  input_method_auralinux_->OnTextInputTypeChanged(client.get());
+  EXPECT_EQ(context_->input_type(), TEXT_INPUT_TYPE_TEXT);
+  input_method_auralinux_->OnCaretBoundsChanged(client.get());
+  test_result_->ExpectAction("surroundingtext:abcdef");
+  test_result_->ExpectAction("textrangestart:0");
+  test_result_->ExpectAction("textrangeend:6");
+  test_result_->ExpectAction("compositionrangestart:0");
+  test_result_->ExpectAction("compositionrangeend:0");
+  test_result_->ExpectAction("selectionrangestart:3");
+  test_result_->ExpectAction("selectionrangeend:3");
   test_result_->Verify();
 
   RemoveLastClient(client.get());

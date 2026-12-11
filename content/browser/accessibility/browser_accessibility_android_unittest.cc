@@ -61,6 +61,11 @@ class UniqueAXNodeIdDelegate : public ui::AXNodeIdDelegate {
   absl::flat_hash_map<ui::AXNodeID, ui::AXUniqueId> unique_ids_;
 };
 
+class FocusedTestDelegate : public ui::TestAXPlatformTreeManagerDelegate {
+ public:
+  bool AccessibilityViewHasFocus() override { return true; }
+};
+
 // Helper class for building test AXNodeData.
 class TestAXNodeDataBuilder {
  public:
@@ -2200,6 +2205,153 @@ TEST_F(BrowserAccessibilityAndroidTest, TestGetLineBoundariesMissingLineIds) {
   EXPECT_THAT(ends, ::testing::ElementsAre(4, 7, 12));
 }
 
+TEST_F(BrowserAccessibilityAndroidTest, GetWordBoundaries) {
+  // rootWebArea
+  // ++paragraph
+  // ++++staticText 'One two '
+  // ++++++inlineTextBox 'One two '
+  // ++++staticText 'three'
+  // ++++++inlineTextBox 'three'
+  TestAXNodeDataBuilder node_builder;
+  ui::AXNodeData root = node_builder.Build(ax::mojom::Role::kRootWebArea);
+  ui::AXNodeData paragraph = node_builder.Build(ax::mojom::Role::kParagraph);
+  ui::AXNodeData text1 = node_builder.BuildStaticText("One two ");
+  ui::AXNodeData box1 = node_builder.BuildInlineTextBox("One two ");
+  box1.AddIntListAttribute(ax::mojom::IntListAttribute::kWordStarts, {0, 4});
+  box1.AddIntListAttribute(ax::mojom::IntListAttribute::kWordEnds, {3, 7});
+  ui::AXNodeData text2 = node_builder.BuildStaticText("three");
+  ui::AXNodeData box2 = node_builder.BuildInlineTextBox("three");
+  box2.AddIntListAttribute(ax::mojom::IntListAttribute::kWordStarts, {0});
+  box2.AddIntListAttribute(ax::mojom::IntListAttribute::kWordEnds, {5});
+  SetChildDependencyChain({&root, &paragraph, &text1, &box1});
+  SetChildDependencyChain({&paragraph, &text2, &box2});
+
+  std::unique_ptr<ui::BrowserAccessibilityManager> manager(
+      BrowserAccessibilityManagerAndroid::Create(
+          MakeAXTreeUpdateForTesting(root, paragraph, text1, box1, text2, box2),
+          node_id_delegate_, test_browser_accessibility_delegate_.get()));
+
+  BrowserAccessibilityAndroid* paragraph_node =
+      static_cast<BrowserAccessibilityAndroid*>(
+          manager->GetFromID(paragraph.id));
+  ASSERT_EQ(u"One two three", paragraph_node->GetTextContentUTF16());
+
+  {
+    std::vector<int32_t> starts;
+    std::vector<int32_t> ends;
+    paragraph_node->GetWordBoundaries(&starts, &ends, 0);
+    EXPECT_THAT(starts, ::testing::ElementsAre(0, 4, 8));
+    EXPECT_THAT(ends, ::testing::ElementsAre(3, 7, 13));
+  }
+
+  {
+    // Check that `offset` parameter is respected.
+    std::vector<int32_t> starts;
+    std::vector<int32_t> ends;
+    paragraph_node->GetWordBoundaries(&starts, &ends, 10);
+    EXPECT_THAT(starts, ::testing::ElementsAre(10, 14, 18));
+    EXPECT_THAT(ends, ::testing::ElementsAre(13, 17, 23));
+  }
+}
+
+// Test that the word boundaries of an image's text are offset by the length of
+// the text which precedes the image when the parent's text is computed from its
+// children.
+TEST_F(BrowserAccessibilityAndroidTest,
+       GetWordBoundariesImageAfterTextInFocusableContainer) {
+  // rootWebArea
+  // ++button focusable
+  // ++++staticText 'Forecast '
+  // ++++++inlineTextBox 'Forecast '
+  // ++++image 'chance of meatballs'
+
+  TestAXNodeDataBuilder node_builder;
+  ui::AXNodeData root = node_builder.Build(ax::mojom::Role::kRootWebArea);
+  ui::AXNodeData button = node_builder.Build(ax::mojom::Role::kButton);
+  button.AddState(ax::mojom::State::kFocusable);
+  ui::AXNodeData text = node_builder.BuildStaticText("Forecast ");
+  ui::AXNodeData box = node_builder.BuildInlineTextBox("Forecast ");
+  box.AddIntListAttribute(ax::mojom::IntListAttribute::kWordStarts, {0});
+  box.AddIntListAttribute(ax::mojom::IntListAttribute::kWordEnds, {8});
+  ui::AXNodeData image = node_builder.Build(ax::mojom::Role::kImage);
+  // An image's name from the title attribute maps to the Android text
+  // property. (An image's alt text maps to the content description.)
+  image.SetNameFrom(ax::mojom::NameFrom::kTitle);
+  image.SetName("chance of meatballs");
+  SetChildDependencyChain({&root, &button, &text, &box});
+  SetChildDependencyChain({&button, &image});
+
+  std::unique_ptr<ui::BrowserAccessibilityManager> manager(
+      BrowserAccessibilityManagerAndroid::Create(
+          MakeAXTreeUpdateForTesting(root, button, text, box, image),
+          node_id_delegate_, test_browser_accessibility_delegate_.get()));
+
+  BrowserAccessibilityAndroid* button_node =
+      static_cast<BrowserAccessibilityAndroid*>(manager->GetFromID(button.id));
+  ASSERT_EQ(u"Forecast chance of meatballs",
+            button_node->GetTextContentUTF16());
+
+  std::vector<int32_t> starts;
+  std::vector<int32_t> ends;
+  button_node->GetWordBoundaries(&starts, &ends, 10);
+
+  EXPECT_THAT(starts, ::testing::ElementsAre(10, 19, 26, 29));
+  EXPECT_THAT(ends, ::testing::ElementsAre(18, 25, 28, 38));
+}
+
+// Test the word boundaries of a focusable container whose text content is
+// computed from some - but not all - of its children.
+TEST_F(BrowserAccessibilityAndroidTest,
+       GetWordBoundariesChildTextNotPartOfParentTextContent) {
+  // rootWebArea
+  // ++genericContainer focusable
+  // ++++staticText 'Forecast '
+  // ++++++inlineTextBox 'Forecast '
+  // ++++svgRoot
+  // ++++++genericContainer
+  // ++++++++staticText 'sunny'
+  // ++++++++++inlineTextBox 'sunny'
+  TestAXNodeDataBuilder node_builder;
+  ui::AXNodeData root = node_builder.Build(ax::mojom::Role::kRootWebArea);
+  ui::AXNodeData container =
+      node_builder.Build(ax::mojom::Role::kGenericContainer);
+  container.AddState(ax::mojom::State::kFocusable);
+
+  ui::AXNodeData text1 = node_builder.BuildStaticText("Forecast ");
+  ui::AXNodeData box1 = node_builder.BuildInlineTextBox("Forecast ");
+  box1.AddIntListAttribute(ax::mojom::IntListAttribute::kWordStarts, {0});
+  box1.AddIntListAttribute(ax::mojom::IntListAttribute::kWordEnds, {8});
+
+  ui::AXNodeData svg = node_builder.Build(ax::mojom::Role::kSvgRoot);
+  ui::AXNodeData svg_text_container =
+      node_builder.Build(ax::mojom::Role::kGenericContainer);
+  ui::AXNodeData svg_text = node_builder.BuildStaticText("animation");
+  ui::AXNodeData svg_box = node_builder.BuildInlineTextBox("animation");
+  svg_box.AddIntListAttribute(ax::mojom::IntListAttribute::kWordStarts, {0});
+  svg_box.AddIntListAttribute(ax::mojom::IntListAttribute::kWordEnds, {9});
+
+  SetChildDependencyChain({&root, &container, &text1, &box1});
+  SetChildDependencyChain(
+      {&container, &svg, &svg_text_container, &svg_text, &svg_box});
+
+  std::unique_ptr<ui::BrowserAccessibilityManager> manager(
+      BrowserAccessibilityManagerAndroid::Create(
+          MakeAXTreeUpdateForTesting(root, container, text1, box1, svg,
+                                     svg_text_container, svg_text, svg_box),
+          node_id_delegate_, test_browser_accessibility_delegate_.get()));
+
+  BrowserAccessibilityAndroid* container_node =
+      static_cast<BrowserAccessibilityAndroid*>(
+          manager->GetFromID(container.id));
+  ASSERT_EQ(u"Forecast ", container_node->GetTextContentUTF16());
+
+  std::vector<int32_t> starts;
+  std::vector<int32_t> ends;
+  container_node->GetWordBoundaries(&starts, &ends, 10);
+  EXPECT_THAT(starts, ::testing::ElementsAre(10));
+  EXPECT_THAT(ends, ::testing::ElementsAre(18));
+}
+
 TEST_F(BrowserAccessibilityAndroidTest,
        IsFocusableContainerWithCollectionChildren) {
   ui::AXNodeData text1;
@@ -2433,7 +2585,8 @@ TEST_F(BrowserAccessibilityAndroidTest, TestIsLeafIgnoredWithChildren) {
           MakeAXTreeUpdateForTesting(root, parent, child1, child2),
           node_id_delegate_, test_browser_accessibility_delegate_.get()));
   ui::BrowserAccessibility* node = manager->GetFromID(kParentId);
-  EXPECT_TRUE(node->IsLeaf());
+  EXPECT_FALSE(node->IsLeaf());
+  EXPECT_TRUE(manager->GetFromID(child1.id)->IsLeaf());
 }
 
 TEST_F(BrowserAccessibilityAndroidTest, TestIsNodeLikelyKnownFilter) {
@@ -4173,11 +4326,6 @@ TEST_F(BrowserAccessibilityAndroidTest,
 // `HandleFocusChanged()` before `HandleTextSelectionChanged()`.
 TEST_F(BrowserAccessibilityAndroidTest,
        TestFocusChangedFiresBeforeSelectionChanged) {
-  class FocusedTestDelegate : public ui::TestAXPlatformTreeManagerDelegate {
-   public:
-    bool AccessibilityViewHasFocus() override { return true; }
-  };
-
   testing::NiceMock<MockEventOrderWebContentsAccessibility> text_wcax;
   FocusedTestDelegate focused_delegate;
   focused_delegate.SetWebContentsAccessibility(&text_wcax);
@@ -4291,4 +4439,87 @@ TEST_F(BrowserAccessibilityAndroidTest,
   testing::Mock::VerifyAndClearExpectations(&combobox_wcax);
 }
 
+// Verifies that `FireFocusEvent()` skips `HandleFocusChanged()` when the
+// focused node is ignored, and still fires it for unignored nodes.
+TEST_F(BrowserAccessibilityAndroidTest, TestFireFocusEventSkipsIgnoredNodes) {
+  testing::NiceMock<MockEventOrderWebContentsAccessibility> mock_wcax;
+  FocusedTestDelegate focused_delegate;
+  focused_delegate.SetWebContentsAccessibility(&mock_wcax);
+
+  ui::AXNodeData ignored_video;
+  ignored_video.id = 3;
+  ignored_video.role = ax::mojom::Role::kVideo;
+  ignored_video.AddState(ax::mojom::State::kIgnored);
+
+  ui::AXNodeData container;
+  container.id = 2;
+  container.role = ax::mojom::Role::kGenericContainer;
+  container.child_ids = {ignored_video.id};
+
+  ui::AXNodeData root;
+  root.id = 1;
+  root.role = ax::mojom::Role::kRootWebArea;
+  root.child_ids = {container.id};
+
+  ui::AXTreeUpdate initial_update =
+      MakeAXTreeUpdateForTesting(root, container, ignored_video);
+  initial_update.has_tree_data = true;
+  initial_update.tree_data.focus_id = root.id;
+
+  std::unique_ptr<ui::BrowserAccessibilityManager> manager(
+      BrowserAccessibilityManagerAndroid::Create(
+          initial_update, node_id_delegate_, &focused_delegate));
+  ASSERT_NE(nullptr, manager.get());
+
+  auto* container_node = static_cast<BrowserAccessibilityAndroid*>(
+      manager->GetFromID(container.id));
+  ASSERT_NE(nullptr, container_node);
+  int32_t container_uid = container_node->GetUniqueId();
+
+  auto focus_node = [&](ui::AXNodeID id) {
+    ui::AXUpdatesAndEvents updates_and_events;
+    updates_and_events.updates.resize(1);
+    updates_and_events.updates[0].has_tree_data = true;
+    updates_and_events.updates[0].tree_data = manager->GetTreeData();
+    updates_and_events.updates[0].tree_data.focus_id = id;
+    manager->OnAccessibilityEvents(updates_and_events);
+  };
+
+  // Focusing an ignored node must not call `HandleFocusChanged()`.
+  EXPECT_CALL(mock_wcax, HandleFocusChanged(testing::_, testing::_)).Times(0);
+  focus_node(ignored_video.id);
+  testing::Mock::VerifyAndClearExpectations(&mock_wcax);
+
+  // Focusing an unignored node still calls `HandleFocusChanged()`.
+  EXPECT_CALL(mock_wcax, HandleFocusChanged(container_uid, false)).Times(1);
+  focus_node(container.id);
+  testing::Mock::VerifyAndClearExpectations(&mock_wcax);
+}
+
+// Check that `BrowserAccessibilityAndroid::IsLeaf()` can be called on an
+// ignored listbox with children without hitting unignored-child DCHECKs.
+TEST_F(BrowserAccessibilityAndroidTest, TestIsLeafIgnoredListBoxWithChildren) {
+  ui::AXNodeData option;
+  option.id = 12;
+  option.role = ax::mojom::Role::kListBoxOption;
+  option.SetName("Option 1");
+
+  ui::AXNodeData listbox;
+  listbox.id = 11;
+  listbox.role = ax::mojom::Role::kListBox;
+  listbox.AddState(ax::mojom::State::kIgnored);
+  listbox.child_ids = {option.id};
+
+  ui::AXNodeData root;
+  root.id = 1;
+  root.role = ax::mojom::Role::kRootWebArea;
+  root.child_ids = {listbox.id};
+
+  std::unique_ptr<ui::BrowserAccessibilityManager> manager(
+      BrowserAccessibilityManagerAndroid::Create(
+          MakeAXTreeUpdateForTesting(root, listbox, option), node_id_delegate_,
+          test_browser_accessibility_delegate_.get()));
+  ui::BrowserAccessibility* node = manager->GetFromID(listbox.id);
+  EXPECT_FALSE(node->IsLeaf());
+}
 }  // namespace content

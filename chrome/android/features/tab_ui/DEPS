@@ -8,8 +8,9 @@ include_rules = [
   "+chrome/android/features/tab_ui",
   "+chrome/browser/actor/android",
   "+chrome/browser/android/browserservices/intents",
-  "+chrome/browser/android/crypto",
+  "+chrome/browser/android/intents",
   "+chrome/browser/android/lifecycle",
+  "+chrome/browser/android/session_crypto",
   "+chrome/browser/auxiliary_search",
   "+chrome/browser/back_press/android",
   "+chrome/browser/bookmarks/android",
@@ -91,7 +92,6 @@ specific_include_rules = {
     "+chrome/android/java/src/org/chromium/chrome/browser/compositor/CompositorViewHolder.java",
   ],
   "TabDragHandlerBase.*\\.java": [
-    "+chrome/android/java/src/org/chromium/chrome/browser/dragdrop/ChromeDragDropUtils.java",
     "+chrome/android/java/src/org/chromium/chrome/browser/multiwindow/MultiWindowUtils.java",
   ],
   "TabGridDialogViewBinder\\.java": [
@@ -160,7 +160,6 @@ specific_include_rules = {
     "+chrome/android/java/src/org/chromium/chrome/browser/compositor/overlays/strip/TabStripContextMenuCoordinator.java",
     "+chrome/android/java/src/org/chromium/chrome/browser/compositor/overlays/strip/reorder/StripDragShadowView.java",
     "+chrome/android/java/src/org/chromium/chrome/browser/dragdrop/ChromeDragAndDropBrowserDelegate.java",
-    "+chrome/android/java/src/org/chromium/chrome/browser/dragdrop/ChromeDragDropUtils.java",
     "+chrome/android/java/src/org/chromium/chrome/browser/tab/TabFavicon.java",
   ],
 

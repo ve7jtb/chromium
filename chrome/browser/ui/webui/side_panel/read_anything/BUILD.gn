@@ -54,6 +54,8 @@ source_set("read_anything") {
     "//chrome/browser/ui:ui_features",
     "//chrome/browser/ui/side_panel",
     "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/toasts",
+    "//chrome/browser/ui/toasts/api:toasts",
     "//chrome/browser/ui/toolbar",
     "//chrome/browser/ui/user_education",
     "//chrome/browser/ui/webui:theme_source",
@@ -63,7 +65,7 @@ source_set("read_anything") {
     "//components/language/core/common",
     "//components/language_detection/core",
     "//components/pdf/common:constants",
-    "//components/pdf/common:util",
+    "//components/tabs:public",
     "//components/user_education/webui",
     "//components/user_education/webui:mojo_bindings",
     "//components/web_distiller/content/browser",
@@ -86,6 +88,23 @@ source_set("read_anything") {
   if (is_mac) {
     deps += [ "//chrome/browser:global_keyboard_shortcuts_mac" ]
   }
+}
+
+source_set("test_support") {
+  testonly = true
+  sources = [
+    "mock_read_anything_untrusted_page.cc",
+    "mock_read_anything_untrusted_page.h",
+  ]
+  public_deps = [
+    "//base",
+    "//chrome/common/read_anything:mojo_bindings",
+    "//mojo/public/cpp/bindings",
+    "//skia",
+    "//testing/gmock",
+    "//ui/accessibility",
+    "//url",
+  ]
 }
 
 source_set("unit_tests") {
@@ -129,6 +148,7 @@ source_set("browser_tests") {
   sources = [ "read_anything_untrusted_page_handler_browsertest.cc" ]
   deps = [
     ":read_anything",
+    ":test_support",
     "//chrome/browser/feedback:feedback_enum",
     "//chrome/browser/pdf:pdf_extension_test_utils",
     "//chrome/browser/readaloud",
@@ -138,6 +158,8 @@ source_set("browser_tests") {
     "//chrome/browser/ui/read_anything:views",
     "//chrome/browser/ui/side_panel",
     "//chrome/browser/ui/side_panel:side_panel_views_dependent",
+    "//chrome/browser/ui/toasts",
+    "//chrome/browser/ui/toasts/api:toasts",
     "//chrome/browser/ui/user_education",
     "//chrome/browser/ui/views/frame:browser_view_header",
     "//chrome/browser/ui/views/translate",
@@ -148,6 +170,7 @@ source_set("browser_tests") {
     "//chrome/test/user_education",
     "//components/language_detection/core",
     "//components/prefs",
+    "//components/tabs:public",
     "//components/translate/content/browser",
     "//components/translate/content/browser:test_support",
     "//components/translate/content/common",
@@ -156,7 +179,6 @@ source_set("browser_tests") {
     "//content/test:test_support",
     "//extensions/browser/mime_handler",
     "//mojo/public/cpp/test_support:test_utils",
-    "//services/metrics/public/cpp:metrics_cpp",
     "//testing/gmock",
     "//testing/gtest",
   ]

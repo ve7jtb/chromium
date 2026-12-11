@@ -4,6 +4,9 @@
 
 #include "chrome/browser/search_engine_choice/search_engine_choice_dialog_service.h"
 
+#include <optional>
+#include <vector>
+
 #include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -12,6 +15,9 @@
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/metrics/user_action_tester.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/time/time.h"
+#include "base/types/expected.h"
+#include "base/version.h"
 #include "base/version_info/version_info.h"
 #include "build/build_config.h"
 #include "build/chromeos_buildflags.h"
@@ -27,6 +33,7 @@
 #include "components/metrics/metrics_features.h"
 #include "components/regional_capabilities/regional_capabilities_switches.h"
 #include "components/regional_capabilities/regional_capabilities_utils.h"
+#include "components/search_engines/search_engine_choice/choice_completion_metadata_store.h"
 #include "components/search_engines/search_engine_choice/search_engine_choice_service.h"
 #include "components/search_engines/search_engine_choice/search_engine_choice_utils.h"
 #include "components/search_engines/search_engine_utils.h"
@@ -574,7 +581,7 @@ TEST_F(SearchEngineChoiceDialogServiceTest,
       SearchEngineChoiceDialogService::GetChoiceDataFromProfile(*profile());
   ASSERT_TRUE(choice_data.has_value());
   EXPECT_EQ(choice_data->default_search_engine.url(), underlying_default_url);
-  EXPECT_FALSE(choice_data->metadata.has_value());
+  EXPECT_TRUE(choice_data->completion_records.empty());
 
   histogram_tester.ExpectUniqueSample(
       "Search.ChoiceDebug.PropagatedDataOutcome",
@@ -603,20 +610,22 @@ TEST_F(SearchEngineChoiceDialogServiceTest,
       .serialized_program = regional_capabilities::SerializeProgram(
           regional_capabilities::Program::kWaffle),
   };
-  search_engines::SetChoiceCompletionMetadata(*profile()->GetPrefs(),
-                                              original_metadata);
+  search_engines::ChoiceCompletionMetadataStore(*profile()->GetPrefs())
+      .SetMetadata(original_metadata);
 
   std::optional<search_engines::ChoiceData> choice_data =
       SearchEngineChoiceDialogService::GetChoiceDataFromProfile(*profile());
   ASSERT_TRUE(choice_data.has_value());
   EXPECT_EQ(choice_data->default_search_engine.url(),
             underlying_default->url());
-  ASSERT_TRUE(choice_data->metadata.has_value());
+  ASSERT_EQ(choice_data->completion_records.size(), 1u);
+  const search_engines::ChoiceCompletionMetadata& propagated_metadata =
+      choice_data->completion_records[0];
   EXPECT_EQ(
-      choice_data->metadata->timestamp.ToDeltaSinceWindowsEpoch().InSeconds(),
+      propagated_metadata.timestamp.ToDeltaSinceWindowsEpoch().InSeconds(),
       original_metadata.timestamp.ToDeltaSinceWindowsEpoch().InSeconds());
-  EXPECT_EQ(choice_data->metadata->version, original_metadata.version);
-  EXPECT_EQ(choice_data->metadata->serialized_program,
+  EXPECT_EQ(propagated_metadata.version, original_metadata.version);
+  EXPECT_EQ(propagated_metadata.serialized_program,
             original_metadata.serialized_program);
 
   histogram_tester.ExpectUniqueSample(
@@ -645,7 +654,7 @@ TEST_F(SearchEngineChoiceDialogServiceTest,
   };
 
   search_engines::ChoiceData choice_data{
-      .metadata = expected_metadata,
+      .completion_records = {expected_metadata},
       .default_search_engine = default_search_engine,
   };
 
@@ -655,23 +664,35 @@ TEST_F(SearchEngineChoiceDialogServiceTest,
   EXPECT_EQ(template_url_service->GetDefaultSearchProvider()->url(),
             default_search_engine.url());
 
-  base::expected<search_engines::ChoiceCompletionMetadata,
+  base::expected<std::vector<search_engines::ChoiceCompletionMetadata>,
                  search_engines::ChoiceCompletionMetadata::ParseError>
       profile_metadata =
-          search_engines::GetChoiceCompletionMetadata(*profile()->GetPrefs());
+          search_engines::ChoiceCompletionMetadataStore(*profile()->GetPrefs())
+              .GetAllMetadata();
   ASSERT_TRUE(profile_metadata.has_value());
-  EXPECT_EQ(profile_metadata->timestamp.ToDeltaSinceWindowsEpoch().InSeconds(),
-            expected_metadata.timestamp.ToDeltaSinceWindowsEpoch().InSeconds());
-  EXPECT_EQ(profile_metadata->version, expected_metadata.version);
-  EXPECT_EQ(profile_metadata->serialized_program,
+  ASSERT_EQ(profile_metadata->size(), 1u);
+  EXPECT_EQ(
+      profile_metadata->at(0).timestamp.ToDeltaSinceWindowsEpoch().InSeconds(),
+      expected_metadata.timestamp.ToDeltaSinceWindowsEpoch().InSeconds());
+  EXPECT_EQ(profile_metadata->at(0).version, expected_metadata.version);
+  EXPECT_EQ(profile_metadata->at(0).serialized_program,
             expected_metadata.serialized_program);
 }
 
 TEST_F(SearchEngineChoiceDialogServiceTest,
-       UpdateProfileFromChoiceDataWithoutMetadataDoesNotSetMetadata) {
+       UpdateProfileFromChoiceDataWithoutMetadataKeepsExistingMetadata) {
   TemplateURLService* template_url_service =
       TemplateURLServiceFactory::GetForProfile(profile());
   search_test_utils::WaitForTemplateURLServiceToLoad(template_url_service);
+
+  const search_engines::ChoiceCompletionMetadata existing_metadata{
+      .timestamp = base::Time::Now(),
+      .version = version_info::GetVersion(),
+      .serialized_program = regional_capabilities::SerializeProgram(
+          regional_capabilities::Program::kWaffle),
+  };
+  search_engines::ChoiceCompletionMetadataStore(*profile()->GetPrefs())
+      .SetMetadata(existing_metadata);
 
   TemplateURLData default_search_engine;
   default_search_engine.SetURL("https://www.example.com/?q={searchTerms}");
@@ -679,7 +700,7 @@ TEST_F(SearchEngineChoiceDialogServiceTest,
   default_search_engine.SetKeyword(u"example");
 
   search_engines::ChoiceData choice_data{
-      .metadata = std::nullopt,
+      .completion_records = {},
       .default_search_engine = default_search_engine,
   };
 
@@ -689,11 +710,19 @@ TEST_F(SearchEngineChoiceDialogServiceTest,
   EXPECT_EQ(template_url_service->GetDefaultSearchProvider()->url(),
             default_search_engine.url());
 
-  base::expected<search_engines::ChoiceCompletionMetadata,
+  base::expected<std::vector<search_engines::ChoiceCompletionMetadata>,
                  search_engines::ChoiceCompletionMetadata::ParseError>
       profile_metadata =
-          search_engines::GetChoiceCompletionMetadata(*profile()->GetPrefs());
-  EXPECT_FALSE(profile_metadata.has_value());
+          search_engines::ChoiceCompletionMetadataStore(*profile()->GetPrefs())
+              .GetAllMetadata();
+  ASSERT_TRUE(profile_metadata.has_value());
+  ASSERT_EQ(profile_metadata->size(), 1u);
+  EXPECT_EQ(
+      profile_metadata->at(0).timestamp.ToDeltaSinceWindowsEpoch().InSeconds(),
+      existing_metadata.timestamp.ToDeltaSinceWindowsEpoch().InSeconds());
+  EXPECT_EQ(profile_metadata->at(0).version, existing_metadata.version);
+  EXPECT_EQ(profile_metadata->at(0).serialized_program,
+            existing_metadata.serialized_program);
 }
 
 TEST_F(SearchEngineChoiceDialogServiceTest,

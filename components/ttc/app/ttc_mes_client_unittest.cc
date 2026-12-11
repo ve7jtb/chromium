@@ -24,6 +24,7 @@
 #include "base/test/task_environment.h"
 #include "base/time/time.h"
 #include "base/values.h"
+#include "components/actor/core/tool_declaration.h"
 #include "components/optimization_guide/core/model_execution/remote_model_executor.h"
 #include "components/optimization_guide/core/model_execution/test/mock_remote_model_executor.h"
 #include "components/optimization_guide/proto/features/streaming/ttc.pb.h"
@@ -184,6 +185,9 @@ class FakeDebugSink : public DebugSink {
             [&](const CloseRequest& close) {
               client_frames.push_back(
                   base::StrCat({"close_request:", close.reason}));
+            },
+            [&](const AudioStreamEnd&) {
+              client_frames.push_back("audio_stream_end");
             },
         },
         frame);
@@ -571,21 +575,28 @@ TEST_F(TtcMesClientTest, DebugSinkGetsClientFrames) {
   apc.mutable_main_frame_data()->set_title("page");
   client().SendContextUpdate(SharedPageContext(
       TabContextInfo(GURL("https://a.test/"), "title", "text/html"), apc));
-  std::vector<ToolDefinition> tools(2);
-  tools[0].name = "open_tab";
-  tools[1].name = "scroll";
+  std::vector<ToolDefinition> tools;
+  tools.emplace_back(
+      actor::ToolDeclaration("open_tab", "", base::DictValue(), {}),
+      ToolDefinition::Behavior::kBlocking,
+      ToolDefinition::Verbalization::kSilentAction);
+  tools.emplace_back(
+      actor::ToolDeclaration("scroll", "", base::DictValue(), {}),
+      ToolDefinition::Behavior::kBlocking,
+      ToolDefinition::Verbalization::kSilentAction);
   client().SendToolSetUpdate(tools);
   client().ReportPlaybackStatus(base::Milliseconds(1250),
                                 /*playback_complete=*/true,
                                 /*generation_id=*/12);
+  client().SendAudioStreamEnd();
 
-  EXPECT_THAT(
-      debug_sink_.client_frames,
-      testing::ElementsAre(
-          "text_input:hi",
-          base::StrCat({"context_update:https://a.test/|",
-                        base::NumberToString(apc.ByteSizeLong())}),
-          "toolset_update:open_tab,scroll", "playback_status:1250|1|12"));
+  EXPECT_THAT(debug_sink_.client_frames,
+              testing::ElementsAre(
+                  "text_input:hi",
+                  base::StrCat({"context_update:https://a.test/|",
+                                base::NumberToString(apc.ByteSizeLong())}),
+                  "toolset_update:open_tab,scroll", "playback_status:1250|1|12",
+                  "audio_stream_end"));
   EXPECT_EQ(debug_sink_.dropped, 0);
 }
 
@@ -800,6 +811,33 @@ TEST_F(TtcMesClientTest, ToolCallBatchInvalidJsonAbortsLaterCalls) {
       static_cast<int>(actor::mojom::ActionResultCode::kActionsCancelled));
 }
 
+TEST_F(TtcMesClientTest,
+       ToolCallBatchInvalidJsonCancelsSubsequentBatchUntilNewTurn) {
+  using Proto = optimization_guide::proto::ModelTurnStateUpdate;
+  client().HandleServerFrame(MakeModelTurnStateFrame(Proto::TURN_STARTED, 1));
+  client().HandleServerFrame(MakeToolCallBatchFrame({{"call-1", "{not json"}}));
+  client().HandleServerFrame(
+      MakeToolCallBatchFrame({{"call-2", R"({"url":"https://a.test"})"}}));
+
+  EXPECT_TRUE(observer_.tool_call_batches().empty());
+  ASSERT_TRUE(last_sent_frame().has_tool_response());
+  EXPECT_EQ(last_sent_frame().tool_response().call_id(), "call-2");
+  std::optional<base::DictValue> cancelled_response =
+      base::JSONReader::ReadDict(
+          last_sent_frame().tool_response().response_json(),
+          base::JSON_PARSE_RFC);
+  ASSERT_TRUE(cancelled_response);
+  EXPECT_EQ(
+      cancelled_response->FindIntByDottedPath("error.code"),
+      static_cast<int>(actor::mojom::ActionResultCode::kActionsCancelled));
+
+  client().HandleServerFrame(MakeModelTurnStateFrame(Proto::TURN_STARTED, 2));
+  client().HandleServerFrame(
+      MakeToolCallBatchFrame({{"call-3", R"({"url":"https://b.test"})"}}));
+  EXPECT_THAT(observer_.tool_call_batches(),
+              testing::ElementsAre(testing::ElementsAre("call-3")));
+}
+
 TEST_F(TtcMesClientTest, DebugSinkGetsServerErrorDetails) {
   optimization_guide::proto::TtcServerFrame error =
       MakeServerErrorFrame(optimization_guide::proto::ServerErrorNotification::
@@ -875,7 +913,12 @@ TEST_F(TtcMesClientTest, NullDebugSinkIsSafe) {
   client.SendTextInput("hi");
   client.SendContextUpdate(SharedPageContext(
       TabContextInfo(GURL("https://a.test"), "title", "text/html")));
-  client.SendToolSetUpdate(std::vector<ToolDefinition>(1));
+  std::vector<ToolDefinition> tools;
+  tools.emplace_back(
+      actor::ToolDeclaration("tool", "desc", base::DictValue(), {}),
+      ToolDefinition::Behavior::kBlocking,
+      ToolDefinition::Verbalization::kSilentAction);
+  client.SendToolSetUpdate(tools);
   client.ReportPlaybackStatus(base::Milliseconds(200),
                               /*playback_complete=*/false,
                               /*generation_id=*/1);
@@ -1031,32 +1074,85 @@ TEST_F(TtcMesClientTest, SendContextUpdateClearsFieldsForClearedPageContext) {
 }
 
 TEST_F(TtcMesClientTest, SendToolSetUpdatePopulatesToolDeclaration) {
-  std::vector<ToolDefinition> tools(2);
-  tools[0].name = "open_url";
-  tools[0].description = "Opens a URL.";
-  tools[0].parameters_json_schema =
+  std::vector<ToolDefinition> tools;
+  actor::ToolDeclaration open_url(
+      "open_url", "Opens a URL.",
       base::DictValue()
           .Set("type", "object")
           .Set("properties",
                base::DictValue().Set("url",
-                                     base::DictValue().Set("type", "string")));
-  tools[1].name = "go_back";
-  tools[1].description = "Navigates back.";
+                                     base::DictValue().Set("type", "string"))),
+      {});
+  tools.emplace_back(std::move(open_url), ToolDefinition::Behavior::kBlocking,
+                     ToolDefinition::Verbalization::kSilentAction);
+
+  actor::ToolDeclaration go_back("go_back", "Navigates back.",
+                                 base::DictValue()
+                                     .Set("type", "object")
+                                     .Set("properties", base::DictValue()),
+                                 {});
+  tools.emplace_back(std::move(go_back), ToolDefinition::Behavior::kBlocking,
+                     ToolDefinition::Verbalization::kSilentAction);
+
+  actor::ToolDeclaration click(
+      "click", "Clicks an element.",
+      base::DictValue()
+          .Set("type", "object")
+          .Set("properties",
+               base::DictValue().Set("dom_node_id",
+                                     base::DictValue().Set("type", "integer"))),
+      {{"dom_node_id", actor::ArgumentResolution::kDomNode}});
+  tools.emplace_back(std::move(click), ToolDefinition::Behavior::kBlocking,
+                     ToolDefinition::Verbalization::kSilentAction);
 
   client().SendToolSetUpdate(tools);
 
   const auto& active_tools = last_sent_frame().toolset_update().active_tools();
-  ASSERT_EQ(active_tools.size(), 2);
+  ASSERT_EQ(active_tools.size(), 3);
 
   EXPECT_EQ(active_tools[0].tool_declaration().name(), "open_url");
   EXPECT_EQ(active_tools[0].tool_declaration().description(), "Opens a URL.");
   EXPECT_EQ(active_tools[0].tool_declaration().parameters_json_schema(),
             R"({"properties":{"url":{"type":"string"}},"type":"object"})");
+  EXPECT_TRUE(active_tools[0].tool_declaration().resolved_arguments().empty());
 
   EXPECT_EQ(active_tools[1].tool_declaration().name(), "go_back");
   EXPECT_EQ(active_tools[1].tool_declaration().description(),
             "Navigates back.");
   EXPECT_FALSE(active_tools[1].tool_declaration().has_parameters_json_schema());
+  EXPECT_TRUE(active_tools[1].tool_declaration().resolved_arguments().empty());
+
+  EXPECT_EQ(active_tools[2].tool_declaration().name(), "click");
+  EXPECT_EQ(active_tools[2].tool_declaration().description(),
+            "Clicks an element.");
+  EXPECT_EQ(
+      active_tools[2].tool_declaration().parameters_json_schema(),
+      R"({"properties":{"dom_node_id":{"type":"integer"}},"type":"object"})");
+  EXPECT_THAT(active_tools[2].tool_declaration().resolved_arguments(),
+              testing::UnorderedElementsAre(testing::Pair(
+                  "dom_node_id", optimization_guide::proto::ToolDeclaration::
+                                     ARGUMENT_RESOLUTION_DOM_NODE)));
+}
+
+TEST_F(TtcMesClientTest, SendAudioStreamEndSendsFrameWithTimestamp) {
+  last_sent_frame_.reset();
+  client().SendAudioStreamEnd();
+
+  ASSERT_TRUE(last_sent_frame_.has_value());
+  EXPECT_TRUE(last_sent_frame_->has_audio_stream_end());
+  EXPECT_TRUE(last_sent_frame_->has_client_timestamp_ms());
+  EXPECT_GT(last_sent_frame_->client_timestamp_ms(), 0);
+  EXPECT_EQ(debug_sink_.dropped, 0);
+}
+
+TEST_F(TtcMesClientTest, SendAudioStreamEndDropsFrameWhenDisconnected) {
+  client().Close();
+  last_sent_frame_.reset();
+
+  client().SendAudioStreamEnd();
+
+  EXPECT_FALSE(last_sent_frame_.has_value());
+  EXPECT_EQ(debug_sink_.dropped, 1);
 }
 
 }  // namespace ttc

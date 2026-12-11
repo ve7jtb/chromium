@@ -9,14 +9,16 @@
 #import <algorithm>
 #import <map>
 #import <memory>
+#import <optional>
 #import <string>
 #import <utility>
 #import <vector>
 
 #import "base/apple/foundation_util.h"
 #import "base/barrier_callback.h"
-#import "base/check_deref.h"
+#import "base/check.h"
 #import "base/check_op.h"
+#import "base/containers/map_util.h"
 #import "base/containers/to_vector.h"
 #import "base/debug/crash_logging.h"
 #import "base/feature_list.h"
@@ -141,13 +143,17 @@ class PasswordAutofillAgentDelegateImpl
                     const std::u16string& field_value) override {
     auto* driver = IOSPasswordManagerDriverFactory::FromWebStateAndWebFrame(
         web_state_, frame);
-    CHECK(driver);
+    password_manager::PasswordManagerInterface* password_manager =
+        driver ? driver->GetPasswordManager() : nullptr;
+    if (!password_manager) {
+      return;
+    }
 
     autofill::FieldDataManager* field_data_manager =
         autofill::FieldDataManagerFactoryIOS::FromWebFrame(frame);
 
-    driver->GetPasswordManager()->UpdateStateOnUserInput(
-        driver, *field_data_manager, form_id, field_id, field_value);
+    password_manager->UpdateStateOnUserInput(driver, *field_data_manager,
+                                             form_id, field_id, field_value);
   }
 
  private:
@@ -167,13 +173,20 @@ AcceptedGeneratedPasswordSourceType DetermineGeneratedPasswordSource(
                    : AcceptedGeneratedPasswordSourceType::kSuggestion;
 }
 
+// Returns a `LocalFrameToken` for `frame_id`, or `std::nullopt` if `frame_id`
+// cannot be deserialized into a valid 128-bit token.
+std::optional<autofill::LocalFrameToken> TryGetLocalFrameToken(
+    const std::string& frame_id) {
+  return std::optional<autofill::LocalFrameToken>(
+      autofill::DeserializeJavaScriptFrameId(frame_id));
+}
+
 // Returns a LocalFrameToken that uniquely identifies the `frame`. Returns an
 // empty token if it can't be constructed (i.e. because the frame id isn't of
 // the right length).
 autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
   CHECK(frame);
-  return std::optional<autofill::LocalFrameToken>(
-             autofill::DeserializeJavaScriptFrameId(frame->GetFrameId()))
+  return TryGetLocalFrameToken(frame->GetFrameId())
       .value_or(autofill::LocalFrameToken());
 }
 
@@ -229,8 +242,8 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
   // Bridge to observe form activity in |_webState|.
   std::unique_ptr<FormActivityObserverBridge> _formActivityObserverBridge;
 
-  // Form data for password generation on this page.
-  std::map<FormRendererId, PasswordFormGenerationData> _formGenerationData;
+  // Form data for password generation on this page, keyed by `FormGlobalId`.
+  std::map<FormGlobalId, PasswordFormGenerationData> _formGenerationData;
 
   // Identifier of the field that was last typed into.
   FieldRendererId _lastTypedfieldIdentifier;
@@ -266,6 +279,7 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
   self = [super init];
   if (self) {
     DCHECK(webState);
+    CHECK(passwordManager);
     IOSPasswordManagerDriverFactory::CreateForWebState(webState, self,
                                                        passwordManager);
     _agentDelegate =
@@ -325,6 +339,12 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
 - (void)actorLoginToolRescansFormsInWebState:(web::WebState*)webState
                          noFormsFoundHandler:
                              (ProceduralBlock)noFormsFoundHandler {
+  if (!_webState) {
+    if (noFormsFoundHandler) {
+      noFormsFoundHandler();
+    }
+    return;
+  }
   CHECK_EQ(webState, _webState);
 
   // Early return for cases when a form would not be found.
@@ -394,7 +414,7 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
                                    inFrame:
                                        (base::WeakPtr<web::WebFrame>)weakFrame
                                  proactive:(BOOL)proactivePasswordGeneration {
-  if (!fieldIdentifier || !weakFrame) {
+  if (!_webState || !fieldIdentifier || !weakFrame) {
     return;
   }
   _proactivePasswordGeneration = proactivePasswordGeneration;
@@ -426,6 +446,10 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
   if (!navigation->HasCommitted() || navigation->IsSameDocument()) {
     return;
   }
+
+  _formGenerationData.clear();
+  _isPasswordGenerated = NO;
+  self.passwordGeneratedIdentifier = FieldGlobalId();
 
   if (!webState->GetLastCommittedURLIfTrusted()) {
     return;
@@ -471,6 +495,9 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
   if (!webState->ContentIsHTML()) {
     // If the current page is not HTML, it does not contain any HTML forms.
     web::WebFramesManager* framesManager = [self webFramesManager];
+    if (!framesManager) {
+      return;
+    }
     web::WebFrame* mainFrame = framesManager->GetMainWebFrame();
     [self didFinishPasswordFormExtraction:std::vector<FormData>()
                     triggeredByFormChange:false
@@ -497,14 +524,24 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
 - (void)webFramesManager:(web::WebFramesManager*)webFramesManager
     frameBecameUnavailable:(const std::string&)frameId {
   // No need to try to detect submissions when the webState is being destroyed.
-  if (_webState->IsBeingDestroyed()) {
+  if (!_webState || _webState->IsBeingDestroyed()) {
     return;
   }
 
   [_suggestionHelper cleanupForFrameId:frameId];
 
-  web::WebFramesManager* framesManager = [self webFramesManager];
-  web::WebFrame* webFrame = framesManager->GetFrameWithId(frameId);
+  if (std::optional<LocalFrameToken> frameToken =
+          TryGetLocalFrameToken(frameId)) {
+    std::erase_if(_formGenerationData, [&frameToken](const auto& entry) {
+      return entry.first.frame_token == *frameToken;
+    });
+    if (self.passwordGeneratedIdentifier.frame_token == *frameToken) {
+      _isPasswordGenerated = NO;
+      self.passwordGeneratedIdentifier = FieldGlobalId();
+    }
+  }
+
+  web::WebFrame* webFrame = [self frameWithID:frameId];
   if (!webFrame) {
     return;
   }
@@ -523,6 +560,9 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
   // Casting is safe, as this code is run on iOS Chrome & WebView only.
   auto* driver = static_cast<IOSPasswordManagerDriver*>(
       [_driverHelper PasswordManagerDriver:webFrame]);
+  if (!driver) {
+    return;
+  }
 
   _passwordManager->OnIframeDetach(frameId, driver,
                                    driver->field_data_manager());
@@ -532,7 +572,8 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
   if (!_webState) {
     return;
   }
-  _webState->RemoveObserver(_webStateObserverBridge.get());
+  web::WebState* webState = _webState;
+  webState->RemoveObserver(_webStateObserverBridge.get());
   _webStateObserverBridge.reset();
   if (web::WebFramesManager* framesManager = [self webFramesManager]) {
     framesManager->RemoveObserver(_webFramesManagerObserverBridge.get());
@@ -542,14 +583,16 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
   _autofillManagerObserverBridge.reset();
   _formActivityObserverBridge.reset();
   // Clear the agent's reference to `_agentDelegate` before resetting it.
-  if (auto* agent = autofill::PasswordAutofillAgent::FromWebState(_webState)) {
-    agent->WebStateDestroyed(_webState);
+  if (auto* agent = autofill::PasswordAutofillAgent::FromWebState(webState)) {
+    agent->WebStateDestroyed(webState);
   }
   _webState = nullptr;
+  self.delegate = nil;
   self.formHelper.delegate = nil;
   [self.suggestionHelper disconnect];
   _formGenerationData.clear();
   self.isPasswordGenerated = NO;
+  self.passwordGeneratedIdentifier = FieldGlobalId();
   _lastTypedfieldIdentifier = FieldRendererId();
   _lastTypedValue = nil;
   _lastFocusedFormIdentifier = FormRendererId();
@@ -559,6 +602,8 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
   _passwordManager = nullptr;
   _lastSubmittedPasswordManagerDriver = nullptr;
   _agentDelegate.reset();
+  // Detach the factory last because it retains a strong reference to `self`.
+  IOSPasswordManagerDriverFactory::RemoveFromWebState(webState);
 }
 
 - (void)webStateDestroyed:(web::WebState*)webState {
@@ -609,6 +654,9 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
 
   // Process predictions for each renderer form.
   web::WebFramesManager* webFramesManager = [self webFramesManager];
+  if (!webFramesManager) {
+    return;
+  }
   for (const FormData& renderer_form : renderer_forms) {
     web::WebFrame* child_frame =
         webFramesManager->GetFrameWithId(renderer_form.host_frame().ToString());
@@ -636,6 +684,10 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
   SCOPED_CRASH_KEY_NUMBER("Bug40072712", "spc_pwdGenId",
                           self.passwordGeneratedIdentifier.renderer_id.value());
 
+  if (!_webState) {
+    completion(NO);
+    return;
+  }
   DCHECK_EQ(_webState, webState);
   // Rich-text `kContentEditable` hosts never use password autofill or input
   // state tracking; return early to avoid password form JS scans.
@@ -645,10 +697,8 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
     return;
   }
 
-  password_manager::PasswordManagerJavaScriptFeature* feature =
-      password_manager::PasswordManagerJavaScriptFeature::GetInstance();
-  web::WebFrame* frame = feature->GetWebFramesManager(webState)->GetFrameWithId(
-      SysNSStringToUTF8(formQuery.frameID));
+  web::WebFrame* frame =
+      [self frameWithID:SysNSStringToUTF8(formQuery.frameID)];
 
   // Clicking on a password form field from a different form on the same page
   // triggers displaying the on-screen keyboard. When the keyboard is
@@ -710,10 +760,13 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
                                        inputValue:formQuery.typedValue];
       autofill::FieldDataManager* fieldDataManager =
           autofill::FieldDataManagerFactoryIOS::FromWebFrame(frame);
-      _passwordManager->UpdateStateOnUserInput(
-          [_driverHelper PasswordManagerDriver:frame], *fieldDataManager,
-          formQuery.formRendererID, formQuery.fieldRendererID,
-          SysNSStringToUTF16(formQuery.typedValue));
+      if (IOSPasswordManagerDriver* driver =
+              [_driverHelper PasswordManagerDriver:frame]) {
+        _passwordManager->UpdateStateOnUserInput(
+            driver, *fieldDataManager, formQuery.formRendererID,
+            formQuery.fieldRendererID,
+            SysNSStringToUTF16(formQuery.typedValue));
+      }
     }
   }
 }
@@ -721,6 +774,10 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
 - (void)retrieveSuggestionsForForm:(FormSuggestionProviderQuery*)formQuery
                           webState:(web::WebState*)webState
                  completionHandler:(SuggestionsReadyCompletion)completion {
+  if (!_webState) {
+    completion({}, self);
+    return;
+  }
   DCHECK_EQ(_webState, webState);
   if (!webState->GetLastCommittedURLIfTrusted() ||
       formQuery.fieldType == FieldType::kContentEditable) {
@@ -729,8 +786,7 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
   }
 
   const std::string frameId = SysNSStringToUTF8(formQuery.frameID);
-  web::WebFramesManager* framesManager = [self webFramesManager];
-  web::WebFrame* frame = framesManager->GetFrameWithId(frameId);
+  web::WebFrame* frame = [self frameWithID:frameId];
 
   if (frame == nullptr) {
     completion({}, self);
@@ -784,10 +840,11 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
                     frameID:(NSString*)frameID
           completionHandler:(SuggestionHandledCompletion)completion {
   const std::string frameId = SysNSStringToUTF8(frameID);
-  web::WebFramesManager* framesManager = [self webFramesManager];
-  web::WebFrame* frame = framesManager->GetFrameWithId(frameId);
+  web::WebFrame* frame = [self frameWithID:frameId];
   if (!frame) {
-    completion();
+    if (completion) {
+      completion();
+    }
     return;
   }
 
@@ -899,6 +956,9 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
                          forFrameId:(const std::string&)frameId
                         isMainFrame:(BOOL)isMainFrame
                   forSecurityOrigin:(const url::Origin&)origin {
+  if (!_webState) {
+    return;
+  }
   // Biometric auth is always enabled on iOS so wait_for_username is
   // specifically set to prevent filling without user confirmation.
   DCHECK(formData.wait_for_username);
@@ -909,6 +969,9 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
 }
 
 - (void)onNoSavedCredentialsWithFrameId:(const std::string&)frameId {
+  if (!_webState) {
+    return;
+  }
   [self.suggestionHelper processWithNoSavedCredentialsWithFrameId:frameId];
   [self detachListenersForBottomSheet:frameId];
 }
@@ -917,7 +980,7 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
                            forFrameId:(const std::string&)frameId
                     completionHandler:
                         (void (^)(BOOL visible))completionHandler {
-  web::WebFrame* webFrame = [self webFramesManager]->GetFrameWithId(frameId);
+  web::WebFrame* webFrame = [self frameWithID:frameId];
   if (!webFrame) {
     completionHandler(NO);
     return;
@@ -936,7 +999,7 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
             withValue:(const std::u16string&)value
            forFrameId:(const std::string&)frameId
     completionHandler:(void (^)(BOOL success))completionHandler {
-  web::WebFrame* webFrame = [self webFramesManager]->GetFrameWithId(frameId);
+  web::WebFrame* webFrame = [self frameWithID:frameId];
   if (!webFrame) {
     completionHandler(NO);
     return;
@@ -950,8 +1013,16 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
       webFrame, fieldId, value, std::move(boolCallback));
 }
 
-- (void)formEligibleForGenerationFound:(const PasswordFormGenerationData&)form {
-  _formGenerationData[form.form_renderer_id] = form;
+- (void)formEligibleForGenerationFound:(const PasswordFormGenerationData&)form
+                            forFrameId:(const std::string&)frameId {
+  if (![self frameWithID:frameId]) {
+    return;
+  }
+  std::optional<LocalFrameToken> frameToken = TryGetLocalFrameToken(frameId);
+  if (!frameToken) {
+    return;
+  }
+  _formGenerationData[FormGlobalId{*frameToken, form.form_renderer_id}] = form;
 }
 
 - (void)attachListenersForPasswordGenerationFields:
@@ -968,10 +1039,15 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
 - (void)formHelper:(PasswordFormHelper*)formHelper
      didSubmitForm:(const FormData&)form
            inFrame:(web::WebFrame*)frame {
-  DCHECK(frame);
+  if (!_webState || !frame) {
+    return;
+  }
 
   IOSPasswordManagerDriver* driver =
       [_driverHelper PasswordManagerDriver:frame];
+  if (!driver) {
+    return;
+  }
   if (frame->IsMainFrame()) {
     _passwordManager->OnPasswordFormSubmitted(driver, form);
   } else {
@@ -1005,12 +1081,24 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
 - (void)didFinishPasswordFormExtraction:(const std::vector<FormData>&)forms
                   triggeredByFormChange:(BOOL)triggeredByFormChange
                                 inFrame:(web::WebFrame*)frame {
-  // Do nothing if |self| has been detached.
-  if (!_passwordManager) {
+  // Do nothing if `self` has been detached or the WebState is tearing down.
+  if (!_webState || _webState->IsBeingDestroyed()) {
     return;
   }
   IOSPasswordManagerDriver* driver =
       [_driverHelper PasswordManagerDriver:frame];
+  if (!driver) {
+    if (frame) {
+      [self onNoSavedCredentialsWithFrameId:frame->GetFrameId()];
+    }
+    // Only forward a null driver for frameless non-HTML pages so an unavailable
+    // frame driver does not skip subframe filtering in
+    // `OnPasswordFormsRendered()`.
+    if (!triggeredByFormChange && !frame && forms.empty()) {
+      _passwordManager->OnPasswordFormsRendered(nullptr, forms);
+    }
+    return;
+  }
   if (!forms.empty()) {
     // Invoke the password manager callback to autofill password forms
     // on the loaded page.
@@ -1048,7 +1136,7 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
                                            completionHandler:
                                                (void (^)(BOOL formsFound))
                                                    completionHandler {
-  if (!frame) {
+  if (!_webState || !frame) {
     if (completionHandler) {
       completionHandler(NO);
     }
@@ -1077,15 +1165,17 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
                    fieldIdentifier:(FieldRendererId)fieldIdentifier
                          fieldType:(FieldType)fieldType
                            inFrame:(web::WebFrame*)frame {
-  if (![_driverHelper PasswordGenerationHelper:frame]->IsGenerationEnabled(
-          /*log_debug_data*/ true)) {
+  PasswordGenerationFrameHelper* generationHelper =
+      [_driverHelper PasswordGenerationHelper:frame];
+  if (!generationHelper ||
+      !generationHelper->IsGenerationEnabled(/*log_debug_data=*/true)) {
     return NO;
   }
   if (fieldType != FieldType::kObfuscated) {
     return NO;
   }
   const PasswordFormGenerationData* generationData =
-      [self formForGenerationFromFormID:formIdentifier];
+      [self formForGenerationFromFormID:formIdentifier inFrame:frame];
   if (!generationData) {
     return NO;
   }
@@ -1100,12 +1190,22 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
   return NO;
 }
 
-- (const PasswordFormGenerationData*)formForGenerationFromFormID:
-    (FormRendererId)formIdentifier {
-  if (_formGenerationData.find(formIdentifier) != _formGenerationData.end()) {
-    return &_formGenerationData[formIdentifier];
+// Returns the stored password generation data for `formIdentifier` in `frame`,
+// or nullptr if `frame` is null, its frame ID is invalid, or no generation data
+// is registered for that form.
+- (const PasswordFormGenerationData*)
+    formForGenerationFromFormID:(FormRendererId)formIdentifier
+                        inFrame:(web::WebFrame*)frame {
+  if (!frame) {
+    return nullptr;
   }
-  return nullptr;
+  std::optional<LocalFrameToken> frameToken =
+      TryGetLocalFrameToken(frame->GetFrameId());
+  if (!frameToken) {
+    return nullptr;
+  }
+  return base::FindOrNull(_formGenerationData,
+                          FormGlobalId{*frameToken, formIdentifier});
 }
 
 - (void)formDataCompletionForForm:(const autofill::FormData&)form
@@ -1125,6 +1225,11 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
     // navigation or closing the tab, ignore the event.
     return;
   }
+  PasswordGenerationFrameHelper* generationHelper =
+      [_driverHelper PasswordGenerationHelper:frame];
+  if (!generationHelper) {
+    return;
+  }
 
   autofill::FormSignature formSignature =
       found ? CalculateFormSignature(form) : autofill::FormSignature(0);
@@ -1142,7 +1247,7 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
   }
 
   password_manager::PasswordString generatedPassword =
-      [_driverHelper PasswordGenerationHelper:frame]->GeneratePassword(
+      generationHelper->GeneratePassword(
           frame->GetSecurityOrigin().GetURL(),
           isManuallyTriggered ? PasswordGenerationType::kManual
                               : PasswordGenerationType::kAutomatic,
@@ -1214,6 +1319,9 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
 }
 
 - (void)cancelPasswordGeneration {
+  if (!_webState) {
+    return;
+  }
   _passwordManager->OnPasswordNoLongerGenerated();
 }
 
@@ -1221,12 +1329,20 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
                   fieldIdentifier:(FieldRendererId)fieldIdentifier
                           inFrame:(base::WeakPtr<web::WebFrame>)weakFrame
               isManuallyTriggered:(BOOL)isManuallyTriggered {
+  if (!_webState) {
+    return;
+  }
   web::WebFrame* frame = weakFrame.get();
-  if (!frame) {
+  if (!frame || !TryGetLocalFrameToken(frame->GetFrameId())) {
+    return;
+  }
+  IOSPasswordManagerDriver* driver =
+      [_driverHelper PasswordManagerDriver:frame];
+  if (!driver) {
     return;
   }
   const autofill::PasswordFormGenerationData* generationData =
-      [self formForGenerationFromFormID:formIdentifier];
+      [self formForGenerationFromFormID:formIdentifier inFrame:frame];
   if (!isManuallyTriggered && !generationData) {
     return;
   }
@@ -1239,8 +1355,14 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
         .form_renderer_id = formIdentifier,
         .new_password_renderer_id = fieldIdentifier,
     };
-    [self formEligibleForGenerationFound:newGenerationData];
+    [self formEligibleForGenerationFound:newGenerationData
+                              forFrameId:frame->GetFrameId()];
   }
+
+  _passwordManager->SetGenerationElementAndTypeForForm(
+      driver, formIdentifier, fieldIdentifier,
+      isManuallyTriggered ? PasswordGenerationType::kManual
+                          : PasswordGenerationType::kAutomatic);
 
   __weak SharedPasswordController* weakSelf = self;
   [self.formHelper
@@ -1254,13 +1376,6 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
                                   fieldIdentifier:fieldIdentifier
                                             frame:weakFrame];
             }];
-
-  IOSPasswordManagerDriver* driver =
-      [_driverHelper PasswordManagerDriver:frame];
-  _passwordManager->SetGenerationElementAndTypeForForm(
-      driver, formIdentifier, fieldIdentifier,
-      isManuallyTriggered ? PasswordGenerationType::kManual
-                          : PasswordGenerationType::kAutomatic);
 }
 
 - (void)injectGeneratedPasswordForFormId:(FormRendererId)formIdentifier
@@ -1268,9 +1383,12 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
                        generatedPassword:(NSString*)generatedPassword
                        completionHandler:(void (^)())completionHandler {
   const autofill::PasswordFormGenerationData* generationData =
-      [self formForGenerationFromFormID:formIdentifier];
+      [self formForGenerationFromFormID:formIdentifier inFrame:frame];
   CHECK_GT(generatedPassword.length, 0u);
   if (!generationData) {
+    if (completionHandler) {
+      completionHandler();
+    }
     return;
   }
   FieldRendererId newPasswordUniqueId =
@@ -1304,6 +1422,9 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
        withGeneratedPassword:(NSString*)generatedPassword
             passwordUniqueId:(FieldRendererId)newPasswordUniqueId
                      inFrame:(base::WeakPtr<web::WebFrame>)weakFrame {
+  if (!_webState || !weakFrame) {
+    return;
+  }
   __weak SharedPasswordController* weakSelf = self;
   auto passwordPresaved = ^(BOOL found, const autofill::FormData& form) {
     // If the form isn't found, it disappeared between the call to
@@ -1319,10 +1440,6 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
                                       inFrame:weakFrame];
   };
 
-  if (!weakFrame) {
-    return;
-  }
-
   [self.formHelper extractPasswordFormData:formIdentifier
                                    inFrame:weakFrame.get()
                          completionHandler:passwordPresaved];
@@ -1332,6 +1449,9 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
                           newPasswordID:(FieldRendererId)newPasswordID
                                 inFrame:
                                     (base::WeakPtr<web::WebFrame>)weakFrame {
+  if (!_webState) {
+    return;
+  }
   web::WebFrame* frame = weakFrame.get();
   if (!frame) {
     return;
@@ -1344,26 +1464,43 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
     // undesired state hence abort presaving the generated password.
     return;
   }
-  [self presaveGeneratedPassword:password formData:form inFrame:frame];
+  if (![self presaveGeneratedPassword:password formData:form inFrame:frame]) {
+    return;
+  }
   self.isPasswordGenerated = YES;
   self.passwordGeneratedIdentifier = {GetLocalFrameToken(frame), newPasswordID};
 }
 
-- (void)presaveGeneratedPassword:(NSString*)generatedPassword
+// Presaves `generatedPassword` for `frame`'s driver. Returns NO if no driver is
+// available. Must only be called while connected.
+- (BOOL)presaveGeneratedPassword:(NSString*)generatedPassword
                         formData:(const autofill::FormData&)formData
                          inFrame:(web::WebFrame*)frame {
-  if (!_passwordManager) {
-    return;
+  CHECK(_passwordManager);
+  IOSPasswordManagerDriver* driver =
+      [_driverHelper PasswordManagerDriver:frame];
+  if (!driver) {
+    return NO;
   }
 
   _passwordManager->OnPresaveGeneratedPassword(
-      [_driverHelper PasswordManagerDriver:frame], formData,
-      SysNSStringToUTF16(generatedPassword));
+      driver, formData, SysNSStringToUTF16(generatedPassword));
+  return YES;
 }
 
 - (web::WebFramesManager*)webFramesManager {
+  if (!_webState) {
+    return nullptr;
+  }
   return password_manager::PasswordManagerJavaScriptFeature::GetInstance()
       ->GetWebFramesManager(_webState);
+}
+
+// Returns the web frame matching `frameID`, or nullptr if disconnected or not
+// found.
+- (web::WebFrame*)frameWithID:(const std::string&)frameID {
+  web::WebFramesManager* framesManager = [self webFramesManager];
+  return framesManager ? framesManager->GetFrameWithId(frameID) : nullptr;
 }
 
 - (void)propagatePredictionsToPasswordManagerFrom:(AutofillManager&)manager
@@ -1372,16 +1509,22 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
                                           inFrame:(web::WebFrame&)frame
                                        fromSource:(AutofillManager::Observer::
                                                        FieldTypeSource)source {
+  if (!_webState) {
+    return;
+  }
   PasswordManagerDriver* driver =
       IOSPasswordManagerDriverFactory::FromWebStateAndWebFrame(_webState,
                                                                &frame);
+  if (!driver) {
+    return;
+  }
   std::vector<autofill::FieldGlobalId> field_ids =
       base::ToVector(form.fields(), &autofill::FormFieldData::global_id);
   switch (source) {
     case AutofillManager::Observer::FieldTypeSource::kAutofillServer:
     case AutofillManager::Observer::FieldTypeSource::kAutofillAiModel:
       _passwordManager->ProcessAutofillPredictions(
-          CHECK_DEREF(driver), form,
+          *driver, form,
           manager.GetServerPredictionsForForm(globalFormId, field_ids));
       break;
     case AutofillManager::Observer::FieldTypeSource::kHeuristicsOrAutocomplete:
@@ -1472,6 +1615,9 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
 - (void)webState:(web::WebState*)webState
     didRegisterFormActivity:(const autofill::FormActivityParams&)params
                     inFrame:(web::WebFrame*)frame {
+  if (!_webState) {
+    return;
+  }
   DCHECK_EQ(_webState, webState);
 
   std::optional<GURL> pageURL = webState->GetLastCommittedURLIfTrusted();
@@ -1511,6 +1657,9 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
 - (void)webState:(web::WebState*)webState
     didRegisterFormRemoval:(const autofill::FormRemovalParams&)params
                    inFrame:(web::WebFrame*)frame {
+  if (!_webState || !frame) {
+    return;
+  }
   CHECK_EQ(_webState, webState);
   CHECK(!params.removed_forms.empty() || !params.removed_unowned_fields.empty())
       << "Invalid params. Form removal events with missing input should have "
@@ -1518,6 +1667,9 @@ autofill::LocalFrameToken GetLocalFrameToken(web::WebFrame* frame) {
 
   auto* driver = static_cast<IOSPasswordManagerDriver*>(
       [_driverHelper PasswordManagerDriver:frame]);
+  if (!driver) {
+    return;
+  }
 
   _passwordManager->OnPasswordFormsRemoved(
       driver, driver->field_data_manager(),

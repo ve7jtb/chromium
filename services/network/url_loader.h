@@ -289,6 +289,14 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) URLLoader
     return devtools_request_id_;
   }
 
+  bool keepalive() const { return keepalive_; }
+
+  const std::optional<base::UnguessableToken>& keepalive_token() const {
+    return keepalive_token_;
+  }
+
+  base::WeakPtr<URLLoader> GetWeakPtr();
+
   void set_partial_decoder_decoding_buffer_size_for_testing(
       int partial_decoder_decoding_buffer_size) {
     partial_decoder_decoding_buffer_size_ =
@@ -403,6 +411,11 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) URLLoader
   void DispatchOnRawRequest(
       std::vector<network::mojom::HttpRawHeaderPairPtr> headers);
   void DispatchOnRawResponse();
+  // Sends the connection and security data of the current response to the
+  // browser-side DevTools response record sink. Does nothing when the DevTools
+  // response records are not enabled for this request. Call it immediately
+  // before the response goes to the client.
+  void MaybeSendDevToolsResponseRecord();
   void SendUploadProgress(const net::UploadProgress& progress);
   void OnUploadProgressACK();
   void OnSSLCertificateErrorResponse(const net::SSLInfo& ssl_info,
@@ -503,6 +516,9 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) URLLoader
   // URLLoaderFactory is guaranteed to outlive URLLoader, so it is safe to
   // store a raw pointer to mojom::URLLoaderFactoryParams.
   const raw_ref<const mojom::URLLoaderFactoryParams> factory_params_;
+  // The context outlives this loader for the same reason. The loader reads
+  // from it the state that can change during the load.
+  const raw_ref<URLLoaderContext> context_;
   // The following also belong to URLLoaderFactory and outlives this loader.
   const raw_ptr<mojom::CrossOriginEmbedderPolicyReporter> coep_reporter_;
   const raw_ptr<mojom::DocumentIsolationPolicyReporter> dip_reporter_;
@@ -511,6 +527,7 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) URLLoader
   const int32_t request_id_;
   const int keepalive_request_size_;
   const bool keepalive_;
+  const std::optional<base::UnguessableToken> keepalive_token_;
   // ClientSecurityState from ResourceRequest::trusted_params, if present.
   // Otherwise, null. Use GetClientSecurityState() to access, which falls back
   // to the value from the URLLoaderFactory.
@@ -738,6 +755,14 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) URLLoader
   // Whether Sec-Private-Verification-Token was removed from this request
   // because cookies were included.
   bool pvt_token_removed_due_to_cookies_ = false;
+
+  // True if an earlier redirect hop hit a cached credentialed response while
+  // credentials were disallowed, so subsequent hops and the final response stay
+  // marked credentialed.
+  //
+  // TODO(crbug.com/40186884): Remove once `kSplitCacheByIncludeCredentials`
+  // ships.
+  bool has_credentialed_cached_redirect_ = false;
 
   base::WeakPtrFactory<URLLoader> weak_ptr_factory_{this};
 };

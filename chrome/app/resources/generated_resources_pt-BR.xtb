@@ -98,6 +98,7 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="1094158807129647987">Perguntar sobre "<ph name="SELECTION" />"</translation>
 <translation id="1095879482467973146">Gerenciador de senhas do Google na Web</translation>
 <translation id="1097016918605049747">Não foi possível traduzir esta página</translation>
+<translation id="1099464891222954946">{COUNT,plural, =0{Compartilhar}=1{Compartilhar (1)}one{Compartilhar (#)}other{Compartilhar (#)}}</translation>
 <translation id="1099962274138857708">Imagem copiada de <ph name="DEVICE_NAME" /></translation>
 <translation id="1100040363679327583">Analisar tarefa. Peça ao Gemini</translation>
 <translation id="1100504063505580045">Ícone atual</translation>
@@ -249,6 +250,7 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="1239841552505950173">Iniciar aplicativo</translation>
 <translation id="1241066500170667906">Selecione o estado do experimento de <ph name="EXPERIMENT_NAME" /></translation>
 <translation id="1241968867980182121">Fechar visualização de cima</translation>
+<translation id="1242021766834951264">Compartilhar guias com o Gemini</translation>
 <translation id="1242044645101871359">Fazer login novamente</translation>
 <translation id="1242633766021457174"><ph name="THIRD_PARTY_TOOL_NAME" /> deseja redefinir suas configurações.</translation>
 <translation id="1243314992276662751">Fazer upload</translation>
@@ -371,6 +373,7 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="1396139853388185343">Erro na configuração da impressora</translation>
 <translation id="1398853756734560583">Maximizar</translation>
 <translation id="1402426911829176748">Conectando ao seu dispositivo</translation>
+<translation id="1404030265605479999">O Gemini só vê as guias selecionadas</translation>
 <translation id="1405779994569073824">Falha.</translation>
 <translation id="1407135791313364759">Abrir todas</translation>
 <translation id="1407970155431887387">Clique para abrir a caixa de diálogo "Editar" de <ph name="SEARCH_ENGINE_NAME" /></translation>
@@ -404,7 +407,9 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="144518587530125858">Não foi possível carregar "<ph name="IMAGE_PATH" />" para o tema.</translation>
 <translation id="1447895950459090752">Card de visualização ao passar cursor sobre a guia</translation>
 <translation id="1450484535522155181">Abrir perfil de visitante</translation>
+<translation id="1450831951450934841">Saiba mais sobre a navegação automática do Gemini Enterprise</translation>
 <translation id="1451375123200651445">Página da Web, arquivo único</translation>
+<translation id="1451820830020478570">Atalhos do Chrome</translation>
 <translation id="1452651021404174820">Escolha um dispositivo</translation>
 <translation id="1453561711872398978">Enviar <ph name="BEGIN_LINK" />
     registros de depuração<ph name="END_LINK" /> (recomendado)</translation>
@@ -551,6 +556,7 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="1601560923496285236">Aplicar</translation>
 <translation id="1603116295689434284">Informações do sistema do Chrome</translation>
 <translation id="1603914832182249871">(Modo anônimo)</translation>
+<translation id="1604656450599422676">O áudio não foi útil</translation>
 <translation id="1605744057217831567">Ver todos os dados e as permissões do site</translation>
 <translation id="1606379448341930963">Para continuar de onde parou, faça login com a mesma conta nos dois dispositivos</translation>
 <translation id="1606566847233779212">Remover os sites específicos que você adicionou?</translation>
@@ -732,6 +738,7 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="1798726622311813209">Cartões de débito e de crédito</translation>
 <translation id="1802687198411089702">A página não está respondendo. Você pode esperar até que ele volte a responder ou sair.</translation>
 <translation id="1803287124763873748">Fazer login no celular?</translation>
+<translation id="1803357771926359311">Seu histórico de conversas ou suas configurações podem ser afetados.</translation>
 <translation id="1803531841600994172">Traduzir para</translation>
 <translation id="1803703903842028149">Cartões de crédito e débito e IBANs</translation>
 <translation id="180441032496361123">Clique para ativar <ph name="SEARCH_ENGINE_NAME" /></translation>
@@ -1010,7 +1017,6 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="2111670510994270194">Nova guia à direita</translation>
 <translation id="2111778868023567359">Os grupos de guias não vão mais aparecer nesta página</translation>
 <translation id="2112554630428445878">Olá, <ph name="USERNAME" /></translation>
-<translation id="211293389175579495"><ph name="NUM_MEGABYTES" /> MB</translation>
 <translation id="2113314491145966441">Ver certificados importados do macOS</translation>
 <translation id="21133533946938348">Fixar guia</translation>
 <translation id="2113479184312716848">Abrir &amp;arquivo...</translation>
@@ -1146,6 +1152,7 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="2241634353105152135">Apenas uma vez</translation>
 <translation id="2242687258748107519">Informações do arquivo</translation>
 <translation id="2243452222143104807">Guia inativa</translation>
+<translation id="2243830411213202683">O conteúdo da página e os URLs que o Gemini Enterprise usa durante uma tarefa são compartilhados com o Google e podem ser analisados para fins de segurança.</translation>
 <translation id="2244790431750694258"><ph name="APP_NAME" />: <ph name="APP_TITLE" /></translation>
 <translation id="2246104792527215550">Mudar senhas automaticamente</translation>
 <translation id="2246549592927364792">Ver descrições de imagens do Google?</translation>
@@ -1196,7 +1203,6 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="229524410604268773">Desativar nas configurações</translation>
 <translation id="2295864384543949385"><ph name="NUM_RESULTS" /> resultados</translation>
 <translation id="2296218178174497398">Descoberta de dispositivos</translation>
-<translation id="2297822946037605517">Compartilhar esta página</translation>
 <translation id="229871422646860597">Liberar da barra de ferramentas</translation>
 <translation id="2299734369537008228">Controle deslizante: <ph name="MIN_LABEL" /> a <ph name="MAX_LABEL" /></translation>
 <translation id="2300332192655962933">O arquivo não estava disponível no site</translation>
@@ -1310,11 +1316,10 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="2435457462613246316">Mostrar senha</translation>
 <translation id="2435670725585845785">Fixar a pesquisa em todas as guias</translation>
 <translation id="2436385001956947090">Copiar link</translation>
-<translation id="2437561292559037753">Compartilhamento de dados pessoais</translation>
+<translation id="2437561292559037753">Compartilhamento de dados</translation>
 <translation id="2438853563451647815">Impressora não conectada</translation>
 <translation id="2439626940657133600">Carregando <ph name="WINDOW_TITLE" /></translation>
 <translation id="2440604414813129000">Exibir &amp;código fonte</translation>
-<translation id="244071666433939959">Apps abertos em uma janela</translation>
 <translation id="2442916515643169563">Sombra do texto</translation>
 <translation id="2443487764245141020">Talvez os sites também precisem reconhecer seu dispositivo com um identificador</translation>
 <translation id="2444282212665587861">atualização, atualizações, upgrade, versão, build, informações, verificar atualizações, atualizar</translation>
@@ -1604,6 +1609,7 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="2744221223678373668">Compartilhadas</translation>
 <translation id="2744919074068076548">Abrir visualização dividida</translation>
 <translation id="2745080116229976798">Subordinação qualificada da Microsoft</translation>
+<translation id="2747970947836470432">Compartilhar guias com <ph name="ORIGIN" /></translation>
 <translation id="2749881179542288782">Verificar a gramática com a ortografia</translation>
 <translation id="2750602041558385535">Download não verificado bloqueado</translation>
 <translation id="2751320815618312249">Mais <ph name="NUM" /></translation>
@@ -1667,7 +1673,7 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="2820957248982571256">Verificando...</translation>
 <translation id="282230978681804245">O perfil é gerenciado por sua organização, que pode ver algumas informações, incluindo:</translation>
 <translation id="2822551631199737692">Câmera em uso</translation>
-<translation id="2824892374426974106">Fazer perguntas sobre</translation>
+<translation id="2824892374426974106">Fazer perguntas sobre isso</translation>
 <translation id="2824942875887026017">O <ph name="IDS_SHORT_PRODUCT_NAME" /> está usando as configurações de proxy do seu administrador</translation>
 <translation id="2825200993288778739">Crie ou adicione da biblioteca de habilidades</translation>
 <translation id="282525059261716597">Linha de comando:</translation>
@@ -1713,6 +1719,7 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="2871029453856004998">Este app é potencialmente perigoso e foi bloqueado pelo Google.</translation>
 <translation id="2871733351037274014">Páginas pré-carregadas</translation>
 <translation id="2871813825302180988">Esta conta já está sendo usada neste dispositivo.</translation>
+<translation id="2872736500963950098">Sua organização atualizou as políticas do Gemini Enterprise no Chrome</translation>
 <translation id="2874939134665556319">Faixa anterior</translation>
 <translation id="2875698561019555027">Páginas de erro do Chrome</translation>
 <translation id="2876369937070532032">Quando há risco de segurança, envia para o Google os URLs de algumas páginas que você visita</translation>
@@ -1832,7 +1839,7 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="2998097899774209901">Ativada • A extensão viola a política da Chrome Web Store</translation>
 <translation id="3000378525979847272">Permitidos: <ph name="PERMISSION_1" />, <ph name="PERMISSION_2" /></translation>
 <translation id="3002864108328203174">Página inferior do Gemini na metade do tamanho.</translation>
-<translation id="300311730636583518">Fazer perguntas sobre</translation>
+<translation id="300311730636583518">Fazer perguntas sobre isso</translation>
 <translation id="3003152206838282768">Trabalhando na sua tarefa do app do Gemini no Chrome. Verifique se há mais atualizações no Chrome</translation>
 <translation id="3003253259757197230">Os URLs que você acessa são enviados ao Google para prever quais sites você pode visitar em seguida e para mostrar mais informações sobre a página atual</translation>
 <translation id="3003623123441819449">Cache do CSS</translation>
@@ -2026,6 +2033,7 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="3195773549050092642">O Gemini vai interromper a tarefa</translation>
 <translation id="3199637719075529971">Esta guia está conectada a uma porta serial</translation>
 <translation id="3201237270673604992">De Z a A</translation>
+<translation id="3201749168732432347">Ofertas e cartões fidelidade</translation>
 <translation id="3202499879214571401">Pausar a transmissão da tela para <ph name="DEVICE_NAME" /></translation>
 <translation id="3202578601642193415">Mais recente</translation>
 <translation id="3207344462385471911">Com base nas suas atividades recentes, são exibidas pesquisas sugeridas e descontos em compras que podem ser do seu interesse.
@@ -2039,6 +2047,7 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="3209703592917353472">Os sites que você visita podem salvar informações sobre o que você está fazendo para funcionar conforme o esperado. Por exemplo, para manter sua conta conectada a eles ou salvar itens no seu carrinho de compras. Geralmente, os sites salvam essas informações temporariamente no dispositivo.</translation>
 <translation id="3210736980143419785">Não foi possível concluir o download</translation>
 <translation id="321084946921799184">Amarelo e branco</translation>
+<translation id="3212691651066766046">Passe o cursor ou selecione uma guia para visualizar</translation>
 <translation id="321367297115597343">Adicionar um favorito a esta pasta</translation>
 <translation id="3213681682237645841">Baixando as vozes em <ph name="LANGUAGE" />…</translation>
 <translation id="3217843140356091325">Criar atalho?</translation>
@@ -2137,6 +2146,7 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
         <ph name="BREAK" />
         <ph name="BREAK" />
         É possível gerenciar as configurações no menu do card ou conferir mais opções em "Personalizar o Chrome".</translation>
+<translation id="3307355280394823921">Abrir histórico</translation>
 <translation id="3308604065765626613">{GROUP_COUNT,plural, =1{As guias vão continuar abertas neste dispositivo, mas o grupo será permanentemente excluído.}one{As guias vão continuar abertas neste dispositivo, mas o grupo será permanentemente excluído.}other{As guias vão continuar abertas neste dispositivo, mas os grupos serão permanentemente excluídos.}}</translation>
 <translation id="3309124184713871355">Estruturas</translation>
 <translation id="3309330461362844500">ID do perfil de certificado</translation>
@@ -2185,7 +2195,6 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="3359465538772230055">Nenhuma tarefa</translation>
 <translation id="3360297538363969800">Ocorreu uma falha na impressão. Verifique sua impressora e tente novamente.</translation>
 <translation id="3360306038446926262">Windows</translation>
-<translation id="3361954577771524115">Do app</translation>
 <translation id="3362915550009543917">Uma pintura a óleo serena mostrando um campo amarelo, evocando uma sensação de tranquilidade e reflexão intelectual.</translation>
 <translation id="3363202073972776113">O novo perfil vai ser gerenciado pela sua organização. <ph name="BEGIN_LINK" />Saiba mais<ph name="END_LINK" /></translation>
 <translation id="3365598184818502391">Use Ctrl ou Alt</translation>
@@ -2334,7 +2343,6 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="3519014757432845220">Ajude a melhorar a proteção contra spam compartilhando o conteúdo da notificação e o URL do site com o Google. O conteúdo poderá ser analisado por humanos.</translation>
 <translation id="3519382402703204668">Escolha uma guia</translation>
 <translation id="3519564332031442870">Serviço de back-end para impressão</translation>
-<translation id="3519938335881974273">Salvar página como…</translation>
 <translation id="3521388823983121502">Não é possível continuar com o <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /></translation>
 <translation id="3521405806571557477">Excluir os dados salvos do site <ph name="SITE_NAME" /></translation>
 <translation id="3523447078673133727">Não permitir que sites acompanhem suas mãos</translation>
@@ -2436,6 +2444,7 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="3619115746895587757">Cappuccino</translation>
 <translation id="3619294456800709762">Os sites podem entrar no modo picture-in-picture automaticamente</translation>
 <translation id="3620136223548713675">Geolocalização</translation>
+<translation id="3620199734340040152">Configurações relacionadas</translation>
 <translation id="3621841019087952625">Definir depois</translation>
 <translation id="3623318122257816196">Os sites que você visita podem incorporar conteúdo de outros sites, como imagens, anúncios e texto. Esses outros sites podem pedir permissão para usar informações que salvaram sobre você durante a navegação.</translation>
 <translation id="362333465072914957">Esperando um certificado CA</translation>
@@ -2737,6 +2746,7 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="3899457911440165602">Erro ao excluir o certificado</translation>
 <translation id="3900966090527141178">Exportar senhas</translation>
 <translation id="3904572359926093799">Alça de redimensionamento da visualização dividida (arrastável)</translation>
+<translation id="3908715699339898190">Reprodução com IA</translation>
 <translation id="3909456989251621103">Ao excluir um certificado de servidor, o Chrome não vai mais usá-lo para identificar servidores.</translation>
 <translation id="3909701002594999354">Mostrar todos os &amp;controles</translation>
 <translation id="3909791450649380159">&amp;Recortar</translation>
@@ -2917,6 +2927,7 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="4120817667028078560">Caminho muito longo</translation>
 <translation id="4124823734405044952">Sua chave de segurança foi redefinida</translation>
 <translation id="4124935795427217608">Unicórnio</translation>
+<translation id="4125194502694636697">O site só vê as guias selecionadas</translation>
 <translation id="412730574613779332">Mascarado</translation>
 <translation id="4130199216115862831">Registro do dispositivo</translation>
 <translation id="4130948219446157616">Fechar visualização de baixo</translation>
@@ -3082,7 +3093,6 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="4306810703452026910">O Chrome não vai mais marcar as notificações desse site como spam</translation>
 <translation id="4309035504231554969">Falha na instalação por um motivo desconhecido.</translation>
 <translation id="4309183709806093061">Compartilhar também o áudio do sistema. Este dispositivo vai ser silenciado para evitar feedback.</translation>
-<translation id="4309420042698375243"><ph name="NUM_KILOBYTES" /> K (<ph name="NUM_KILOBYTES_LIVE" /> K ativos)</translation>
 <translation id="4310496734563057511">Se você compartilha este dispositivo com outras pessoas, pode ativar o Windows Hello para a verificação da sua identidade sempre que usar uma senha salva</translation>
 <translation id="431076611119798497">&amp;Detalhes</translation>
 <translation id="431127643228811252">Com a visualização dividida você realiza múltiplas tarefas com facilidade</translation>
@@ -3155,7 +3165,6 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="4381997246130185847">Continue de onde parou ou crie novos grupos de guias em qualquer lugar</translation>
 <translation id="4384652540891215547">Ativar a extensão</translation>
 <translation id="438503109373656455">Silver</translation>
-<translation id="4385146930797718821">A captura de tela foi copiada para a área de transferência</translation>
 <translation id="4385985255515673508">{NUM_EXTENSIONS,plural, =1{Esta extensão foi desativada porque não é mais compatível}one{Esta extensão foi desativada porque não é mais compatível}other{Estas extensões foram desativadas porque não são mais compatíveis}}</translation>
 <translation id="4386435410933281983">Não foi possível salvar. Tentar novamente.</translation>
 <translation id="4387890294700445764">Senhas comprometidas</translation>
@@ -3336,6 +3345,7 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="4593021220803146968">&amp;Ir até <ph name="URL" /></translation>
 <translation id="4593962599442730215">Mudar suas preferências</translation>
 <translation id="4595560905247879544">Apps e extensões só podem ser modificadas pelo gerente (<ph name="CUSTODIAN_NAME" />).</translation>
+<translation id="4595827772758283031">Seu histórico de conversas ou suas configurações podem ser afetados</translation>
 <translation id="4598345735110653698">Gerenciar chaves de acesso</translation>
 <translation id="4600978165652322776">Ocorreu um erro de rede. Verifique a conexão com a internet e as configurações de rede.</translation>
 <translation id="4601095002996233687">Faz verificações detalhadas de downloads suspeitos.</translation>
@@ -3354,6 +3364,7 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="4610022258080608778">Editar atalho de seleção</translation>
 <translation id="4610493438923139095">Não confiável</translation>
 <translation id="4610637590575890427">Você quis ir a <ph name="SITE" />?</translation>
+<translation id="4611391350618233018">O Gemini Enterprise usa a navegação automática para acessar suas guias e realizar as tarefas que você pedir. <ph name="LINK_BEGIN" />Saiba mais<ph name="LINK_END" /></translation>
 <translation id="4616024182698834938">Arraste e solte arquivos aqui</translation>
 <translation id="461613135510474570">Sentença</translation>
 <translation id="4617001782309103936">Muito curto</translation>
@@ -3454,6 +3465,7 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="4715631922189108923">Editar nome de usuário</translation>
 <translation id="47158868804223727">Clique no nome do grupo para abrir ou fechar</translation>
 <translation id="471759229191973607">Mudar tema</translation>
+<translation id="4721436080211542611">Sua organização atualizou as políticas do Gemini Enterprise no Chrome. É necessário reiniciar o navegador para continuar.</translation>
 <translation id="4722332387043141878">Os sites geralmente usam os sensores de movimento e luz do dispositivo para recursos como realidade virtual ou monitoramento de atividade física</translation>
 <translation id="4722676601353983425">{GROUP_COUNT,plural, =1{Excluir grupo}one{Excluir grupo}other{Excluir grupos}}</translation>
 <translation id="4722735765955348426">Senha para <ph name="USERNAME" /></translation>
@@ -3719,6 +3731,7 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="4994754230098574403">Configurando</translation>
 <translation id="4995676741161760215">Extensão ativada</translation>
 <translation id="4997086284911172121">Sem conexão com a Internet.</translation>
+<translation id="4999850761179946438">Pergunte ao Gemini sobre esta imagem</translation>
 <translation id="5001526427543320409">Cookies de terceiros</translation>
 <translation id="5003993274120026347">Próxima frase</translation>
 <translation id="5005498671520578047">Copiar senha</translation>
@@ -3735,6 +3748,7 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="5020008942039547742">Escolher outra janela</translation>
 <translation id="5020146655450187658">Você está off-line. Verifique sua conexão de internet para gerenciar os sites em que o Gemini pode fazer login por você.</translation>
 <translation id="5021500396464456616">Entre em contato com a pessoa que enviou o link</translation>
+<translation id="5022002733221273941">Conteúdo da página</translation>
 <translation id="5024511550058813796">Seu histórico será mostrado em todos os dispositivos sincronizados para que você possa continuar o que estava fazendo</translation>
 <translation id="5024992827689317672">Dados excluídos</translation>
 <translation id="5026572062076949786">controles, personalização, idioma, privacidade, padrões, avançado</translation>
@@ -4183,7 +4197,6 @@ Verifique suas senhas a qualquer momento no <ph name="GOOGLE_PASSWORD_MANAGER" /
 <translation id="5533001281916885985"><ph name="SITE_NAME" /> quer</translation>
 <translation id="5533343601674003130">Serviço de PDF</translation>
 <translation id="5535769176698670170">Trocar com a visualização de cima</translation>
-<translation id="5536642445914063887">Trocar de perfil</translation>
 <translation id="5537725057119320332">Transmitir</translation>
 <translation id="553876896781261711">limpar cache, apagar histórico, excluir cookies, limpar dados de navegação, liberar espaço, privacidade</translation>
 <translation id="5541091577812545428">A senha não foi alterada</translation>
@@ -4422,7 +4435,6 @@ Não exponha nenhuma informação confidencial.</translation>
 <translation id="5820751560028604030">Download local bloqueado</translation>
 <translation id="5821565227679781414">Criar atalho</translation>
 <translation id="5826993284769733527">Semitransparente</translation>
-<translation id="5827056944126565928">Códigos promocionais e cartões fidelidade</translation>
 <translation id="5827266244928330802">Safari</translation>
 <translation id="5827835011646404677">As habilidades são salvas na sua Conta do Google</translation>
 <translation id="5828181959764767444">Pôr do sol</translation>
@@ -4575,6 +4587,7 @@ Não exponha nenhuma informação confidencial.</translation>
 <translation id="5990386583461751448">Traduzida</translation>
 <translation id="5991039386730545918">O tema de cores da página selecionado só é usado quando o alto contraste do sistema está ativado</translation>
 <translation id="5992652489368666106">Sem borda</translation>
+<translation id="599463189994396731">Os arquivos que você abrir ou que forem compartilhados com você vão aparecer aqui</translation>
 <translation id="5996490984199062729">Seu perfil não foi configurado</translation>
 <translation id="5997337190805127100">Saiba mais sobre o acesso aos sites</translation>
 <translation id="5997562608469198702">Mostrar detalhes de <ph name="MODEL_CATEGORY" /></translation>
@@ -4608,6 +4621,7 @@ Não exponha nenhuma informação confidencial.</translation>
 <translation id="6027945736510816438">Você quis dizer <ph name="WEBSITE" />?</translation>
 <translation id="6028117231645531007">Adicionar impressão digital</translation>
 <translation id="6032715498678347852">Para conceder a uma extensão acesso a este site, clique nela.</translation>
+<translation id="6034356080386006056">Outras janelas</translation>
 <translation id="6037727536002947990">Parque Nacional de Zion</translation>
 <translation id="6038929619733116134">Bloquear se o site mostrar anúncios invasivos ou enganosos</translation>
 <translation id="6040143037577758943">Fechar</translation>
@@ -4626,7 +4640,6 @@ Não exponha nenhuma informação confidencial.</translation>
 <translation id="6057312498756061228">Esse arquivo é grande demais para uma verificação de segurança. É possível abrir arquivos de até 50 MB.</translation>
 <translation id="6057381398996433816">Este site foi impedido de usar sensores de luz e movimento.</translation>
 <translation id="6059652578941944813">Hierarquia de certificados</translation>
-<translation id="6063284707309177505">Criar QR code</translation>
 <translation id="606449270532897041">Gerenciar dados do site</translation>
 <translation id="6065289257230303064">Atributos do diretório do requerente do certificado</translation>
 <translation id="6069799426896362048">Separar visualizações</translation>
@@ -4676,6 +4689,7 @@ Não exponha nenhuma informação confidencial.</translation>
 <translation id="611080676871930948">Enviar feedback sobre o modo de leitura</translation>
 <translation id="611445235536308485">Tarefa sem título</translation>
 <translation id="6119008366402292080">Nenhuma impressora disponível</translation>
+<translation id="6120683816534325867">Rolar guias para trás</translation>
 <translation id="6121773125605585883">Ver senha com o nome de usuário <ph name="USERNAME" /> do site <ph name="WEBSITE" /></translation>
 <translation id="6122093587541546701">E-mail (opcional):</translation>
 <translation id="6122095009389448667">Continuar impedindo que esse site veja a área de transferência</translation>
@@ -4856,6 +4870,7 @@ Não exponha nenhuma informação confidencial.</translation>
 <translation id="6303023592034094909">Uma nova versão deste app está disponível</translation>
 <translation id="630308129961693966">Escolha a posição da barra de endereço</translation>
 <translation id="6304017513498618504">Você também pode pedir para resumir</translation>
+<translation id="6305257382500066042">Faça um teste agora</translation>
 <translation id="6307884029666635765">Criar &amp;QR code</translation>
 <translation id="6307990684951724544">Sistema ocupado</translation>
 <translation id="6308778163698400658">Adicionar à barra de ferramentas</translation>
@@ -5061,6 +5076,7 @@ Não exponha nenhuma informação confidencial.</translation>
 <translation id="6543442716664192638">Criar perfil?</translation>
 <translation id="654871471440386944">Ativar Caret Browsing?</translation>
 <translation id="6549689063733911810">Recentes</translation>
+<translation id="6550289909915742225">Ofertas e recompensas</translation>
 <translation id="6550675742724504774">Opções</translation>
 <translation id="6550790536557204077">Seu <ph name="BEGIN_LINK" />perfil é gerenciado<ph name="END_LINK" /> por <ph name="MANAGER" /></translation>
 <translation id="6550891580932862748">Não protege você contra sites, downloads e extensões perigosos. Suas configurações da Navegação Segura em outros produtos do Google não serão afetadas.</translation>
@@ -5285,6 +5301,7 @@ Há # outras senhas comprometidas. O Gerenciador de senhas do Google recomenda q
 <translation id="6774766462964447244">Para fazer sugestões de troca de senha no momento certo, o conteúdo e os URLs das páginas que você visita podem passar por tratamento em um espaço privado na nuvem. <ph name="LINK" /></translation>
 <translation id="6776589734354015877">Acesse mais recursos</translation>
 <translation id="6777817260680419853">Redirecionamento bloqueado</translation>
+<translation id="677790449852070664">Agradecemos o feedback! Ele nos ajuda muito.</translation>
 <translation id="6779092717724412415">Para criar um destaque como esse, selecione qualquer trecho do texto e clique nele com o botão direito do mouse.</translation>
 <translation id="6779348349813025131">O Gerenciador de senhas do Google precisa de permissão para abrir o Acesso às Chaves do MacOS</translation>
 <translation id="677965093459947883">Muito pequeno</translation>
@@ -5397,6 +5414,7 @@ Há # outras senhas comprometidas. O Gerenciador de senhas do Google recomenda q
 <translation id="6874986444867497677">Não foi possível concluir a instalação. Tente de novo ou feche esta janela.</translation>
 <translation id="6876155724392614295">Bicicleta</translation>
 <translation id="6876469544038980967">Não é útil</translation>
+<translation id="6877400790008150835">O áudio foi útil</translation>
 <translation id="6878422606530379992">Sensores permitidos</translation>
 <translation id="6878862640969460273">Paisagem</translation>
 <translation id="6880587130513028875">As imagens foram bloqueadas nesta página.</translation>
@@ -5630,6 +5648,7 @@ Há # outras senhas comprometidas. O Gerenciador de senhas do Google recomenda q
 <translation id="7130680050151101667">Não mostrar este card</translation>
 <translation id="7131040479572660648">Leia seus dados em <ph name="WEBSITE_1" />, <ph name="WEBSITE_2" /> e <ph name="WEBSITE_3" /></translation>
 <translation id="713122686776214250">Adicionar pá&amp;gina...</translation>
+<translation id="7133176876277573225">O Gemini Enterprise pode ajudar você a navegar em sites, preencher formulários ou fazer outras tarefas que você pedir.</translation>
 <translation id="7134227297966612037">Perguntar Sobre Esta Página</translation>
 <translation id="7134951043985383439">O download do arquivo perigoso foi concluído</translation>
 <translation id="7135729336746831607">Ativar o Bluetooth?</translation>
@@ -5674,6 +5693,7 @@ Há # outras senhas comprometidas. O Gerenciador de senhas do Google recomenda q
 <translation id="718427252411067142">Mude sua senha no app para impedir que ela seja usada por outras pessoas</translation>
 <translation id="718512729823942418">Nenhum microfone disponível</translation>
 <translation id="7186303001964993981"><ph name="ORIGIN" /> não pode abrir esta pasta porque ela contém arquivos do sistema</translation>
+<translation id="7186467208993616698">Rolar guias para a frente</translation>
 <translation id="7186568385131859684">Controle como o histórico de navegação é usado com seus outros dados nos Serviços do Google</translation>
 <translation id="7186903260115204164">Adicione desenhos à mão livre, assinaturas e destaques com a nova ferramenta "Desenhar"</translation>
 <translation id="7186935534137027449">Comando do app</translation>
@@ -5685,6 +5705,7 @@ Há # outras senhas comprometidas. O Gerenciador de senhas do Google recomenda q
 <translation id="7191063546666816478">Alguns links com suporte ainda serão abertos no app <ph name="APP_NAME" />, <ph name="APP_NAME_2" />, <ph name="APP_NAME_3" /> e em <ph name="NUMBER_OF_OTHER_APPS" /> outros apps.</translation>
 <translation id="7191631508323321927">Corredor</translation>
 <translation id="7191632649590906354">Os membros da sua família agora podem usar seu nome de usuário e senha ao usar o Gerenciador de senhas do Google. É necessário acessar <ph name="WEBSITE" /> para fazer login.</translation>
+<translation id="7193316103691252734">Nenhuma guia correspondente</translation>
 <translation id="7193374945610105795">Nenhuma senha salva para <ph name="ORIGIN" /></translation>
 <translation id="7193887851827841439">Salve uma imagem do frame do vídeo usando os controles de mídia</translation>
 <translation id="7194343495483122559">Mostrar guias</translation>
@@ -5802,6 +5823,7 @@ Há # outras senhas comprometidas. O Gerenciador de senhas do Google recomenda q
 <translation id="7312040805247765153">Não foi possível instalar o app</translation>
 <translation id="731239254927333251">Alt+L</translation>
 <translation id="7314722166530073269">{NUM_EVENTS,plural, =1{Não foi possível datar 1 evento, que não está sendo mostrado}one{Não foi possível datar # evento, que não está sendo mostrado}other{Não foi possível datar # eventos, que não estão sendo mostrados}}</translation>
+<translation id="7314814439604294185">O Gemini Enterprise mostra as etapas e pede sua confirmação antes de realizar ações sensíveis. Você pode parar ou assumir o controle a qualquer momento.</translation>
 <translation id="7314989823816739632">Romântico</translation>
 <translation id="7317342082064136423">Verificar sua conta</translation>
 <translation id="731827437403763009">Inovações com IA</translation>
@@ -5851,7 +5873,6 @@ Há # outras senhas comprometidas. O Gerenciador de senhas do Google recomenda q
 <translation id="7362387053578559123">Os sites podem pedir para se conectar a dispositivos Bluetooth</translation>
 <translation id="7363349185727752629">Um guia das suas escolhas de privacidade</translation>
 <translation id="7364591875953874521">Acesso solicitado</translation>
-<translation id="7364745943115323529">Transmitir...</translation>
 <translation id="7364796246159120393">Escolher arquivo</translation>
 <translation id="7365995455115045224"><ph name="WINDOW_TITLE" /> (fixada)</translation>
 <translation id="7366415735885268578">Adicionar um site</translation>
@@ -5922,6 +5943,7 @@ Há # outras senhas comprometidas. O Gerenciador de senhas do Google recomenda q
 <translation id="7425037327577270384">Me ajude a escrever</translation>
 <translation id="7427348830195639090">Página de plano de fundo: <ph name="BACKGROUND_PAGE_URL" /></translation>
 <translation id="7427729970025360383">Este perfil é gerenciado</translation>
+<translation id="7428628421298269695">Usar entrada de texto por voz</translation>
 <translation id="7429568074268678162">O arquivo <ph name="FILENAME" /> pode ser perigoso. Adicione uma senha se quiser que o Chrome o verifique ou baixe de forma direta.</translation>
 <translation id="7431719494109538750">Nenhum dispositivo HID encontrado</translation>
 <translation id="7431991332293347422">Controle como o histórico de navegação é usado para personalizar a Pesquisa e mais</translation>
@@ -6064,11 +6086,13 @@ Há # outras senhas comprometidas. O Gerenciador de senhas do Google recomenda q
 <translation id="7605594153474022051">A sincronização não está funcionando</translation>
 <translation id="7606802863538485839">Tocar efeitos</translation>
 <translation id="7607002721634913082">Pausado</translation>
+<translation id="7611951270190687683">Use o Gemini Enterprise com atenção. Ele pode cometer erros e produzir resultados inesperados.</translation>
 <translation id="7612050744024016345">Todas as extensões</translation>
 <translation id="7612497353238585898">Site ativo</translation>
 <translation id="7612989789287281429">Fazendo login…</translation>
 <translation id="76131528886466333">Instale a extensão da Pesquisa Google para Microsoft Edge</translation>
 <translation id="7613308212159091597">Foco em <ph name="GROUP_LABEL" /></translation>
+<translation id="7615983329033515783">Não há guias abertas disponíveis</translation>
 <translation id="7616964248951412133">Os sites usam esse recurso para capturar e usar a entrada do mouse, como em jogos ou apps de área de trabalho remota</translation>
 <translation id="7617648809369507487">Usar mensagens mais silenciosas</translation>
 <translation id="7620049858153799769">As conversas sobre guias compartilhadas podem ser vistas por revisores humanos para aprimorar o Gemini.</translation>
@@ -6479,6 +6503,7 @@ Mantenha a sua chave de arquivo em um local seguro. Você precisará dela para c
 <translation id="8053390638574070785">Recarregar esta página</translation>
 <translation id="8054517699425078995">Este tipo de arquivo pode danificar seu dispositivo. Quer manter <ph name="FILE_NAME" /> mesmo assim?</translation>
 <translation id="8054883179223321715">Disponível em sites de vídeo específicos</translation>
+<translation id="8056380829138945153">Mostrar o Google Lens e o Modo IA</translation>
 <translation id="8058655154417507695">Ano de expiração</translation>
 <translation id="8058859727260002063">Mudou para <ph name="USER_EMAIL" /></translation>
 <translation id="8058986560951482265">Oscilante</translation>
@@ -6545,7 +6570,6 @@ Mantenha a sua chave de arquivo em um local seguro. Você precisará dela para c
 <translation id="8133297578569873332">Aceitável (FM)</translation>
 <translation id="8133676275609324831">&amp;Mostrar na pasta</translation>
 <translation id="8134188842648614148"><ph name="PROFILE_NAME" /> • <ph name="TIER_NAME" /></translation>
-<translation id="8135557862853121765"><ph name="NUM_KILOBYTES" />K</translation>
 <translation id="8136269678443988272">Os PINs que você digitou não coincidem</translation>
 <translation id="8137559199583651773">Gerenciar extensões</translation>
 <translation id="8137711267692884979">{NUM_EXTENSIONS,plural, =1{Avalie 1 extensão que pode não ser segura}one{Avalie {NUM_EXTENSIONS} extensão que pode não ser segura}other{Avalie {NUM_EXTENSIONS} extensões que podem não ser seguras}}</translation>
@@ -6594,6 +6618,7 @@ Mantenha a sua chave de arquivo em um local seguro. Você precisará dela para c
 <translation id="8189257540098107776">Não foi possível acessar o Gerenciador de senhas do Google</translation>
 <translation id="8191230140820435481">Gerenciar seus aplicativos, extensões e temas</translation>
 <translation id="8192944472786724289">O app <ph name="APP_NAME" /> quer compartilhar o conteúdo da sua tela.</translation>
+<translation id="8192987867137903606">Parar entrada de texto por voz</translation>
 <translation id="8193195501228940758">Remover <ph name="WEBSITE" /></translation>
 <translation id="8197673340773315084">Adicione um nome ou marcador, como "Trabalho"</translation>
 <translation id="8198181050118789419">Tema: <ph name="THEME_NAME" /></translation>
@@ -6627,6 +6652,7 @@ Mantenha a sua chave de arquivo em um local seguro. Você precisará dela para c
 <translation id="8226222018808695353">Proibido</translation>
 <translation id="8227119283605456246">Anexar arquivo</translation>
 <translation id="8227793900613581774">Insira e toque na chave de segurança para fazer a configuração do app <ph name="APP_NAME" /></translation>
+<translation id="8228175756124063692">Ocultar esta sugestão</translation>
 <translation id="8228783756378591900">Conferindo se esse documento obedece às políticas de segurança da sua organização…</translation>
 <translation id="8230134520748321204">Salvar senha para <ph name="ORIGIN" />?</translation>
 <translation id="8230326817897075865">Excluir <ph name="CREDENTIAL_TYPE" /></translation>
@@ -6684,6 +6710,7 @@ Mantenha a sua chave de arquivo em um local seguro. Você precisará dela para c
 <translation id="8284326494547611709">Legendas</translation>
 <translation id="8285625579699113397">Sua conta</translation>
 <translation id="8286036467436129157">Fazer login</translation>
+<translation id="8287009018010202411">Produtividade</translation>
 <translation id="8287902281644548111">Pesquisar por chamada de API/URL</translation>
 <translation id="8288032458496410887">Desinstalar <ph name="APP" />...</translation>
 <translation id="8291415872436043161">Baixe o Chrome</translation>
@@ -7421,6 +7448,7 @@ Isso pode incluir informações sobre softwares instalados, arquivos, seu navega
 <translation id="9084064520949870008">Abrir como janela</translation>
 <translation id="9084383457260170045">Os apps isolados da Web podem pedir para controlar leitores de cartão inteligente</translation>
 <translation id="9085256200913095638">Duplicar a guia selecionada</translation>
+<translation id="9087278630667466898">Nenhum arquivo ainda</translation>
 <translation id="9088234649737575428">O <ph name="PLUGIN_NAME" /> está bloqueado pela política da empresa</translation>
 <translation id="90885733430013283">SSID do Wi-Fi</translation>
 <translation id="9088578317174654338">Página inferior do Gemini fechada.</translation>

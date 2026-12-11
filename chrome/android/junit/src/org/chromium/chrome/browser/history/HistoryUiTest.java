@@ -83,7 +83,6 @@ import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.base.test.util.UserActionTester;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
-import org.chromium.chrome.browser.IntentHandler;
 import org.chromium.chrome.browser.app.download.home.DownloadActivity;
 import org.chromium.chrome.browser.back_press.BackPressHelper;
 import org.chromium.chrome.browser.back_press.BackPressManager;
@@ -97,6 +96,7 @@ import org.chromium.chrome.browser.history.FilterSheetCoordinator.FilterItem;
 import org.chromium.chrome.browser.history.HistoryContentManager.ActorFilter;
 import org.chromium.chrome.browser.history.HistoryProvider.TimePeriodOption;
 import org.chromium.chrome.browser.incognito.IncognitoUtils;
+import org.chromium.chrome.browser.intents.BrowserIntentUtils;
 import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileManager;
@@ -121,8 +121,6 @@ import org.chromium.components.critical_actions.OpenConversationResult;
 import org.chromium.components.embedder_support.util.UrlConstants;
 import org.chromium.components.favicon.LargeIconBridge;
 import org.chromium.components.favicon.LargeIconBridgeJni;
-import org.chromium.components.prefs.PrefChangeRegistrar;
-import org.chromium.components.prefs.PrefChangeRegistrarJni;
 import org.chromium.components.prefs.PrefService;
 import org.chromium.components.search_engines.TemplateUrlService;
 import org.chromium.components.signin.SigninFeatures;
@@ -216,7 +214,6 @@ public class HistoryUiTest {
     @Mock private SigninManager mSigninManager;
     @Mock private IdentityManager mIdentityManager;
     @Mock private SyncService mSyncService;
-    @Mock private PrefChangeRegistrar.Natives mPrefChangeRegistrarJni;
     @Mock private TemplateUrlService mTemplateUrlService;
     @Mock private PackageManager mPackageManager;
     @Mock private FilterSheetCoordinator<String> mAppFilterSheet;
@@ -253,6 +250,7 @@ public class HistoryUiTest {
         LargeIconBridgeJni.setInstanceForTesting(mMockLargeIconBridgeJni);
         doReturn(1L).when(mMockLargeIconBridgeJni).init();
         UserPrefsJni.setInstanceForTesting(mUserPrefsJni);
+        doReturn(mProfile).when(mProfile).getOriginalProfile();
         doReturn(mPrefService).when(mUserPrefsJni).get(mProfile);
         mPrefService.setBoolean(Pref.ALLOW_DELETING_BROWSER_HISTORY, true);
         mPrefService.setBoolean(HistoryManager.HISTORY_CLUSTERS_VISIBLE_PREF, true);
@@ -261,7 +259,6 @@ public class HistoryUiTest {
         doReturn(mSigninManager).when(mIdentityService).getSigninManager(mProfile);
         doReturn(mIdentityManager).when(mIdentityService).getIdentityManager(mProfile);
         SyncServiceFactory.setInstanceForTesting(mSyncService);
-        PrefChangeRegistrarJni.setInstanceForTesting(mPrefChangeRegistrarJni);
         IncognitoUtils.setEnabledForTesting(true);
         TemplateUrlServiceFactory.setInstanceForTesting(mTemplateUrlService);
         // The actor filter is only shown when Glic web actuation is available for the profile.
@@ -611,6 +608,7 @@ public class HistoryUiTest {
     @EnableFeatures(ChromeFeatureList.CRITICAL_ACTION_HISTORY)
     public void testCriticalActions_DeletionDisabled_EndPadding() {
         // Deleting history is disabled by policy, so rows have no remove button.
+        // Also hides the clear browsing data header, so rows start one position earlier.
         mPrefService.setBoolean(Pref.ALLOW_DELETING_BROWSER_HISTORY, false);
         mAdapter.setSelectionActive(false);
         HistoryItem itemWithActions = createItemWithCriticalActions();
@@ -628,7 +626,7 @@ public class HistoryUiTest {
                 mActivity.getResources().getDimensionPixelSize(R.dimen.default_list_row_padding);
 
         // The chevron is the row's end button, so no extra end padding is added.
-        HistoryItemView viewWithActions = (HistoryItemView) getItemView(4);
+        HistoryItemView viewWithActions = (HistoryItemView) getItemView(3);
         Assert.assertEquals(itemWithActions, viewWithActions.getItem());
         Assert.assertEquals(View.GONE, viewWithActions.getRemoveButtonForTests().getVisibility());
         Assert.assertEquals(
@@ -636,19 +634,19 @@ public class HistoryUiTest {
         Assert.assertEquals(0, getContentEndPadding(viewWithActions));
 
         // Without any end button, the end padding keeps the text off the edge.
-        HistoryItemView viewWithoutActions = (HistoryItemView) getItemView(5);
+        HistoryItemView viewWithoutActions = (HistoryItemView) getItemView(4);
         Assert.assertEquals(itemWithoutActions, viewWithoutActions.getItem());
         Assert.assertEquals(defaultEndPadding, getContentEndPadding(viewWithoutActions));
 
         // Selection mode hides the chevron, so the row has no end button and gets the padding.
-        toggleItemSelection(2);
+        toggleItemSelection(1);
         Assert.assertEquals(View.GONE, viewWithActions.getRemoveButtonForTests().getVisibility());
         Assert.assertEquals(
                 View.GONE, viewWithActions.getCriticalActionsExpandIcon().getVisibility());
         Assert.assertEquals(defaultEndPadding, getContentEndPadding(viewWithActions));
 
         // Leaving selection mode shows the chevron again, so the padding is removed.
-        toggleItemSelection(2);
+        toggleItemSelection(1);
         Assert.assertEquals(
                 View.VISIBLE, viewWithActions.getCriticalActionsExpandIcon().getVisibility());
         Assert.assertEquals(0, getContentEndPadding(viewWithActions));
@@ -912,7 +910,7 @@ public class HistoryUiTest {
 
         assertThat(intent, hasData(mItem1.getUrl()));
         Assert.assertEquals(
-                intent.getSerializableExtra(IntentHandler.EXTRA_ADDITIONAL_URLS),
+                intent.getSerializableExtra(BrowserIntentUtils.EXTRA_ADDITIONAL_URLS),
                 Arrays.asList(mItem2.getUrl().getSpec()));
     }
 
@@ -924,25 +922,25 @@ public class HistoryUiTest {
                 urlOpener.getOpenUrlIntent(
                         mItem1.getUrl(), /* isIncognito= */ null, /* createNewTab= */ false);
         assertEquals(mItem1.getUrl().getSpec(), intent.getDataString());
-        assertFalse(intent.hasExtra(IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_TAB));
+        assertFalse(intent.hasExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB));
         assertFalse(intent.hasExtra(Browser.EXTRA_CREATE_NEW_TAB));
         assertEquals(
-                IntentHandler.TabOpenType.CLOBBER_CURRENT_TAB,
-                intent.getIntExtra(IntentHandler.EXTRA_TAB_OPEN_TYPE, -1));
+                BrowserIntentUtils.TabOpenType.CLOBBER_CURRENT_TAB,
+                intent.getIntExtra(BrowserIntentUtils.EXTRA_TAB_OPEN_TYPE, -1));
         assertEquals(
                 PageTransition.AUTO_BOOKMARK,
-                intent.getIntExtra(IntentHandler.EXTRA_PAGE_TRANSITION_TYPE, -1));
+                intent.getIntExtra(BrowserIntentUtils.EXTRA_PAGE_TRANSITION_TYPE, -1));
 
         intent =
                 urlOpener.getOpenUrlIntent(
                         mItem2.getUrl(), /* isIncognito= */ true, /* createNewTab= */ true);
         assertEquals(mItem2.getUrl().getSpec(), intent.getDataString());
-        assertTrue(intent.getBooleanExtra(IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_TAB, false));
+        assertTrue(intent.getBooleanExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB, false));
         assertFalse(intent.hasExtra(Browser.EXTRA_CREATE_NEW_TAB));
-        assertFalse(intent.hasExtra(IntentHandler.EXTRA_TAB_OPEN_TYPE));
+        assertFalse(intent.hasExtra(BrowserIntentUtils.EXTRA_TAB_OPEN_TYPE));
         assertEquals(
                 PageTransition.AUTO_BOOKMARK,
-                intent.getIntExtra(IntentHandler.EXTRA_PAGE_TRANSITION_TYPE, -1));
+                intent.getIntExtra(BrowserIntentUtils.EXTRA_PAGE_TRANSITION_TYPE, -1));
     }
 
     @Test
@@ -1964,6 +1962,45 @@ public class HistoryUiTest {
                 PAGE_INCREMENT + " more Items should be loaded",
                 mAdapter.getItemCount(),
                 itemCount + PAGE_INCREMENT);
+    }
+
+    @Test
+    public void testScrollToLoadEnabled_ShortPageLoadsMoreWithoutScrolling() {
+        // A page of visits can merge into only a few entries. The next page should load after
+        // layout, without the user scrolling.
+        mHistoryProvider.setPaging(PAGE_INCREMENT);
+        long timestamp = mItem2.getTimestamp();
+        mHistoryProvider.addItem(StubbedHistoryProvider.createHistoryItem(2, --timestamp));
+        mHistoryProvider.addItem(StubbedHistoryProvider.createHistoryItem(3, --timestamp));
+        mAdapter.startLoadingItems();
+        int itemCount = mAdapter.getItemCount();
+
+        // Lay out the list without scrolling, and run the check posted after layout.
+        layoutRecyclerView();
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        Assert.assertEquals(
+                PAGE_INCREMENT + " more items should be loaded without scrolling",
+                itemCount + PAGE_INCREMENT,
+                mAdapter.getItemCount());
+    }
+
+    @Test
+    public void testScrollToLoadDisabled_ShortPageDoesNotLoadMoreAfterLayout() {
+        // When scroll to load is disabled, more items are only loaded from the footer button.
+        HistoryContentManager.setScrollToLoadDisabledForTesting(true);
+        mHistoryProvider.setPaging(PAGE_INCREMENT);
+        long timestamp = mItem2.getTimestamp();
+        mHistoryProvider.addItem(StubbedHistoryProvider.createHistoryItem(2, --timestamp));
+        mHistoryProvider.addItem(StubbedHistoryProvider.createHistoryItem(3, --timestamp));
+        mAdapter.startLoadingItems();
+        int itemCount = mAdapter.getItemCount();
+
+        layoutRecyclerView();
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        Assert.assertEquals(
+                "Should not load more items after layout", itemCount, mAdapter.getItemCount());
     }
 
     @Test

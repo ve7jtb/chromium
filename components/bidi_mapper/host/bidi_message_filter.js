@@ -13,8 +13,6 @@
 //    while a session exists.
 //  - It refuses the mapper's `goog:cdp` module, which gives raw access to the
 //    DevTools protocol.
-//  - It refuses `script.evaluate` and `script.callFunction`, which run script
-//    of the client in the pages that the session automates.
 // This script is the only place where the above is enforced.
 //
 // Messages of the client come in through `bidiHostOnMessage()`, which the
@@ -25,30 +23,26 @@
 (function() {
 'use strict';
 
-// The bindings that the host added for this script, see BidiMapperHostImpl.
-// They are taken away from the document, so that every message for the
-// client passes through this script.
+// The bindings and session ID that the host added for this script, see
+// BidiMapperHostImpl. They are taken away from the document, so that every
+// message for the client passes through this script and the mapper cannot
+// change the session ID.
 const sendToHost = window.bidiHostSendMessage;
 const endSession = window.bidiHostEndSession;
+const sessionId = window.bidiHostSessionId;
 delete window.bidiHostSendMessage;
 delete window.bidiHostEndSession;
+delete window.bidiHostSessionId;
 if (typeof sendToHost !== 'function' || typeof endSession !== 'function') {
   throw new Error('The bindings of the BiDi mapper host are missing');
+}
+if (typeof sessionId !== 'string' || sessionId.length === 0) {
+  throw new Error('The session ID of the BiDi mapper host is missing');
 }
 
 // The module of the mapper that exposes the DevTools protocol. The names of
 // its commands and events start with the name of the module.
 const CDP_MODULE = 'goog:cdp';
-
-// The commands that the client may not use. These two run script of the client
-// in the pages that the session automates. They are an example.
-// TODO(crbug.com/585298118): Most of the BiDi command surface is expected to
-// be excluded. That will probably take an allowlist of the supported commands
-// instead of this list.
-const UNSUPPORTED_COMMANDS = new Set([
-  'script.callFunction',
-  'script.evaluate',
-]);
 
 // The mapper routes responses and events to the channel named by this field
 // of a command.
@@ -274,13 +268,6 @@ function onMessageFromClient(text) {
     return;
   }
 
-  if (UNSUPPORTED_COMMANDS.has(method)) {
-    respondWithError(
-        id, channel, 'unsupported operation',
-        `Method ${method} is not supported.`);
-    return;
-  }
-
   if (method === 'session.subscribe' || method === 'session.unsubscribe') {
     const event = findCdpEvent(params);
     if (event !== undefined) {
@@ -347,8 +334,8 @@ function onMessageFromMapper(text) {
     return;
   }
   sessionState = SessionState.ACTIVE;
-  // The mapper does not know the id of the session: its embedder owns it.
-  message.result.sessionId = crypto.randomUUID();
+  // The mapper does not know the id of the session: the host owns it.
+  message.result.sessionId = sessionId;
   sendToHost(JSON.stringify(message));
 }
 

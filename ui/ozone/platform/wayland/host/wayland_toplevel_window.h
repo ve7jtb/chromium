@@ -18,6 +18,7 @@
 #include "ui/display/types/native_display_delegate.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/gfx/geometry/vector2d.h"
+#include "ui/ozone/platform/wayland/host/wayland_output.h"
 #include "ui/ozone/platform/wayland/host/wayland_window.h"
 #include "ui/ozone/platform/wayland/host/xdg_session.h"
 #include "ui/ozone/public/platform_session_manager.h"
@@ -64,6 +65,8 @@ class WaylandToplevelWindow : public WaylandWindow,
   void SetActiveBubble(WaylandBubble* bubble);
   bool IsInBubbleAncestry(const WaylandWindow* window) const;
 
+  bool use_unadjusted_movement() const { return use_unadjusted_movement_; }
+
   // WaylandWindow overrides:
   void SetBoundsInDIP(const gfx::Rect& bounds_dip) override;
   void UpdateWindowScale(bool update_bounds) override;
@@ -80,6 +83,8 @@ class WaylandToplevelWindow : public WaylandWindow,
       int32_t width,
       int32_t height,
       const WindowStates& window_states) override;
+  void HandleToplevelWmCapabilities(
+      const WindowManagerCapabilities& capabilities);
   void HandleSurfaceConfigure(uint32_t serial) override;
   void OnCloseRequest() override;
   uint32_t DispatchEvent(const PlatformEvent& event) override;
@@ -95,6 +100,7 @@ class WaylandToplevelWindow : public WaylandWindow,
   void OnFrameCallbackOcclusionChanged() override;
   void SetWindowGeometry(const PlatformWindowDelegate::State& state) override;
   base::WeakPtr<WaylandWindow> AsWeakPtr() override;
+  void OnEnteredOutputsChanged() override;
 
   // WmDragHandler:
   bool ShouldReleaseCaptureForDrag(ui::OSExchangeData* data) const override;
@@ -137,9 +143,14 @@ class WaylandToplevelWindow : public WaylandWindow,
       std::optional<std::vector<gfx::Rect>> region_px) override;
   void SetInputRegion(std::optional<std::vector<gfx::Rect>> region_px) override;
   bool IsClientControlledWindowMovementSupported() const override;
+  std::optional<bool> GetCompositorEnforcedNativeFrame() const override;
   void SetGtkApplicationDBusProperties(
       const std::string& unique_bus_name,
       const std::string& application_object_path) override;
+
+  // Called on zxdg_toplevel_decoration_v1.configure with the decoration mode
+  // chosen by the compositor.
+  void OnDecorationModeConfigured(bool server_side);
 
   // WmMoveLoopHandler:
   bool RunMoveLoop(const gfx::Vector2d& drag_offset) override;
@@ -151,6 +162,7 @@ class WaylandToplevelWindow : public WaylandWindow,
       bool allow_system_drag) override;
   bool SupportsPointerLock() override;
   void LockPointer(bool enabled) override;
+  void SetUseUnadjustedMovement(bool enabled) override;
   void SetAppmenu(const std::string& service_name,
                   const std::string& object_path) override;
   void UnsetAppmenu() override;
@@ -197,8 +209,6 @@ class WaylandToplevelWindow : public WaylandWindow,
                              const PlatformWindowDelegate::State& new_state,
                              int64_t viz_seq,
                              bool from_client) override;
-
-  void UpdateSystemModal();
 
   void TriggerStateChanges(PlatformWindowState window_state,
                            int64_t fullscreen_display_id);
@@ -269,6 +279,10 @@ class WaylandToplevelWindow : public WaylandWindow,
   // completed.
   void OnDeferredHide();
 
+  // Runs or resends a Minimize() that was requested before the toplevel was
+  // mapped.
+  void MaybeMinimizeOnMap();
+
   // Whether this toplevel restores a toplevel of a session.
   bool IsRestoredFromSession() const;
 
@@ -328,6 +342,15 @@ class WaylandToplevelWindow : public WaylandWindow,
 
   bool pending_minimize_ = false;
 
+  // Set when Minimize() is called before the toplevel is mapped. Some
+  // compositors (e.g. Weston) ignore set_minimized for unmapped toplevels, so
+  // it is sent (again) once the first buffer has been committed.
+  bool minimize_on_map_ = false;
+
+  // Whether a frame with a root surface buffer has been committed since the
+  // toplevel was created, i.e. whether it is mapped.
+  bool root_buffer_committed_ = false;
+
   // Set while the compositor has not yet processed the last set_minimized
   // request. Configures received in the meantime were sent before the
   // compositor minimized the window, so their activated state must not be
@@ -379,11 +402,19 @@ class WaylandToplevelWindow : public WaylandWindow,
   // the client.
   bool frame_type_changed_ = false;
 
+  // The decoration mode last requested with `set_mode`, i.e. the client's
+  // preference. `use_native_frame_` follows the mode configured by the
+  // compositor, which may differ.
+  bool requested_native_frame_ = false;
+
   std::optional<std::vector<gfx::Rect>> opaque_region_px_;
   std::optional<std::vector<gfx::Rect>> input_region_px_;
 
   // Current modal status.
   bool system_modal_ = false;
+
+  // Whether this window requested unadjusted relative pointer movement.
+  bool use_unadjusted_movement_ = false;
 
   // The desk index for the window.
   // If |workspace_| is -1, window is visible on all workspaces.
@@ -402,7 +433,8 @@ class WaylandToplevelWindow : public WaylandWindow,
   // and may already be tearing down.
   bool hide_deferred_ = false;
 
-  // Set while HideNow() hides children; rejects bubble activation meanwhile.
+  // Set while HideNow() hides children; makes IsVisible() false and guards
+  // against re-entrant hiding and bubble activation.
   bool hiding_ = false;
 
   raw_ptr<WorkspaceExtensionDelegate> workspace_extension_delegate_ = nullptr;
@@ -426,6 +458,17 @@ class WaylandToplevelWindow : public WaylandWindow,
   std::string gtk_unique_bus_name_;
   std::string gtk_application_object_path_;
 
+  // The last known result of GetPreferredEnteredOutputId(), used to notify the
+  // delegate when the window moves to another output.
+  std::optional<WaylandOutput::Id> last_preferred_entered_output_id_;
+
+  base::WeakPtr<WaylandToplevelWindow> parent_toplevel_;
+
+  // Dedicated to in-flight xdg_activation token requests (ActivateWithToken).
+  // Invalidated on Minimize() so stale activation callbacks cannot unminimize
+  // the window.
+  base::WeakPtrFactory<WaylandToplevelWindow> activation_weak_ptr_factory_{
+      this};
   base::WeakPtrFactory<WaylandToplevelWindow> weak_ptr_factory_{this};
 };
 

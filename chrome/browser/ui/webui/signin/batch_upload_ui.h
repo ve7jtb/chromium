@@ -15,19 +15,23 @@
 #include "ui/webui/mojo_web_ui_controller.h"
 
 namespace content {
+class BrowserContext;
+class WebContents;
 class WebUI;
-}
+}  // namespace content
 
 class AccountInfo;
 class BatchUploadHandler;
 class BatchUploadUI;
-class BrowserWindowInterface;
 
 class BatchUploadUIConfig : public content::DefaultWebUIConfig<BatchUploadUI> {
  public:
   BatchUploadUIConfig()
       : DefaultWebUIConfig(content::kChromeUIScheme,
                            chrome::kChromeUIBatchUploadHost) {}
+
+  // content::WebUIConfig:
+  bool IsWebUIEnabled(content::BrowserContext* browser_context) override;
 };
 
 class BatchUploadUI : public ui::MojoWebUIController,
@@ -42,14 +46,13 @@ class BatchUploadUI : public ui::MojoWebUIController,
   // Prepares the information to be given to the handler once ready.
   void Initialize(
       const AccountInfo& account_info,
-      BrowserWindowInterface* browser,
       std::vector<syncer::LocalDataDescription> local_data_description_list,
       base::RepeatingCallback<void(int)> update_view_height_callback,
       base::RepeatingCallback<void(bool)> allow_web_view_input_callback,
       BatchUploadSelectedDataTypeItemsCallback completion_callback);
 
-  // Clears the state of the UI to avoid keeping data coupled to the
-  // browser/profile.
+  // Clears both any pending initialization callback and the active handler to
+  // avoid keeping data coupled to the host dialog or profile.
   void Clear();
 
   // Instantiates the implementor of the
@@ -58,8 +61,14 @@ class BatchUploadUI : public ui::MojoWebUIController,
   void BindInterface(
       mojo::PendingReceiver<batch_upload::mojom::PageHandlerFactory> receiver);
 
+  // Returns the instance of this class for `contents`, or nullptr if `contents`
+  // does not display the batch upload UI. `contents` must be non-null.
+  static BatchUploadUI* GetForTesting(content::WebContents* contents);
+
+  bool IsHandlerReadyForTesting() const { return handler_ != nullptr; }
+
  private:
-  // batch_upload::mojom::BatchUploadHandlerFactory:
+  // batch_upload::mojom::PageHandlerFactory:
   void CreateBatchUploadHandler(
       mojo::PendingRemote<batch_upload::mojom::Page> page,
       mojo::PendingReceiver<batch_upload::mojom::PageHandler> receiver)
@@ -69,7 +78,6 @@ class BatchUploadUI : public ui::MojoWebUIController,
   // all the needed information to display.
   void OnMojoHandlersReady(
       const AccountInfo& account_info,
-      BrowserWindowInterface* browser,
       std::vector<syncer::LocalDataDescription> local_data_description_list,
       base::RepeatingCallback<void(int)> update_view_height_callback,
       base::RepeatingCallback<void(bool)> allow_web_view_input_callback,

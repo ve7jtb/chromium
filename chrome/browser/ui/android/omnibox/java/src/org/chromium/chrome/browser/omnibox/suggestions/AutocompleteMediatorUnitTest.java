@@ -234,7 +234,7 @@ public class AutocompleteMediatorUnitTest {
                 new OmniboxResourceProvider(mContext, BrandedColorScheme.LIGHT_BRANDED_THEME);
 
         OmniboxActionFactory.setDialerAvailableForTesting(null);
-        UserPrefs.setPrefServiceForTesting(mPrefService);
+        UserPrefs.setPrefServiceForTesting(mProfile, mPrefService);
         TemplateUrlServiceFactory.setInstanceForTesting(mTemplateUrlService);
         PreloadingFeatureMap.setInstanceForTesting(mPreloadingFeatureMap);
         LargeIconBridgeJni.setInstanceForTesting(mLargeIconBridgeJniMock);
@@ -544,6 +544,20 @@ public class AutocompleteMediatorUnitTest {
                 .setAllowedToBeDefaultMatch(/* allowedToBeDefaultMatch= */ true)
                 .setUrl(url)
                 .build();
+    }
+
+    /** Clicks a match for http://example.com/ of the given type, after the user typed userText. */
+    private OmniboxLoadUrlParams clickHttpMatchAfterTyping(
+            String userText, @OmniboxSuggestionType int type) {
+        var session = createEmptySession();
+        session.getAutocompleteInput().setUserText(userText);
+        mMediator.beginInput(session);
+        var url = new GURL("http://example.com/");
+        var match = new AutocompleteMatchBuilder(type).setUrl(url).build();
+
+        mMediator.onSuggestionClicked(match, /* matchIndex= */ 0, url, /* modifiers= */ 0);
+        verify(mAutocompleteDelegate).loadUrl(mOmniboxLoadUrlParamsCaptor.capture());
+        return mOmniboxLoadUrlParamsCaptor.getValue();
     }
 
     @Test
@@ -1747,6 +1761,81 @@ public class AutocompleteMediatorUnitTest {
         mMediator.onSuggestionClicked(match, 0, url, /* modifiers= */ 0);
         verify(mAutocompleteDelegate).loadUrl(mOmniboxLoadUrlParamsCaptor.capture());
         assertTrue(mOmniboxLoadUrlParamsCaptor.getValue().isRecentlyClosedTab);
+    }
+
+    @Test
+    public void onSuggestionClicked_typedHttpUrl_setsUrlTypedWithHttpScheme() {
+        assertTrue(
+                clickHttpMatchAfterTyping(
+                                "HTTP://example.com", OmniboxSuggestionType.URL_WHAT_YOU_TYPED)
+                        .urlTypedWithHttpScheme);
+    }
+
+    @Test
+    public void onSuggestionClicked_typedSchemelessUrl_doesNotSetUrlTypedWithHttpScheme() {
+        // "example.com" also gives an http:// URL_WHAT_YOU_TYPED match. HTTPS-Upgrades must still
+        // apply to it, so the URL scheme alone must not set the bit.
+        assertFalse(
+                clickHttpMatchAfterTyping("example.com", OmniboxSuggestionType.URL_WHAT_YOU_TYPED)
+                        .urlTypedWithHttpScheme);
+    }
+
+    @Test
+    public void onSuggestionClicked_historyUrl_doesNotSetUrlTypedWithHttpScheme() {
+        assertFalse(
+                clickHttpMatchAfterTyping("http://example.com", OmniboxSuggestionType.HISTORY_URL)
+                        .urlTypedWithHttpScheme);
+    }
+
+    @Test
+    public void loadPastedText_httpUrl_setsUrlTypedWithHttpScheme() {
+        // The pasted text is not in the AutocompleteInput, so it must be checked directly.
+        mMediator.beginInput(createEmptySession());
+        var match =
+                new AutocompleteMatchBuilder(OmniboxSuggestionType.URL_WHAT_YOU_TYPED)
+                        .setUrl(new GURL("http://example.com/"))
+                        .build();
+        doReturn(match).when(mAutocompleteController).classify(any());
+
+        mMediator.loadPastedText(
+                "http://example.com", TEST_EVENT_TIME, NavigationTarget.CURRENT_TAB);
+
+        verify(mAutocompleteDelegate).loadUrl(mOmniboxLoadUrlParamsCaptor.capture());
+        assertTrue(mOmniboxLoadUrlParamsCaptor.getValue().urlTypedWithHttpScheme);
+    }
+
+    @Test
+    public void loadTypedOmniboxText_httpUrl_setsUrlTypedWithHttpScheme() {
+        // On Enter, the URL bar text is checked. The AutocompleteInput text may lag behind it.
+        mMediator.beginInput(createEmptySession());
+        when(mTextStateProvider.getTextWithAutocomplete()).thenReturn("http://example.com");
+        var match =
+                new AutocompleteMatchBuilder(OmniboxSuggestionType.URL_WHAT_YOU_TYPED)
+                        .setUrl(new GURL("http://example.com/"))
+                        .build();
+        doReturn(match).when(mAutocompleteController).classify(any());
+
+        mMediator.loadTypedOmniboxText(TEST_EVENT_TIME, NavigationTarget.CURRENT_TAB);
+
+        verify(mAutocompleteDelegate).loadUrl(mOmniboxLoadUrlParamsCaptor.capture());
+        assertTrue(mOmniboxLoadUrlParamsCaptor.getValue().urlTypedWithHttpScheme);
+    }
+
+    @Test
+    public void onSuggestionClicked_typedHttpTextWithHttpsUrl_doesNotSetUrlTypedWithHttpScheme() {
+        var session = createEmptySession();
+        session.getAutocompleteInput().setUserText("http://example.com");
+        mMediator.beginInput(session);
+        var url = new GURL("https://example.com/");
+        var match =
+                new AutocompleteMatchBuilder(OmniboxSuggestionType.URL_WHAT_YOU_TYPED)
+                        .setUrl(url)
+                        .build();
+
+        mMediator.onSuggestionClicked(match, /* matchIndex= */ 0, url, /* modifiers= */ 0);
+
+        verify(mAutocompleteDelegate).loadUrl(mOmniboxLoadUrlParamsCaptor.capture());
+        assertFalse(mOmniboxLoadUrlParamsCaptor.getValue().urlTypedWithHttpScheme);
     }
 
     @Test
@@ -3025,6 +3114,25 @@ public class AutocompleteMediatorUnitTest {
     }
 
     @Test
+    public void onTopResumedActivityChanged_outsideInputSession_onlyUpdatesFocusProperty() {
+        assertFalse(mMediator.isInInputSession());
+
+        mMediator.onTopResumedActivityChanged(/* isTopResumedActivity= */ false);
+        assertFalse(mListModel.get(SuggestionListProperties.ACTIVITY_WINDOW_FOCUSED));
+
+        mMediator.onTopResumedActivityChanged(/* isTopResumedActivity= */ true);
+        assertTrue(mListModel.get(SuggestionListProperties.ACTIVITY_WINDOW_FOCUSED));
+
+        // Flush posted tasks so a delayed autocomplete request would be caught below.
+        RobolectricUtil.runAllBackgroundAndUiIncludingDelayed();
+        verify(mAutocompleteController, never()).stop(anyInt());
+        verify(mAutocompleteController, never()).start(any(), any(), anyInt(), anyBoolean());
+        verify(mAutocompleteController, never()).startZeroSuggest(any(), any());
+        verify(mAutocompleteController, never()).addOnSuggestionsReceivedListener(any());
+        verify(mAutocompleteController, never()).removeOnSuggestionsReceivedListener(any());
+    }
+
+    @Test
     public void confirmDeleteMatch_positiveClickDeletesMatch() {
         var session = createEmptySession();
         mMediator.beginInput(session);
@@ -3573,35 +3681,22 @@ public class AutocompleteMediatorUnitTest {
 
     @Test
     public void onTopResumedActivityChanged_ignoredOnXiaomiDevices() {
-        ShadowBuild.setManufacturer("Xiaomi");
-        mListModel.set(SuggestionListProperties.ACTIVITY_WINDOW_FOCUSED, true);
+        verifyOnTopResumedActivityChangedIgnored("Xiaomi");
+    }
 
-        var session = createEmptySession();
-        mMediator.beginInput(session);
-        verify(mAutocompleteController).addOnSuggestionsReceivedListener(mMediator);
-
-        clearInvocations(mAutocompleteController);
-        mMediator.onTopResumedActivityChanged(/* isTopResumedActivity= */ false);
-
-        verify(mAutocompleteController, never()).stop(anyInt());
-        verify(mAutocompleteController, never()).removeOnSuggestionsReceivedListener(any());
-        assertTrue(mListModel.get(SuggestionListProperties.ACTIVITY_WINDOW_FOCUSED));
+    @Test
+    public void onTopResumedActivityChanged_ignoredOnVivoDevices() {
+        verifyOnTopResumedActivityChangedIgnored("vivo");
     }
 
     @Test
     public void installAutocompleteObservers_xiaomiDeviceInstallsWhenWindowUnfocusedAtCreation() {
-        ShadowBuild.setManufacturer("Xiaomi");
-        var controller = Robolectric.buildActivity(Activity.class).setup();
-        controller.windowFocusChanged(false);
-        RobolectricUtil.runAllBackgroundAndUiIncludingDelayed();
-        doReturn(new WeakReference<>(controller.get())).when(mWindowAndroid).getActivity();
+        verifyInstallsWhenWindowUnfocusedAtCreation("Xiaomi");
+    }
 
-        AutocompleteMediator mediator = createMediator();
-        var session = createEmptySession();
-        mediator.beginInput(session);
-
-        verify(mAutocompleteController).addOnSuggestionsReceivedListener(mediator);
-        mediator.destroy();
+    @Test
+    public void installAutocompleteObservers_vivoDeviceInstallsWhenWindowUnfocusedAtCreation() {
+        verifyInstallsWhenWindowUnfocusedAtCreation("vivo");
     }
 
     @Test
@@ -4008,6 +4103,37 @@ public class AutocompleteMediatorUnitTest {
         registerDialerActivity();
         AutocompleteMediator mediator = createMediator();
         assertTrue(OmniboxActionFactory.isDialerAvailable());
+        mediator.destroy();
+    }
+
+    private void verifyOnTopResumedActivityChangedIgnored(String manufacturer) {
+        ShadowBuild.setManufacturer(manufacturer);
+        mListModel.set(SuggestionListProperties.ACTIVITY_WINDOW_FOCUSED, true);
+
+        var session = createEmptySession();
+        mMediator.beginInput(session);
+        verify(mAutocompleteController).addOnSuggestionsReceivedListener(mMediator);
+
+        clearInvocations(mAutocompleteController);
+        mMediator.onTopResumedActivityChanged(/* isTopResumedActivity= */ false);
+
+        verify(mAutocompleteController, never()).stop(anyInt());
+        verify(mAutocompleteController, never()).removeOnSuggestionsReceivedListener(any());
+        assertTrue(mListModel.get(SuggestionListProperties.ACTIVITY_WINDOW_FOCUSED));
+    }
+
+    private void verifyInstallsWhenWindowUnfocusedAtCreation(String manufacturer) {
+        ShadowBuild.setManufacturer(manufacturer);
+        var controller = Robolectric.buildActivity(Activity.class).setup();
+        controller.windowFocusChanged(false);
+        RobolectricUtil.runAllBackgroundAndUiIncludingDelayed();
+        doReturn(new WeakReference<>(controller.get())).when(mWindowAndroid).getActivity();
+
+        AutocompleteMediator mediator = createMediator();
+        var session = createEmptySession();
+        mediator.beginInput(session);
+
+        verify(mAutocompleteController).addOnSuggestionsReceivedListener(mediator);
         mediator.destroy();
     }
 

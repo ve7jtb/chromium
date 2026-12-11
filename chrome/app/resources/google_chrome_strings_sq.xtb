@@ -33,6 +33,7 @@ Disa funksione mund të mos ofrohen dhe ndryshimet në preferenca nuk do të ruh
 <translation id="1278833599417554002">Nise përsëri për të përditësuar &amp;Chrome</translation>
 <translation id="1289911795790071537">Hap kërkimin me Chrome</translation>
 <translation id="1290883685122687410">Gabim në konfigurim: <ph name="METAINSTALLER_EXIT_CODE" />. <ph name="WINDOWS_ERROR" /></translation>
+<translation id="1294709357058979305">Për të përdorur këtë profil me "Kërko me Chrome", hap Chrome dhe identifikohu</translation>
 <translation id="1330562121671411446">Zbulo gjuhën</translation>
 <translation id="1333654552732143316">Nis Chrome</translation>
 <translation id="1341711321000856656">Mund ta ndërrosh për të parë fjalëkalimet nga një profil tjetër i Chrome</translation>
@@ -229,6 +230,7 @@ Nëse kjo faqe nuk funksionon siç pritet, provo të lejosh optimizimin.</transl
 <translation id="3100998948628680988">Emërto profilin tënd të Chrome</translation>
 <translation id="310459126943037700">Përfundimi i detyrave dështoi.</translation>
 <translation id="3112458742631356345">Chrome e bllokoi këtë shkarkim sepse skedari nuk është shkarkuar zakonisht dhe mund të jetë i rrezikshëm</translation>
+<translation id="3119234755690025886">Shfaq shkurtoret e sajteve të Chrome</translation>
 <translation id="3119573284443908657">Chrome e bllokoi këtë shkarkim sepse skedari i arkivit përfshin skedarë të tjerë që mund të fshehin softuer keqdashës</translation>
 <translation id="3124332159330678621">Personalizo Chrome për t'i dhënë një pamje të re shfletuesit tënd</translation>
 <translation id="3125851611828811913">Kërko dhe bëj pyetje nga kudo, edhe nëse Chrome është minimizuar. Lejon që Chrome të ekzekutohet në sfond.</translation>
@@ -646,7 +648,6 @@ Google Chrome nuk është në gjendje të rikuperojë cilësimet e tua.</transla
 <translation id="7288567540154601580">Skedat dhe shtesat</translation>
 <translation id="7290997427370476749">Nga butoni "Paneli i 'Kërko në Google'" në shiritin e veglave, mund të rihapësh panelin e "Kërko në Google" për të bërë pyetje ndërkohë që shfleton</translation>
 <translation id="7299899569525778554">Kërko nga desktopi</translation>
-<translation id="7302361266603927550">Disa nga të dhënat e tua të Chrome nuk janë ruajtur ende në "Llogarinë tënde të Google". Provo të presësh për disa minuta para se të dalësh nga ajo. Nëse del tani, këto të dhëna do të fshihen.</translation>
 <translation id="7306401458628386911">Fillo të shfletosh menjëherë: Chrome tani mund të niset kur të niset Windows.</translation>
 <translation id="7352651011704765696">Diçka shkoi keq</translation>
 <translation id="7371412052245999753">Mbron memorien e Chrome nga aplikacionet e tjera në kompjuterin tënd.</translation>

@@ -41,10 +41,12 @@
 #include "third_party/blink/renderer/core/probe/core_probes.h"
 #include "third_party/blink/renderer/core/script_tools/dom_model_context.h"
 #include "third_party/blink/renderer/core/script_tools/dom_tool_manager.h"
+#include "third_party/blink/renderer/core/script_tools/json_helpers.h"
 #include "third_party/blink/renderer/core/script_tools/model_context_supplement.h"
 #include "third_party/blink/renderer/core/script_tools/model_context_tool_invocation.h"
 #include "third_party/blink/renderer/core/script_tools/script_tool_context.h"
 #include "third_party/blink/renderer/core/script_tools/tool.h"
+#include "third_party/blink/renderer/core/script_tools/utils.h"
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
 #include "third_party/blink/renderer/platform/bindings/source_location.h"
 #include "third_party/blink/renderer/platform/bindings/v8_binding.h"
@@ -126,31 +128,24 @@ String ValidateAndStringifyValue(ScriptState* script_state,
     return String();
   }
 
+  // `input` is an object, but its `toJSON()` can return a primitive, which
+  // `JSON.stringify()` above serializes to a non-object JSON value (e.g.,
+  // `true`, `1`, or `"str"`), captured in `value` and `result`. Consumers of
+  // the serialized value, like `getTools()`, parse it back with
+  // `JSONStringToScriptObject()` and can't use a value that isn't an object,
+  // so reject it here with that same check. That way, if registration
+  // succeeds, those consumers can always parse the value.
+  if (JSONStringToScriptObject(script_state, result).IsEmpty()) {
+    // Parsing can throw, e.g., on stack overflow, in which case `rethrow_scope`
+    // rethrows that exception.
+    if (!rethrow_scope.HasCaught()) {
+      exception_state.ThrowTypeError("invalid " + value_name +
+                                     ": does not serialize to a JSON object");
+    }
+    return String();
+  }
+
   return result;
-}
-
-ScriptObject JSONStringToScriptObject(ScriptState* script_state,
-                                      const String& json_string) {
-  v8::Local<v8::String> v8_json_string =
-      V8String(script_state->GetIsolate(), json_string);
-
-  v8::Local<v8::Value> parsed_value;
-  if (!v8::JSON::Parse(script_state->GetContext(), v8_json_string)
-           .ToLocal(&parsed_value)) {
-    return ScriptObject();
-  }
-
-  // `v8::JSON::Parse()` parses any valid JSON primitive, which means
-  // `parsed_value` could be a Number, a String, etc. We want to explicitly
-  // reject non-objects. Note that arrays are considered objects by v8 and
-  // ECMAScript; see
-  // `external/wpt/webmcp/imperative/object-arguments.https.html`.
-  if (!parsed_value->IsObject()) {
-    return ScriptObject();
-  }
-
-  v8::Local<v8::Object> v8_object = v8::Local<v8::Object>::Cast(parsed_value);
-  return ScriptObject(script_state->GetIsolate(), v8_object);
 }
 
 String ComputeScriptToolResult(const Document& document) {
@@ -400,11 +395,7 @@ void ModelContext::ForEachScriptTool(
 ScriptPromise<IDLUndefined> ModelContext::RegisterTool(
     ScriptState* script_state,
     const String& name,
-    const String& title,
-    const String& description,
-    ScriptObject input_schema_object,
-    ScriptObject output_schema_object,
-    const ToolAnnotations* annotations,
+    const NaturalLanguageProperties* natural_language_properties,
     V8ToolExecuteCallback* execute,
     const Vector<String>& exposed_to,
     AbortSignal* signal) {
@@ -437,8 +428,10 @@ ScriptPromise<IDLUndefined> ModelContext::RegisterTool(
                                            "Invalid tool name"));
   }
 
-  if (!description.IsNull() &&
-      StripLeadingAndTrailingHtmlSpaces(description).empty()) {
+  if (natural_language_properties &&
+      StripLeadingAndTrailingHtmlSpaces(
+          natural_language_properties->description)
+          .empty()) {
     return ScriptPromise<IDLUndefined>::RejectWithDOMException(
         script_state,
         MakeGarbageCollected<DOMException>(DOMExceptionCode::kInvalidStateError,
@@ -446,10 +439,11 @@ ScriptPromise<IDLUndefined> ModelContext::RegisterTool(
   }
 
   String input_schema;
-  if (!input_schema_object.IsEmpty()) {
+  if (natural_language_properties &&
+      !natural_language_properties->input_schema.IsEmpty()) {
     input_schema = ValidateAndStringifyValue(
         script_state, PassThroughException(script_state->GetIsolate()),
-        input_schema_object, "input schema");
+        natural_language_properties->input_schema, "input schema");
     if (!input_schema) {
       // Exception already thrown by ValidateAndStringifyValue.
       return EmptyPromise();
@@ -457,10 +451,11 @@ ScriptPromise<IDLUndefined> ModelContext::RegisterTool(
   }
 
   String output_schema;
-  if (!output_schema_object.IsEmpty()) {
+  if (natural_language_properties &&
+      !natural_language_properties->output_schema.IsEmpty()) {
     output_schema = ValidateAndStringifyValue(
         script_state, PassThroughException(script_state->GetIsolate()),
-        output_schema_object, "output schema");
+        natural_language_properties->output_schema, "output schema");
     if (!output_schema) {
       // Exception already thrown by ValidateAndStringifyValue.
       return EmptyPromise();
@@ -497,17 +492,13 @@ ScriptPromise<IDLUndefined> ModelContext::RegisterTool(
     return promise;
   }
 
-  Vector<scoped_refptr<const SecurityOrigin>> exposed_origins;
-  for (const String& origin_str : exposed_to) {
-    scoped_refptr<const SecurityOrigin> origin =
-        SecurityOrigin::CreateFromString(origin_str);
-    if (!origin->IsPotentiallyTrustworthy()) {
-      resolver->RejectWithDOMException(
-          DOMExceptionCode::kSecurityError,
-          "Only secure origins are allowed in the exposedTo list.");
-      return promise;
-    }
-    exposed_origins.push_back(origin);
+  std::optional<OriginList> exposed_origins =
+      ParseScriptToolOriginList(exposed_to);
+  if (!exposed_origins) {
+    resolver->RejectWithDOMException(
+        DOMExceptionCode::kSecurityError,
+        "Only secure origins are allowed in the exposedTo list.");
+    return promise;
   }
 
   // Mint the tool's identity up-front, so that the unregistration abort
@@ -528,19 +519,22 @@ ScriptPromise<IDLUndefined> ModelContext::RegisterTool(
   auto script_tool = mojom::blink::ScriptTool::New();
   script_tool->tool_id = tool_id;
   script_tool->name = name;
-  script_tool->exposed_origins = std::move(exposed_origins);
+  script_tool->exposed_origins = std::move(*exposed_origins);
 
-  if (!description.IsNull()) {
-    auto natural_language_properties =
+  if (natural_language_properties) {
+    auto mojo_natural_language_properties =
         mojom::blink::NaturalLanguageProperties::New();
     // If `title` is not provided, the null string is treated as a nullable
     // member by mojo.
-    natural_language_properties->title = title;
-    natural_language_properties->description = description;
-    natural_language_properties->input_schema = input_schema;
-    natural_language_properties->output_schema = output_schema;
+    mojo_natural_language_properties->title =
+        natural_language_properties->title;
+    mojo_natural_language_properties->description =
+        natural_language_properties->description;
+    mojo_natural_language_properties->input_schema = input_schema;
+    mojo_natural_language_properties->output_schema = output_schema;
 
-    if (annotations) {
+    if (const ToolAnnotations* annotations =
+            natural_language_properties->annotations) {
       auto script_tool_annotations = mojom::blink::ScriptToolAnnotations::New();
       CHECK(annotations->hasReadOnlyHint());
       script_tool_annotations->read_only = annotations->readOnlyHint();
@@ -551,11 +545,11 @@ ScriptPromise<IDLUndefined> ModelContext::RegisterTool(
       script_tool_annotations->consequential = annotations->consequentialHint();
       CHECK(annotations->hasDebugging());
       script_tool_annotations->debugging = annotations->debugging();
-      natural_language_properties->annotations =
+      mojo_natural_language_properties->annotations =
           std::move(script_tool_annotations);
     }
     script_tool->natural_language_properties =
-        std::move(natural_language_properties);
+        std::move(mojo_natural_language_properties);
   }
 
   auto* tool_data = MakeGarbageCollected<ToolData>(
@@ -602,7 +596,7 @@ void ModelContext::UnregisterTool(const ScriptToolToken& tool_id) {
   }
 }
 
-void ModelContext::waitForToolsUntil(ScriptState* script_state,
+void ModelContext::WaitForToolsUntil(ScriptState* script_state,
                                      ScriptPromise<IDLAny> promise,
                                      ExceptionState& exception_state) {
   if (!document_->IsActive()) {
@@ -644,30 +638,6 @@ bool ModelContext::StopWaitingOnPromise(PendingWaitForToolsPromise* pending) {
     model_context_host_remote_->SetScriptToolsReady(/*ready=*/true);
   }
   return true;
-}
-
-std::optional<ScriptToolDeclaration> ModelContext::GetScriptToolDeclaration(
-    const String& name) const {
-  ToolData* tool_data = FindToolDataByName(name);
-  if (!tool_data) {
-    return std::nullopt;
-  }
-  ScriptToolDeclaration declaration;
-  const mojom::blink::NaturalLanguageProperties* natural_language_properties =
-      tool_data->ScriptTool().natural_language_properties.get();
-  if (!natural_language_properties) {
-    return declaration;
-  }
-  declaration.description = natural_language_properties->description;
-  declaration.input_schema = natural_language_properties->input_schema;
-  declaration.output_schema = natural_language_properties->output_schema;
-  if (const auto& annotations = natural_language_properties->annotations) {
-    declaration.read_only = annotations->read_only;
-    declaration.untrusted_content = annotations->untrusted_content;
-    declaration.consequential = annotations->consequential;
-    declaration.debugging = annotations->debugging;
-  }
-  return declaration;
 }
 
 void ModelContext::OnToolFailed(ScriptToolExecutedCallback callback,
@@ -1249,7 +1219,7 @@ ExecutionContext* ModelContext::GetExecutionContext() const {
   return document_ ? document_->GetExecutionContext() : nullptr;
 }
 
-ScriptPromise<IDLSequence<Tool>> ModelContext::getTools(
+ScriptPromise<IDLSequence<Tool>> ModelContext::LegacyGetTools(
     ScriptState* script_state,
     const ModelContextGetToolOptions* options) {
   if (!document_->IsActive()) {
@@ -1267,20 +1237,18 @@ ScriptPromise<IDLSequence<Tool>> ModelContext::getTools(
                           kPermissionPolicyNotEnabledErrorMessage));
   }
 
-  Vector<scoped_refptr<const SecurityOrigin>> from_origins;
+  OriginList from_origins;
   if (options && options->hasFromOrigins()) {
-    for (const String& origin_str : options->fromOrigins()) {
-      scoped_refptr<const SecurityOrigin> origin =
-          SecurityOrigin::CreateFromString(origin_str);
-      if (!origin->IsPotentiallyTrustworthy()) {
-        return ScriptPromise<IDLSequence<Tool>>::RejectWithDOMException(
-            script_state, MakeGarbageCollected<DOMException>(
-                              DOMExceptionCode::kSecurityError,
-                              "Only secure origins are allowed in the "
-                              "fromOrigins list."));
-      }
-      from_origins.push_back(origin);
+    std::optional<OriginList> parsed_origins =
+        ParseScriptToolOriginList(options->fromOrigins());
+    if (!parsed_origins) {
+      return ScriptPromise<IDLSequence<Tool>>::RejectWithDOMException(
+          script_state, MakeGarbageCollected<DOMException>(
+                            DOMExceptionCode::kSecurityError,
+                            "Only secure origins are allowed in the "
+                            "fromOrigins list."));
     }
+    from_origins = std::move(*parsed_origins);
   }
 
   auto* resolver =
@@ -1307,56 +1275,16 @@ void ModelContext::OnGetScriptToolsCompleted(
   ScriptState* script_state = resolver->GetScriptState();
   ScriptState::Scope scope(script_state);
 
-  for (auto& exposed_tool : tools) {
-    mojom::blink::ScriptToolPtr& t = exposed_tool->tool;
-    Frame* frame = Frame::ResolveFrame(exposed_tool->tool_owner_frame_token);
-    // If we can't resolve the token into a concrete frame, that means the
-    // document could have been discarded by the time the response IPC comes
-    // back to the renderer. In that case, the tool is unusable from our
-    // perspective, so exclude it from `result_tools`.
-    if (!frame) {
-      continue;
+  for (const auto& exposed_tool : tools) {
+    if (Tool* tool = Tool::TryCreate(*script_state, *exposed_tool)) {
+      result_tools.push_back(tool);
     }
-
-    const mojom::blink::NaturalLanguageProperties* natural_language_properties =
-        t->natural_language_properties.get();
-    const String input_schema_json =
-        natural_language_properties ? natural_language_properties->input_schema
-                                    : String();
-    ScriptValue input_schema;
-    if (!input_schema_json.IsNull()) {
-      v8::TryCatch try_catch(script_state->GetIsolate());
-      auto script_object =
-          JSONStringToScriptObject(script_state, input_schema_json);
-      input_schema = script_object;
-      if (try_catch.HasCaught() || input_schema.IsEmpty()) {
-        continue;
-      }
-    }
-
-    const String output_schema_json =
-        natural_language_properties ? natural_language_properties->output_schema
-                                    : String();
-    ScriptValue output_schema;
-    if (!output_schema_json.IsNull()) {
-      v8::TryCatch try_catch(script_state->GetIsolate());
-      auto script_object =
-          JSONStringToScriptObject(script_state, output_schema_json);
-      output_schema = script_object;
-      if (try_catch.HasCaught() || output_schema.IsEmpty()) {
-        continue;
-      }
-    }
-
-    result_tools.push_back(MakeGarbageCollected<Tool>(
-        frame->DomWindow(), std::move(exposed_tool->origin), std::move(t),
-        input_schema, output_schema));
   }
 
   resolver->Resolve(result_tools);
 }
 
-ScriptPromise<IDLNullable<IDLString>> ModelContext::executeTool(
+ScriptPromise<IDLNullable<IDLString>> ModelContext::LegacyExecuteTool(
     ScriptState* script_state,
     Tool* tool,
     ScriptObject input_object,
@@ -1565,7 +1493,7 @@ void ModelContext::OnRequestContinuationTokenCompleted(
   resolver->Resolve(ContinuationTokenKey(*token));
 }
 
-ScriptPromise<IDLUndefined> ModelContext::resumeTool(
+ScriptPromise<IDLUndefined> ModelContext::ResumeTool(
     ScriptState* script_state,
     const String& token_str,
     V8ToolExecuteCallback* callback) {

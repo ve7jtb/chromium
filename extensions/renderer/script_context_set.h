@@ -11,6 +11,7 @@
 #include <set>
 
 #include "base/memory/raw_ptr.h"
+#include "base/threading/thread_checker.h"
 #include "extensions/common/extension_id.h"
 #include "extensions/common/features/feature.h"
 #include "extensions/common/mojom/context_type.mojom-forward.h"
@@ -37,6 +38,10 @@ class ScriptContext;
 // A container of ScriptContexts, responsible for both creating and managing
 // them.
 //
+// This class is main-thread-only (owned by the renderer main thread and tied
+// to its V8 isolate). Code that may run on a worker thread must use
+// `GetScriptContextFromV8Context()` or `WorkerScriptContextSet` instead.
+//
 // Since calling JavaScript within a context can cause any number of contexts
 // to be created or destroyed, this has additional smarts to help with the set
 // changing underneath callers.
@@ -54,7 +59,10 @@ class ScriptContextSet : public ScriptContextSetIterable {
 
   // Returns the number of contexts being tracked by this set.
   // This may also include invalid contexts. TODO(kalman): Useful?
-  size_t size() const { return contexts_.size(); }
+  size_t size() const {
+    DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+    return contexts_.size();
+  }
 
   // Creates and starts managing a new ScriptContext. Ownership is held.
   // Returns a weak reference to the new ScriptContext.
@@ -62,6 +70,11 @@ class ScriptContextSet : public ScriptContextSetIterable {
                           const v8::Local<v8::Context>& v8_context,
                           int32_t world_id,
                           bool is_webview);
+
+  // Re-classifies an existing initial empty `about:blank` ScriptContext when
+  // Blink reuses its LocalDOMWindow and v8::Context for a Controlled
+  // Frame-capable `isolated-app://` document commit.
+  void UpdateForReusedWindow(ScriptContext* context, bool is_webview);
 
   // If the specified context is contained in this set, remove it, then delete
   // it asynchronously. After this call returns the context object will still
@@ -94,6 +107,12 @@ class ScriptContextSet : public ScriptContextSetIterable {
   static ScriptContext* GetMainWorldContextForFrame(
       content::RenderFrame* render_frame);
 
+  // Returns an already-registered main-world ScriptContext for `frame` without
+  // forcing V8 context creation (unlike `GetMainWorldContextForFrame()`, which
+  // calls `MainWorldScriptContext()`). Returns nullptr if none exists.
+  ScriptContext* GetExistingMainWorldContextForFrame(
+      blink::WebLocalFrame* frame) const;
+
   // ScriptContextSetIterable:
   void ForEach(
       const mojom::HostID& host_id,
@@ -113,29 +132,15 @@ class ScriptContextSet : public ScriptContextSetIterable {
   void AddForTesting(std::unique_ptr<ScriptContext> context);
 
  private:
-  // Finds the extension for the JavaScript context associated with the
-  // specified `frame` and isolated world. If `world_id` is zero, finds the
-  // extension ID associated with the main world's JavaScript context. If the
-  // JavaScript context isn't from an extension, returns empty string.
-  const Extension* GetExtensionFromFrameAndWorld(blink::WebLocalFrame* frame,
-                                                 int32_t world_id,
-                                                 bool use_effective_url);
-
-  // Returns the mojom::ContextType type of context for a JavaScript context.
-  mojom::ContextType ClassifyJavaScriptContext(
-      const Extension* extension,
-      int32_t world_id,
-      const GURL& url,
-      const blink::WebSecurityOrigin& origin,
-      mojom::ViewType view_type,
-      bool is_webview);
-
   // Weak reference to all installed Extensions that are also active in this
   // process.
   raw_ptr<ExtensionIdSet> active_extension_ids_;
 
   // The set of all ScriptContexts we own.
-  std::set<raw_ptr<ScriptContext>> contexts_;
+  std::set<raw_ptr<ScriptContext>> contexts_
+      GUARDED_BY_CONTEXT(thread_checker_);
+
+  THREAD_CHECKER(thread_checker_);
 };
 
 }  // namespace extensions

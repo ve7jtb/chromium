@@ -15,6 +15,7 @@
 #include "build/build_config.h"
 #include "chrome/browser/ui/webui/omnibox_popup/mojom/omnibox_popup.mojom.h"
 #include "chrome/browser/ui/webui/omnibox_popup/mojom/omnibox_popup_aim.mojom.h"
+#include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_window_session.h"
 #include "chrome/browser/ui/webui/top_chrome/top_chrome_web_ui_controller.h"
 #include "chrome/browser/ui/webui/top_chrome/top_chrome_webui_config.h"
 #include "chrome/common/webui_url_constants.h"
@@ -25,6 +26,7 @@
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "mojo/public/cpp/bindings/receiver.h"
+#include "mojo/public/cpp/bindings/remote.h"
 #include "ui/webui/mojo_web_ui_controller.h"
 #include "ui/webui/resources/cr_components/composebox/composebox.mojom.h"
 #include "ui/webui/resources/cr_components/help_bubble/help_bubble.mojom.h"
@@ -97,7 +99,7 @@ class OmniboxPopupUI : public TopChromeWebUIController,
                      mojo::PendingReceiver<searchbox::mojom::PageHandlerFactory>
                          pending_page_handler);
   ContextualSearchboxHandler* omnibox_handler() {
-    return omnibox_handler_.get();
+    return window_session_->omnibox_handler();
   }
 
   // omnibox_popup::mojom::PageHandlerFactory:
@@ -107,13 +109,15 @@ class OmniboxPopupUI : public TopChromeWebUIController,
       mojo::PendingRemote<omnibox_popup::mojom::Page> page,
       mojo::PendingReceiver<omnibox_popup::mojom::PageHandler> receiver)
       override;
+  void ConnectWindowSessionClient(
+      mojo::PendingRemote<omnibox_popup::mojom::WindowSessionClient> client)
+      override;
 
   OmniboxPopupHandler* popup_handler() {
-    return const_cast<OmniboxPopupHandler*>(
-        std::as_const(*this).popup_handler());
+    return window_session_->popup_handler();
   }
   const OmniboxPopupHandler* popup_handler() const {
-    return popup_handler_.get();
+    return std::as_const(*window_session_).popup_handler();
   }
 
   // omnibox_popup_aim::mojom::PageHandlerFactory:
@@ -124,8 +128,11 @@ class OmniboxPopupUI : public TopChromeWebUIController,
       mojo::PendingRemote<omnibox_popup_aim::mojom::Page> page,
       mojo::PendingReceiver<omnibox_popup_aim::mojom::PageHandler> receiver)
       override;
+  void ConnectWindowSessionClient(
+      mojo::PendingRemote<omnibox_popup_aim::mojom::WindowSessionClient> client)
+      override;
   OmniboxPopupAimHandler* popup_aim_handler() {
-    return popup_aim_handler_.get();
+    return window_session_->popup_aim_handler();
   }
 
   // Binds the plural_string::mojom::PluralStringProvider used by the shared
@@ -143,18 +150,20 @@ class OmniboxPopupUI : public TopChromeWebUIController,
       mojo::PendingRemote<searchbox::mojom::Page> pending_searchbox_page,
       mojo::PendingReceiver<searchbox::mojom::PageHandler>
           pending_searchbox_handler) override;
-  ComposeboxHandler* composebox_handler() { return composebox_handler_.get(); }
+  ComposeboxHandler* composebox_handler() {
+    return window_session_->composebox_handler();
+  }
 
   // Enters AI Mode in the compose box, e.g. for the Omnibox AI Mode button.
   void EnterAimMode();
 
-  // Returns the model behind the compose box. Before `composebox_handler_`
-  // binds, this creates the popup's contextual session and an
+  // Returns the model behind the compose box. Before `composebox_handler()`
+  // exists, this creates the popup's contextual session and an
   // `InputStateModel` on the active tab (the model that handler will use).
   contextual_search::InputStateModel* GetComposeboxInputStateModel();
 
-  // Returns the active ContextualSearchboxHandler (either composebox_handler_
-  // or omnibox_handler_).
+  // Returns the active `ContextualSearchboxHandler`: `composebox_handler()` if
+  // it exists, or else `omnibox_handler()`.
   ContextualSearchboxHandler* GetContextualSearchboxHandler();
 
   // searchbox::mojom::PageHandlerFactory:
@@ -173,15 +182,18 @@ class OmniboxPopupUI : public TopChromeWebUIController,
 
   static constexpr std::string_view GetWebUIName() { return "OmniboxPopup"; }
 
-  // Lazily creates and returns a reference to the owned contextual search
-  // session handle for`omnibox_handler_` and `composebox_handler_`.
+  // Lazily creates the contextual search session that `omnibox_handler()` and
+  // `composebox_handler()` share.
   contextual_search::ContextualSearchSessionHandle*
   GetOrCreateContextualSessionHandle();
 
   void ClearContextualSessionHandle();
 
   bool HasContextualSessionHandleForTesting() const {
-    return !!shared_session_handle_;
+    return window_session_->has_contextual_session_handle_for_testing();
+  }
+  bool HasWindowSessionClientForTesting() const {
+    return HasWindowSessionClient();
   }
 
   // Attaches the popup in `web_contents` to the window described by
@@ -190,16 +202,19 @@ class OmniboxPopupUI : public TopChromeWebUIController,
   // `web_contents` has no `OmniboxPopupUI` yet: the handlers the page creates
   // later read `context` from `OmniboxPopupWebContentsHelper`. If the page
   // has handlers, they are rebound to the window and send its results and
-  // selection to the page if it has any.
+  // selection to the page if it has any. A page that connected a
+  // `WindowSessionClient` gets new handlers for the window instead.
   static void AttachToWindow(content::WebContents* web_contents,
                              const OmniboxPopupWindowContext& context);
   // Detaches the popup in `web_contents` from its current window. Must run
   // while the old window still embeds the popup: the handlers stop observing
   // that window's omnibox and tabs, the AI Mode popup's own autocomplete stops,
   // and the contextual session, which holds context from the old window, is
-  // dropped. Afterwards the WebUI keeps no pointer into the old window, so it
-  // may close before `AttachToWindow()` runs. Not supported for the full WebUI
-  // omnibox popup with `WebuiOmniboxFullHandler`.
+  // dropped. If the page connected a `WindowSessionClient`, the handlers are
+  // destroyed instead. Afterwards the WebUI keeps no pointer into the old
+  // window, so it may close before `AttachToWindow()` runs. Without a
+  // `WindowSessionClient`, not supported for the full WebUI omnibox popup with
+  // `WebuiOmniboxFullHandler`.
   static void DetachFromWindow(content::WebContents* web_contents);
 
   // Returns whether the handlers hold no work for the current window that a
@@ -217,33 +232,60 @@ class OmniboxPopupUI : public TopChromeWebUIController,
   // Lens icon IPH if `element` belongs to this popup.
   void OnLensIconShown(ui::TrackedElement* element);
 
-  // Rebinds the page's handlers to the window described by `context`. Called
+  // Rebinds the page's handlers to the window described by `context`, or
+  // creates new ones for it if the page has a `WindowSessionClient`. Called
   // by `AttachToWindow()`.
   void OnAttachedToWindow(const OmniboxPopupWindowContext& context);
-  // Makes the page's handlers drop the state of the window they are bound to.
-  // Called by `DetachFromWindow()`.
+  // Makes the page's handlers drop the state of the window they are bound to,
+  // or destroys them if the page has a `WindowSessionClient`. Called by
+  // `DetachFromWindow()`.
   void OnDetachedFromWindow();
   // For a popup hosted in a tab, rebinds the page's handlers when the tab
   // leaves its window (`omnibox_controller` is null) or lands in another one.
+  // A page with a `WindowSessionClient` gets new handlers instead.
   void OnTabWindowChanged(OmniboxController* omnibox_controller);
+
+  // Whether the page gets its handlers through a `WindowSessionClient`.
+  bool HasWindowSessionClient() const;
+  // Returns whether the page may create a handler itself. Reports a bad
+  // message if not: a page with a `WindowSessionClient` gets its handlers
+  // from the browser.
+  bool CanCreatePageHandler();
+  // Returns whether the page may connect a `WindowSessionClient` for an AIM
+  // popup page if `for_aim_page`, or else for a classic or full popup page.
+  // Reports a bad message if not: the popup must be shared across windows,
+  // and the page must be of that kind and have no client or handlers yet.
+  bool CanConnectWindowSessionClient(bool for_aim_page);
+  // If a window embeds the popup, creates the page's handlers for it and gives
+  // them to the page's `WindowSessionClient`. For a classic or full popup,
+  // tells the window's popup view that the handler exists if
+  // `notify_popup_handler_ready`.
+  void CreateHandlersForWindowSessionClient(bool notify_popup_handler_ready);
+  // Destroys the page's handlers, which closes their pipes to the page, and
+  // the contextual session.
+  void ResetWindowSession();
+  // Drops the client that the page disconnected, and the page's handlers.
+  void OnWindowSessionClientDisconnected();
 
   // The profile of the window showing the popup.
   raw_ptr<Profile> profile_;
 
-  // Must outlive `omnibox_handler_` and `composebox_handler_`.
-  std::unique_ptr<contextual_search::ContextualSearchSessionHandle>
-      shared_session_handle_;
-  std::unique_ptr<ContextualSearchboxHandler> omnibox_handler_;
+  // The page's handlers and the contextual session they share. Replaced when
+  // the popup leaves a window and the page has a `WindowSessionClient`.
+  std::unique_ptr<OmniboxPopupWindowSession> window_session_;
 
-  std::unique_ptr<OmniboxPopupHandler> popup_handler_;
+  // At most one is bound: by a classic or full popup page, or by an AIM popup
+  // page. Reset when the page disconnects it.
+  mojo::Remote<omnibox_popup::mojom::WindowSessionClient> popup_session_client_;
+  mojo::Remote<omnibox_popup_aim::mojom::WindowSessionClient>
+      aim_session_client_;
+
   mojo::Receiver<omnibox_popup::mojom::PageHandlerFactory>
       popup_page_factory_receiver_{this};
 
-  std::unique_ptr<OmniboxPopupAimHandler> popup_aim_handler_;
   mojo::Receiver<omnibox_popup_aim::mojom::PageHandlerFactory>
       aim_page_factory_receiver_{this};
 
-  std::unique_ptr<ComposeboxHandler> composebox_handler_;
   mojo::Receiver<composebox::mojom::PageHandlerFactory>
       composebox_page_factory_receiver_{this};
 

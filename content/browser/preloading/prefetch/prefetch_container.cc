@@ -7,6 +7,7 @@
 #include <string>
 
 #include "base/byte_size.h"
+#include "base/check.h"
 #include "base/check_deref.h"
 #include "base/check_is_test.h"
 #include "base/debug/crash_logging.h"
@@ -246,6 +247,18 @@ bool CalculateMatchesBurstQueryParam(const GURL& url) {
   const std::string& expected_value =
       features::kPrefetchSchedulerBurstQueryParamValue.Get();
   return expected_value.empty() || param_value == expected_value;
+}
+
+bool CalculateShouldBypassDataPipeTee(const PrefetchRequest& request) {
+  const bool is_enabled =
+      base::FeatureList::IsEnabled(
+          features::kPrefetchAheadOfImminentNavigation) &&
+      features::kPrefetchAheadOfImminentNavigationShouldBypassDataPipeTee.Get();
+  if (!is_enabled) {
+    return false;
+  }
+
+  return request.is_ahead_of_imminent_navigation();
 }
 
 bool CalculateIsLikelyAheadOfPrerender(
@@ -593,9 +606,12 @@ PrefetchContainer::PrefetchContainer(
     : request_(std::move(prefetch_request)),
       is_constructed_from_pre_prefetch_(pre_prefetch_container != nullptr),
       container_id_for_testing_(base::UnguessableToken::Create().ToString()),
-      is_stale_notified_(base::MakeRefCounted<PrefetchStalenessAtomicState>()),
+      staleness_atomic_state_(
+          base::MakeRefCounted<PrefetchStalenessAtomicState>()),
       matches_burst_query_param_(CalculateMatchesBurstQueryParam(
-          CHECK_DEREF(request_.get()).key().url())) {
+          CHECK_DEREF(request_.get()).key().url())),
+      should_bypass_data_pipe_tee_(
+          CalculateShouldBypassDataPipeTee(CHECK_DEREF(request_.get()))) {
   CHECK(request_);
   TRACE_EVENT_BEGIN("loading", "PrefetchContainer::LoadState::kNotStarted",
                     request().preload_pipeline_info().GetTrack());
@@ -738,6 +754,13 @@ PrefetchContainer::redirect_chain(base::PassKey<PrefetchServingHandle>) const {
 void PrefetchContainer::SetProbeResult(base::PassKey<PrefetchServingHandle>,
                                        PrefetchProbeResult probe_result) {
   probe_result_ = probe_result;
+}
+
+void PrefetchContainer::UpdateStalenessIfNeeded(
+    base::PassKey<PrefetchServingHandle>) {
+  if (IsPrefetchStale()) {
+    OnStale();
+  }
 }
 
 std::optional<PreloadingTriggeringOutcome>
@@ -894,12 +917,11 @@ void PrefetchContainer::SetPrefetchStatusWithoutUpdatingTriggeringOutcome(
   if (auto* renderer_initiator_info = request().GetRendererInitiatorInfo()) {
     std::optional<PreloadingTriggeringOutcome> preloading_trigger_outcome =
         TriggeringOutcomeFromStatus(prefetch_status);
-    if (renderer_initiator_info->devtools_navigation_token().has_value() &&
-        preloading_trigger_outcome.has_value()) {
+    if (preloading_trigger_outcome.has_value()) {
       devtools_instrumentation::DidUpdatePrefetchStatus(
           FrameTreeNode::From(renderer_initiator_info->GetRenderFrameHost()),
-          renderer_initiator_info->devtools_navigation_token().value(),
-          GetURL(), request().preload_pipeline_info().id(),
+          renderer_initiator_info->devtools_navigation_token(), GetURL(),
+          request().preload_pipeline_info().id(),
           preloading_trigger_outcome.value(), prefetch_status,
           GetDevtoolsRequestId());
     }
@@ -1574,7 +1596,14 @@ PrefetchMatchResolverAction PrefetchContainer::GetMatchResolverAction() const {
           PrefetchMatchResolverAction::ActionKind::kWait, load_state_,
           std::nullopt);
     case LoadState::kDeterminedHead: {
-      const bool is_expired = false;
+      CHECK(!redirect_chain_.empty());
+      CHECK_EQ(redirect_chain_.back()->response_reader().load_state(),
+               PrefetchResponseReader::LoadState::kResponseReceived);
+      // In `kResponseReceived`, `Servable()` ignores `cacheable_duration` and
+      // only checks whether a single-consumer body has already been consumed.
+      CHECK(GetNonRedirectResponseReader());
+      const bool is_expired =
+          !GetNonRedirectResponseReader()->Servable(cacheable_duration);
       return PrefetchMatchResolverAction(
           PrefetchMatchResolverAction::ActionKind::kMaybeServe, load_state_,
           is_expired);
@@ -1798,7 +1827,7 @@ bool PrefetchContainer::IsPrefetchStale() const {
 
 scoped_refptr<const PrefetchStalenessAtomicState>
 PrefetchContainer::GetStalenessAtomicState() const {
-  return is_stale_notified_;
+  return staleness_atomic_state_;
 }
 
 std::ostream& operator<<(std::ostream& ostream,
@@ -2419,17 +2448,14 @@ void PrefetchContainer::RecordPrefetchContainerServedCountHistogram() {
 
 // Called when `this` is stale.
 // TODO(crbug.com/551306029): Currently, expiration of
-// `PrefetchCacheableDuration()` does not trigger `OnStale`
-// reactively. Support staleness notifications upon cache expiration.
+// `PrefetchCacheableDuration()` does not trigger `OnStale()` reactively.
+// Support updating `staleness_atomic_state_` upon cache expiration.
 // For WebView Prefetch, this is no-op, because `PrefetchCacheableDuration()` is
 // longer than TTL so `PrefetchContainer` is destroyed before that.
 void PrefetchContainer::OnStale() {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M163);
-  if (is_stale_notified_->IsStale()) {
-    return;
-  }
-  is_stale_notified_->SetStale();
-  NotifyObservers(&PrefetchContainerObserver::OnPrefetchStale);
+  CHECK(is_in_dtor_ || IsPrefetchStale(), base::NotFatalUntil::M163);
+  staleness_atomic_state_->SetStale();
 }
 
 }  // namespace content

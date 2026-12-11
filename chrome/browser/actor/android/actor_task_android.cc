@@ -10,6 +10,7 @@
 #include "base/strings/string_util.h"
 #include "chrome/browser/android/tab_android.h"
 #include "chrome/browser/profiles/profile.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/actor/core/task_source_info.h"
 #include "third_party/jni_zero/default_conversions.h"
 
@@ -107,10 +108,10 @@ void ActorTaskAndroid::Resume() {
 }
 
 std::vector<int32_t> ActorTaskAndroid::GetTabs() {
-  auto tab_handles = task_->GetTabs();
   std::vector<int32_t> tab_ids;
-  for (const auto& handle : tab_handles) {
-    if (auto* tab_android = TabAndroid::FromTabHandle(handle)) {
+  for (const auto& actor_surface_handle : task_->GetActorSurfaces()) {
+    if (auto* tab_android =
+            TabAndroid::FromTabHandle(actor_surface_handle.GetTabHandle())) {
       tab_ids.push_back(tab_android->GetAndroidId());
     }
   }
@@ -118,10 +119,10 @@ std::vector<int32_t> ActorTaskAndroid::GetTabs() {
 }
 
 std::vector<int32_t> ActorTaskAndroid::GetLastActedTabs() {
-  auto tab_handles = task_->GetLastActedTabs();
   std::vector<int32_t> tab_ids;
-  for (const auto& handle : tab_handles) {
-    if (auto* tab_android = TabAndroid::FromTabHandle(handle)) {
+  for (const auto& actor_surface_handle : task_->GetLastActedActorSurfaces()) {
+    if (auto* tab_android =
+            TabAndroid::FromTabHandle(actor_surface_handle.GetTabHandle())) {
       tab_ids.push_back(tab_android->GetAndroidId());
     }
   }
@@ -129,7 +130,7 @@ std::vector<int32_t> ActorTaskAndroid::GetLastActedTabs() {
 }
 
 int32_t ActorTaskAndroid::GetLastActuatedTabId() {
-  auto handle = task_->GetLastActuatedTabHandle();
+  auto handle = task_->GetLastActuatedActorSurface().GetTabHandle();
   auto* tab_android = TabAndroid::FromTabHandle(handle);
   return tab_android ? tab_android->GetAndroidId() : TabAndroid::kInvalidTabId;
 }
@@ -138,8 +139,9 @@ bool ActorTaskAndroid::IsActingOnTab(int32_t tab_id) {
   if (!task_->IsUnderActorControl()) {
     return false;
   }
-  for (const auto& handle : task_->GetTabs()) {
-    if (auto* tab_android = TabAndroid::FromTabHandle(handle)) {
+  for (const auto& actor_surface_handle : task_->GetActorSurfaces()) {
+    if (auto* tab_android =
+            TabAndroid::FromTabHandle(actor_surface_handle.GetTabHandle())) {
       if (tab_android->GetAndroidId() == tab_id) {
         return true;
       }

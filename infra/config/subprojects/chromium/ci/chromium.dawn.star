@@ -156,6 +156,7 @@ shared_gpu.ci.linux_builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.LINUX,
         ),
+        gn_check_generated = True,
         run_tests_serially = True,
     ),
     gn_args = gn_args.config(
@@ -652,6 +653,14 @@ ci.thin_tester(
             "linux_nvidia_gtx_1660_stable",
         ],
         per_test_modifications = {
+            "webgpu_cts_compat_min_es31_tests": targets.mixin(
+                # CI-only since `webgpu_cts_compat_tests` largely provides the
+                # same test coverage and this hardware configuration is over
+                # capacity.
+                # TODO(crbug.com/559526702): Remove this if sufficient capacity
+                # becomes available again.
+                ci_only = True,
+            ),
             "webgpu_cts_tests": targets.mixin(
                 # Mostly equivalent test coverage is provided by the version
                 # with backend validation enabled and the GTX 1660 fleet is
@@ -778,6 +787,7 @@ shared_gpu.ci.linux_builder(
         android_config = builder_config.android_config(
             config = "base_config",
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -1458,6 +1468,14 @@ ci.thin_tester(
             "linux_nvidia_gtx_1660_stable",
         ],
         per_test_modifications = {
+            "webgpu_cts_compat_min_es31_tests": targets.mixin(
+                # CI-only since `webgpu_cts_compat_tests` largely provides the
+                # same test coverage and this hardware configuration is over
+                # capacity.
+                # TODO(crbug.com/559526702): Remove this if sufficient capacity
+                # becomes available again.
+                ci_only = True,
+            ),
             "webgpu_cts_tests": targets.mixin(
                 # Mostly equivalent test coverage is provided by the version
                 # with backend validation enabled and the GTX 1660 fleet is
@@ -1535,6 +1553,7 @@ shared_gpu.ci.mac_builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.MAC,
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -1574,6 +1593,7 @@ shared_gpu.ci.mac_builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.MAC,
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -1764,6 +1784,7 @@ shared_gpu.ci.mac_builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.MAC,
         ),
+        gn_check_generated = True,
         run_tests_serially = True,
     ),
     gn_args = gn_args.config(
@@ -2299,6 +2320,7 @@ shared_gpu.ci.windows_builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.WIN,
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -2481,6 +2503,7 @@ shared_gpu.ci.windows_builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.WIN,
         ),
+        gn_check_generated = True,
         run_tests_serially = True,
     ),
     gn_args = gn_args.config(
@@ -3294,6 +3317,7 @@ shared_gpu.ci.windows_builder(
             target_bits = 32,
             target_platform = builder_config.target_platform.WIN,
         ),
+        gn_check_generated = True,
         run_tests_serially = True,
     ),
     gn_args = gn_args.config(
@@ -3448,12 +3472,6 @@ ci.thin_tester(
             "win10_nvidia_gtx_1660_stable",
         ],
         per_test_modifications = {
-            "webgpu_blink_web_tests": targets.remove(
-                reason = "crbug.com/570690123",
-            ),
-            "webgpu_blink_web_tests_with_backend_validation": targets.remove(
-                reason = "crbug.com/570690123",
-            ),
             "webgpu_cts_fxc_with_validation_tests": targets.remove(
                 reason = [
                     "Disable testing with validation on x86 where they frequently OOM.",
@@ -3502,14 +3520,6 @@ ci.thin_tester(
         mixins = [
             "gpu_win_gce_stable",
         ],
-        per_test_modifications = {
-            "webgpu_swiftshader_blink_web_tests": targets.remove(
-                reason = "crbug.com/570690123",
-            ),
-            "webgpu_swiftshader_blink_web_tests_with_backend_validation": targets.remove(
-                reason = "crbug.com/570690123",
-            ),
-        },
     ),
     targets_settings = targets.settings(
         browser_config = targets.browser_config.RELEASE,
@@ -3734,12 +3744,6 @@ ci.thin_tester(
             "win10_nvidia_gtx_1660_stable",
         ],
         per_test_modifications = {
-            "webgpu_blink_web_tests": targets.remove(
-                reason = "crbug.com/570690123",
-            ),
-            "webgpu_blink_web_tests_with_backend_validation": targets.remove(
-                reason = "crbug.com/570690123",
-            ),
             "webgpu_cts_fxc_with_validation_tests": targets.remove(
                 reason = [
                     "Disable testing with validation on x86 where they frequently OOM.",
@@ -3786,14 +3790,6 @@ ci.thin_tester(
         mixins = [
             "gpu_win_gce_stable",
         ],
-        per_test_modifications = {
-            "webgpu_swiftshader_blink_web_tests": targets.remove(
-                reason = "crbug.com/570690123",
-            ),
-            "webgpu_swiftshader_blink_web_tests_with_backend_validation": targets.remove(
-                reason = "crbug.com/570690123",
-            ),
-        },
     ),
     targets_settings = targets.settings(
         browser_config = targets.browser_config.RELEASE,

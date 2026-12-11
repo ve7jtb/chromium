@@ -1242,6 +1242,10 @@ def _is_allowed_ldflag(flag):
             # whole_archive.py to link Rust gtest rlibs with --whole-archive.
             # Soong already links rust_ffi_static dependencies via whole_static_libs.
             "-LinkWrapper,",
+            # Used by jni_zero in GN builds to extract Java_* entrypoints from
+            # static_library archives; Soong already links cc_library_static
+            # dependencies into cc_library_shared via whole_static_libs.
+            "-Wl,--undefined-glob=",
         ]
     )
 
@@ -1589,6 +1593,27 @@ def _configure_crubit_cpp_support_module(module):
     module.header_libs.add(gn_utils.CRUBIT_SUPPORT_HEADERS_MODULE)
 
 
+def _configure_aosp_address_sorter_module(module):
+    """Turns `module` into Cronet's build of AOSP's dnsproxyd address sorter.
+
+    See `gn_utils.AOSP_ADDRESS_SORTER_TARGET`: the module compiles the
+    `libresolv_address_sorter_srcs` filegroup from packages/modules/DnsResolver
+    with Cronet's own cflags, `cc_defaults`, and vendored libc++, instead of
+    linking Android's prebuilt `libresolv_address_sorter` (which is built
+    against Android's libc++). The compile flags, defines, and libc++ include
+    dirs come directly from the GN target `//net:aosp_address_sorter`.
+    """
+    module.comment = (
+        f"GN: {module.gn_target}\n"
+        "// Android dnsproxyd address sorter client, built from"
+        "\n// packages/modules/DnsResolver's"
+        f" `{gn_utils.AOSP_ADDRESS_SORTER_SRCS_FILEGROUP}` with Cronet's own"
+        "\n// flags and vendored libc++."
+    )
+    module.srcs.add(f":{gn_utils.AOSP_ADDRESS_SORTER_SRCS_FILEGROUP}")
+    module.header_libs.add(gn_utils.AOSP_ADDRESS_SORTER_HEADERS_MODULE)
+
+
 def _create_initial_modules(
     blueprint,
     gn,
@@ -1669,6 +1694,8 @@ def _create_initial_modules(
         )
         if gn_utils.is_crubit_cpp_support_target(gn_target_name):
             _configure_crubit_cpp_support_module(module)
+        elif gn_utils.is_aosp_address_sorter_target(gn_target_name):
+            _configure_aosp_address_sorter_module(module)
         modules = (module,)
     elif target.type == 'shared_library':
         modules = (

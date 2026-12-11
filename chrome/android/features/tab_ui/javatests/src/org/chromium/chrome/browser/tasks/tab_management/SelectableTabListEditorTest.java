@@ -73,6 +73,7 @@ import org.chromium.chrome.R;
 import org.chromium.chrome.browser.ChromeTabbedActivity;
 import org.chromium.chrome.browser.app.bookmarks.BookmarkEditActivity;
 import org.chromium.chrome.browser.bookmarks.BookmarkModel;
+import org.chromium.chrome.browser.bookmarks.BookmarkUtils;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tab_ui.RecyclerViewPosition;
@@ -81,7 +82,6 @@ import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.chrome.browser.tasks.tab_management.TabListEditorAction.ButtonType;
 import org.chromium.chrome.browser.tasks.tab_management.TabListEditorAction.IconPosition;
 import org.chromium.chrome.browser.tasks.tab_management.TabListEditorAction.ShowMode;
-import org.chromium.chrome.browser.tasks.tab_management.TabListEditorCoordinator.CreationMode;
 import org.chromium.chrome.browser.tasks.tab_management.TabListMediator.TabListLayoutType;
 import org.chromium.chrome.browser.tasks.tab_management.TabProperties.TabActionState;
 import org.chromium.chrome.browser.tasks.tab_management.data_provider.GroupedTabListDataProvider;
@@ -221,7 +221,7 @@ public class SelectableTabListEditorTest {
                                     mModalDialogManager,
                                     mAppHeaderStateProvider,
                                     mEdgeToEdgeSupplier,
-                                    CreationMode.FULL_SCREEN,
+                                    TabListEditorCreationMode.FULL_SCREEN,
                                     /* itemPickerSelectionHandler= */ null,
                                     /* undoBarExplicitTrigger= */ null,
                                     /* componentId= */ null,
@@ -255,10 +255,11 @@ public class SelectableTabListEditorTest {
                 () -> {
                     // After the editor, which may already be destroyed by the test.
                     if (mDataProvider != null) mDataProvider.destroy();
+                    BookmarkUtils.clearLastUsedPrefs(
+                            mActivityTestRule.getProfile(/* incognito= */ false));
                     if (mSnackbarManager == null) return;
                     mSnackbarManager.destroy();
                 });
-        BookmarkModel.clearLastUsedParent();
     }
 
     private void prepareBlankTab(int num) {
@@ -1651,7 +1652,7 @@ public class SelectableTabListEditorTest {
                 .clickToolbarMenuItem("Add tabs to group");
 
         mRobot.resultRobot.verifyTabListEditorIsHidden();
-        verify(mBottomSheetController).requestShowContent(any(), eq(true));
+        verify(mBottomSheetController).requestShowContentWithResult(any(), eq(true));
     }
 
     private Map<View, Integer> getParentViewAccessibilityImportanceMap() {

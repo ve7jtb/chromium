@@ -826,6 +826,13 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     config.used =
         EventConfig("android_bottom_bar_education_used", Comparator(EQUAL, 0),
                     /*window=*/360, /*storage=*/360);
+
+    // Keep storage for this event even before
+    // IPH_AndroidBottomBarGlicStandalone is enabled, so onboarding that already
+    // introduced Gemini still suppresses the standalone tooltip later.
+    config.event_configs.insert(
+        EventConfig("android_bottom_bar_education_glic_shown", kAlwaysTrue,
+                    /*window=*/0, /*storage=*/360));
     return config;
   }
 
@@ -871,6 +878,37 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
                     Comparator(GREATER_THAN_OR_EQUAL, 1), /*window=*/360,
                     /*storage=*/360));
 
+    return config;
+  }
+
+  if (kIPHAndroidBottomBarGlicStandalone.name == feature->name) {
+    FeatureConfig config;
+    config.valid = true;
+
+    // IPH is always available at start-up.
+    config.availability = kAlwaysAvailable;
+
+    // IPH only shows if no other IPH has shown this session.
+    config.session_rate = Comparator(EQUAL, 0);
+
+    // IPH only shows once per 360 days.
+    config.trigger = EventConfig("android_bottom_bar_glic_standalone_trigger",
+                                 Comparator(EQUAL, 0),
+                                 /*window=*/360, /*storage=*/360);
+
+    // IPH will not show if the user has already used Gemini on Android.
+    config.used = EventConfig("glic_android_used", Comparator(EQUAL, 0),
+                              /*window=*/360, /*storage=*/360);
+
+    // Require that the bottom bar education flow has already been shown.
+    config.event_configs.insert(EventConfig(
+        "android_bottom_bar_education_trigger",
+        Comparator(GREATER_THAN_OR_EQUAL, 1), /*window=*/360, /*storage=*/360));
+
+    // Do not show if onboarding already showed the Gemini bubble or tooltip.
+    config.event_configs.insert(EventConfig(
+        "android_bottom_bar_education_glic_shown", Comparator(EQUAL, 0),
+        /*window=*/360, /*storage=*/360));
     return config;
   }
 
@@ -1008,7 +1046,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
   if (kIPHFuseboxPlusButtonHintFeature.name == feature->name) {
     // Shows the IPH callout on the fusebox (+) button for users who have
-    // not yet engaged with the fusebox attachment menu.
+    // not yet engaged with the fusebox attachment menu (at most 3 times in
+    // its lifetime, with a 7-day cooldown between impressions).
     FeatureConfig config;
     config.valid = true;
     config.availability = kAlwaysAvailable;
@@ -1016,6 +1055,9 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     config.trigger = EventConfig(
         "fusebox_plus_button_hint_trigger", Comparator(LESS_THAN, 3),
         /*window=*/k10YearsInDays, /*storage=*/k10YearsInDays);
+    config.event_configs.insert(
+        EventConfig("fusebox_plus_button_hint_trigger", Comparator(EQUAL, 0),
+                    /*window=*/7, /*storage=*/k10YearsInDays));
     config.used =
         EventConfig("fusebox_attachment_popup_used", Comparator(EQUAL, 0),
                     /*window=*/k10YearsInDays, /*storage=*/k10YearsInDays);
@@ -1897,7 +1939,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   }
   if (kIPHTabPickerSelectTabsFeature.name == feature->name) {
     // Shows an educational callout inside the Tab Picker prompting first-time
-    // users to select one or more tabs to attach to their query.
+    // users to select one or more tabs to attach to their query (at most 3
+    // times in its lifetime, with a 7-day cooldown between impressions).
     FeatureConfig config;
     config.valid = true;
     config.availability = kAlwaysAvailable;
@@ -1905,6 +1948,9 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     config.trigger = EventConfig("tab_picker_select_tabs_iph_triggered",
                                  Comparator(LESS_THAN, 3), kMaxStoragePeriod,
                                  kMaxStoragePeriod);
+    config.event_configs.insert(EventConfig(
+        "tab_picker_select_tabs_iph_triggered", Comparator(EQUAL, 0),
+        /*window=*/7, /*storage=*/kMaxStoragePeriod));
     config.used =
         EventConfig("fusebox_tab_picker_tab_attached", Comparator(EQUAL, 0),
                     kMaxStoragePeriod, kMaxStoragePeriod);

@@ -565,6 +565,25 @@ _CONFIG = [
     },
     {
         'paths': [
+            'third_party/blink/common/security/'
+            'opaque_origin_trustworthiness.cc',
+            'third_party/blink/public/common/security/'
+            'opaque_origin_trustworthiness.h',
+        ],
+        'allowed': [
+            # Shared between content/ and Blink to compute opaque origin
+            # trustworthiness.
+            'GURL',
+            'net::IsOriginPotentiallyTrustworthy',
+            'net::IsUrlPotentiallyTrustworthy',
+            'url::kAboutScheme',
+            'url::kDataScheme',
+            'url::Origin',
+            'url::SchemeHostPort',
+        ],
+    },
+    {
+        'paths': [
             'third_party/blink/common/navigation/navigation_params.cc',
         ],
         'allowed': [
@@ -880,9 +899,12 @@ _CONFIG = [
             'shadow_element_utils::.+',
             'style_change_extra_data::.+',
             'style_change_reason::.+',
+            'svg_layout_support::.+',
             'svg_path_parser::.+',
+            'svg_resources::.+',
             'touch_action_util::.+',
             'trace_event::.+',
+            'transform_helper::.+',
             'uchar::.+',
             'unicode::.+',
             'v8_compile_hints::.+',
@@ -1794,7 +1816,6 @@ _CONFIG = [
             'third_party/blink/renderer/core/inspector',
             'third_party/blink/renderer/controller/dev_tools_frontend_impl.h',
             'third_party/blink/renderer/controller/dev_tools_frontend_impl.cc',
-            'third_party/blink/renderer/modules/credentialmanagement/authentication_credentials_container.cc',
             'third_party/blink/renderer/modules/credentialmanagement/digital_identity_credential.cc',
             'third_party/blink/renderer/modules/credentialmanagement/identity_provider.cc',
             'third_party/blink/renderer/modules/filesystem/dev_tools_host_file_system.cc',
@@ -1805,8 +1826,19 @@ _CONFIG = [
             'base::DictValue',
             'base::ListValue',
             'base::Value',
+        ],
+    },
+    {
+        'paths': [
+            'third_party/blink/renderer/modules/credentialmanagement/authentication_credentials_container.cc',
+        ],
+        'allowed': [
+            # Used to convert FedCM tokens between base::Value and v8::Value.
+            'base::Value',
             # PRF inputs are validated in AuthenticationCredentialsContainer.
             'device::kMaxPRFInputSize',
+            # COSE algorithm bitfield is shared with device/fido metrics.
+            'device::CoseAlgorithmsToBitfield',
         ],
     },
     {

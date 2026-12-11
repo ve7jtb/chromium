@@ -60,6 +60,7 @@
 #include "components/input/native_web_keyboard_event.h"
 #include "components/password_manager/core/browser/password_manager_metrics_util.h"
 #include "components/strings/grit/components_strings.h"
+#include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
@@ -361,7 +362,7 @@ bool AutofillKeyboardAccessoryControllerImpl::MayRecycle(
     content::WebContents* web_contents,
     const LocalFrameToken& anchor_frame_token,
     AutofillSuggestionTriggerSource trigger_source) const {
-  return delegate_.get() == delegate.get() &&
+  return delegate_ && delegate_.get() == delegate.get() &&
          container_view() == web_contents->GetNativeView() &&
          GetAnchorFrameToken() == anchor_frame_token &&
          GetSuggestionTriggerSource() == trigger_source;
@@ -564,6 +565,11 @@ void AutofillKeyboardAccessoryControllerImpl::AcceptSuggestion(
     return;
   }
 
+  if (!delegate_) {
+    Hide(SuggestionHidingReason::kStaleData);
+    return;
+  }
+
   // Use a copy instead of a reference here. Under certain circumstances,
   // `DidAcceptSuggestion()` invalidate the reference.
   Suggestion suggestion = suggestions_[index];
@@ -623,6 +629,14 @@ bool AutofillKeyboardAccessoryControllerImpl::RemoveSuggestion(int index) {
     UnselectSuggestion();
   }
 
+  if (!delegate_) {
+    Hide(SuggestionHidingReason::kStaleData);
+    return false;
+  }
+  if (!view_) {
+    return false;
+  }
+
   view_->ConfirmDeletion(
       removal_text.title, removal_text.body, removal_text.body_link,
       removal_text.confirm_button_text,
@@ -664,6 +678,12 @@ void AutofillKeyboardAccessoryControllerImpl::OnDeletionDialogClosed(
     return;
   }
 
+  // The dialog reports back asynchronously, so the delegate may be gone.
+  if (!delegate_) {
+    Hide(SuggestionHidingReason::kStaleData);
+    return;
+  }
+
   if (!delegate_->RemoveSuggestion(suggestion)) {
     return;
   }
@@ -700,11 +720,14 @@ void AutofillKeyboardAccessoryControllerImpl::OnDeletionDialogClosed(
   suggestions_.erase(it);
   labels_.erase(labels_.begin() + index);
 
-  if (HasSuggestions()) {
+  if (!HasSuggestions()) {
+    Hide(SuggestionHidingReason::kNoSuggestions);
+  } else if (!delegate_) {
+    // Removing the suggestion may have destroyed the delegate.
+    Hide(SuggestionHidingReason::kStaleData);
+  } else {
     delegate_->ClearPreviewedForm();
     OnSuggestionsChanged();
-  } else {
-    Hide(SuggestionHidingReason::kNoSuggestions);
   }
 }
 
@@ -745,6 +768,14 @@ void AutofillKeyboardAccessoryControllerImpl::Show(
   ui_session_id_ = ui_session_id;
   suggestions_filling_product_ = GetFillingProductFromSuggestionTypes(
       base::ToVector(suggestions, &Suggestion::type));
+  if (!delegate_) {
+    Hide(SuggestionHidingReason::kStaleData);
+    return;
+  }
+  if (!web_contents_) {
+    Hide(SuggestionHidingReason::kTabGone);
+    return;
+  }
   if (auto* rwhv = web_contents_->GetRenderWidgetHostView();
       !rwhv || !rwhv->HasFocus()) {
     Hide(SuggestionHidingReason::kNoFrameHasFocus);
@@ -753,12 +784,13 @@ void AutofillKeyboardAccessoryControllerImpl::Show(
 
   // Showing suggestions can be posted asynchronously after the caller checked
   // `CanShowAutofillUi()`, and `FindRenderFrameHostByToken()` resolves inactive
-  // (e.g. BFCached) frames via `ForEachRenderFrameHost()`. Enforce
-  // `rfh->IsActive()` before emplacing `popup_hide_helper_` so keyboard
-  // accessory UI from an inactive frame cannot appear over the active page.
+  // (e.g. BFCached) or non-live (e.g. crashed) frames via
+  // `ForEachRenderFrameHost()`. Enforce `rfh->IsActive()` and
+  // `rfh->IsRenderFrameLive()` so keyboard accessory UI from an inactive or
+  // dead frame cannot appear over the active page.
   content::RenderFrameHost* rfh = FindRenderFrameHostByToken(
       *web_contents_, controller_common_.field_id.frame_token);
-  if (!rfh || !rfh->IsActive()) {
+  if (!rfh || !rfh->IsActive() || !rfh->IsRenderFrameLive()) {
     Hide(SuggestionHidingReason::kNoFrameHasFocus);
     return;
   }
@@ -770,6 +802,7 @@ void AutofillKeyboardAccessoryControllerImpl::Show(
     Hide(SuggestionHidingReason::kNoFrameHasFocus);
     return;
   }
+  const content::GlobalRenderFrameHostId rfh_id = rfh->GetGlobalId();
 
   if (IsPointerLocked(web_contents_.get())) {
     Hide(SuggestionHidingReason::kMouseLocked);
@@ -782,7 +815,7 @@ void AutofillKeyboardAccessoryControllerImpl::Show(
       &AutofillKeyboardAccessoryControllerImpl::Hide, base::Unretained(this));
   // TODO(crbug.com/40280362): Implement PIP hiding for Android.
   popup_hide_helper_.emplace(
-      web_contents_.get(), rfh->GetGlobalId(), std::move(hiding_params),
+      web_contents_.get(), rfh_id, std::move(hiding_params),
       std::move(hiding_callback),
       /*pip_detection_callback=*/base::BindRepeating([] { return false; }));
 
@@ -811,21 +844,40 @@ void AutofillKeyboardAccessoryControllerImpl::Show(
 
     if (should_show_before_mf) {
       view_->Show();
+      // Showing the view may have hidden the accessory.
+      if (!view_) {
+        return;
+      }
     }
     if (base::WeakPtr<ManualFillingController> manual_filling_controller =
             GetManualFillingController()) {
       manual_filling_controller->UpdateSourceAvailability(
           FillingSource::AUTOFILL, !suggestions_.empty());
+      // Updating the availability may have hidden the accessory.
+      if (!view_) {
+        return;
+      }
     }
     if (!should_show_before_mf) {
       view_->Show();
     }
   }
 
+  // Updating or showing the view may have hidden the accessory or destroyed
+  // the delegate. Either way, the delegate must not be told about shown
+  // suggestions.
+  if (!view_) {
+    return;
+  }
+  if (!delegate_) {
+    Hide(SuggestionHidingReason::kStaleData);
+    return;
+  }
+
   if (base::FeatureList::IsEnabled(
           features::kAutofillAndroidKeyboardAccessoryHoverPreview)) {
     key_press_registration_.Register(
-        rfh,
+        rfh_id,
         base::BindRepeating(
             // Cannot bind HandleKeyPressEvent() directly because of its
             // return value.
@@ -973,11 +1025,16 @@ void AutofillKeyboardAccessoryControllerImpl::
   }
   CHECK_EQ(suggestions_.size(), labels_.size());
 
-  // Suppress suggestion in data model & clear if already previewing.
-  if (!delegate_ || !delegate_->RemoveSuggestion(suggestion)) {
+  // The dialog reports back asynchronously, so the delegate may be gone.
+  if (!delegate_) {
+    Hide(SuggestionHidingReason::kStaleData);
     return;
   }
-  delegate_->ClearPreviewedForm();
+
+  // Suppress suggestion in data model.
+  if (!delegate_->RemoveSuggestion(suggestion)) {
+    return;
+  }
 
   // Remove the suppressed element visually.
   const size_t index = std::distance(suggestions_.begin(), it);
@@ -986,10 +1043,15 @@ void AutofillKeyboardAccessoryControllerImpl::
 
   // Update the accessory to remove the item from the view or hide it if nothing
   // worth showing is left.
-  if (HasSuggestions()) {
-    OnSuggestionsChanged();
-  } else {
+  if (!HasSuggestions()) {
     Hide(SuggestionHidingReason::kNoSuggestions);
+  } else if (!delegate_) {
+    // Removing the suggestion may have destroyed the delegate.
+    Hide(SuggestionHidingReason::kStaleData);
+  } else {
+    // Clear the preview in case the suppressed suggestion was previewed.
+    delegate_->ClearPreviewedForm();
+    OnSuggestionsChanged();
   }
 }
 
@@ -1030,6 +1092,7 @@ void AutofillKeyboardAccessoryControllerImpl::SelectSuggestion(int index) {
   }
 
   if (!delegate_) {
+    Hide(SuggestionHidingReason::kStaleData);
     return;
   }
 

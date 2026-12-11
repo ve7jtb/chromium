@@ -2,13 +2,15 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import '//resources/cr_elements/cr_icon_button/cr_icon_button.js';
+import './toolbar_chip_button.js';
+import '//resources/cr_elements/cr_icon/cr_icon.js';
 import '/strings.m.js';
 import './icons.js';
 
 import {loadTimeData} from '//resources/js/load_time_data.js';
 import {TrackedElementManager} from '//resources/js/tracked_element/tracked_element_manager.js';
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
+import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
 import type {MenuSourceType} from '//resources/mojo/ui/base/mojom/menu_source_type.mojom-webui.js';
 import {getContextMenuPosition, HelpBubbleAnchorMixin, HighlightTracker, PressHandler} from '/shared/toolbar_button.js';
 import {ContextMenuType} from '/shared/toolbar_ui_api_data_model.mojom-webui.js';
@@ -20,6 +22,13 @@ import {getHtml} from './media_button.html.js';
 import type {OverflowableButtonState} from './overflowable_button.js';
 import {OverflowableButtonMixin} from './overflowable_button.js';
 import {getCss} from './toolbar_button.css.js';
+import type {ToolbarChipButtonElement} from './toolbar_chip_button.js';
+
+export interface MediaButtonElement {
+  $: {
+    button: ToolbarChipButtonElement,
+  };
+}
 
 const MediaButtonElementBase =
     HelpBubbleAnchorMixin(OverflowableButtonMixin(CrLitElement));
@@ -57,13 +66,30 @@ export class MediaButtonElement extends MediaButtonElementBase {
   protected pressHandler_: PressHandler = new PressHandler(
       this.onLongPress_.bind(this), this.onShortPress_.bind(this));
 
-  protected getTooltip_(): string {
+  // Like native MediaToolbarButtonView, whose accessible name comes from its
+  // tooltip. Unlike the tooltip, the name isn't cleared during an IPH, as
+  // native Button::OnTooltipTextChanged() keeps the name when the tooltip
+  // becomes empty.
+  protected getLabel_(): string {
     return loadTimeData.getString('mediaButtonTooltip');
+  }
+
+  protected getTooltip_(): string {
+    return this.adjustTooltipForHelpBubble(
+        loadTimeData.getString('mediaButtonTooltip'));
   }
 
   private browserProxy_: BrowserProxy = BrowserProxyImpl.getInstance();
 
   highlightTracker: HighlightTracker = new HighlightTracker();
+
+  override willUpdate(changedProperties: PropertyValues<this>) {
+    super.willUpdate(changedProperties);
+    if (changedProperties.has('state')) {
+      this.pressHandler_.onContextMenuVisibilityChanged(
+          this.state.isContextMenuVisible);
+    }
+  }
 
   private onLongPress_(source: MenuSourceType) {
     this.browserProxy_.toolbarUIHandler.showContextMenu(

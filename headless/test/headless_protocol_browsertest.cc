@@ -668,6 +668,9 @@ HEADLESS_PROTOCOL_TEST(MAYBE_IOCommandAfterInput,
 
 HEADLESS_PROTOCOL_TEST(PrintToPdfTinyPage, "shared/print-to-pdf-tiny-page.js")
 
+HEADLESS_PROTOCOL_TEST(PrintToPdfPaperSizeRoundsToZero,
+                       "shared/print-to-pdf-paper-size-rounds-to-zero.js")
+
 HEADLESS_PROTOCOL_TEST(ScreenDetailsRotationAngle,
                        "shared/screen-details-rotation-angle.js")
 
@@ -901,5 +904,45 @@ HEADLESS_PROTOCOL_TEST_F(HeadlessProtocolBrowserTestWithDownload,
 HEADLESS_PROTOCOL_TEST_F(HeadlessProtocolBrowserTestWithDownload,
                          FileDownloadSecondTab,
                          "shared/file-download-second-tab.js")
+
+class HeadlessProtocolBrowserTestWithFileChooser
+    : public HeadlessProtocolBrowserTest {
+ public:
+  void SetUp() override {
+    ASSERT_TRUE(temp_dir_.CreateUniqueTempDir());
+    file_path_ = temp_dir_.GetPath().AppendASCII("sample.txt");
+    ASSERT_TRUE(base::WriteFile(file_path_, "hello"));
+    dir_path_ = temp_dir_.GetPath().AppendASCII("upload");
+    ASSERT_TRUE(base::CreateDirectory(dir_path_));
+    ASSERT_TRUE(base::WriteFile(dir_path_.AppendASCII("nested.txt"), "nested"));
+    save_path_ = temp_dir_.GetPath().AppendASCII("saved.txt");
+    HeadlessProtocolBrowserTest::SetUp();
+  }
+
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    HeadlessProtocolBrowserTest::SetUpCommandLine(command_line);
+    command_line->AppendSwitch(
+        ::switches::kEnableExperimentalWebPlatformFeatures);
+  }
+
+ protected:
+  base::DictValue GetPageUrlExtraParams() override {
+    base::DictValue dict;
+    dict.Set("filePath", file_path_.AsUTF8Unsafe());
+    dict.Set("dirPath", dir_path_.AsUTF8Unsafe());
+    dict.Set("savePath", save_path_.AsUTF8Unsafe());
+    return dict;
+  }
+
+ private:
+  base::ScopedTempDir temp_dir_;
+  base::FilePath file_path_;
+  base::FilePath dir_path_;
+  base::FilePath save_path_;
+};
+
+HEADLESS_PROTOCOL_TEST_F(HeadlessProtocolBrowserTestWithFileChooser,
+                         PageHandleFileChooser,
+                         "page/handle-file-chooser.js")
 
 }  // namespace headless

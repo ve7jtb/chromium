@@ -49,6 +49,7 @@ import org.chromium.chrome.browser.glic.GlicEnablingJni;
 import org.chromium.chrome.browser.glic.GlicKeyedService;
 import org.chromium.chrome.browser.glic.GlicKeyedServiceFactory;
 import org.chromium.chrome.browser.layouts.LayoutStateProvider;
+import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.theme.ThemeColorProvider;
@@ -61,6 +62,8 @@ import org.chromium.chrome.browser.ui.theme.BrandedColorScheme;
 import org.chromium.components.browser_ui.widget.scrim.ScrimManager;
 import org.chromium.components.feature_engagement.FeatureConstants;
 import org.chromium.components.feature_engagement.Tracker;
+import org.chromium.components.prefs.PrefService;
+import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.ui.base.TestActivity;
 import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.url.JUnitTestGURLs;
@@ -81,6 +84,8 @@ public class BottomBarCoordinatorUnitTest {
     @Mock private ThemeColorProvider mThemeColorProvider;
     @Mock private BottomBarMediator.VisibilityDelegate mVisibilityDelegate;
     @Mock private Profile mProfile;
+
+    private final PrefService mPrefService = PrefService.createForTesting();
     @Mock private Tracker mTracker;
     @Mock private Tab mTab;
     @Mock private LayoutStateProvider mLayoutStateProvider;
@@ -113,6 +118,9 @@ public class BottomBarCoordinatorUnitTest {
     @Before
     public void setUp() {
         TrackerFactory.setTrackerForTests(mTracker);
+        // Registered default of prefs::kBottomBarGlicButtonEnabled.
+        mPrefService.setBoolean(Pref.BOTTOM_BAR_GLIC_BUTTON_ENABLED, true);
+        UserPrefs.setPrefServiceForTesting(mProfile, mPrefService);
         GlicKeyedServiceFactory.setForTesting(mGlicKeyedService);
         when(mActionRegistry.get(ActionId.NEW_TAB)).thenReturn(mActionSupplier);
         when(mActionRegistry.get(ActionId.HOME_BUTTON)).thenReturn(mHomeActionSupplier);
@@ -397,14 +405,14 @@ public class BottomBarCoordinatorUnitTest {
         assertEquals("Ask Gemini", extraButton.getContentDescription());
         assertEquals("Ask Gemini", extraButton.getTooltipText());
 
-        // Toggle GLIC button OFF via SharedPreferences.
-        BottomBarConfigUtils.setGlicButtonEnabled(/* enabled= */ false);
+        // Toggle GLIC button OFF via prefs.
+        BottomBarConfigUtils.setGlicButtonEnabled(mProfile, /* enabled= */ false);
 
         // Extra button should be GONE.
         assertEquals(View.GONE, extraContainer.getVisibility());
 
-        // Toggle GLIC button ON via SharedPreferences.
-        BottomBarConfigUtils.setGlicButtonEnabled(/* enabled= */ true);
+        // Toggle GLIC button ON via prefs.
+        BottomBarConfigUtils.setGlicButtonEnabled(mProfile, /* enabled= */ true);
 
         // Extra button should be VISIBLE again with GLIC.
         assertEquals(View.VISIBLE, extraContainer.getVisibility());

@@ -38,6 +38,10 @@
       "chrome://extensions/*"
     ]
   }],
+  "agent": {
+    "dependencies": ["manifest:agent"],
+    "contexts": ["privileged_extension"]
+  },
   "contextualTasksPrivate": {
     "contexts": ["privileged_extension"],
     "dependencies": ["permission:contextualTasksPrivate"],
@@ -75,6 +79,42 @@
   },
   "glicPrivate.invoke": {
     "dependencies": ["permission:glicPrivate.invoke"]
+  },
+  "glicPrivate.switchConversation": {
+    "feature_flag": "ApiGlicPrivateTabSharing"
+  },
+  "glicPrivate.registerConversation": {
+    "feature_flag": "ApiGlicPrivateTabSharing"
+  },
+  "glicPrivate.getModelQualityClientId": {
+    "feature_flag": "ApiGlicPrivateTabSharing"
+  },
+  "glicPrivate.getContextUploadConfig": {
+    "feature_flag": "ApiGlicPrivateTabSharing"
+  },
+  "glicPrivate.openPinnedTabPicker": {
+    "feature_flag": "ApiGlicPrivateTabSharing"
+  },
+  "glicPrivate.getPinnedTabs": {
+    "feature_flag": "ApiGlicPrivateTabSharing"
+  },
+  "glicPrivate.getTabFaviconById": {
+    "feature_flag": "ApiGlicPrivateTabSharing"
+  },
+  "glicPrivate.unpinTabs": {
+    "feature_flag": "ApiGlicPrivateTabSharing"
+  },
+  "glicPrivate.unpinAllTabs": {
+    "feature_flag": "ApiGlicPrivateTabSharing"
+  },
+  "glicPrivate.getContextFromTab": {
+    "feature_flag": "ApiGlicPrivateTabSharing"
+  },
+  "glicPrivate.onPinnedTabsChanged": {
+    "feature_flag": "ApiGlicPrivateTabSharing"
+  },
+  "glicPrivate.onTabFaviconChanged": {
+    "feature_flag": "ApiGlicPrivateTabSharing"
   },
   "app": {
     "blocklist": [
@@ -366,6 +406,10 @@
     "internal": true,
     "contexts": ["privileged_extension"],
     "dependencies": ["permission:downloads"]
+  },
+  "driver": {
+    "dependencies": ["permission:driver"],
+    "contexts": ["privileged_extension"]
   },
   "enterprise.hardwarePlatform": {
     "dependencies": ["permission:enterprise.hardwarePlatform"],

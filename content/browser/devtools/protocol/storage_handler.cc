@@ -323,7 +323,7 @@ class StorageHandler::QuotaManagerObserver
       return;
     }
     manager->GetBucketsForStorageKey(
-        storage_key, /*delete_expired=*/false,
+        storage_key,
         base::BindOnce(
             [](base::WeakPtr<StorageHandler> owner_storage_handler,
                storage::QuotaErrorOr<std::set<storage::BucketInfo>> buckets) {
@@ -707,6 +707,12 @@ void StorageHandler::OverrideQuotaForOrigin(
     std::unique_ptr<OverrideQuotaForOriginCallback> callback) {
   if (!storage_partition_) {
     callback->sendFailure(Response::InternalError());
+    return;
+  }
+
+  if (quota_size.value_or(0) < 0) {
+    callback->sendFailure(
+        Response::InvalidParams("quotaSize must be non-negative"));
     return;
   }
 

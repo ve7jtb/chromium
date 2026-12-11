@@ -95,10 +95,14 @@ source_set("browser_tests") {
   if (is_android) {
     sources += [ "tabstrip_ntb/tabstrip_ntb_browsertest.cc" ]
     deps += [
+      "//chrome/browser/android",
       "//chrome/browser/flags:flags_android",
+      "//chrome/browser/profiles:profile",
       "//chrome/browser/ui/webui/tabstrip_ntb",
       "//components/browser_apis/tab_strip:service",
       "//components/browser_apis/tab_strip/testing",
+      "//content/public/browser",
+      "//content/public/common",
     ]
   }
 
@@ -161,6 +165,14 @@ source_set("browser_tests") {
       "webnn_internals/webnn_internals_browsertest.cc",
       "webui_toolbar/webui_toolbar_js_browsertest.cc",
       "webview/webui_webview_browsertest.cc",
+    ]
+
+    # Runtime data read directly from disk by webui_webview_browsertest.cc.
+    data += [
+      "//chrome/test/data/webui/guest_view_shared/eval_post_message.html",
+      "//chrome/test/data/webui/inject_comm_channel.js",
+      "//chrome/test/data/webui/inject_comm_channel_2.js",
+      "//chrome/test/data/webui/webview_execute_script.js",
     ]
 
     deps += [
@@ -700,7 +712,6 @@ webui_ts_library("build_ts") {
     in_files += [
       "fake_settings_private.ts",
       "mocked_metrics_reporter.ts",
-      "polymer_test_util.ts",
       "test_api.ts",
       "test_store.ts",
     ]
@@ -721,10 +732,6 @@ webui_ts_library("build_ts") {
     "//tools/typescript/definitions/chrome_histograms.d.ts",
     "//tools/typescript/definitions/metrics_private.d.ts",
   ]
-
-  if (!is_android) {
-    deps += [ "//third_party/polymer/v3_0:library" ]
-  }
 
   # Needed by test_user_education_mixed_trust_handler.ts, which the History
   # WebUI tests import and which runs on Android Desktop.

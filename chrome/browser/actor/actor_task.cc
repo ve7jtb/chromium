@@ -24,6 +24,7 @@
 #include "chrome/browser/actor/actor_metrics.h"
 #include "chrome/browser/actor/actor_surface_registry.h"
 #include "chrome/browser/actor/actor_util.h"
+#include "chrome/browser/actor/actuation_flow_logger.h"
 #include "chrome/browser/actor/enterprise_policy_checker.h"
 #include "chrome/browser/actor/execution_engine.h"
 #include "chrome/browser/actor/javascript_dialog_interceptor.h"
@@ -115,21 +116,6 @@ void SetFocusState(content::WebContents* contents,
   }
 }
 
-// Returns the tabs backing `actor_surface_handles`.
-// TODO(b/567721071): Remove once callers of the TabHandle wrappers use the
-// surface API.
-ActorTask::TabHandleSet ToTabHandles(
-    const ActorTask::ActorSurfaceHandleSet& actor_surface_handles) {
-  ActorTask::TabHandleSet tabs;
-  for (ActorSurfaceHandle actor_surface_handle : actor_surface_handles) {
-    if (tabs::TabHandle tab = actor_surface_handle.GetTabHandle();
-        tab != tabs::TabHandle::Null()) {
-      tabs.insert(tab);
-    }
-  }
-  return tabs;
-}
-
 // Drops pre-existing main-frame navigations so they cannot commit ungated once
 // the surface enters actor control or transient observation.
 void StopPendingMainFrameNavigation(content::WebContents* contents) {
@@ -139,6 +125,29 @@ void StopPendingMainFrameNavigation(content::WebContents* contents) {
     if (!pending_entry || !pending_entry->GetURL().IsAboutBlank()) {
       contents->Stop();
     }
+  }
+}
+
+ActuationFlowLogger::TaskDisposition ToTaskDisposition(
+    ActorTask::StoppedReason reason) {
+  using ActuationTurnMetadata = ActuationFlowLogger::ActuationTurnMetadata;
+  switch (reason) {
+    case ActorTask::StoppedReason::kStoppedByUser:
+      return ActuationTurnMetadata::USER_STOP_BUTTON;
+    case ActorTask::StoppedReason::kUserStartedNewChat:
+      return ActuationTurnMetadata::USER_START_NEW_CHAT;
+    case ActorTask::StoppedReason::kUserLoadedPreviousChat:
+      return ActuationTurnMetadata::USER_SWITCH_TO_PREVIOUS_CHAT;
+    case ActorTask::StoppedReason::kTabDetached:
+    case ActorTask::StoppedReason::kUserNavigatedAway:
+    case ActorTask::StoppedReason::kShutdown:
+      return ActuationTurnMetadata::BROWSER_STOP;
+    case ActorTask::StoppedReason::kTimeout:
+    case ActorTask::StoppedReason::kTaskComplete:
+    case ActorTask::StoppedReason::kModelError:
+    case ActorTask::StoppedReason::kChromeFailure:
+    case ActorTask::StoppedReason::kAbortedByPolicy:
+      return ActuationTurnMetadata::UNSPECIFIED_TASK_DISPOSITION;
   }
 }
 
@@ -198,6 +207,7 @@ ActorTask::ActorTask(base::PassKey<ActorKeyedService, ActorTask>,
     : service_(service),
       id_(id),
       source_info_(source_info),
+      transport_session_id_(options.transport_session_id),
       create_time_(base::TimeTicks::Now()),
       action_tracker_for_metrics_(std::make_unique<ActionTrackerForMetrics>()),
       ui_event_dispatcher_(std::move(ui_event_dispatcher)),
@@ -226,6 +236,12 @@ ActorTask::ActorTask(base::PassKey<ActorKeyedService, ActorTask>,
       ui_weak_ptr_factory_(ui_event_dispatcher_.get()) {
   CHECK(policy_checker);
   CHECK(!id_.is_null());
+  flow_logger_ = ActuationFlowLogger::MaybeCreate(
+      source_info_, options.transport_session_id.value_or(std::string()), id_,
+      options.flow_log_sink);
+  if (flow_logger_) {
+    flow_logger_->LogCreateTask(options.initial_flow_turn_index);
+  }
   execution_engine_ = ExecutionEngine::Create(*this, options.allowed_schemes);
 }
 
@@ -392,6 +408,9 @@ void ActorTask::SetState(State new_state) {
         ui::UiEventDispatcher::ChangeTaskState{.task_id = id_,
                                                .old_state = old_state,
                                                .new_state = ui_task_state});
+  }
+  if (flow_logger_ && old_state != new_state) {
+    RecordFlowStateTransition(old_state, new_state);
   }
   service_->NotifyTaskStateChanged(*this);
 
@@ -921,10 +940,6 @@ void ActorTask::HandleDiscardContents(tabs::TabInterface* tab,
   }
 }
 
-void ActorTask::RemoveTab(tabs::TabHandle tab_handle) {
-  RemoveActorSurface(ActorSurfaceHandle::From(tab_handle));
-}
-
 void ActorTask::RemoveActorSurface(ActorSurfaceHandle actor_surface_handle) {
   if (IsActingOnActorSurface(actor_surface_handle)) {
     // Record the tab visibility duration.
@@ -966,10 +981,6 @@ void ActorTask::RemoveActorSurface(ActorSurfaceHandle actor_surface_handle) {
       service_->NotifyTaskSurfacesChanged(*this);
     }
   }
-}
-
-void ActorTask::ObserveTabOnce(tabs::TabHandle tab_handle) {
-  ObserveActorSurfaceOnce(ActorSurfaceHandle::From(tab_handle));
 }
 
 void ActorTask::ObserveActorSurfaceOnce(
@@ -1015,13 +1026,13 @@ void ActorTask::OnActorSurfaceWillDetach(
   // disrupting the task. If the task hasn't gotten the observation it wanted
   // for this tab, then won't be able to get it and will need to do something
   // else.
-  if (!HasActorSurface(actor_surface_handle)) {
-    return;
-  }
-
   const auto* controlled_tab_state =
       base::FindPtrOrNull(controlled_tabs_, actor_surface_handle);
-  if (!controlled_tab_state || !controlled_tab_state->stop_task_on_detach) {
+  if (!controlled_tab_state) {
+    return;
+  }
+  if (!controlled_tab_state->stop_task_on_detach) {
+    RemoveActorSurface(actor_surface_handle);
     return;
   }
 
@@ -1126,16 +1137,8 @@ void ActorTask::ResetAdditionalTabObservations() {
   additional_tab_observations_.clear();
 }
 
-bool ActorTask::HasTab(tabs::TabHandle tab) const {
-  return HasActorSurface(ActorSurfaceHandle::From(tab));
-}
-
 bool ActorTask::HasActorSurface(ActorSurfaceHandle actor_surface_handle) const {
   return controlled_tabs_.contains(actor_surface_handle);
-}
-
-bool ActorTask::IsActingOnTab(tabs::TabHandle tab) const {
-  return IsActingOnActorSurface(ActorSurfaceHandle::From(tab));
 }
 
 bool ActorTask::IsActingOnActorSurface(
@@ -1256,22 +1259,6 @@ ActorTask::ActorSurfaceHandleSet ActorTask::GetLastActedActorSurfaces() const {
 
 ActorSurfaceHandle ActorTask::GetLastActuatedActorSurface() const {
   return last_actuated_tab_;
-}
-
-ActorTask::TabHandleSet ActorTask::GetTabs() const {
-  return ToTabHandles(GetActorSurfaces());
-}
-
-ActorTask::TabHandleSet ActorTask::GetLastActedTabs() const {
-  return ToTabHandles(GetLastActedActorSurfaces());
-}
-
-tabs::TabInterface* ActorTask::GetLastActuatedTab() const {
-  return GetLastActuatedTabHandle().Get();
-}
-
-tabs::TabHandle ActorTask::GetLastActuatedTabHandle() const {
-  return GetLastActuatedActorSurface().GetTabHandle();
 }
 
 void ActorTask::DidTabEnterActorControl(
@@ -1472,6 +1459,42 @@ void ActorTask::OnActRequested() {
 void ActorTask::SetDelegateForTesting(
     base::WeakPtr<ActorTaskDelegate> delegate) {
   delegate_ = std::move(delegate);
+}
+
+void ActorTask::RecordFlowStateTransition(State old_state, State new_state) {
+  CHECK(flow_logger_);
+  using enum State;
+  switch (new_state) {
+    case kPausedByUser:
+      flow_logger_->LogActuationPaused();
+      return;
+    case kFinished:
+      flow_logger_->LogTaskCompleted();
+      return;
+    case kCancelled:
+      if (stopped_reason_ == StoppedReason::kTimeout) {
+        flow_logger_->LogActuationFailed(
+            ActuationFlowLogger::ActuationTurnMetadata::UNKNOWN_FAILURE_REASON);
+      } else {
+        flow_logger_->LogTaskStoppedByUser(ToTaskDisposition(
+            stopped_reason_.value_or(StoppedReason::kStoppedByUser)));
+      }
+      return;
+    case kFailed:
+      flow_logger_->LogActuationFailed(
+          ActuationFlowLogger::ActuationTurnMetadata::UNKNOWN_FAILURE_REASON);
+      return;
+    case kCreated:
+    case kPausedByActor:
+    case kWaitingOnUser:
+      return;
+    case kActing:
+    case kReflecting:
+      if (old_state == kPausedByUser) {
+        flow_logger_->LogActuationResumed();
+      }
+      return;
+  }
 }
 
 // static

@@ -59,9 +59,35 @@ source_set("unit_tests") {
     }
   }
 
-  if (enable_extensions && enterprise_local_content_analysis) {
+  if (enable_extensions && enterprise_local_content_analysis &&
+      enable_print_preview) {
     sources += [ "print_utils_unittest.cc" ]
-    deps += [ "//chrome/browser/printing:test_support" ]
+    deps += [
+      "//chrome/browser/printing",
+      "//chrome/browser/printing:test_support",
+      "//components/tabs:public",
+      "//components/tabs:test_support",
+      "//testing/gmock",
+    ]
+  }
+
+  if (enterprise_cloud_content_analysis || is_android) {
+    sources += [ "data_protection_file_chooser_utils_unittest.cc" ]
+    deps += [
+      "//base/test:test_support",
+      "//chrome/browser/policy",
+      "//components/enterprise/connectors/core",
+      "//components/enterprise/connectors/core:cloud_content_scanning",
+      "//testing/gmock",
+      "//third_party/blink/public/mojom:mojom_platform_headers",
+    ]
+    if (is_chromeos) {
+      deps += [
+        "//chrome/browser/ash/file_manager",
+        "//chrome/browser/ash/fusebox",
+        "//storage/browser",
+      ]
+    }
   }
 
   if (enterprise_data_controls) {
@@ -120,6 +146,17 @@ if (!is_android) {
       "//testing/gmock",
       "//testing/gtest",
     ]
+    if (enterprise_content_analysis) {
+      sources += [ "network_request_toast_browsertest.cc" ]
+      deps += [
+        "//chrome/browser/enterprise",
+        "//chrome/browser/profiles:profile",
+        "//chrome/browser/ui/browser_window",
+        "//chrome/browser/ui/toasts",
+        "//chrome/browser/ui/toasts/api:toasts",
+        "//ui/views",
+      ]
+    }
     if (enterprise_data_controls) {
       sources += [
         "clipboard_toast_tracker_browsertest.cc",
@@ -158,6 +195,7 @@ if (enterprise_data_controls && !is_android) {
       "//chrome/test/interaction",
       "//components/enterprise/data_controls/core/browser:features",
       "//components/enterprise/data_controls/core/browser:test_support",
+      "//net:test_support",
       "//ui/base/clipboard",
       "//ui/base/clipboard:clipboard_test_support",
     ]
@@ -167,5 +205,36 @@ if (enterprise_data_controls && !is_android) {
         "//printing:test_support",
       ]
     }
+  }
+}
+
+if (is_android) {
+  source_set("android_browsertests") {
+    testonly = true
+    defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
+    sources = [
+      "data_protection_navigation_controller_android_browsertest.cc",
+      "network_request_toast_android_browsertest.cc",
+    ]
+    deps = [
+      "//base",
+      "//base/test:test_support",
+      "//chrome/browser/enterprise",
+      "//chrome/browser/enterprise/connectors/test:test_support",
+      "//chrome/browser/policy:test_support",
+      "//chrome/browser/profiles:profile",
+      "//chrome/test/base:android_browser_test",
+      "//chrome/test/base:chrome_test_utils",
+      "//components/enterprise/common/proto:connectors_proto",
+      "//components/enterprise/connectors/core",
+      "//components/policy/core/browser",
+      "//components/policy/core/common:test_support",
+      "//components/tabs:public",
+      "//content/public/browser",
+      "//content/test:test_support",
+      "//net:test_support",
+      "//testing/gtest",
+      "//url",
+    ]
   }
 }
