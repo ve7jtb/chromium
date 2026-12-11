@@ -44,6 +44,12 @@ struct COMPONENT_EXPORT(DEVICE_FIDO) PublicKey {
       int32_t algorithm,
       base::span<const uint8_t> x962);
 
+  // P-384 public key encoded as 0x04 || X(48) || Y(48). Retains the exact
+  // requested ESP384 (-51) or legacy ES384 (-35) identifier in the COSE key.
+  static std::unique_ptr<PublicKey> FromRawP384UncompressedPoint(
+      int32_t algorithm,
+      base::span<const uint8_t> x962);
+
   PublicKey(int32_t algorithm,
             base::span<const uint8_t> cbor_bytes,
             std::optional<std::vector<uint8_t>> der_bytes);

@@ -36,6 +36,7 @@
 #include "device/fido/authenticator_data.h"
 #include "device/fido/mac/credential_metadata.h"
 #include "device/fido/mac/mldsa.h"
+#include "device/fido/mac/p384.h"
 #include "device/fido/mac/touch_id_context.h"
 #include "device/fido/mac/util.h"
 #include "third_party/boringssl/src/include/openssl/mem.h"
@@ -55,6 +56,7 @@ NSMutableDictionary* DefaultKeychainQuery(const AuthenticatorConfig& config,
                                           std::optional<std::string> rp_id) {
   NSMutableDictionary* query = [NSMutableDictionary dictionary];
   query[CFToNSPtrCast(kSecClass)] = CFToNSPtrCast(kSecClassKey);
+  query[CFToNSPtrCast(kSecUseDataProtectionKeychain)] = @YES;
   query[CFToNSPtrCast(kSecAttrAccessGroup)] =
       base::SysUTF8ToNSString(config.keychain_access_group);
   if (rp_id) {
@@ -80,6 +82,62 @@ NSMutableDictionary* MldsaKeychainQuery(
         base::SysUTF8ToNSString(base::HexEncode(credential_id)),
     CFToNSPtrCast(kSecUseDataProtectionKeychain) : @YES,
   } mutableCopy];
+}
+
+bool IsP384(int32_t algorithm) {
+  return algorithm == -35 || algorithm == -51;
+}
+
+// The wrapper lets unit tests supply keys without weakening production checks.
+bool IsNativeP384Key(SecKeyRef key) {
+  auto attrs = crypto::apple::KeychainV2::GetInstance().KeyCopyAttributes(key);
+  auto token = attrs ? base::apple::GetValueFromDictionary<CFStringRef>(
+                           attrs.get(), kSecAttrTokenID)
+                     : nullptr;
+  auto bits = attrs ? base::apple::GetValueFromDictionary<CFNumberRef>(
+                          attrs.get(), kSecAttrKeySizeInBits)
+                    : nullptr;
+  int size = 0;
+  return token && CFEqual(token, kSecAttrTokenIDSecureEnclave) && bits &&
+         CFNumberGetValue(bits, kCFNumberIntType, &size) && size == 384;
+}
+
+NSMutableDictionary* P384KeychainQuery(const AuthenticatorConfig& config,
+                                       base::span<const uint8_t> id) {
+  NSMutableDictionary* query = MldsaKeychainQuery(config, id);
+  query[CFToNSPtrCast(kSecAttrService)] = base::SysUTF8ToNSString(
+      EncodeRpId(config.metadata_secret, "Chromium WebAuthn P384 MLKEM v1"));
+  return query;
+}
+
+// The wrapping domains additionally separate the signing key and PRF seed.
+// Bind both envelopes to this profile, RP, credential ID and exact COSE ID.
+std::array<uint8_t, 32> P384Binding(const AuthenticatorConfig& config,
+                                    const Credential& credential) {
+  cbor::Value::ArrayValue fields;
+  fields.emplace_back("Chromium WebAuthn P384 v1");
+  fields.emplace_back(base::as_byte_span(config.metadata_secret));
+  fields.emplace_back(credential.rp_id);
+  fields.emplace_back(credential.credential_id);
+  fields.emplace_back(credential.metadata.algorithm);
+  return crypto::hash::Sha256(
+      *cbor::Writer::Write(cbor::Value(std::move(fields))));
+}
+
+bool UpdateMetadata(const AuthenticatorConfig& config,
+                    const Credential& credential) {
+  auto sealed = SealCredentialMetadata(config.metadata_secret, credential.rp_id,
+                                       credential.metadata);
+  NSMutableDictionary* query = DefaultKeychainQuery(config, credential.rp_id);
+  query[CFToNSPtrCast(kSecAttrApplicationLabel)] =
+      [NSData dataWithBytes:credential.credential_id.data()
+                     length:credential.credential_id.size()];
+  NSDictionary* update = @{
+    CFToNSPtrCast(kSecAttrApplicationTag) : [NSData dataWithBytes:sealed.data()
+                                                           length:sealed.size()]
+  };
+  return crypto::apple::KeychainV2::GetInstance().ItemUpdate(
+             NSToCFPtrCast(query), NSToCFPtrCast(update)) == errSecSuccess;
 }
 
 std::unique_ptr<PublicKey> MldsaPublicKey(const CredentialMetadata& metadata) {
@@ -258,19 +316,33 @@ TouchIdCredentialStore::CreateCredential(
     const PublicKeyCredentialUserEntity& user,
     Discoverable discoverable,
     bool enable_prf) const {
+  return CreateEcCredential(rp_id, user, discoverable, enable_prf, false);
+}
+
+std::optional<std::pair<Credential, base::apple::ScopedCFTypeRef<SecKeyRef>>>
+TouchIdCredentialStore::CreateEcCredential(
+    const std::string& rp_id,
+    const PublicKeyCredentialUserEntity& user,
+    Discoverable discoverable,
+    bool enable_prf,
+    bool native_p384) const {
+  CHECK(!enable_prf || !native_p384);
   NSMutableDictionary* private_key_params = [NSMutableDictionary dictionary];
   private_key_params[CFToNSPtrCast(kSecAttrIsPermanent)] = @YES;
 
   // The credential can only be used for signing, and the device needs to be in
   // an unlocked state.
   SecAccessControlCreateFlags flags = kSecAccessControlPrivateKeyUsage;
-  if (enable_prf) {
+  if (enable_prf || native_p384) {
     flags |= kSecAccessControlUserPresence;
   }
   base::apple::ScopedCFTypeRef<SecAccessControlRef> access_control(
       SecAccessControlCreateWithFlags(
           kCFAllocatorDefault, kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
           flags, /*error=*/nullptr));
+  if (!access_control) {
+    return std::nullopt;
+  }
   private_key_params[CFToNSPtrCast(kSecAttrAccessControl)] =
       (__bridge id)access_control.get();
   if (objc_storage_->authentication_context) {
@@ -291,7 +363,8 @@ TouchIdCredentialStore::CreateCredential(
         base::SysUTF8ToNSString(config_.keychain_access_group),
     CFToNSPtrCast(kSecAttrKeyType) :
         CFToNSPtrCast(kSecAttrKeyTypeECSECPrimeRandom),
-    CFToNSPtrCast(kSecAttrKeySizeInBits) : @256,
+    CFToNSPtrCast(kSecAttrKeySizeInBits) : @(native_p384 ? 384 : 256),
+    CFToNSPtrCast(kSecUseDataProtectionKeychain) : @YES,
     CFToNSPtrCast(kSecAttrSynchronizable) : @NO,
     CFToNSPtrCast(kSecAttrTokenID) :
         CFToNSPtrCast(kSecAttrTokenIDSecureEnclave),
@@ -370,6 +443,7 @@ TouchIdCredentialStore::CreateCredential(
 // static
 bool TouchIdCredentialStore::SupportsAlgorithm(int32_t algorithm) {
   return algorithm == static_cast<int32_t>(CoseAlgorithmIdentifier::kEs256) ||
+         (IsP384(algorithm) && P384Provider::Get().IsSupported()) ||
          MldsaProvider::Get().IsSupported(algorithm);
 }
 
@@ -392,6 +466,10 @@ TouchIdCredentialStore::CreateCredentialForAlgorithm(
     bool enable_prf) const {
   if (!SupportsAlgorithm(algorithm)) {
     return std::nullopt;
+  }
+  if (IsP384(algorithm)) {
+    return CreateP384Credential(rp_id, user, discoverable, algorithm,
+                                enable_prf);
   }
   const bool is_mldsa =
       algorithm != static_cast<int32_t>(CoseAlgorithmIdentifier::kEs256);
@@ -474,6 +552,107 @@ TouchIdCredentialStore::CreateCredentialForAlgorithm(
   return std::make_pair(std::move(credential), std::move(public_key));
 }
 
+std::optional<std::pair<Credential, std::unique_ptr<PublicKey>>>
+TouchIdCredentialStore::CreateP384Credential(
+    const std::string& rp_id,
+    const PublicKeyCredentialUserEntity& user,
+    Discoverable discoverable,
+    int32_t algorithm,
+    bool enable_prf) const {
+  // This item is the actual non-exportable signing key, as well as the
+  // enumeration/metadata/lifecycle item. No P-256 index or software scalar.
+  auto generated = CreateEcCredential(rp_id, user, discoverable, false, true);
+  if (!generated) {
+    return std::nullopt;
+  }
+  auto [credential, native_public_key] = std::move(*generated);
+  base::ScopedClosureRunner cleanup(base::BindOnce(
+      [](const TouchIdCredentialStore* store, std::vector<uint8_t> id) {
+        store->DeleteCredentialById(id);
+      },
+      base::Unretained(this), credential.credential_id));
+  // Verify the requested hardware key type and the exported public point.
+  // Do not silently register a different curve or a software key.
+  if (!IsNativeP384Key(credential.private_key.get())) {
+    return std::nullopt;
+  }
+  auto point =
+      crypto::apple::KeychainV2::GetInstance().KeyCopyExternalRepresentation(
+          native_public_key.get(), nullptr);
+  auto public_key = point
+                        ? PublicKey::FromRawP384UncompressedPoint(
+                              algorithm, base::apple::CFDataToSpan(point.get()))
+                        : nullptr;
+  if (!public_key) {
+    return std::nullopt;
+  }
+  credential.metadata.version = CredentialMetadata::Version::kV8;
+  credential.metadata.algorithm = algorithm;
+  credential.metadata.p384_public_key =
+      base::ToVector(base::apple::CFDataToSpan(point.get()));
+  if (enable_prf) {
+    auto key =
+        P384Provider::Get().GeneratePrf(P384Binding(config_, credential),
+                                        objc_storage_->authentication_context);
+    if (!key || key->wrapping_key.empty() ||
+        key->wrapped_prf_seed.size() != 1628) {
+      return std::nullopt;
+    }
+    credential.metadata.wrapped_prf_seed = std::move(key->wrapped_prf_seed);
+    NSMutableDictionary* secret =
+        P384KeychainQuery(config_, credential.credential_id);
+    base::apple::ScopedCFTypeRef<SecAccessControlRef> access(
+        SecAccessControlCreateWithFlags(
+            kCFAllocatorDefault, kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+            kSecAccessControlUserPresence, nullptr));
+    if (!access) {
+      return std::nullopt;
+    }
+    secret[CFToNSPtrCast(kSecAttrAccessControl)] = (__bridge id)access.get();
+    secret[CFToNSPtrCast(kSecAttrSynchronizable)] = @NO;
+    secret[CFToNSPtrCast(kSecValueData)] =
+        [NSData dataWithBytes:key->wrapping_key.data()
+                       length:key->wrapping_key.size()];
+    if (objc_storage_->authentication_context) {
+      secret[CFToNSPtrCast(kSecUseAuthenticationContext)] =
+          objc_storage_->authentication_context;
+    }
+    if (crypto::apple::KeychainV2::GetInstance().ItemAdd(
+            NSToCFPtrCast(secret), nullptr) != errSecSuccess) {
+      return std::nullopt;
+    }
+  }
+  if (!UpdateMetadata(config_, credential)) {
+    return std::nullopt;
+  }
+  (void)cleanup.Release();
+  return std::make_pair(std::move(credential), std::move(public_key));
+}
+
+std::optional<std::vector<uint8_t>> TouchIdCredentialStore::ReadP384WrappingKey(
+    const Credential& credential) const {
+  NSMutableDictionary* query =
+      P384KeychainQuery(config_, credential.credential_id);
+  query[CFToNSPtrCast(kSecReturnData)] = @YES;
+  query[CFToNSPtrCast(kSecReturnAttributes)] = @YES;
+  if (objc_storage_->authentication_context) {
+    query[CFToNSPtrCast(kSecUseAuthenticationContext)] =
+        objc_storage_->authentication_context;
+  }
+  base::apple::ScopedCFTypeRef<CFDictionaryRef> result;
+  if (crypto::apple::KeychainV2::GetInstance().ItemCopyMatching(
+          NSToCFPtrCast(query),
+          reinterpret_cast<CFTypeRef*>(result.InitializeInto())) !=
+      errSecSuccess) {
+    return std::nullopt;
+  }
+  auto data = base::apple::GetValueFromDictionary<CFDataRef>(result.get(),
+                                                             kSecValueData);
+  return data ? std::make_optional(
+                    base::ToVector(base::apple::CFDataToSpan(data)))
+              : std::nullopt;
+}
+
 std::optional<std::pair<std::vector<uint8_t>, std::vector<uint8_t>>>
 TouchIdCredentialStore::ReadMldsaKeyMaterial(
     const Credential& credential) const {
@@ -516,13 +695,65 @@ std::optional<std::vector<uint8_t>> TouchIdCredentialStore::SignCredential(
     return GenerateSignature(authenticator_data, client_data_hash,
                              credential.private_key.get());
   }
+  auto message = authenticator_data.SerializeToByteArray();
+  message.insert(message.end(), client_data_hash.begin(),
+                 client_data_hash.end());
+  if (IsP384(credential.metadata.algorithm)) {
+    std::optional<std::vector<uint8_t>> signature;
+    if (credential.metadata.version == CredentialMetadata::Version::kV8) {
+      if (!credential.metadata.wrapped_p384_key.empty()) {
+        return std::nullopt;
+      }
+      // Re-resolve the key by profile/RP/credential ID. Authenticate its
+      // metadata and exact COSE ID before using a handle, including after
+      // deletion.
+      auto found =
+          FindCredentialsImpl(credential.rp_id, {credential.credential_id});
+      if (!found || found->size() != 1 ||
+          found->front().metadata.version != CredentialMetadata::Version::kV8 ||
+          found->front().metadata.algorithm != credential.metadata.algorithm ||
+          found->front().metadata.p384_public_key !=
+              credential.metadata.p384_public_key) {
+        return std::nullopt;
+      }
+      if (!IsNativeP384Key(found->front().private_key.get())) {
+        return std::nullopt;
+      }
+      base::apple::ScopedCFTypeRef<CFDataRef> data(
+          CFDataCreate(kCFAllocatorDefault, message.data(), message.size()));
+      auto sig = crypto::apple::KeychainV2::GetInstance().KeyCreateSignature(
+          found->front().private_key.get(),
+          kSecKeyAlgorithmECDSASignatureMessageX962SHA384, data.get(), nullptr);
+      if (sig) {
+        signature = base::ToVector(base::apple::CFDataToSpan(sig.get()));
+      }
+    } else if (credential.metadata.version ==
+               CredentialMetadata::Version::kV7) {
+      // Compatibility only: never create another wrapped software signer.
+      auto material = ReadP384WrappingKey(credential);
+      if (!material) {
+        return std::nullopt;
+      }
+      signature = P384Provider::Get().SignLegacy(
+          *material, credential.metadata.wrapped_p384_key,
+          P384Binding(config_, credential), message,
+          objc_storage_->authentication_context);
+    } else {
+      return std::nullopt;
+    }
+    auto public_key = crypto::keypair::PublicKey::FromEcP384Point(
+        credential.metadata.p384_public_key);
+    if (!signature || !public_key ||
+        !crypto::sign::Verify(crypto::sign::ECDSA_SHA384, *public_key, message,
+                              *signature)) {
+      return std::nullopt;
+    }
+    return signature;
+  }
   auto material = ReadMldsaKeyMaterial(credential);
   if (!material) {
     return std::nullopt;
   }
-  auto message = authenticator_data.SerializeToByteArray();
-  message.insert(message.end(), client_data_hash.begin(),
-                 client_data_hash.end());
   auto signature =
       MldsaProvider::Get().Sign(credential.metadata.algorithm, material->first,
                                 message, objc_storage_->authentication_context);
@@ -547,6 +778,23 @@ std::optional<std::vector<uint8_t>> TouchIdCredentialStore::EvaluatePrf(
     const PRFInput& input) const {
   if (credential.metadata.wrapped_prf_seed.empty()) {
     return std::nullopt;
+  }
+  if (credential.metadata.version == CredentialMetadata::Version::kV7 ||
+      credential.metadata.version == CredentialMetadata::Version::kV8) {
+    auto material = ReadP384WrappingKey(credential);
+    if (!material) {
+      return std::nullopt;
+    }
+    auto seed = P384Provider::Get().UnwrapPrf(
+        *material, credential.metadata.wrapped_prf_seed,
+        P384Binding(config_, credential),
+        objc_storage_->authentication_context);
+    if (!seed || seed->size() != 32) {
+      return std::nullopt;
+    }
+    auto results = input.EvaluateHMAC(*seed);
+    OPENSSL_cleanse(seed->data(), seed->size());
+    return results;
   }
   if (credential.metadata.version == CredentialMetadata::Version::kV6) {
     auto material = ReadMldsaKeyMaterial(credential);
@@ -607,6 +855,9 @@ TouchIdCredentialStore::CreateCredentialLegacyCredentialForTesting(
           kCFAllocatorDefault, kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
           kSecAccessControlPrivateKeyUsage | kSecAccessControlUserPresence,
           /*error=*/nullptr));
+  if (!access_control) {
+    return std::nullopt;
+  }
   private_key_params[CFToNSPtrCast(kSecAttrAccessControl)] =
       (__bridge id)access_control.get();
   if (objc_storage_->authentication_context) {
@@ -624,6 +875,7 @@ TouchIdCredentialStore::CreateCredentialLegacyCredentialForTesting(
     CFToNSPtrCast(kSecAttrKeyType) :
         CFToNSPtrCast(kSecAttrKeyTypeECSECPrimeRandom),
     CFToNSPtrCast(kSecAttrKeySizeInBits) : @256,
+    CFToNSPtrCast(kSecUseDataProtectionKeychain) : @YES,
     CFToNSPtrCast(kSecAttrSynchronizable) : @NO,
     CFToNSPtrCast(kSecAttrTokenID) :
         CFToNSPtrCast(kSecAttrTokenIDSecureEnclave),
@@ -791,6 +1043,11 @@ TouchIdCredentialStore::FindCredentialsImpl(
   // don't retrieve credentials for other profiles, because their
   // `kSecAttrLabel` attribute wouldn't match the encoded RP ID.
   NSMutableDictionary* query = DefaultKeychainQuery(config_, rp_id);
+  if (credential_ids.size() == 1) {
+    const auto& id = *credential_ids.begin();
+    query[CFToNSPtrCast(kSecAttrApplicationLabel)] =
+        [NSData dataWithBytes:id.data() length:id.size()];
+  }
   if (objc_storage_->authentication_context) {
     query[CFToNSPtrCast(kSecUseAuthenticationContext)] =
         objc_storage_->authentication_context;
@@ -827,7 +1084,8 @@ TouchIdCredentialStore::FindCredentialsImpl(
     CFStringRef attr_access_group =
         base::apple::GetValueFromDictionary<CFStringRef>(attributes,
                                                          kSecAttrAccessGroup);
-    if (!attr_access_group) {
+    if (!attr_access_group || base::SysCFStringRefToUTF8(attr_access_group) !=
+                                  config_.keychain_access_group) {
       continue;
     }
     std::string rp_id_value;
@@ -901,6 +1159,11 @@ TouchIdCredentialStore::FindCredentialsImpl(
 
 bool TouchIdCredentialStore::DeleteCredentialById(
     base::span<const uint8_t> credential_id) const {
+  OSStatus p384_status = crypto::apple::KeychainV2::GetInstance().ItemDelete(
+      NSToCFPtrCast(P384KeychainQuery(config_, credential_id)));
+  if (p384_status != errSecSuccess && p384_status != errSecItemNotFound) {
+    return false;
+  }
   // Remove the optional ML-DSA/ML-KEM secret before the index. On failure,
   // preserve the index so the user can retry deletion rather than orphaning it.
   OSStatus secret_status = crypto::apple::KeychainV2::GetInstance().ItemDelete(
@@ -930,6 +1193,7 @@ bool TouchIdCredentialStore::DeleteCredentialById(
     CFToNSPtrCast(kSecClass) : CFToNSPtrCast(kSecClassKey),
     CFToNSPtrCast(kSecAttrApplicationLabel) :
         [NSData dataWithBytes:credential_id.data() length:credential_id.size()],
+    CFToNSPtrCast(kSecUseDataProtectionKeychain) : @YES,
   };
 
   OSStatus status =

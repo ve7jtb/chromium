@@ -31,6 +31,7 @@ int32_t CoseAlgorithmToBit(int32_t algorithm) {
       return kCoseAlgorithmBitMlDsa65;
     case CoseAlgorithmIdentifier::kMlDsa87:
       return kCoseAlgorithmBitMlDsa87;
+    case CoseAlgorithmIdentifier::kEsp384:
     case CoseAlgorithmIdentifier::kInvalidForTesting:
       return kCoseAlgorithmBitUnknown;
   }
