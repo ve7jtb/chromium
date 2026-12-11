@@ -151,7 +151,7 @@ TEST_F(VirtualCtap2DeviceTest, ResetClearsPersistentState) {
   ASSERT_TRUE(future.Wait());
   ASSERT_TRUE(future.Get());
   EXPECT_THAT(*future.Get(), ::testing::ElementsAre(0x00));
-  EXPECT_TRUE(state->registrations.empty());
+  EXPECT_EQ(state->NumRegistrations(), 0u);
   EXPECT_TRUE(state->pin.empty());
   EXPECT_EQ(state->pin_retries, static_cast<int>(kMaxPinRetries));
   EXPECT_EQ(state->pin_retries_since_insertion, 0);
@@ -196,19 +196,19 @@ TEST_F(VirtualCtap2DeviceTest, ResetRejectsPayloadAndLateRequests) {
   SendCommand(device_.get(), std::vector<uint8_t>{0x07, 0xa0},
               malformed.GetCallback());
   EXPECT_THAT(*malformed.Get(), ::testing::ElementsAre(0x03));
-  EXPECT_EQ(state->registrations.size(), 1u);
+  EXPECT_EQ(state->NumRegistrations(), 1u);
   state->last_power_cycle = base::TimeTicks::Now() - base::Seconds(11);
   // A new per-request wrapper must not reopen the reset window.
   MakeDevice(state, config);
   TestFuture late;
   SendCommand(device_.get(), std::vector<uint8_t>{0x07}, late.GetCallback());
   EXPECT_THAT(*late.Get(), ::testing::ElementsAre(0x30));
-  EXPECT_EQ(state->registrations.size(), 1u);
+  EXPECT_EQ(state->NumRegistrations(), 1u);
   state->last_power_cycle = base::TimeTicks::Now();
   TestFuture reset;
   SendCommand(device_.get(), std::vector<uint8_t>{0x07}, reset.GetCallback());
   EXPECT_THAT(*reset.Get(), ::testing::ElementsAre(0x00));
-  EXPECT_TRUE(state->registrations.empty());
+  EXPECT_EQ(state->NumRegistrations(), 0u);
 }
 
 TEST_F(VirtualCtap2DeviceTest, ResetRequiresPresenceAndCanBeCancelled) {
@@ -222,10 +222,10 @@ TEST_F(VirtualCtap2DeviceTest, ResetRequiresPresenceAndCanBeCancelled) {
   SendCommand(device_.get(), std::vector<uint8_t>{0x07}, future.GetCallback());
   task_environment_.RunUntilIdle();
   EXPECT_FALSE(future.IsReady());
-  EXPECT_EQ(state->registrations.size(), 1u);
+  EXPECT_EQ(state->NumRegistrations(), 1u);
   device_->Cancel(0);
   EXPECT_THAT(*future.Get(), ::testing::ElementsAre(0x2d));
-  EXPECT_EQ(state->registrations.size(), 1u);
+  EXPECT_EQ(state->NumRegistrations(), 1u);
 }
 
 TEST_F(VirtualCtap2DeviceTest, ParseMakeCredentialRequestForVirtualCtapKey) {
